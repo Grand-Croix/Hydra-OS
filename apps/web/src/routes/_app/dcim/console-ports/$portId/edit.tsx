@@ -68,9 +68,9 @@ function EditConsolePortPage() {
       params: { id: portId },
       body: {
         name: formData.name,
-        type: formData.type || undefined,
-        speed: formData.speed ? parseInt(formData.speed, 10) : undefined,
-        description: formData.description || undefined,
+        type: formData.type || null,
+        speed: formData.speed ? parseInt(formData.speed, 10) : null,
+        description: formData.description || null,
       },
     });
     await queryClient.invalidateQueries({ queryKey: ['dcim-console-ports'] });

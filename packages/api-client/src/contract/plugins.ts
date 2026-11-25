@@ -27,7 +27,11 @@ export const pluginsRoutes = c.router({
                 .describe(
                   'Plugin version on the server. The frontend skips a bundled plugin UI whose version differs.',
                 ),
-              operatorOnly: z.boolean().describe('Whether only instance operators see the plugin UI.'),
+              operatorOnly: z
+                .boolean()
+                .describe(
+                  'Whether the plugin sets the deprecated operatorOnly flag. A plugin that limits its UI with an audience and not with this flag reports false.',
+                ),
             }),
           )
           .optional()
@@ -64,12 +68,20 @@ export const pluginsRoutes = c.router({
     responses: {
       200: z.object({
         isInstanceOperator: z.boolean().describe("Whether the caller's active organization is the instance operator."),
+        isOperatorAudience: z
+          .boolean()
+          .optional()
+          .describe('Whether the caller is the instance operator or staff. A server older than this field omits it.'),
+        isStaff: z
+          .boolean()
+          .optional()
+          .describe('Whether the staff policy says that the caller is staff. A server older than this field omits it.'),
       }),
       401: ErrorResponseSchema,
     },
     summary: 'Plugin host context for the current caller',
     description:
-      'Per-caller context the frontend plugin host needs to decide which plugins to mount — e.g. operator-only plugins mount only when isInstanceOperator is true. Authenticated.',
+      'Per-caller context the frontend plugin host needs to decide which plugins to mount: a plugin with the operator audience mounts only when isOperatorAudience is true, and one with the staff audience only when isStaff is true. Authenticated.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 

@@ -17,6 +17,11 @@
       "import": "./src/client.ts",
       "require": "./src/client.ts"
     },
+    "./role-evidence": {
+      "types": "./src/role-evidence.ts",
+      "require": "./dist/role-evidence/role-evidence.js",
+      "import": "./dist/role-evidence/role-evidence.js"
+    },
     "./api-key-permissions": {
       "types": "./src/api-key-permissions.ts",
       "import": "./src/api-key-permissions.ts",
@@ -29,11 +34,11 @@
     }
   },
   "scripts": {
-    "build": "tsc && tsc -p tsconfig.rbac.json && echo '{\"type\":\"commonjs\"}' > dist/rbac/package.json",
+    "build": "tsc && tsc -p tsconfig.rbac.json && tsc -p tsconfig.role-evidence.json && echo '{\"type\":\"commonjs\"}' > dist/rbac/package.json && echo '{\"type\":\"commonjs\"}' > dist/role-evidence/package.json",
     "dev": "tsc --watch",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.rbac.json",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.rbac.json && tsc --noEmit -p tsconfig.role-evidence.json",
     "lint": "eslint ."
   },
   "dependencies": {

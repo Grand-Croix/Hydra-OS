@@ -3,6 +3,7 @@ import { circuitRateLabel, CircuitStatusBadge } from '@repo/domain-ui/components
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { SummaryRow } from '@repo/ui/components/detail-section';
+import { FactGrid, FactStack } from '@repo/ui/components/fact-grid';
 import { formatShortDate } from '@repo/utils';
 import { getRouteApi } from '@tanstack/react-router';
 import { ArrowLeftToLine, ArrowRightToLine, Info, Pencil, Plus, Trash2 } from 'lucide-react';
@@ -138,7 +139,7 @@ export function CircuitOverview() {
 
   return (
     <div className="space-y-4">
-      <div className="grid items-start gap-4 lg:grid-cols-2">
+      <FactGrid className="items-start">
         <FactCard icon={Info} title="Circuit">
           <SummaryRow label="Provider">
             <EntityChip kind="provider" id={circuit.provider.id} label={circuit.provider.name} />
@@ -162,11 +163,11 @@ export function CircuitOverview() {
           <SummaryRow label="Description">{circuit.description}</SummaryRow>
           <SummaryRow label="Comments">{circuit.comments}</SummaryRow>
         </FactCard>
-        <div className="space-y-4">
+        <FactStack>
           <TerminationCard circuit={circuit} side="A" />
           <TerminationCard circuit={circuit} side="Z" />
-        </div>
-      </div>
+        </FactStack>
+      </FactGrid>
       <SessionsTable
         name="circuit-bgp-sessions"
         filter={{ circuitId: circuit.id }}

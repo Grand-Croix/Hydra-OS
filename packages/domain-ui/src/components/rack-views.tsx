@@ -1,7 +1,6 @@
 import {
   DcimRackFaceSchema,
   DcimRackStatusSchema,
-  DeviceRoleSchema,
   type DcimRack,
   type DcimRackAssignment,
   type DeviceRoleSummary,
@@ -18,16 +17,11 @@ import { UtilizationBar } from '@repo/ui/components/utilization-bar';
 import { getIpamStatusBadgeVariant, sentenceCase } from '@repo/utils';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useRef, type ReactNode } from 'react';
+import { deviceRoleLabel } from '../device-role-label';
 import { useUrlPanel } from '../hooks/use-url-panel';
 import { deviceKindForRole, type DeviceChipKind } from './tag-counts';
 
 type RenderDevice = (device: DeviceRoleSummary) => ReactNode;
-
-const DEVICE_ROLE_LABELS: Record<string, string> = {
-  NetworkSwitch: 'Network switch',
-  RackBrush: 'Rack brush',
-  PatchPanel: 'Patch panel',
-};
 
 function labelled(values: readonly string[], label: (value: string) => string) {
   return values.map((value) => ({ value, label: label(value) }));
@@ -35,7 +29,6 @@ function labelled(values: readonly string[], label: (value: string) => string) {
 
 export const RACK_STATUS_OPTIONS = labelled(DcimRackStatusSchema.options, sentenceCase);
 export const RACK_FACE_OPTIONS = labelled(DcimRackFaceSchema.options, sentenceCase);
-export const DEVICE_ROLE_OPTIONS = labelled(DeviceRoleSchema.options, (role) => DEVICE_ROLE_LABELS[role] ?? role);
 
 function optionLabel(options: { value: string; label: string }[], value: string): string {
   return options.find((option) => option.value === value)?.label ?? value;
@@ -45,9 +38,7 @@ export function rackFaceLabel(face: string): string {
   return optionLabel(RACK_FACE_OPTIONS, face);
 }
 
-export function deviceRoleLabel(role: string | null): string {
-  return role ? optionLabel(DEVICE_ROLE_OPTIONS, role) : 'No role';
-}
+export { deviceRoleLabel };
 
 export function rackPositionLabel(position: number | null): string {
   return position === null ? '0U' : `U${position}`;

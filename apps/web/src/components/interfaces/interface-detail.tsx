@@ -19,7 +19,7 @@ import { formatSpeed } from '~/components/device-interfaces.utils';
 import { EmptyCell } from '~/components/empty-cell';
 import { EntityChip, entityIcon } from '~/components/entity-chip';
 import { FactCard } from '~/components/fact-card';
-import { DeviceChip, SummaryChip } from '~/components/summary-chips';
+import { DeviceFact, SummaryChip } from '~/components/summary-chips';
 import { TagsEditor } from '~/components/tags-editor';
 import { usePermissions } from '~/hooks/use-permissions';
 import { AddIpPopover } from './add-ip-form';
@@ -57,11 +57,11 @@ export function InterfaceDetailLayout({ interfaceId, children }: { interfaceId: 
   return (
     <div className="space-y-6">
       <PageHeader
+        variant="detail"
         title={<TypewriterText text={iface.name} />}
-        description={iface.description ?? undefined}
+        description={iface.description}
         meta={
-          <div className="flex flex-wrap items-center gap-2">
-            <DeviceChip summary={iface.device} />
+          <>
             {typeLabel ? <Badge variant="outline">{typeLabel}</Badge> : null}
             <EnabledBadge enabled={iface.enabled} />
             {isConnected(iface) ? (
@@ -74,8 +74,9 @@ export function InterfaceDetailLayout({ interfaceId, children }: { interfaceId: 
                 Link up
               </Badge>
             ) : null}
-          </div>
+          </>
         }
+        facts={<DeviceFact summary={iface.device} />}
         tags={<TagsEditor key={iface.id} objectType="INTERFACE" objectId={iface.id} />}
         actions={
           <>

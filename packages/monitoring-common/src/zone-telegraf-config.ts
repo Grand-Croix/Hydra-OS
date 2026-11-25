@@ -24,13 +24,14 @@ export const TELEGRAF_DEFAULT_INTERVAL_SECONDS: Readonly<Record<TelegrafInterval
 export const TELEGRAF_DEFAULT_SCRAPE_TIMEOUT_SECONDS = 90;
 export const TELEGRAF_DEFAULT_SNMP_TIMEOUT_SECONDS = 10;
 export const TELEGRAF_DEFAULT_PING_COUNT = 3;
-// bridge-side cadences; the rescan walks the whole shared keyspace, so it runs rarely
+// zone-controller-side cadences; the rescan walks the whole shared keyspace, so it runs rarely
 export const TELEGRAF_DEFAULT_ACTIVE_DEVICE_RESCAN_SECONDS = 1800;
 export const TELEGRAF_DEFAULT_UNRESOLVED_RETRY_SECONDS = 60;
 export const TELEGRAF_DEFAULT_SNMP_PROBE_SECONDS = 60;
 export const TELEGRAF_DEFAULT_STATE_REFRESH_SECONDS = 300;
 export const TELEGRAF_DEFAULT_HALF_OPEN_COOLDOWN_SECONDS = 300;
-export const TELEGRAF_DEFAULT_TARGET_REFRESH_SECONDS = 300;
+// a backstop: the hub announces device and credential changes, and the zone controller reads those devices again at once
+export const TELEGRAF_DEFAULT_TARGET_REFRESH_SECONDS = 3600;
 export const TELEGRAF_DEFAULT_PROBE_TIMEOUT_SECONDS = 8;
 export const TELEGRAF_DEFAULT_REDFISH_HOST_CONCURRENCY = 3;
 export const TELEGRAF_DEFAULT_IPMI_HOST_CONCURRENCY = 1;
@@ -51,7 +52,7 @@ const intervalsSecondsShape: Record<TelegrafIntervalGroup, typeof optionalPositi
   cdu: optionalPositiveInt,
 };
 
-// published by the hub at `{zoneUuid}:config:telegraf` and forwarded by the bridge untouched; null = default.
+// published by the hub at `{zoneUuid}:config:telegraf` and forwarded by the zone controller untouched; null = default.
 // bounds are enforced at the hub; this only guards the manager against a malformed atom.
 export const zoneTelegrafConfigSchema = z.object({
   intervalsSeconds: z.object(intervalsSecondsShape),
@@ -83,7 +84,13 @@ export type ZoneTelegrafConfig = z.infer<typeof zoneTelegrafConfigSchema>;
 
 export const TELEGRAF_ZONE_CONFIG_KEY = 'config:telegraf';
 
-// the hub publishes on this zone-prefixed queue's event stream; every bridge's QueueEvents reads it,
-// so one publish reaches all of a zone's bridges (a job would reach only one worker)
+// the hub publishes on this zone-prefixed queue's event stream; every zone controller's QueueEvents reads it,
+// so one publish reaches every zone controller in the zone (a job would reach only one worker)
 export const MONITORING_EVENTS_QUEUE = 'monitoring';
 export const TELEGRAF_CONFIG_CHANGED_EVENT = 'telegraf.config.changed';
+// a device's telemetry or secret atom changed; zone controllers drop what they resolved for these devices and read again.
+// stream fields are strings, so the ids travel comma-joined
+export const TELEGRAF_DEVICES_CHANGED_EVENT = 'telegraf.devices.changed';
+export const telegrafDevicesChangedEventSchema = z.object({
+  device_ids: z.string().transform((ids) => ids.split(',').filter((id) => id !== '')),
+});

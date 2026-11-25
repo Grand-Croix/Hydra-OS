@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { JobType } from '@repo/database';
+import { humanUserWhere, JobType } from '@repo/database';
 import { DeviceSpecHelper } from '@repo/device-domain';
 import { PrismaClient } from 'src/prisma/prisma.client';
 
@@ -40,11 +40,13 @@ export class DeviceNotificationsRepository {
     const row = await this.prismaService.device.findUnique({
       where: { id: deviceId },
       include: {
+        zone: { include: { region: true } },
         supplier: {
           include: {
             members: {
               where: {
                 deletedAt: null,
+                user: humanUserWhere,
                 assignedRole: {
                   rolePermissions: { some: { permission: { resource: 'device', action: 'update' } } },
                 },

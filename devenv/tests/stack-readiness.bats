@@ -58,3 +58,39 @@ report() {
   grep -q '^STACK_NOT_READY_RC=75$' devenv/lib/stack-readiness.sh
   grep -q 'STACK_NOT_READY_EXIT = 75' apps/local-lab/src/stack/stack.service.ts
 }
+
+@test "stack-up builds the workspace before it starts the supervisor" {
+  build=$(grep -n 'devenv tasks run hub:init apps:init --show-output' devenv.nix | head -n 1 | cut -d: -f1)
+  up=$(grep -nF '( cd "$DEVENV_ROOT" && devenv up -d )' devenv.nix | head -n 1 | cut -d: -f1)
+  [ -n "$build" ]
+  [ -n "$up" ]
+  [ "$build" -lt "$up" ]
+}
+
+@test "the stop-signal exit set matches the installer and the lab" {
+  grep -q '^STOP_SIGNAL_EXITS = (130, 137, 143)$' install.sh
+  grep -qF 'STOP_SIGNAL_EXIT_CODES = new Set([130, 137, 143])' apps/local-lab/src/services/proc-health.ts
+  grep -qF 'code in (0, 130, 137, 143)' devenv/lib/stack-readiness.sh
+}
+
+@test "a process that ended with an error is named even when the reconcile passed" {
+  mock_bin process-compose 'printf "%s\n" "[{\"name\": \"fleet\", \"status\": \"Completed\", \"is_ready\": \"Not Ready\", \"exit_code\": -1, \"restarts\": 5}, {\"name\": \"hub-api\", \"status\": \"Running\", \"is_ready\": \"Ready\", \"exit_code\": 1}]"'
+  report 0
+  [ "$status" -eq 75 ]
+  [[ "$output" == *"⚠ not ready: fleet;"* ]]
+  [[ "$output" != *hub-api* ]]
+}
+
+@test "a process that is still starting does not fail a reconcile that passed" {
+  mock_bin process-compose 'printf "%s\n" "[{\"name\": \"fleet\", \"status\": \"Running\", \"is_ready\": \"Not Ready\", \"exit_code\": 0}]"'
+  report 0
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "a process stopped by a signal does not fail a reconcile that passed" {
+  mock_bin process-compose 'printf "%s\n" "[{\"name\": \"hub-web\", \"status\": \"Completed\", \"is_ready\": \"-\", \"exit_code\": 143}]"'
+  report 0
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}

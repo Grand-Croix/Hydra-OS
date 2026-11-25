@@ -1,15 +1,15 @@
 import type { ProviderNetwork } from '@repo/api-client';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { PROVIDER_NETWORK_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
-import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
+import { HeaderFact } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
-import { Pencil, Trash2 } from 'lucide-react';
-import { EntityChip } from '~/components/entity-chip';
+import { Pencil, Spline, Trash2 } from 'lucide-react';
+import { EntityFact } from '~/components/entity-chip';
 import { OperatorOnly } from '~/components/operator-only';
 import { tsr } from '~/lib/api';
 
@@ -55,11 +55,14 @@ function ProviderNetworkLayout() {
   return (
     <div className="space-y-6">
       <PageHeader
+        variant="detail"
         title={<TypewriterText text={network.name} />}
-        meta={
+        facts={
           <>
-            <EntityChip kind="provider" id={network.provider.id} label={network.provider.name} />
-            <Badge variant="secondary">Circuits {network.circuitCount}</Badge>
+            <EntityFact label="Provider" kind="provider" target={network.provider} />
+            <HeaderFact label="Circuits" icon={Spline}>
+              {network.circuitCount}
+            </HeaderFact>
           </>
         }
         actions={

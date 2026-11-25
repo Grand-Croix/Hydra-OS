@@ -15,10 +15,10 @@ const ZONES = [
 ];
 
 function buildCron(opts?: { enabled?: string }) {
-  const checkBridgePresence = vi.fn().mockResolvedValue(ZONES);
+  const checkZctrlPresence = vi.fn().mockResolvedValue(ZONES);
   const publishZoneOfflineEvent = vi.fn().mockResolvedValue(undefined);
   const heartbeatMonitorService = {
-    checkBridgePresence,
+    checkZctrlPresence,
     publishZoneOfflineEvent,
   } as unknown as HeartbeatMonitorService;
 
@@ -30,34 +30,34 @@ function buildCron(opts?: { enabled?: string }) {
   const pause = vi.fn(async () => {});
   (cron as unknown as { _worker: { pause: typeof pause } })._worker = { pause };
 
-  return { cron, checkBridgePresence, publishZoneOfflineEvent, logger, pause };
+  return { cron, checkZctrlPresence, publishZoneOfflineEvent, logger, pause };
 }
 
 describe('HeartbeatMonitorCron.process', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('runs the sweep once and publishes each offline zone exactly once', async () => {
-    const { cron, checkBridgePresence, publishZoneOfflineEvent, logger } = buildCron();
+    const { cron, checkZctrlPresence, publishZoneOfflineEvent, logger } = buildCron();
 
     await cron.process(JOB);
 
-    expect(checkBridgePresence).toHaveBeenCalledOnce();
+    expect(checkZctrlPresence).toHaveBeenCalledOnce();
     expect(publishZoneOfflineEvent).toHaveBeenCalledTimes(2);
     expect(publishZoneOfflineEvent).toHaveBeenCalledWith('zone-a', 'Zone A', true);
     expect(publishZoneOfflineEvent).toHaveBeenCalledWith('zone-b', 'Zone B', false);
-    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('Bridge presence check completed'));
+    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('Zone controller presence check completed'));
   });
 
   it('throws without sweeping when disabled so the tick fails instead of being silently acked', async () => {
-    const { cron, checkBridgePresence } = buildCron({ enabled: 'false' });
+    const { cron, checkZctrlPresence } = buildCron({ enabled: 'false' });
 
     await expect(cron.process(JOB)).rejects.toThrow();
-    expect(checkBridgePresence).not.toHaveBeenCalled();
+    expect(checkZctrlPresence).not.toHaveBeenCalled();
   });
 
   it('rethrows a sweep failure so the tick is marked failed', async () => {
-    const { cron, checkBridgePresence } = buildCron();
-    checkBridgePresence.mockRejectedValueOnce(new Error('redis down'));
+    const { cron, checkZctrlPresence } = buildCron();
+    checkZctrlPresence.mockRejectedValueOnce(new Error('redis down'));
 
     await expect(cron.process(JOB)).rejects.toThrow('redis down');
   });

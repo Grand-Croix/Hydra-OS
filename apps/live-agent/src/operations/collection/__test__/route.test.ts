@@ -1,4 +1,4 @@
-import { operations } from '@repo/bridge-agent-protocol';
+import { operations } from '@repo/zctrl-agent-protocol';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const exec = vi.hoisted(() => ({ run: vi.fn() }));

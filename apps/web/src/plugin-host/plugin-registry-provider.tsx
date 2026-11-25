@@ -2,8 +2,19 @@ import type { SlotContributionEntry, SlotContributionsReader, SlotId } from '@hy
 import { SlotContributionsContext } from '@hydrahost/plugin-sdk/react';
 import { useSession } from '@repo/auth/client';
 import { isRecord } from '@repo/utils';
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 
+import { PLUGIN_HOST_CONTEXT_QUERY } from '~/hooks/plugin-host-context-query';
 import { useActiveOrganizationId } from '~/hooks/use-active-organization-id';
 
 import type { CorePathMatcher } from './public-routes';
@@ -15,6 +26,8 @@ interface Props {
   children: ReactNode;
   fallback?: ReactNode;
   isCorePath: CorePathMatcher;
+  /** Gets each registry before the children render with it, and the empty one when the identity changes. */
+  onRegistry?: (registry: PluginRegistry) => void;
 }
 
 const EMPTY_REGISTRY = EMPTY_PLUGIN_REGISTRY;
@@ -29,18 +42,35 @@ function slotContributionsReader(registry: PluginRegistry): SlotContributionsRea
   };
 }
 
-export function PluginRegistryProvider({ children, fallback, isCorePath }: Props) {
+export function PluginRegistryProvider({ children, fallback, isCorePath, onRegistry }: Props) {
   const [loaded, setLoaded] = useState<{ identityKey: string; registry: PluginRegistry } | null>(null);
   const { data: session } = useSession();
   const activeOrgId = useActiveOrganizationId();
+  const queryClient = useQueryClient();
 
   const identityKey = session ? `${session.user.id}:${activeOrgId ?? ''}` : 'anon';
+
+  // the effects call the callback of the last render, so a new function on each render does not load the registry again
+  const onRegistryRef = useRef(onRegistry);
+  useLayoutEffect(() => {
+    onRegistryRef.current = onRegistry;
+  });
+
+  // a layout effect, so the routes of the old identity are gone before the browser paints
+  useLayoutEffect(() => {
+    onRegistryRef.current?.(EMPTY_PLUGIN_REGISTRY);
+    // the key of the host-context query names no identity, so the mount gate would read the facts of the old one
+    void queryClient.resetQueries({ queryKey: PLUGIN_HOST_CONTEXT_QUERY.queryKey });
+  }, [identityKey, queryClient]);
 
   useEffect(() => {
     let cancelled = false;
     loadPluginRegistry(isCorePath)
       .then((registry) => {
-        if (!cancelled) setLoaded({ identityKey, registry });
+        if (cancelled) return;
+        // before the state update: the children must not render with a registry whose routes are not mounted
+        onRegistryRef.current?.(registry);
+        setLoaded({ identityKey, registry });
       })
       .catch((err: unknown) => {
         console.error('[plugin-host] registry load failed:', err);

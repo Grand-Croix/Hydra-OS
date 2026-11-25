@@ -1,17 +1,19 @@
 import { DeviceSecretKind, DeviceSecretPurpose, ZoneSecretPurpose } from '@repo/database';
 import { z } from 'zod';
 
-// Sealed auth-DH ciphertext, never plaintext (the hub writes it; only the zone's bridge can open it); fields mirror `SealedSecretEnvelope` so the bridge re-derives byte-identical AAD, and `.strict()` makes contract drift fail closed.
+// Sealed auth-DH ciphertext, never plaintext (the hub writes it; only the zone's zone controller can open it); fields mirror `SealedSecretEnvelope` so the zone controller re-derives byte-identical AAD, and `.strict()` makes contract drift fail closed.
 export const DeviceSecretAtomSchema = z
   .object({
     zoneId: z
       .string()
       .uuid()
-      .describe('Custody zone the secret was sealed to; bound into the AAD the bridge re-derives.'),
+      .describe('Custody zone the secret was sealed to; bound into the AAD the zone controller re-derives.'),
     zoneKeyId: z
       .string()
       .uuid()
-      .describe('ZoneEnrollment.id whose zone_pub sealed the blob; the bridge selects the matching zone_priv with it.'),
+      .describe(
+        'ZoneEnrollment.id whose zone_pub sealed the blob; the zone controller selects the matching zone_priv with it.',
+      ),
     deviceId: z
       .string()
       .regex(/^(zone-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)

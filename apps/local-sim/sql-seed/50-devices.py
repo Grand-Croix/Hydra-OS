@@ -123,13 +123,13 @@ WHERE id = {q(zone_uuid(z.index))} AND "liveLayerId" IS NULL;"""
             f"""INSERT INTO "Device" (
     id, name, status, role,
     serial, "systemSerial", "chassisSerial", "baseboardSerial",
-    "zoneId", "networkType",
+    "zoneId", "egressType",
     "supplierId",
     architecture, "updatedAt"
 ) VALUES (
     {q(device_id)}, {q(name)}, 'ACTIVE'::"DeviceStatus", 'Server'::"DeviceRole",
     {q(serial)}, {q(serial)}, {q(serial)}, {q(serial)},
-    {q(zone_id)}, {q(network_type)}::"DeviceNetworkType",
+    {q(zone_id)}, {q(network_type)}::"EgressType",
     {sup},
     {q(host_arch)}, NOW()
 )
@@ -138,7 +138,7 @@ ON CONFLICT (id) DO UPDATE SET
     serial = EXCLUDED.serial,
     "systemSerial" = EXCLUDED."systemSerial", "chassisSerial" = EXCLUDED."chassisSerial",
     "baseboardSerial" = EXCLUDED."baseboardSerial",
-    "zoneId" = EXCLUDED."zoneId", "networkType" = EXCLUDED."networkType",
+    "zoneId" = EXCLUDED."zoneId", "egressType" = EXCLUDED."egressType",
     "supplierId" = EXCLUDED."supplierId",
     architecture = EXCLUDED.architecture,
     "deletedAt" = NULL, "updatedAt" = NOW();"""

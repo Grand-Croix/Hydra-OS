@@ -307,7 +307,7 @@ export const StackMetadataSchema = z.object({
   // version. Authored YAML omits it; the engine owns it.
   version: z.number().int().nonnegative().optional(),
   // Engine-owned fleet allocations: provisionCount slot key (`h<hostIdx>-<member>`)
-  // → the real device id allocated to it from the bridge fleet. Stamped by the
+  // → the real device id allocated to it from the zone controller fleet. Stamped by the
   // allocator and persisted in the spec (the only durable record), so a slot keeps
   // its machine across reconciles and restarts. Authored YAML omits it.
   allocations: z.record(z.string()).optional(),

@@ -61,7 +61,7 @@ function renderRow(props: Partial<SagaStepRowProps> & Pick<SagaStepRowProps, 'st
   return { ...view, ...handlers };
 }
 
-const reason = { code: 'PXE-110', stage: 'chain', detail: 'The bridge heard the NIC and refused it.' };
+const reason = { code: 'PXE-110', stage: 'chain', detail: 'The zone controller heard the NIC and refused it.' };
 
 afterEach(() => vi.useRealTimers());
 
@@ -91,7 +91,7 @@ describe('SagaStepRow', () => {
     expect(screen.getByText(/^Retried — /)).toHaveClass('sr-only');
   });
 
-  it('says a step the bridge re-ran ran twice', () => {
+  it('says a step the zone controller re-ran ran twice', () => {
     const step = runOf([...ran(0, 1), ...ran(4, 5)]).steps[0];
     if (step === undefined) throw new Error('no step');
     renderRow({ step });

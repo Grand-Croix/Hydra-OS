@@ -13,6 +13,16 @@ beforeAll(() => {
 
 const navigateSpy = vi.fn();
 
+const pluginSearch = vi.hoisted(
+  (): { groups: PluginSearchGroup[]; failedPluginIds: string[]; isFetching: boolean } => ({
+    groups: [],
+    failedPluginIds: [],
+    isFetching: false,
+  }),
+);
+
+vi.mock('~/plugin-host/use-plugin-search', () => ({ usePluginSearch: () => pluginSearch }));
+
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigateSpy,
 }));
@@ -26,9 +36,10 @@ vi.mock('~/lib/nav', async (importOriginal) => {
   };
 });
 
-import { AppSearch, AppSearchProvider, AppSearchTrigger } from '../app-search';
 import type { FlatLeaf } from '@repo/ui/lib/nav';
 import { openNavPopup } from '~/lib/nav';
+import type { PluginSearchGroup } from '~/plugin-host/use-plugin-search';
+import { AppSearch, AppSearchProvider, AppSearchTrigger } from '../app-search';
 
 const Icon = () => null;
 
@@ -48,7 +59,12 @@ function renderSearch(extraLeaves: FlatLeaf[] = []) {
 }
 
 describe('AppSearch', () => {
-  afterEach(() => vi.clearAllMocks());
+  afterEach(() => {
+    vi.clearAllMocks();
+    pluginSearch.groups = [];
+    pluginSearch.failedPluginIds = [];
+    pluginSearch.isFetching = false;
+  });
 
   it('opens from the Search trigger and lists leaves until the query filters them', async () => {
     renderSearch();
@@ -185,5 +201,87 @@ describe('AppSearch', () => {
     expect(screen.getByPlaceholderText('Jump to page...')).toBeInTheDocument();
     expect(screen.getByText('Servers')).toBeInTheDocument();
     expect(screen.getByText('Clusters')).toBeInTheDocument();
+  });
+
+  it('shows plugin groups after the pages', async () => {
+    pluginSearch.groups = [
+      { group: 'Racks', results: [{ pluginId: 'racks', group: 'Racks', label: 'Rack A1', to: '/racks/a1' }] },
+    ];
+    renderSearch();
+    fireEvent.click(screen.getByRole('button', { name: /jump to anything/i }));
+    fireEvent.change(await screen.findByPlaceholderText('Jump to page...'), { target: { value: 'serv' } });
+
+    const page = screen.getByText('Servers');
+    const result = screen.getByText('Rack A1');
+
+    expect(screen.getByText('Racks (1)')).toBeInTheDocument();
+    expect(page.compareDocumentPosition(result) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('shows a disabled row for a failed provider', async () => {
+    pluginSearch.failedPluginIds = ['racks'];
+    renderSearch();
+    fireEvent.click(screen.getByRole('button', { name: /jump to anything/i }));
+    fireEvent.change(await screen.findByPlaceholderText('Jump to page...'), { target: { value: 'serv' } });
+
+    expect(screen.getByText('Search failed: racks').closest('[cmdk-item]')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText('Servers')).toBeInTheDocument();
+  });
+
+  it('navigates to a plugin result and closes the dialog', async () => {
+    pluginSearch.groups = [
+      { group: 'Racks', results: [{ pluginId: 'racks', group: 'Racks', label: 'Rack A1', to: '/racks/a1' }] },
+    ];
+    renderSearch();
+    fireEvent.click(screen.getByRole('button', { name: /jump to anything/i }));
+    fireEvent.change(await screen.findByPlaceholderText('Jump to page...'), { target: { value: 'rack' } });
+
+    fireEvent.click(screen.getByText('Rack A1'));
+
+    expect(navigateSpy).toHaveBeenCalledWith({ to: '/racks/a1' });
+    await waitFor(() => {
+      expect(screen.queryByPlaceholderText('Jump to page...')).not.toBeInTheDocument();
+    });
+  });
+
+  it('shows the empty state only when pages and plugin groups are both empty', async () => {
+    renderSearch();
+    fireEvent.click(screen.getByRole('button', { name: /jump to anything/i }));
+    const input = await screen.findByPlaceholderText('Jump to page...');
+    fireEvent.change(input, { target: { value: 'zzzz' } });
+    expect(screen.getByText('No results found.')).toBeInTheDocument();
+
+    pluginSearch.groups = [
+      { group: 'Racks', results: [{ pluginId: 'racks', group: 'Racks', label: 'Rack Z9', to: '/racks/z9' }] },
+    ];
+    fireEvent.change(input, { target: { value: 'zzzzz' } });
+
+    expect(screen.getByText('Rack Z9')).toBeInTheDocument();
+    expect(screen.queryByText('No results found.')).not.toBeInTheDocument();
+  });
+
+  it('shows a searching row and no empty state while a provider is loading', async () => {
+    pluginSearch.isFetching = true;
+    renderSearch();
+    fireEvent.click(screen.getByRole('button', { name: /jump to anything/i }));
+    fireEvent.change(await screen.findByPlaceholderText('Jump to page...'), { target: { value: 'zzzz' } });
+
+    expect(screen.getByText('Searching…').closest('[cmdk-item]')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByText('No results found.')).not.toBeInTheDocument();
+  });
+
+  it('shows the empty state when the providers settle with no result', async () => {
+    pluginSearch.isFetching = true;
+    renderSearch();
+    fireEvent.click(screen.getByRole('button', { name: /jump to anything/i }));
+    const input = await screen.findByPlaceholderText('Jump to page...');
+    fireEvent.change(input, { target: { value: 'zzzz' } });
+    expect(screen.queryByText('No results found.')).not.toBeInTheDocument();
+
+    pluginSearch.isFetching = false;
+    fireEvent.change(input, { target: { value: 'zzzzz' } });
+
+    expect(screen.getByText('No results found.')).toBeInTheDocument();
+    expect(screen.queryByText('Searching…')).not.toBeInTheDocument();
   });
 });

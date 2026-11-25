@@ -135,7 +135,7 @@ describe('VlanDetailLayout', () => {
 
     expect(await screen.findByText('phx-1')).toBeInTheDocument();
     expect(screen.getByText('tags editor')).toBeInTheDocument();
-    expect(screen.getByText('Prefixes: 2')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^Prefixes\s*2$/ })).toBeInTheDocument();
     expect(screen.getByText('Edit')).toBeInTheDocument();
     expect(screen.getByText('Delete')).toBeInTheDocument();
     expect(screen.getByText('tab content')).toBeInTheDocument();
@@ -174,7 +174,7 @@ describe('VlanOverview', () => {
     renderInApp(<VlanOverview vlanId={vlan.id} />);
 
     expect((await screen.findByText('Tag on servers')).parentElement).toHaveTextContent('No');
-    expect(screen.getByText('Tag on bridges').parentElement).toHaveTextContent('Yes');
+    expect(screen.getByText('Tag on zone controllers').parentElement).toHaveTextContent('Yes');
   });
 });
 

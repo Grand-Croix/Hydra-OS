@@ -12,6 +12,7 @@ setup() {
   [[ "$output" == *'"redfish":8443'* ]]
   [[ "$output" == *'"lab":3002'* ]]
   [[ "$output" == *'"docs":5200'* ]]
+  [[ "$output" == *'"private0":3005'* ]]
 }
 
 @test "slot 1 lands in its 20500 block with reserved bands" {
@@ -19,9 +20,9 @@ setup() {
     let p = import ./devenv/modules/ports.nix; s1 = p.forSlot 1;
     in builtins.toJSON { hubBase = s1.hubApi.base; adminBase = s1.hubAdmin.base;
                          pg = s1.postgres; redis = s1.redis; spoke = s1.spoke.base;
-                         lab = s1.lab; nginx = s1.nginx; docs = s1.docs; }'
+                         lab = s1.lab; nginx = s1.nginx; docs = s1.docs; private0 = s1.private0; }'
   [ "$status" -eq 0 ]
-  [ "$output" = '{"adminBase":20620,"docs":20517,"hubBase":20600,"lab":20502,"nginx":20506,"pg":20514,"redis":20515,"spoke":20520}' ]
+  [ "$output" = '{"adminBase":20620,"docs":20517,"hubBase":20600,"lab":20502,"nginx":20506,"pg":20514,"private0":20519,"redis":20515,"spoke":20520}' ]
 }
 
 @test "ports are unique across slots with replica expansion and below the ephemeral floor" {
@@ -207,10 +208,10 @@ print("ok")
 
 @test "safeBindAddress refuses a hostname and names lan.publicHost" {
   run nix eval --impure --raw --expr \
-    'let p = import ./devenv/modules/ports.nix; in p.safeBindAddress "lan.bindAddress" "braden-mbp.local"'
+    'let p = import ./devenv/modules/ports.nix; in p.safeBindAddress "lan.bindAddress" "dev-host.local"'
   [ "$status" -ne 0 ]
   [[ "$output" == *"lan.bindAddress"* ]]
-  [[ "$output" == *"braden-mbp.local"* ]]
+  [[ "$output" == *"dev-host.local"* ]]
   [[ "$output" == *"lan.publicHost"* ]]
 }
 

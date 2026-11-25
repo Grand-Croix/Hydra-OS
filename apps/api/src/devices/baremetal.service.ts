@@ -40,11 +40,6 @@ import {
   provisionContractTypeWriteRejection,
   TRANSITIONAL_POWER_STATUSES,
 } from '@repo/utils';
-import { LiveOsRepublisher } from 'src/brokkr-bridge/device-record/live-os-republisher.service';
-import { requireLiveLayerId } from 'src/brokkr-bridge/device-record/live-os.reader';
-import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
-import { BridgeCommissioningService } from 'src/brokkr-bridge/lifecycle/commissioning.service';
-import { BridgeInventoryCollectionService } from 'src/brokkr-bridge/lifecycle/inventory-collection.service';
 import { CloudInitTemplatesService } from 'src/cloud-init-templates/cloud-init-templates.service';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
@@ -52,6 +47,7 @@ import { DeviceAggregate } from 'src/common/device.types';
 import { ensureError, getErrorMessage } from 'src/common/error-utils';
 import { softDeleteDeviceNetworkAndSecrets } from 'src/common/ipam/soft-delete-device-network';
 import { DeviceSecretService, SecretStorageUnavailableError } from 'src/device-secret/device-secret.service';
+import { DeviceCoreUpdateEffects } from 'src/device-telemetry/device-core-update-effects.service';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
 import { BaremetalRecord, DEVICE_STATUS_ALL_OPTION } from 'src/devices/baremetal.record';
 import { loadCustomizationCatalog } from 'src/devices/device-customization-catalog';
@@ -62,6 +58,11 @@ import { OrganizationsService } from 'src/organizations/organizations.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { assertTeeAllowed, isTeeRequested } from 'src/provision/assert-tee-allowed';
 import { CloudInitProcessor, flattenCustomizations, ProvisionValidatorService } from 'src/provision/processors';
+import { LiveOsRepublisher } from 'src/zctrl/device-record/live-os-republisher.service';
+import { requireLiveLayerId } from 'src/zctrl/device-record/live-os.reader';
+import { DhcpConfigPublisherService } from 'src/zctrl/dhcp/dhcp-config-publisher.service';
+import { ZctrlCommissioningService } from 'src/zctrl/lifecycle/commissioning.service';
+import { ZctrlInventoryCollectionService } from 'src/zctrl/lifecycle/inventory-collection.service';
 import { BaremetalPresenter } from './baremetal.presenter';
 import { DeviceLifecycleEvent } from './device-lifecycle.events';
 
@@ -69,8 +70,8 @@ import { DeviceLifecycleEvent } from './device-lifecycle.events';
 export class BaremetalService {
   constructor(
     private readonly prisma: PrismaClient,
-    private readonly bridgeCommissioningService: BridgeCommissioningService,
-    private readonly bridgeInventoryCollectionService: BridgeInventoryCollectionService,
+    private readonly zctrlCommissioningService: ZctrlCommissioningService,
+    private readonly zctrlInventoryCollectionService: ZctrlInventoryCollectionService,
     private readonly organizationsService: OrganizationsService,
     private readonly inventoryService: InventoryService,
     private readonly contextService: ContextService,
@@ -86,6 +87,7 @@ export class BaremetalService {
     private readonly tagAssignments: TagAssignmentRepository,
     @Logger(BaremetalService.name) private readonly logger: LoggerService,
     private readonly deviceTelemetrySync: DeviceTelemetrySync,
+    private readonly deviceCoreEffects: DeviceCoreUpdateEffects,
   ) {}
 
   async getBaremetalServerById(id: string) {
@@ -206,13 +208,13 @@ export class BaremetalService {
     const jobId = crypto.randomUUID();
     await BaremetalRecord.createCommissionJob(commissionDTO, jobId);
 
-    return this.bridgeCommissioningService.commissionDevice(device.id, jobId, {}, zoneId);
+    return this.zctrlCommissioningService.commissionDevice(device.id, jobId, {}, zoneId);
   }
 
   async collectInventory(deviceId: string): Promise<{ jobId: string }> {
     this.contextService.requirePermission('device', 'update');
     const { zoneId } = await this.findDeviceWithRequiredZone(deviceId);
-    return this.bridgeInventoryCollectionService.startInventoryCollection(deviceId, zoneId);
+    return this.zctrlInventoryCollectionService.startInventoryCollection(deviceId, zoneId);
   }
 
   async powerServer(deviceId: string, action: PowerServerRequest['action']): Promise<{ jobId: string }> {
@@ -232,7 +234,7 @@ export class BaremetalService {
         'Device power control is only available for inventory servers; use the deployment power controls instead',
       );
     }
-    // same guard as the deployment power routes: the lifecycle layer refuses only while a device-lock saga is live in the bridge queue
+    // same guard as the deployment power routes: the lifecycle layer refuses only while a device-lock saga is live in the zone controller queue
     if (TRANSITIONAL_POWER_STATUSES.includes(serverPowerStatusToLegacy(powerStatus) ?? '')) {
       throw new BadRequestException('Cannot issue power commands: a power state transition is already in progress');
     }
@@ -370,13 +372,13 @@ export class BaremetalService {
     const record = await this.resolveDevice(deviceUuid);
     // resolve before any write is queued so an unknown slug cannot commit the other fields
     const liveLayerId = updateFields.liveOs ? await requireLiveLayerId(this.prisma, updateFields.liveOs) : null;
+    const change = await this.prisma.$transaction(async (tx) => {
+      const coreChange = await record.applyCoreUpdate(updateFields, tx);
+      if (record.isDirty) await record.save({ tx });
+      return coreChange;
+    });
 
     const promises: Promise<any>[] = [];
-
-    if (updateFields.nickname !== undefined) {
-      record.updateNickname(updateFields.nickname);
-      promises.push(record.save());
-    }
 
     if (updateFields.ecoMode !== undefined) {
       promises.push(this.updateEcoMode(record.data.id, updateFields.ecoMode));
@@ -396,8 +398,9 @@ export class BaremetalService {
       this.logger.error(`Failed to update device info for device ${deviceUuid}:`, (error as Error).stack);
       throw error;
     }
+    this.deviceCoreEffects.applied(change);
 
-    // ipxeBuildTarget feeds the per-reservation DHCP atom — republish eagerly so the bridge
+    // ipxeBuildTarget feeds the per-reservation DHCP atom — republish eagerly so the zone controller
     // serves the new bootfile immediately instead of waiting for the reconcile cron.
     if (updateFields.ipxeBuildTarget !== undefined) {
       await this.dhcpPublisher.republishForDevice(record.data.id);

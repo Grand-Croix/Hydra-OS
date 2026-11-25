@@ -1,7 +1,8 @@
 // proves which imports the build guard rejects and which modules it treats as plugin frontend code.
+import { ALLOWED_IMPORTS, REJECTED_IMPORTS } from '@repo/eslint-config/plugin-frontend-specimens';
 import { describe, expect, it } from 'vitest';
 
-import { pluginPackageLookup, serverOnlyImportReason } from '../plugin-import-guard.js';
+import { hostAliasImportReason, pluginPackageLookup, serverOnlyImportReason } from '../plugin-import-guard.js';
 
 const FILES: Record<string, string> = {
   '/repo/packages/plugins/acme/package.json': JSON.stringify({
@@ -30,12 +31,43 @@ describe('serverOnlyImportReason', () => {
     expect(serverOnlyImportReason('@repo/database/pagination')).toContain('@repo/database/enums');
   });
 
+  it('rejects the plugin sdk testing entry and allows the sdk root', () => {
+    expect(serverOnlyImportReason('@hydrahost/plugin-sdk/testing')).toContain('specs');
+    expect(serverOnlyImportReason('@hydrahost/plugin-sdk')).toBeUndefined();
+  });
+
   it('allows the database enums, the workspace ui and third-party packages', () => {
     expect(['@repo/database/enums', '@repo/ui/components/card', 'react'].map(serverOnlyImportReason)).toEqual([
       undefined,
       undefined,
       undefined,
     ]);
+  });
+});
+
+describe('hostAliasImportReason', () => {
+  it('gives a reason for a host alias', () => {
+    expect(hostAliasImportReason('@/lib/api')).toContain('host alias');
+    expect(hostAliasImportReason('~/lib/api')).toContain('host alias');
+  });
+
+  it('gives no reason for a scoped package or a relative path', () => {
+    expect(['@repo/ui/components/button', '@hydrahost/plugin-sdk', './local', '../up', 'react'].map(hostAliasImportReason)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+});
+
+describe('the shared import specimens', () => {
+  const reasonFor = (source: string) => serverOnlyImportReason(source) ?? hostAliasImportReason(source);
+
+  it('gives a reason for every rejected specimen and none for the allowed ones', () => {
+    expect(REJECTED_IMPORTS.filter((source) => reasonFor(source) === undefined)).toEqual([]);
+    expect(ALLOWED_IMPORTS.filter((source) => reasonFor(source) !== undefined)).toEqual([]);
   });
 });
 

@@ -148,7 +148,7 @@ const MaskedBmcCredsWriteSchema = BmcCredsSchema.extend({
 
 export const NetworkTypeSchema = z
   .enum(['nat', 'public'])
-  .describe('Data-plane attachment mode, seeded onto the hub Device.networkType');
+  .describe('Data-plane attachment mode, seeded onto the hub Device.egressType');
 
 export const FleetPlanesSchema = z.object({
   vm: z.boolean().describe('True when at least one VM node is enabled — the simulated libvirt plane runs'),
@@ -168,7 +168,7 @@ export type HostNic = z.infer<typeof HostNicSchema>;
 
 export const BareMetalArchSchema = z
   .enum(['amd64', 'arm64'])
-  .describe('Machine CPU architecture — drives which discovery images the bridge syncs and serves');
+  .describe('Machine CPU architecture — drives which discovery images the zone controller syncs and serves');
 
 export const BareMetalNodeSchema = z.object({
   name: z.string().describe('Operator-chosen machine name (unique within the bare-metal fleet)'),
@@ -211,7 +211,7 @@ export type BareMetalNodeWrite = z.infer<typeof BareMetalNodeWriteSchema>;
 export const BareMetalConfigSchema = z.object({
   nics: z
     .array(z.string())
-    .describe('Host uplink NIC name(s) the bridge binds DHCP proxy/TFTP to (v1: single-element)'),
+    .describe('Host uplink NIC name(s) the zone controller binds DHCP proxy/TFTP to (v1: single-element)'),
   arch: BareMetalArchSchema.describe('Default architecture of the bare-metal machines'),
   nodes: z.array(BareMetalNodeSchema).describe('Configured bare-metal machines (no credentials)'),
 });
@@ -473,7 +473,7 @@ export const VerifyFindingKindSchema = z
     'boot-readiness',
   ])
   .describe(
-    "What a verify finding flags. domain-undefined and orphan-domain need an apply/adopt. virsh-unusable means virsh itself failed (a loader or socket error, quoted in the detail), so no domain state could be read; point LOCAL_VIRSH_BIN at a working virsh. stale-host-state lists loopback aliases, reject routes and data-plane NAT/FORWARD rules outside every registered stack's bindings: when this slot's host-state ledger recorded adding them it is healable and verify --heal removes them, otherwise it is not healable and only `task sim:host:sweep` removes them. The four bare-metal kinds (bmc-unreachable, bmc-auth-failed, no-hub-device, identity-split) need an off-box fix — cabling, credentials, or a re-seed. The rest are daemon/binding repairs verify --heal can perform, data-bridge-missing, data-bridge-nat-missing and data-bridge-tap-detached (the Linux data-plane bridge, its MASQUERADE rule, and running guests' taps re-attached to it without a power cycle) among them. boot-readiness carries a bridge or hub PXE-nnn code and leads its detail with that code and severity.",
+    "What a verify finding flags. domain-undefined and orphan-domain need an apply/adopt. virsh-unusable means virsh itself failed (a loader or socket error, quoted in the detail), so no domain state could be read; point LOCAL_VIRSH_BIN at a working virsh. stale-host-state lists loopback aliases, reject routes and data-plane NAT/FORWARD rules outside every registered stack's bindings: when this slot's host-state ledger recorded adding them it is healable and verify --heal removes them, otherwise it is not healable and only `task sim:host:sweep` removes them. The four bare-metal kinds (bmc-unreachable, bmc-auth-failed, no-hub-device, identity-split) need an off-box fix — cabling, credentials, or a re-seed. The rest are daemon/binding repairs verify --heal can perform, data-bridge-missing, data-bridge-nat-missing and data-bridge-tap-detached (the Linux data-plane bridge, its MASQUERADE rule, and running guests' taps re-attached to it without a power cycle) among them. boot-readiness carries a zone controller or hub PXE-nnn code and leads its detail with that code and severity.",
   );
 export type VerifyFindingKind = z.infer<typeof VerifyFindingKindSchema>;
 
@@ -516,7 +516,7 @@ export const BootReadinessFindingSchema = z.object({
   code: z
     .string()
     .describe(
-      'Boot diagnostic code (e.g. PXE-102) from the bridge registry — the vocabulary hub and lab findings share',
+      'Boot diagnostic code (e.g. PXE-102) from the zone controller registry — the vocabulary hub and lab findings share',
     ),
   severity: z.enum(BOOT_SEVERITIES).describe("'error' stops a machine booting; 'warn' and 'info' do not"),
 });
@@ -535,7 +535,7 @@ export const BootReadinessReportSchema = z.object({
         .number()
         .int()
         .describe(
-          "'warn' findings, which do not block a boot; 'info' findings are listed but not counted, as on the bridge",
+          "'warn' findings, which do not block a boot; 'info' findings are listed but not counted, as on the zone controller",
         ),
       unevaluated: z
         .number()
@@ -553,28 +553,28 @@ export const BootTrailSchema = z.object({
     .object({
       outcome: z
         .enum(['offered', 'refused-allowlist', 'no-subnet'])
-        .describe('Last proxy-DHCP decision the bridge made for this MAC'),
+        .describe('Last proxy-DHCP decision the zone controller made for this MAC'),
       atMs: z.number().int().describe('Epoch ms of that decision'),
     })
     .nullable()
-    .describe('Null when no PXE request from this MAC has reached the bridge inside the record window'),
+    .describe('Null when no PXE request from this MAC has reached the zone controller inside the record window'),
   chainReached: z
     .boolean()
     .nullable()
     .describe(
-      'True when iPXE from this MAC reached POST /api/chain — the bridge records every hit, known device or not, and mints discovery:pending for an unknown one; null when the bridge Redis could not be read (readError set)',
+      'True when iPXE from this MAC reached POST /api/chain — the zone controller records every hit, known device or not, and mints discovery:pending for an unknown one; null when the zone controller Redis could not be read (readError set)',
     ),
   chainAtMs: z
     .number()
     .int()
     .nullable()
     .describe(
-      'Epoch ms of the last chain hit from this MAC. Null when no hit is recorded, when only the older discovery:pending marker proves the chain was reached, or when the bridge Redis could not be read',
+      'Epoch ms of the last chain hit from this MAC. Null when no hit is recorded, when only the older discovery:pending marker proves the chain was reached, or when the zone controller Redis could not be read',
     ),
   readError: z
     .string()
     .nullable()
-    .describe('Set when the bridge Redis could not be read; the two fields above are then unknown, not false'),
+    .describe('Set when the zone controller Redis could not be read; the two fields above are then unknown, not false'),
 });
 export type BootTrail = z.infer<typeof BootTrailSchema>;
 

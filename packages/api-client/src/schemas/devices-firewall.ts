@@ -15,7 +15,7 @@ export const FirewallCommandSchema = z
     command: z
       .string()
       .describe(
-        'The shell command(s) to run on the bridge for this rule, e.g. "ufw allow from 10.2.0.0/16 comment \'x\'". Newline-separated when one rule needs several commands in the requested format.',
+        'The shell command(s) to run on the zone controller for this rule, e.g. "ufw allow from 10.2.0.0/16 comment \'x\'". Newline-separated when one rule needs several commands in the requested format.',
       ),
     comment: z
       .string()

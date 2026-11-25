@@ -26,19 +26,20 @@ import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { TagAssignmentRepository } from '@repo/tags';
 import { ContractType } from '@repo/utils';
-import { LiveOsRepublisher } from 'src/brokkr-bridge/device-record/live-os-republisher.service';
-import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
-import { BridgeCommissioningService } from 'src/brokkr-bridge/lifecycle/commissioning.service';
-import { BridgeInventoryCollectionService } from 'src/brokkr-bridge/lifecycle/inventory-collection.service';
 import { CloudInitTemplatesService } from 'src/cloud-init-templates/cloud-init-templates.service';
 import { ContextService } from 'src/common/context/context.service';
 import { DeviceSecretService, SecretStorageUnavailableError } from 'src/device-secret/device-secret.service';
+import { DeviceCoreUpdateEffects } from 'src/device-telemetry/device-core-update-effects.service';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
 import { InventoryService } from 'src/inventory/inventory.service';
 import { LifecycleService } from 'src/lifecycle/lifecycle.service';
 import { OrganizationsService } from 'src/organizations/organizations.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { CloudInitProcessor, ProvisionValidatorService } from 'src/provision/processors';
+import { LiveOsRepublisher } from 'src/zctrl/device-record/live-os-republisher.service';
+import { DhcpConfigPublisherService } from 'src/zctrl/dhcp/dhcp-config-publisher.service';
+import { ZctrlCommissioningService } from 'src/zctrl/lifecycle/commissioning.service';
+import { ZctrlInventoryCollectionService } from 'src/zctrl/lifecycle/inventory-collection.service';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BaremetalPresenter } from '../baremetal.presenter';
 import { BaremetalRecord } from '../baremetal.record';
@@ -75,10 +76,10 @@ describe('BaremetalService', () => {
     getOrganization: vi.fn(),
   };
 
-  const mockBridgeCommissioningService = {
+  const mockZctrlCommissioningService = {
     commissionDevice: vi.fn(),
   };
-  const mockBridgeInventoryCollectionService = {
+  const mockZctrlInventoryCollectionService = {
     startInventoryCollection: vi.fn(),
   };
 
@@ -166,6 +167,7 @@ describe('BaremetalService', () => {
     }),
   };
 
+  const deviceCoreEffects = { applied: vi.fn() };
   const deviceDelegate = { findFirst: vi.fn(), update: vi.fn() };
   const queryRawMock = vi.fn().mockResolvedValue([]);
 
@@ -182,10 +184,11 @@ describe('BaremetalService', () => {
           provide: DeviceTelemetrySync,
           useValue: createDeviceTelemetrySyncMock(),
         },
+        { provide: DeviceCoreUpdateEffects, useValue: deviceCoreEffects },
         BaremetalService,
         { provide: PrismaClient, useValue: mockPrismaClient },
-        { provide: BridgeCommissioningService, useValue: mockBridgeCommissioningService },
-        { provide: BridgeInventoryCollectionService, useValue: mockBridgeInventoryCollectionService },
+        { provide: ZctrlCommissioningService, useValue: mockZctrlCommissioningService },
+        { provide: ZctrlInventoryCollectionService, useValue: mockZctrlInventoryCollectionService },
         { provide: OrganizationsService, useValue: mockOrganizationsService },
         { provide: InventoryService, useValue: mockInventoryService },
         { provide: ContextService, useValue: mockContextService },
@@ -319,12 +322,12 @@ describe('BaremetalService', () => {
       mockContextService.requirePermission.mockImplementation(() => undefined);
     });
 
-    it('should look up the device, create the job, and enqueue via the bridge commissioning service', async () => {
+    it('should look up the device, create the job, and enqueue via the zone controller commissioning service', async () => {
       vi.spyOn(BaremetalRecord, 'createCommissionJob').mockResolvedValue({} as any);
       vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue({
         data: { id: 'device-uuid-123', zoneId: 'zone-uuid' },
       } as unknown as BaremetalRecord);
-      mockBridgeCommissioningService.commissionDevice.mockResolvedValue({ success: true });
+      mockZctrlCommissioningService.commissionDevice.mockResolvedValue({ success: true });
 
       await service.commissionDiscoveredServer(commissionDTO);
 
@@ -339,7 +342,7 @@ describe('BaremetalService', () => {
         { skipIfLivePresent: true },
       );
       expect(BaremetalRecord.createCommissionJob).toHaveBeenCalledWith(commissionDTO, expect.any(String));
-      expect(mockBridgeCommissioningService.commissionDevice).toHaveBeenCalledWith(
+      expect(mockZctrlCommissioningService.commissionDevice).toHaveBeenCalledWith(
         'device-uuid-123',
         expect.any(String),
         {},
@@ -356,7 +359,7 @@ describe('BaremetalService', () => {
 
       await expect(service.commissionDiscoveredServer(commissionDTO)).rejects.toThrow(BadRequestException);
       expect(createJobSpy).not.toHaveBeenCalled();
-      expect(mockBridgeCommissioningService.commissionDevice).not.toHaveBeenCalled();
+      expect(mockZctrlCommissioningService.commissionDevice).not.toHaveBeenCalled();
     });
 
     it('should reject when the caller lacks an admin-level role', async () => {
@@ -367,7 +370,7 @@ describe('BaremetalService', () => {
 
       await expect(service.commissionDiscoveredServer(commissionDTO)).rejects.toThrow(ForbiddenException);
       expect(createJobSpy).not.toHaveBeenCalled();
-      expect(mockBridgeCommissioningService.commissionDevice).not.toHaveBeenCalled();
+      expect(mockZctrlCommissioningService.commissionDevice).not.toHaveBeenCalled();
     });
 
     it('should 404 and not create a job for a foreign-supplier device', async () => {
@@ -376,7 +379,7 @@ describe('BaremetalService', () => {
 
       await expect(service.commissionDiscoveredServer(commissionDTO)).rejects.toThrow(NotFoundException);
       expect(createJobSpy).not.toHaveBeenCalled();
-      expect(mockBridgeCommissioningService.commissionDevice).not.toHaveBeenCalled();
+      expect(mockZctrlCommissioningService.commissionDevice).not.toHaveBeenCalled();
     });
 
     it('should throw BadRequestException and not create a job when the device has no zone', async () => {
@@ -387,7 +390,7 @@ describe('BaremetalService', () => {
 
       await expect(service.commissionDiscoveredServer(commissionDTO)).rejects.toThrow(BadRequestException);
       expect(createJobSpy).not.toHaveBeenCalled();
-      expect(mockBridgeCommissioningService.commissionDevice).not.toHaveBeenCalled();
+      expect(mockZctrlCommissioningService.commissionDevice).not.toHaveBeenCalled();
     });
   });
 
@@ -402,7 +405,7 @@ describe('BaremetalService', () => {
 
       expect(mockContextService.requirePermission).toHaveBeenCalledWith('device', 'update');
       expect(findSpy).not.toHaveBeenCalled();
-      expect(mockBridgeInventoryCollectionService.startInventoryCollection).not.toHaveBeenCalled();
+      expect(mockZctrlInventoryCollectionService.startInventoryCollection).not.toHaveBeenCalled();
     });
 
     it('throws NotFoundException and never enqueues when the device does not exist', async () => {
@@ -410,7 +413,7 @@ describe('BaremetalService', () => {
 
       await expect(service.collectInventory('missing-uuid')).rejects.toThrow(NotFoundException);
 
-      expect(mockBridgeInventoryCollectionService.startInventoryCollection).not.toHaveBeenCalled();
+      expect(mockZctrlInventoryCollectionService.startInventoryCollection).not.toHaveBeenCalled();
     });
 
     it('throws BadRequestException and never enqueues when the device has no zone', async () => {
@@ -420,21 +423,21 @@ describe('BaremetalService', () => {
 
       await expect(service.collectInventory('device-uuid-1')).rejects.toThrow(BadRequestException);
 
-      expect(mockBridgeInventoryCollectionService.startInventoryCollection).not.toHaveBeenCalled();
+      expect(mockZctrlInventoryCollectionService.startInventoryCollection).not.toHaveBeenCalled();
     });
 
     it('enqueues inventory_collection on the device zone and returns the job id', async () => {
       vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue({
         data: { id: 'device-uuid-1', zoneId: 'zone-uuid' },
       } as unknown as BaremetalRecord);
-      mockBridgeInventoryCollectionService.startInventoryCollection.mockResolvedValue({
+      mockZctrlInventoryCollectionService.startInventoryCollection.mockResolvedValue({
         jobId: 'inventory-cron-device-uuid-1',
       });
 
       const result = await service.collectInventory('device-uuid-1');
 
       expect(mockContextService.requirePermission).toHaveBeenCalledWith('device', 'update');
-      expect(mockBridgeInventoryCollectionService.startInventoryCollection).toHaveBeenCalledWith(
+      expect(mockZctrlInventoryCollectionService.startInventoryCollection).toHaveBeenCalledWith(
         'device-uuid-1',
         'zone-uuid',
       );
@@ -624,7 +627,10 @@ describe('BaremetalService', () => {
 
   describe('updateServerInfo', () => {
     it('writes the server live OS and republishes the device', async () => {
-      vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue({ data: { id: 'device-uuid-1' } } as never);
+      vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue({
+        data: { id: 'device-uuid-1' },
+        applyCoreUpdate: vi.fn(),
+      } as never);
       mockPrismaClient.layer.findUnique.mockResolvedValue({ id: 'layer-light' });
       mockPrismaClient.server.update.mockResolvedValue({});
 
@@ -638,7 +644,10 @@ describe('BaremetalService', () => {
     });
 
     it('clears the server live OS to the zone default and republishes the device', async () => {
-      vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue({ data: { id: 'device-uuid-1' } } as never);
+      vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue({
+        data: { id: 'device-uuid-1' },
+        applyCoreUpdate: vi.fn(),
+      } as never);
       mockPrismaClient.server.update.mockResolvedValue({});
 
       await service.updateServerInfo('device-uuid-1', { liveOs: null });
@@ -686,7 +695,7 @@ describe('BaremetalService', () => {
     });
 
     it('maps a provided ipxeBuildTarget to the Prisma enum via server.update', async () => {
-      const record = { data: { id: 'device-uuid-1' } };
+      const record = { data: { id: 'device-uuid-1' }, applyCoreUpdate: vi.fn() };
       vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue(record as unknown as BaremetalRecord);
       mockPrismaClient.server.update.mockResolvedValue({});
 
@@ -697,12 +706,12 @@ describe('BaremetalService', () => {
         data: { ipxeBuildTarget: IpxeBuildTarget.SNP },
       });
       // ipxeBuildTarget feeds the per-device DHCP reservation atom — updateServerInfo must eagerly
-      // republish so the bridge serves the new bootfile without waiting for the reconcile cron.
+      // republish so the zone controller serves the new bootfile without waiting for the reconcile cron.
       expect(mockDhcpRepublishForDevice).toHaveBeenCalledWith('device-uuid-1');
     });
 
     it('clears ipxeBuildTarget (null) via server.update', async () => {
-      const record = { data: { id: 'device-uuid-1' } };
+      const record = { data: { id: 'device-uuid-1' }, applyCoreUpdate: vi.fn() };
       vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue(record as unknown as BaremetalRecord);
       mockPrismaClient.server.update.mockResolvedValue({});
 
@@ -716,9 +725,11 @@ describe('BaremetalService', () => {
     });
 
     it('does not touch ipxeBuildTarget or republish DHCP on a nickname-only change (field absent)', async () => {
+      const change = { deviceId: 'device-uuid-1', fields: [], displayFields: ['nickname'], previousZoneId: null };
       const record = {
         data: { id: 'device-uuid-1' },
-        updateNickname: vi.fn(),
+        applyCoreUpdate: vi.fn().mockResolvedValue(change),
+        isDirty: true,
         save: vi.fn().mockResolvedValue(undefined),
       };
       vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue(record as unknown as BaremetalRecord);
@@ -726,7 +737,10 @@ describe('BaremetalService', () => {
 
       await service.updateServerInfo('device-uuid-1', { nickname: 'renamed' });
 
-      expect(record.updateNickname).toHaveBeenCalledWith('renamed');
+      expect(deviceCoreEffects.applied).toHaveBeenCalledExactlyOnceWith(change);
+
+      expect(record.applyCoreUpdate).toHaveBeenCalledWith({ nickname: 'renamed' }, mockTx);
+      expect(record.save).toHaveBeenCalledWith({ tx: mockTx });
       // ipxeBuildTarget undefined (not null) → no per-device DHCP atom change → no eager republish,
       // and server.update must not spuriously write the field.
       expect(mockDhcpRepublishForDevice).not.toHaveBeenCalled();
@@ -736,7 +750,7 @@ describe('BaremetalService', () => {
     });
 
     it('propagates a server.update failure and does not republish DHCP', async () => {
-      const record = { data: { id: 'device-uuid-1' } };
+      const record = { data: { id: 'device-uuid-1' }, applyCoreUpdate: vi.fn() };
       vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue(record as unknown as BaremetalRecord);
       mockPrismaClient.server.update.mockRejectedValueOnce(new Error('db write failed'));
 
@@ -744,8 +758,9 @@ describe('BaremetalService', () => {
         'db write failed',
       );
       // The persist failed, so the eager republish (which runs only after Promise.all resolves)
-      // must not fire — the bridge is never told about a bootfile change that didn't commit.
+      // must not fire — the zone controller is never told about a bootfile change that didn't commit.
       expect(mockDhcpRepublishForDevice).not.toHaveBeenCalled();
+      expect(deviceCoreEffects.applied).not.toHaveBeenCalled();
     });
   });
 
@@ -1256,7 +1271,7 @@ describe('BaremetalService', () => {
     });
 
     it('should delegate to lifecycleService.requestProvision for the resolved device', async () => {
-      const record = { data: { id: 'device-uuid-1' } };
+      const record = { data: { id: 'device-uuid-1' }, applyCoreUpdate: vi.fn() };
       vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue(record as unknown as BaremetalRecord);
       mockCloudInitProcessor.process.mockReturnValue('cloud-init-content');
       mockLifecycleService.requestProvision.mockResolvedValue({ data: { id: 'job-1' } });
@@ -1411,7 +1426,7 @@ describe('BaremetalService', () => {
     });
 
     it('defaults omitted contractType to Reserved Rolling and provisions', async () => {
-      const record = { data: { id: 'device-uuid-1' } };
+      const record = { data: { id: 'device-uuid-1' }, applyCoreUpdate: vi.fn() };
       vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue(record as unknown as BaremetalRecord);
       mockCloudInitProcessor.process.mockReturnValue('cloud-init-content');
       mockLifecycleService.requestProvision.mockResolvedValue({ data: { id: 'job-1' } });
@@ -1428,7 +1443,7 @@ describe('BaremetalService', () => {
     });
 
     it('rejects On Demand with the Reserved Rolling message', async () => {
-      const record = { data: { id: 'device-uuid-1' } };
+      const record = { data: { id: 'device-uuid-1' }, applyCoreUpdate: vi.fn() };
       vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue(record as unknown as BaremetalRecord);
       mockCloudInitProcessor.process.mockReturnValue('cloud-init-content');
 
@@ -1448,7 +1463,7 @@ describe('BaremetalService', () => {
     });
 
     it('rejects Interruptible with the Reserved Rolling message', async () => {
-      const record = { data: { id: 'device-uuid-1' } };
+      const record = { data: { id: 'device-uuid-1' }, applyCoreUpdate: vi.fn() };
       vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow').mockResolvedValue(record as unknown as BaremetalRecord);
       mockCloudInitProcessor.process.mockReturnValue('cloud-init-content');
 

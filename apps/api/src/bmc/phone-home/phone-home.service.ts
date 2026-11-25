@@ -7,15 +7,19 @@ import { serverLifecycleToSlug, statusSlugToServerLifecycle } from '@repo/device
 import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { getTelemetryMeter } from '@repo/telemetry';
 import { isRecord } from '@repo/utils';
-import { JobLogWriterService } from 'src/brokkr-bridge/job-logs/job-log-writer.service';
-import { BridgeInventoryCollectionService } from 'src/brokkr-bridge/lifecycle/inventory-collection.service';
-import { QualifyOrchestrationService } from 'src/brokkr-bridge/lifecycle/qualify-orchestration.service';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
+import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
+import { withPowerChangeSource } from 'src/devices/device-status-effects/power-change-source';
+import { readEventDevice } from 'src/events/event-device';
 import { LifecycleInboundService } from 'src/lifecycle/inbound/lifecycle-inbound.service';
 import { LoggerService } from 'src/logger/logger.service';
 import { createDeviceLifecycleTransitionsCounter } from 'src/telemetry/domain-metrics';
+import { DeviceRecordPublisher } from 'src/zctrl/device-record/device-record-publisher.service';
+import { JobLogWriterService } from 'src/zctrl/job-logs/job-log-writer.service';
+import { ZctrlInventoryCollectionService } from 'src/zctrl/lifecycle/inventory-collection.service';
+import { QualifyOrchestrationService } from 'src/zctrl/lifecycle/qualify-orchestration.service';
 import { PhoneHomeRepository } from './phone-home.repository';
 import type { DeviceAggregate } from './phone-home.types';
 
@@ -33,11 +37,13 @@ export class PhoneHomeService {
     @Logger(PhoneHomeService.name) private readonly logger: LoggerService,
     private readonly phoneHomeRepository: PhoneHomeRepository,
     private readonly qualifyOrchestration: QualifyOrchestrationService,
-    private readonly bridgeInventoryCollection: BridgeInventoryCollectionService,
+    private readonly zctrlInventoryCollection: ZctrlInventoryCollectionService,
     private readonly lifecycleInbound: LifecycleInboundService,
     private readonly contextService: ContextService,
     private readonly jobLogWriter: JobLogWriterService,
     private readonly configService: ConfigService,
+    private readonly deviceTokensService: DeviceTokensService,
+    private readonly deviceRecordPublisher: DeviceRecordPublisher,
     @Inject(PLUGIN_EVENT_BUS)
     private readonly eventBus: PluginEventBus,
     private readonly deviceTelemetrySync: DeviceTelemetrySync,
@@ -104,6 +110,7 @@ export class PhoneHomeService {
             lastName: deployment.deployer.lastName,
           },
         },
+        device: await readEventDevice(deviceId),
       });
 
       this.logger.log(`Emitted device.diagnostics.failed for device ${deviceId} (${errors.length} errors)`);
@@ -120,17 +127,19 @@ export class PhoneHomeService {
       throw new NotFoundException('Device not found');
     }
 
-    const effectiveContext = tokenContext ?? this.contextService.deviceIdentity?.context ?? null;
+    const identity = this.contextService.deviceIdentity ?? null;
+    const effectiveContext = tokenContext ?? identity?.context ?? null;
+    // An explicit tokenContext is the legacy no-token path, so no phoning token can be superseded.
+    const phoningTokenId = tokenContext ? null : (identity?.tokenId ?? null);
 
-    const updatedDeviceStatus = await this.parseDeviceStatusUpdate(device, effectiveContext);
-    // Phone-home proves the device is running regardless of bridge-reported power. The conditional write
+    const updatedDeviceStatus = await this.parseDeviceStatusUpdate(device, effectiveContext, phoningTokenId);
+    // Phone-home proves the device is running regardless of zone-controller-reported power. The conditional write
     // reports whether the status actually changed, so concurrent/same-status re-phones don't double-count.
-    const { transitioned } = await this.phoneHomeRepository.updateDevice(
-      device.id,
-      updatedDeviceStatus,
-      ServerPowerStatus.On,
+    const { transitioned } = await withPowerChangeSource('phone_home', () =>
+      this.phoneHomeRepository.updateDevice(device.id, updatedDeviceStatus, ServerPowerStatus.On),
     );
     this.deviceTelemetrySync.markDirty([device.id]);
+    if (device.zoneId) await this.deviceRecordPublisher.republishBestEffort(this.logger, device.id, 'phone-home');
 
     // Slug→enum conversion cannot throw here: updateDevice already applied it.
     const writtenLifecycleStatus = statusSlugToServerLifecycle(updatedDeviceStatus);
@@ -182,18 +191,28 @@ export class PhoneHomeService {
     }
 
     try {
-      await this.bridgeInventoryCollection.startInventoryCollection(device.id, zoneId, 'phone-home');
+      await this.zctrlInventoryCollection.startInventoryCollection(device.id, zoneId, 'phone-home');
       this.logger.log(`Phone-home triggered discovery for device ${device.id} (inventory)`);
     } catch (error) {
       this.logger.warn(`Failed to enqueue phone-home discovery for device ${device.id}: ${getErrorMessage(error)}`);
     }
   }
 
-  private async parseDeviceStatusUpdate(device: DeviceAggregate, tokenContext: DeviceTokenContext | null) {
+  private async parseDeviceStatusUpdate(
+    device: DeviceAggregate,
+    tokenContext: DeviceTokenContext | null,
+    phoningTokenId: string | null,
+  ) {
     const lifecycle = device.server?.lifecycleStatus ?? null;
     switch (lifecycle) {
       case ServerLifecycleStatus.PROVISIONING:
-        return tokenContext === DeviceTokenContext.BROKKR_LIVE ? 'provisioning' : 'provisioned';
+        if (
+          tokenContext === DeviceTokenContext.BROKKR_LIVE ||
+          (await this.isSupersededDeploymentOsToken(device.id, phoningTokenId))
+        ) {
+          return 'provisioning';
+        }
+        return 'provisioned';
       case ServerLifecycleStatus.OFFLINE: {
         const hasActiveDeployment = await this.phoneHomeRepository.hasActiveDeployment(device.id);
         if (hasActiveDeployment && tokenContext === DeviceTokenContext.BROKKR_LIVE) {
@@ -216,5 +235,14 @@ export class PhoneHomeService {
         return hasActiveDeployment ? 'provisioned' : 'inventory';
       }
     }
+  }
+
+  // The prior OS keeps a valid token until the new one is promoted, so while a newer token is still PENDING its
+  // phone-home proves liveness only and must not complete the provision on the new OS's behalf.
+  private async isSupersededDeploymentOsToken(deviceId: string, tokenId: string | null): Promise<boolean> {
+    if (!tokenId) {
+      return false;
+    }
+    return this.deviceTokensService.hasOtherPendingDeploymentOsToken(deviceId, tokenId);
   }
 }

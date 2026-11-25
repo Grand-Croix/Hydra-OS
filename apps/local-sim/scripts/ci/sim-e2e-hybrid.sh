@@ -86,7 +86,7 @@ DATA_BRIDGE="br-brokkr"
 # hub at this address, so the hub's BASE_URL must resolve here from inside the VM
 # (localhost would be the VM itself). Default = this slot's subnet gateway.
 DATA_GW="${SIM_DATA_GW:-192.168.$((200 + SLOT)).1}"
-HUB_DSN="postgresql://thor:password@127.0.0.1:${PG_HOST_PORT}/thor"
+HUB_DSN="postgresql://hydraos:password@127.0.0.1:${PG_HOST_PORT}/hydraos"
 FLEET_LOG="${REPO}/sim-fleet-s${SLOT}.log"
 FLEET_PID="${REPO}/sim-fleet-s${SLOT}.pid"
 # Domain-reap pattern for stop_stack: slotted fleets render s<SLOT>-cpu-* names; slot 0
@@ -355,7 +355,7 @@ main() {
       --cache-to "type=registry,ref=${IMG_NS}/brokkr-hub:sim-buildcache,mode=max,ignore-error=true" \
       --build-arg "VERSION=${CI_COMMIT_SHORT_SHA:-sim-local}" \
       -t "brokkr-hub:${TAG}" "${REPO}" || return 1
-    docker buildx build --builder "${SIM_BUILDX_BUILDER}" --load -f apps/bridge/Dockerfile \
+    docker buildx build --builder "${SIM_BUILDX_BUILDER}" --load -f apps/zctrl/Dockerfile \
       --cache-from "type=registry,ref=${IMG_NS}/brokkr-bridge:sim-buildcache" \
       --cache-from "type=registry,ref=${IMG_NS}/brokkr-bridge:buildcache" \
       --cache-to "type=registry,ref=${IMG_NS}/brokkr-bridge:sim-buildcache,mode=max,ignore-error=true" \
@@ -368,11 +368,13 @@ main() {
   fi
 
   step "hub up"
-  sed "s|^BROKKR_APP_IMAGE=.*|BROKKR_APP_IMAGE=brokkr-hub:${TAG}|" \
+  sed "s|^HYDRAOS_HUB_IMAGE=.*|HYDRAOS_HUB_IMAGE=brokkr-hub:${TAG}|" \
     "${HUB_DIR}/.env.example" >"${HUB_DIR}/.env"
   # Later duplicate keys win in an env_file, so this override wins over the
   # localhost BASE_URL in .env.example (see DATA_GW note above).
   printf 'BASE_URL=http://%s:%s\n' "${DATA_GW}" "${HUB_HOST_PORT}" >>"${HUB_DIR}/.env"
+  # Hydra Connect off: each run has a fresh database and would register one more sim instance.
+  printf 'HYDRA_CONNECT_ENABLED=false\n' >>"${HUB_DIR}/.env"
   # Compose-level vars (not app config): this slot's published host ports + the
   # project name that keeps its containers/volumes/networks distinct per slot.
   {
@@ -385,7 +387,7 @@ main() {
   # returns 503, no enrollment, and the provision precondition fails "no usable BMC
   # credential". Appended after .env.example (which never sets it) so it takes effect.
   [ "${MODE}" = "provision" ] &&
-    printf 'BROKKR_HUB_PRIVATE_KEY=%s\n' "${HUB_PRIVATE_KEY}" >>"${HUB_DIR}/.env"
+    printf 'HYDRAOS_HUB_PRIVATE_KEY=%s\n' "${HUB_PRIVATE_KEY}" >>"${HUB_DIR}/.env"
   (cd "${HUB_DIR}" && docker compose up -d) || {
     err "hub compose up failed"
     return 1
@@ -475,7 +477,7 @@ main() {
   step "bridge up (network_mode: host so it advertises a VM-reachable gRPC addr)"
   cat >"${BRIDGE_DIR}/.env" <<EOF
 COMPOSE_PROJECT_NAME=sim${SLOT}-bridge
-BROKKR_BRIDGE_IMAGE=brokkr-bridge:${TAG}
+HYDRAOS_ZCTRL_IMAGE=brokkr-bridge:${TAG}
 BROKKR_TELEGRAF_MANAGER_IMAGE=brokkr-telegraf-manager:${TAG}
 BRIDGE_PORT=${BRIDGE_PORT}
 TELEGRAF_MANAGER_PORT=${TELEGRAF_MANAGER_PORT}
@@ -593,11 +595,11 @@ EOF"; then
 
   if [ "${MODE}" = "provision" ]; then
     step "seal BMC creds (zone-crypto S1) so provision's precondition finds a usable credential"
-    # Seals admin/admin per sim Server to the zone pubkey (needs BROKKR_HUB_PRIVATE_KEY,
+    # Seals admin/admin per sim Server to the zone pubkey (needs HYDRAOS_HUB_PRIVATE_KEY,
     # else "hub crypto dormant" seals nothing); without a sealed cred the provision PATCH
     # 400s. seed:sim-bmc exits 0 even when it seals nothing, so assert sealed>=1 from its
     # "done: N sealed" summary instead of trusting the exit code.
-    bmc_out="$(denv "export LOCAL_SIMULATION_ENABLED=true HH_ENV=dev DATABASE_URL='${HUB_DSN}' BROKKR_HUB_PRIVATE_KEY='${HUB_PRIVATE_KEY}'; pnpm --filter api seed:sim-bmc" 2>&1)" ||
+    bmc_out="$(denv "export LOCAL_SIMULATION_ENABLED=true HH_ENV=dev DATABASE_URL='${HUB_DSN}' HYDRAOS_HUB_PRIVATE_KEY='${HUB_PRIVATE_KEY}'; pnpm --filter api seed:sim-bmc" 2>&1)" ||
       {
         printf '%s\n' "${bmc_out}"
         err "seed:sim-bmc failed"

@@ -10,7 +10,7 @@ describe('ZoneTelemetrySettingsSchema addendum', () => {
 });
 
 describe('ZoneTelemetrySettingsSchema request compatibility', () => {
-  it('accepts a body from a client that predates the bridge and process knobs, saving them as defaults', () => {
+  it('accepts a body from a client that predates the zctrl and process knobs, saving them as defaults', () => {
     const settings = ZoneTelemetrySettingsSchema.parse({
       icmpIntervalSeconds: 30,
       chassisStatusIntervalSeconds: null,

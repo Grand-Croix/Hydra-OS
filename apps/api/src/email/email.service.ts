@@ -86,10 +86,12 @@ export class EmailService implements OnApplicationBootstrap {
   send = {
     organizationInvite: async ({
       email,
+      invitationId,
       inviterName,
       organizationName,
     }: {
       email: string;
+      invitationId: string;
       inviterName: string;
       organizationName: string;
     }) => {
@@ -99,6 +101,8 @@ export class EmailService implements OnApplicationBootstrap {
         html: await render(
           InvitationEmail({
             baseUrl: this.baseUrl,
+            invitationId,
+            email,
             inviterName,
             organizationName,
           }),

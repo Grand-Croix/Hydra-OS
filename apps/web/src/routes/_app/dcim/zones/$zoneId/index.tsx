@@ -2,13 +2,14 @@ import { createFileRoute, getRouteApi, Link } from '@tanstack/react-router';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Crown, MapPin, Network, Pencil, Truck, type LucideIcon } from 'lucide-react';
 
-import type { ZoneBridge } from '@repo/api-client';
+import type { ZoneController } from '@repo/api-client';
 
 import { useUrlPanel } from '@repo/domain-ui/hooks/use-url-panel';
 import { Badge } from '@repo/ui/components/badge';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { DataTable } from '@repo/ui/components/data-table';
+import { FactGrid } from '@repo/ui/components/fact-grid';
 import { EntityPanel } from '~/components/entity-panel';
 import { tsr } from '~/lib/api';
 import { ZoneInventoryCards } from './-inventory-cards';
@@ -22,16 +23,12 @@ export const Route = createFileRoute('/_app/dcim/zones/$zoneId/')({
   component: ZoneOverview,
 });
 
-const bridgeColumns: ColumnDef<ZoneBridge>[] = [
+const zctrlColumns: ColumnDef<ZoneController>[] = [
   {
     accessorKey: 'name',
     header: 'Name',
     cell: ({ row }) => (
-      <Link
-        to="/dcim/bridges/$bridgeId"
-        params={{ bridgeId: row.original.id }}
-        className="font-semibold hover:underline"
-      >
+      <Link to="/dcim/zctrls/$zctrlId" params={{ zctrlId: row.original.id }} className="font-semibold hover:underline">
         {row.original.name}
       </Link>
     ),
@@ -76,7 +73,7 @@ function ZoneOverview() {
   return (
     <div className="space-y-4">
       {inventory?.status === 200 && <ZoneInventoryCards zone={zone} inventory={inventory.body} />}
-      <div className="grid gap-4 sm:grid-cols-2">
+      <FactGrid>
         <AddressCard
           icon={MapPin}
           title="Primary Address"
@@ -89,21 +86,21 @@ function ZoneOverview() {
           address={zone.shippingAddress?.formattedAddress || 'Same as primary address'}
           editTo="/dcim/zones/$zoneId/shipping-address-edit"
         />
-      </div>
+      </FactGrid>
 
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Network className="h-5 w-5" />
-            Bridges
+            Zone Controllers
           </CardTitle>
-          <CardDescription>Bridge devices assigned to this zone.</CardDescription>
+          <CardDescription>Zone controller devices assigned to this zone.</CardDescription>
         </CardHeader>
         <CardContent>
           <DataTable
-            columns={bridgeColumns}
+            columns={zctrlColumns}
             data={zone.bridges}
-            emptyMessage="No bridges assigned to this zone."
+            emptyMessage="No zone controllers assigned to this zone."
             onRowClick={(row) => panel.openPanel(row.id)}
           />
         </CardContent>

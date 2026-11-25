@@ -1,7 +1,7 @@
 import { Test } from '@nestjs/testing';
 import { ServerLifecycleStatus } from '@repo/database';
-import { LifecyclePreparationService } from 'src/brokkr-bridge/lifecycle/lifecycle-preparation.service';
-import { BridgeProvisionService } from 'src/brokkr-bridge/lifecycle/provision.service';
+import { LifecyclePreparationService } from 'src/zctrl/lifecycle/lifecycle-preparation.service';
+import { ZctrlProvisionService } from 'src/zctrl/lifecycle/provision.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProvisionDispatcher } from '../operations/provision-dispatch';
 
@@ -12,7 +12,7 @@ describe('ProvisionDispatcher', () => {
     readActiveRescueLayerId: vi.fn().mockResolvedValue('rescue-prior'),
     revertProvisionPreparation: vi.fn().mockResolvedValue(undefined),
   };
-  const bridgeProvision = { provisionDevice: vi.fn().mockResolvedValue(undefined) };
+  const zctrlProvision = { provisionDevice: vi.fn().mockResolvedValue(undefined) };
 
   let dispatcher: ProvisionDispatcher;
 
@@ -22,7 +22,7 @@ describe('ProvisionDispatcher', () => {
       providers: [
         ProvisionDispatcher,
         { provide: LifecyclePreparationService, useValue: lifecyclePrep },
-        { provide: BridgeProvisionService, useValue: bridgeProvision },
+        { provide: ZctrlProvisionService, useValue: zctrlProvision },
       ],
     }).compile();
     dispatcher = moduleRef.get(ProvisionDispatcher);
@@ -46,7 +46,7 @@ describe('ProvisionDispatcher', () => {
     });
 
     expect(lifecyclePrep.prepareForProvision).toHaveBeenCalledWith('device-1', 'job-1');
-    expect(bridgeProvision.provisionDevice).toHaveBeenCalledWith(
+    expect(zctrlProvision.provisionDevice).toHaveBeenCalledWith(
       'device-1',
       'job-1',
       'provisioning',
@@ -64,7 +64,7 @@ describe('ProvisionDispatcher', () => {
     );
   });
 
-  it('forwards an explicit reprovisioning status to the bridge (selective preserve, not a full wipe)', async () => {
+  it('forwards an explicit reprovisioning status to the zone controller (selective preserve, not a full wipe)', async () => {
     await dispatcher.dispatch({
       deviceId: 'device-1',
       jobId: 'job-1',
@@ -80,7 +80,7 @@ describe('ProvisionDispatcher', () => {
       status: 'reprovisioning',
     });
 
-    expect(bridgeProvision.provisionDevice).toHaveBeenCalledWith(
+    expect(zctrlProvision.provisionDevice).toHaveBeenCalledWith(
       'device-1',
       'job-1',
       'reprovisioning',
@@ -105,7 +105,7 @@ describe('ProvisionDispatcher', () => {
       deploymentId: null,
     });
 
-    expect(bridgeProvision.provisionDevice).toHaveBeenCalledWith(
+    expect(zctrlProvision.provisionDevice).toHaveBeenCalledWith(
       'device-1',
       'job-1',
       'provisioning',
@@ -130,7 +130,7 @@ describe('ProvisionDispatcher', () => {
       deploymentId: null,
     });
 
-    expect(bridgeProvision.provisionDevice).toHaveBeenCalledWith(
+    expect(zctrlProvision.provisionDevice).toHaveBeenCalledWith(
       'device-1',
       'job-1',
       'provisioning',
@@ -167,7 +167,7 @@ describe('ProvisionDispatcher', () => {
 
     it('reverts to the snapshot and rethrows the original error when the enqueue fails', async () => {
       const error = new Error('No active base artifact');
-      bridgeProvision.provisionDevice.mockRejectedValueOnce(error);
+      zctrlProvision.provisionDevice.mockRejectedValueOnce(error);
 
       await expect(dispatcher.dispatch(params)).rejects.toBe(error);
 
@@ -186,7 +186,7 @@ describe('ProvisionDispatcher', () => {
 
       await expect(dispatcher.dispatch(params)).rejects.toBe(error);
 
-      expect(bridgeProvision.provisionDevice).not.toHaveBeenCalled();
+      expect(zctrlProvision.provisionDevice).not.toHaveBeenCalled();
       expect(lifecyclePrep.revertProvisionPreparation).toHaveBeenCalledOnce();
       expect(lifecyclePrep.revertProvisionPreparation).toHaveBeenCalledWith(
         'device-1',

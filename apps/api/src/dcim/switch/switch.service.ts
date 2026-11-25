@@ -4,6 +4,7 @@ import type { Switch, SwitchListResponse, SwitchesQuery, UpdateSwitchRequest } f
 import { loadDeviceCoreExtras } from '@repo/device-domain';
 import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { TagAssignmentRepository } from '@repo/tags';
+import { DeviceCoreUpdateEffects } from 'src/device-telemetry/device-core-update-effects.service';
 import { SwitchPresenter } from './switch.presenter';
 import { SwitchRecord } from './switch.record';
 
@@ -12,6 +13,7 @@ export class SwitchService {
   constructor(
     private readonly tagAssignments: TagAssignmentRepository,
     private readonly deviceTelemetrySync: DeviceTelemetrySync,
+    private readonly deviceCoreEffects: DeviceCoreUpdateEffects,
   ) {}
 
   async list(query: SwitchesQuery): Promise<SwitchListResponse> {
@@ -25,7 +27,9 @@ export class SwitchService {
   }
 
   async update(deviceId: string, body: UpdateSwitchRequest): Promise<Switch> {
-    return this.present(SwitchRecord.updateByDeviceId(deviceId, body), deviceId);
+    const { record, change } = await SwitchRecord.updateByDeviceId(deviceId, body);
+    this.deviceCoreEffects.applied(change);
+    return this.present(record, deviceId);
   }
 
   async decommission(deviceId: string): Promise<void> {
@@ -37,7 +41,7 @@ export class SwitchService {
     return loadDeviceCoreExtras(ActiveRecordRegistry.client, this.tagAssignments, deviceIds);
   }
 
-  private async present(pending: Promise<SwitchRecord>, deviceId: string): Promise<Switch> {
+  private async present(pending: SwitchRecord | Promise<SwitchRecord>, deviceId: string): Promise<Switch> {
     const [record, extras] = await Promise.all([pending, this.extras([deviceId])]);
     return SwitchPresenter.toResponse(record.data, extras(deviceId));
   }

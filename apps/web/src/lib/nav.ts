@@ -1,10 +1,11 @@
+import type { NavView } from '@hydrahost/plugin-sdk';
 import {
   Activity,
   ArrowLeftRight,
-  BookmarkCheck,
   BookOpen,
   Briefcase,
   Cable,
+  CircuitBoard,
   Cpu,
   EthernetPort,
   FlaskConical,
@@ -17,33 +18,31 @@ import {
   Network,
   Paintbrush,
   Plug,
-  PlugZap,
   RectangleEllipsis,
   Rocket,
   Route as RouteIcon,
-  Router,
   Rows3,
   Server,
   Snowflake,
   Tag,
   Warehouse,
-  Waypoints,
   Zap,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
 import type { NavLeaf, NavSection } from '@repo/ui/lib/nav';
 import {
+  ADDRESSING_GROUP_TABS,
   BGP_GROUP_TABS,
   CABLE_GROUP_TABS,
   CIRCUIT_GROUP_TABS,
   DEVICE_MODEL_GROUP_TABS,
-  IP_GROUP_TABS,
   PORT_GROUP_TABS,
-  PREFIX_GROUP_TABS,
+  RACK_GROUP_TABS,
   VLAN_GROUP_TABS,
   ZONE_GROUP_TABS,
 } from './listing-tabs';
+import { DEFAULT_NAV_VIEW } from './nav-view';
 
 export const PINNED_STORAGE_KEY = 'web:pinned-leaves';
 export const RECENT_STORAGE_KEY = 'web:recent-leaves';
@@ -55,32 +54,25 @@ const OPERATIONS_SUPPLIER_ITEMS: NavLeaf[] = [
 
 const PHYSICAL_INFRASTRUCTURE_ITEMS: NavLeaf[] = [
   { title: 'Zones', url: '/dcim/zones', icon: Warehouse, tabs: ZONE_GROUP_TABS },
-  { title: 'Bridges', url: '/dcim/bridges', icon: Router },
+  { title: 'Racks', url: '/dcim/racks', icon: Rows3, tabs: RACK_GROUP_TABS },
   { title: 'Switches', url: '/dcim/switches', icon: Network },
   { title: 'Routers', url: '/dcim/routers', icon: RouteIcon },
+  { title: 'Patch Panels', url: '/dcim/patch-panels', icon: RectangleEllipsis },
   { title: 'PDUs', url: '/dcim/pdus', icon: Zap },
   { title: 'CDUs', url: '/dcim/cdus', icon: Snowflake },
-  { title: 'Patch Panels', url: '/dcim/patch-panels', icon: RectangleEllipsis },
   { title: 'Rack Brushes', url: '/dcim/rack-brushes', icon: Paintbrush },
   { title: 'Device Models', url: '/device-models', icon: Cpu, tabs: DEVICE_MODEL_GROUP_TABS },
-  { title: 'Racks', url: '/dcim/racks', icon: Rows3 },
   { title: 'Interfaces', url: '/dcim/interfaces', icon: EthernetPort },
   { title: 'Cables', url: '/dcim/cables', icon: Cable, tabs: CABLE_GROUP_TABS },
-  { title: 'Power Outlets', url: '/dcim/power-outlets', icon: PlugZap },
   { title: 'Ports', url: '/dcim/console-ports', icon: Plug, tabs: PORT_GROUP_TABS },
   { title: 'Tags', url: '/tags', icon: Tag },
-  { title: 'Rack Roles', url: '/dcim/rack-roles', icon: BookmarkCheck },
 ];
 
 const NETWORKING_ITEMS: NavLeaf[] = [
-  { title: 'VRFs', url: '/ipam/vrfs', icon: RouteIcon },
-  { title: 'Prefixes', url: '/ipam/prefixes', icon: Network, tabs: PREFIX_GROUP_TABS },
+  { title: 'IP Addressing', url: '/ipam/prefixes', icon: MapPin, tabs: ADDRESSING_GROUP_TABS },
   { title: 'VLANs', url: '/ipam/vlans', icon: Layers, tabs: VLAN_GROUP_TABS },
-  { title: 'IPs', url: '/ipam/ip-addresses', icon: MapPin, tabs: IP_GROUP_TABS },
-  { title: 'ASNs', url: '/ipam/asns', icon: Globe },
-  { title: 'Gateways', url: '/ipam/gateways', icon: Waypoints },
   { title: 'BGP', url: '/bgp/sessions', icon: ArrowLeftRight, tabs: BGP_GROUP_TABS },
-  { title: 'Circuits', url: '/circuits/circuits', icon: Cable, tabs: CIRCUIT_GROUP_TABS },
+  { title: 'Circuits', url: '/circuits/circuits', icon: CircuitBoard, tabs: CIRCUIT_GROUP_TABS },
 ];
 
 const RENTALS_ITEMS: NavLeaf[] = [
@@ -93,10 +85,26 @@ export interface AppNavOptions {
   isSupplier: boolean;
   docsUrl: string;
   pluginSections?: NavSection[];
+  view?: NavView;
 }
 
 /** Every section is declared in menu order so plugin items land in place; sections left empty are dropped. */
-export function buildAppNav({ isSupplier, docsUrl, pluginSections = [] }: AppNavOptions): NavSection[] {
+export function buildAppNav({
+  isSupplier,
+  docsUrl,
+  pluginSections = [],
+  view = DEFAULT_NAV_VIEW,
+}: AppNavOptions): NavSection[] {
+  switch (view) {
+    case 'operator':
+      return pluginSections.filter((section) => section.items.length > 0);
+    case 'tenant':
+      break;
+    default: {
+      const unhandled: never = view;
+      return unhandled;
+    }
+  }
   const host: NavSection[] = [
     { title: 'Operations', icon: Activity, items: isSupplier ? OPERATIONS_SUPPLIER_ITEMS : [] },
     { title: 'Business', icon: Briefcase, items: [] },

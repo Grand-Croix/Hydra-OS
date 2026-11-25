@@ -1,30 +1,34 @@
 import { type DhcpLease, DhcpLeaseSchema } from '@repo/api-client';
-import { getErrorMessage, ipv4ToInt } from '@repo/utils';
+import { getErrorMessage, ipv4ToInt, zoneConfigGenerationKey } from '@repo/utils';
 import { deviceRedisKeys } from './redis-keys';
 import { type ScanRedis, scanKeys } from './scan-keys';
 
 const escapeGlob = (s: string): string => s.replace(/[*?[\]\\]/g, '\\$&');
 
 // Long enough for any leader to complete a reconcile pass and drain the marker; after that a
-// restarting bridge hydrates from Redis, where the lease key is already gone.
+// restarting zone controller hydrates from Redis, where the lease key is already gone.
 export const REVOKE_MARKER_TTL_SECONDS = 300;
 
 export interface LeaseRedis extends ScanRedis {
   mget(...keys: string[]): Promise<Array<string | null>>;
-  set(key: string, value: string, mode: 'EX', ttl: number): Promise<unknown>;
+  multi(): {
+    set(key: string, value: string, mode: 'EX', ttl: number): unknown;
+    incr(key: string): unknown;
+    exec(): Promise<Array<[Error | null, unknown]> | null>;
+  };
   del(...keys: string[]): Promise<number>;
   get(key: string): Promise<string | null>;
 }
 
-// Leases are plain JSON, not atom-enveloped; revoking writes a marker the bridge drains on
-// reconcile. Both key shapes are a bridge wire contract (see bridge redis-keys.ts).
+// Leases are plain JSON, not atom-enveloped; revoking writes a marker the zone controller drains on
+// reconcile. Both key shapes are a zone controller wire contract (see the zone controller redis-keys.ts).
 export class DhcpLeaseReader {
   constructor(
     private readonly redis: LeaseRedis,
     private readonly warn: (message: string) => void,
   ) {}
 
-  /** Live leases the zone's bridges hold, sorted by address. */
+  /** Live leases the zone's zone controllers hold, sorted by address. */
   async listForZone(zoneId: string): Promise<DhcpLease[]> {
     const keys = await scanKeys(this.redis, deviceRedisKeys.dhcpLease(escapeGlob(zoneId), '*'));
     if (keys.length === 0) return [];
@@ -52,11 +56,19 @@ export class DhcpLeaseReader {
     const removed = this.parse(leaseKey, raw);
     if (removed === null) return null;
     // An expired-but-unevicted record is not held: the list paths already hide it, so revoking
-    // it would return a lease the caller could never have seen. The bridge TTLs the key anyway.
+    // it would return a lease the caller could never have seen. The zone controller TTLs the key anyway.
     if (removed.expiresAt <= Math.floor(Date.now() / 1000)) return null;
     // Marker before delete: if the engine renews between the two writes it re-creates the
     // key, and only the marker guarantees the address is still dropped from memory.
-    await this.redis.set(deviceRedisKeys.dhcpLeaseRevoke(zoneId, ip), '1', 'EX', REVOKE_MARKER_TTL_SECONDS);
+    const tx = this.redis.multi();
+    tx.set(deviceRedisKeys.dhcpLeaseRevoke(zoneId, ip), '1', 'EX', REVOKE_MARKER_TTL_SECONDS);
+    // the marker is found by SCAN, so the zone config generation moves with it
+    tx.incr(zoneConfigGenerationKey(zoneId));
+    const results = await tx.exec();
+    const failed = results?.find(([err]) => err !== null);
+    if (results === null || failed) {
+      throw new Error(`DHCP lease revocation for ${ip} was not queued`, { cause: failed?.[0] });
+    }
     await this.redis.del(leaseKey);
     return removed;
   }

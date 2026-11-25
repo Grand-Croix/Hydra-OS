@@ -28,6 +28,7 @@ function build(owned: number) {
     null as never,
     { getAllowedOrgTypes: () => [TenantType.DemandCustomer] } as never,
     {} as never,
+    {} as never,
     prisma as never,
     {} as never,
     { log: vi.fn(), warn: vi.fn() } as never,

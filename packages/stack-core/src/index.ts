@@ -12,6 +12,6 @@ export * from './core/index.js';
 export { SimulatedDispatcher } from './dispatch/simulated.js';
 
 // Inventory seam: the interface + the brokkr-API-backed client + fleet types.
-// (The bridge-Redis "break-in" is intentionally NOT part of the engine — boss
-// supplies a native org-scoped InventoryClient/FleetAllocator instead.)
+// (The zone-controller-Redis "break-in" is intentionally NOT part of the engine
+// — boss supplies a native org-scoped InventoryClient/FleetAllocator instead.)
 export * from './inventory/client.js';

@@ -2,7 +2,8 @@ import { OrganizationMembershipRole } from '@repo/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PrismaClient } from '../../../prisma/prisma.client';
-import { hashApiKey, sandboxAccounts, seedSandbox } from '../seed-sandbox';
+import { hashApiKey } from '../api-key-hash';
+import { sandboxAccounts, seedSandbox } from '../seed-sandbox';
 
 const ROLE_IDS: Record<string, string> = { owner: 'role-owner', member: 'role-member' };
 const OPERATOR_ORG_ID = '11111111-1111-1111-1111-111111111111';
@@ -42,8 +43,8 @@ function makeApp(options: { existingCredential?: boolean; existingApiKey?: strin
 const sandboxEnv = {
   BROKKR_SANDBOX: 'true',
   SEED_PASSWORD: 'correct-horse-battery-staple',
-  HUB_OPERATOR_API_KEY: 'brk_sandbox_operator_key',
-  BROKKR_ADMIN_ORG_ID: OPERATOR_ORG_ID,
+  ADMIN_HYDRAOS_API_KEY: 'brk_sandbox_operator_key',
+  HYDRAOS_OPERATOR_ORG_ID: OPERATOR_ORG_ID,
 };
 
 describe('seedSandbox', () => {
@@ -66,15 +67,15 @@ describe('seedSandbox', () => {
   it('refuses a sandbox without a seed password or an operator API key', async () => {
     const { app } = makeApp();
 
-    await expect(seedSandbox(app, { BROKKR_SANDBOX: 'true', HUB_OPERATOR_API_KEY: 'k' })).rejects.toThrow(
+    await expect(seedSandbox(app, { BROKKR_SANDBOX: 'true', ADMIN_HYDRAOS_API_KEY: 'k' })).rejects.toThrow(
       /SEED_PASSWORD/,
     );
     await expect(seedSandbox(app, { BROKKR_SANDBOX: 'true', SEED_PASSWORD: 'p' })).rejects.toThrow(
-      /HUB_OPERATOR_API_KEY/,
+      /ADMIN_HYDRAOS_API_KEY/,
     );
   });
 
-  it('seeds the operator org from BROKKR_ADMIN_ORG_ID with an owner and a member', async () => {
+  it('seeds the operator org from HYDRAOS_OPERATOR_ORG_ID with an owner and a member', async () => {
     const { app, prisma } = makeApp();
 
     await seedSandbox(app, sandboxEnv);
@@ -127,7 +128,7 @@ describe('seedSandbox', () => {
 
     expect(prisma.apiKey.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        key: hashApiKey(sandboxEnv.HUB_OPERATOR_API_KEY),
+        key: hashApiKey(sandboxEnv.ADMIN_HYDRAOS_API_KEY),
         start: 'brk_sa',
         prefix: 'brk_',
         userId: 'user-admin@brokkr.local',
@@ -137,7 +138,7 @@ describe('seedSandbox', () => {
     });
     expect(hashApiKey('x')).not.toContain('=');
 
-    const same = makeApp({ existingApiKey: hashApiKey(sandboxEnv.HUB_OPERATOR_API_KEY) });
+    const same = makeApp({ existingApiKey: hashApiKey(sandboxEnv.ADMIN_HYDRAOS_API_KEY) });
     await seedSandbox(same.app, sandboxEnv);
     expect(same.prisma.apiKey.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -156,7 +157,7 @@ describe('seedSandbox', () => {
     expect(prisma.apiKey.create).not.toHaveBeenCalled();
     expect(prisma.apiKey.update).toHaveBeenCalledWith({
       where: { id: 'key-1' },
-      data: expect.objectContaining({ key: hashApiKey(sandboxEnv.HUB_OPERATOR_API_KEY), start: 'brk_sa' }),
+      data: expect.objectContaining({ key: hashApiKey(sandboxEnv.ADMIN_HYDRAOS_API_KEY), start: 'brk_sa' }),
     });
   });
 });

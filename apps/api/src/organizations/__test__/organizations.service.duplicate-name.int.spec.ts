@@ -6,6 +6,7 @@ import { RbacResolverService } from '@repo/auth/rbac';
 import { createPrismaClientOptions, TenantType } from '@repo/database';
 import { randomUUID } from 'node:crypto';
 import { Client } from 'pg';
+import { OperatorAudienceService } from 'src/common/authz/operator-audience';
 import { SingleSupplyTenancyPolicy, SUPPLY_TENANCY_POLICY } from 'src/common/authz/supply-tenancy-policy';
 import { ContextService } from 'src/common/context/context.service';
 import { EventLogService } from 'src/event-log/event-log.service';
@@ -66,6 +67,7 @@ describe.skipIf(!connectionString)('creating an organization whose name is taken
         { provide: 'AUTH_SESSION_CACHE', useValue: null },
         { provide: ALLOWED_ORG_TYPES, useValue: { getAllowedOrgTypes: () => [TenantType.DemandCustomer] } },
         { provide: RbacResolverService, useValue: {} },
+        { provide: OperatorAudienceService, useValue: {} },
         { provide: EventLogService, useValue: {} },
         { provide: `LoggerService${OrganizationsService.name}`, useValue: { log: vi.fn(), warn: vi.fn() } },
       ],

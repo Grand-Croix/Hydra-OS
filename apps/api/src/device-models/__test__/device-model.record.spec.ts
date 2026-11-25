@@ -1,6 +1,6 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
-import { DeviceRole, Prisma } from '@repo/database';
+import { Airflow, DeviceRole, Prisma } from '@repo/database';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DeviceModelPresenter } from '../device-model.presenter';
 import { DeviceModelRecord } from '../device-model.record';
@@ -24,6 +24,7 @@ const row = {
   isFullDepth: true,
   heightU: 2,
   maxPowerW: 1400,
+  airflow: null,
   _count: { devices: 4 },
   createdAt: new Date(),
   updatedAt: new Date(),
@@ -102,6 +103,17 @@ describe('DeviceModelRecord', () => {
     });
   });
 
+  it('passes airflow through on create and leaves a null airflow unset', async () => {
+    manufacturerDelegate.findFirst.mockResolvedValue(manufacturer);
+    deviceModel.create.mockResolvedValue(row);
+
+    await DeviceModelRecord.createOne({ manufacturerId: 'mfr-1', model: 'R760', airflow: Airflow.FrontToRear });
+    await DeviceModelRecord.createOne({ manufacturerId: 'mfr-1', model: 'R760', airflow: null });
+
+    expect(deviceModel.create.mock.calls[0][0].data.airflow).toBe(Airflow.FrontToRear);
+    expect(deviceModel.create.mock.calls[1][0].data.airflow).toBeUndefined();
+  });
+
   it('404s a create against an unknown manufacturer and 409s a duplicate model', async () => {
     manufacturerDelegate.findFirst.mockResolvedValueOnce(null);
     await expect(DeviceModelRecord.createOne({ manufacturerId: 'nope', model: 'X' })).rejects.toThrow(
@@ -131,6 +143,19 @@ describe('DeviceModelRecord', () => {
     deviceModel.findFirst.mockResolvedValueOnce(row);
     await DeviceModelRecord.updateById('dm-1', { heightU: 1 });
     expect(deviceModel.update.mock.calls[1][0].data).toEqual({ heightU: 1 });
+  });
+
+  it('sets, clears and omits airflow on update', async () => {
+    deviceModel.findFirst.mockResolvedValue(row);
+    deviceModel.update.mockResolvedValue(row);
+
+    await DeviceModelRecord.updateById('dm-1', { airflow: Airflow.RearToFront });
+    await DeviceModelRecord.updateById('dm-1', { airflow: null });
+    await DeviceModelRecord.updateById('dm-1', { heightU: 1 });
+
+    expect(deviceModel.update.mock.calls[0][0].data).toEqual({ airflow: Airflow.RearToFront });
+    expect(deviceModel.update.mock.calls[1][0].data).toEqual({ airflow: null });
+    expect(deviceModel.update.mock.calls[2][0].data).not.toHaveProperty('airflow');
   });
 
   it('detaches soft-deleted devices and deletes an unused model in one transaction', async () => {
@@ -209,9 +234,9 @@ describe('DeviceModelRecord', () => {
     ]);
   });
 
-  it('accepts a row carrying the admin-only airflow column and never presents it', () => {
-    const record = DeviceModelRecord.fromRow({ ...row, airflow: 'FrontToRear' });
+  it('presents the airflow', () => {
+    const record = DeviceModelRecord.fromRow({ ...row, airflow: Airflow.FrontToRear });
 
-    expect(DeviceModelPresenter.toResponse(record)).not.toHaveProperty('airflow');
+    expect(DeviceModelPresenter.toResponse(record).airflow).toBe(Airflow.FrontToRear);
   });
 });

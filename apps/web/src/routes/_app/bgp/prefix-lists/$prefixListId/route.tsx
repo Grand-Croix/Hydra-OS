@@ -2,14 +2,14 @@ import type { PrefixList } from '@repo/api-client';
 import { PrefixListFamilyBadge } from '@repo/domain-ui/components/bgp-badges';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { PREFIX_LIST_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
-import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
+import { HeaderFact, HeaderFactLink } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
-import { Pencil, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, ListOrdered, Pencil, Trash2 } from 'lucide-react';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/bgp/prefix-lists/$prefixListId')({
@@ -54,13 +54,23 @@ function PrefixListLayout() {
   return (
     <div className="space-y-6">
       <PageHeader
+        variant="detail"
         title={<TypewriterText text={list.name} />}
-        description={list.description ?? undefined}
-        meta={
+        description={list.description}
+        meta={list.family && <PrefixListFamilyBadge family={list.family} />}
+        facts={
           <>
-            {list.family && <PrefixListFamilyBadge family={list.family} />}
-            <Badge variant="secondary">Rules {list.rules.length}</Badge>
-            <Badge variant="secondary">Sessions {list.sessionCount}</Badge>
+            <HeaderFact label="Rules" icon={ListOrdered}>
+              {list.rules.length}
+            </HeaderFact>
+            <HeaderFactLink
+              to="/bgp/prefix-lists/$prefixListId/sessions"
+              params={{ prefixListId }}
+              label="Sessions"
+              icon={ArrowLeftRight}
+            >
+              {list.sessionCount}
+            </HeaderFactLink>
           </>
         }
         actions={

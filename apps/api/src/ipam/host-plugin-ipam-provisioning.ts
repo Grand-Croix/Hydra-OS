@@ -1,4 +1,5 @@
 import type {
+  PluginClearPrefixVrrpVipInput,
   PluginCreateIpAddressInput,
   PluginCreateIpRangeInput,
   PluginCreatePrefixInput,
@@ -8,6 +9,7 @@ import type {
   PluginIpamProvisioning,
   PluginIpamRollbackInput,
   PluginSetPrefixGatewayInput,
+  PluginSetPrefixVrrpVipInput,
 } from '@hydrahost/plugin-sdk';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
@@ -101,7 +103,7 @@ export class HostPluginIpamProvisioning implements PluginIpamProvisioning {
                   organizationId: input.organizationId,
                   deletedAt: null,
                 },
-                data: { gatewayIpId: null, deletedAt: now },
+                data: { deletedAt: now },
               })
             : { count: 0 };
         const released = await releasePrimaryIpSlots(tx, input.ipAddressIds);
@@ -153,6 +155,18 @@ export class HostPluginIpamProvisioning implements PluginIpamProvisioning {
       throw new NotFoundException(`IpamPrefixVlanRole with slug "${slug}" not found`);
     }
     return match.id;
+  }
+
+  async setPrefixVrrpVip(input: PluginSetPrefixVrrpVipInput): Promise<void> {
+    await this.asOrg(input.organizationId, async () => {
+      await this.prefixService.setPrefixVrrpVip(input.prefixId, input.vrrpVipId, input.bindings);
+    });
+  }
+
+  async clearPrefixVrrpVip(input: PluginClearPrefixVrrpVipInput): Promise<void> {
+    await this.asOrg(input.organizationId, async () => {
+      await this.prefixService.clearPrefixVrrpVip(input.prefixId);
+    });
   }
 
   private asOrg<T>(organizationId: string, fn: () => Promise<T>): Promise<T> {

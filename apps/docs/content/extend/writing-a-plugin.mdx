@@ -39,7 +39,7 @@ hello-world/
 ├── manifest.ts            # id, version and operatorOnly, spread by both manifests
 ├── plugin.ts              # backend manifest (default export)
 ├── plugin-frontend.ts     # frontend manifest (./frontend-manifest subpath)
-├── contract.ts            # ts-rest fragment, shared by both manifests
+├── contract.ts            # ts-rest fragment, read by the backend manifest and your UI client
 ├── schemas.ts             # Zod schemas: config + response shapes
 ├── backend/               # NestJS module, controller, service
 ├── frontend/              # React components + slot contributions
@@ -81,11 +81,14 @@ export const helloWorldManifest = definePlugin({
   backendModule: () => import('./backend'), // lazy thunk, never a static class reference
   contract: contractFragment,
   configSchema: HelloWorldConfigSchema,
+  routePolicy: { default: 'tenant' },
 });
 export default helloWorldManifest;
 ```
 
 Export the manifest by name, then add `export default`. The host loads the default export of the `backend` subpath. Plugins with no state of their own omit `schemaName` and `migrationsDir`, and the migrator skips them entirely. When `schemaName` is present, it must be `plugin_` plus the plugin id with each `-` changed to `_`. Any other name fails boot, and the message names the plugin, the actual name, and the expected name.
+
+`routePolicy` gives each backend route of the plugin an audience. `default: 'tenant'` keeps the host authentication on each route. A plugin with a route and no policy gets a warning at boot. For public routes and the other audiences, see [Declare a typed endpoint](#declare-a-typed-endpoint).
 
 ## Own a Postgres schema
 
@@ -105,7 +108,38 @@ CREATE TABLE plugin_hello_world.greetings (
   a fatal error.
 </Warning>
 
-Migrations are forward-only. There is no rollback, and the runner rejects `.down.sql` files as invalid filenames. To change the schema, add a new numbered file. Always schema-qualify your tables. Foreign keys into core `public.*` tables are allowed, but core never references plugin tables.
+Migrations are forward-only. There is no rollback, and the runner rejects `.down.sql` files as invalid filenames. To change the schema, add a new numbered file. Always schema-qualify your tables in migrations, because the migrator sets no `search_path`. Foreign keys into core `public.*` tables are allowed, but core never references plugin tables.
+
+Query your schema through `PLUGIN_SCHEMA_DB`. The token gives a `PluginSchemaDb`, a client whose `search_path` is your schema, so a bare table name resolves there. It accepts tagged `$queryRaw` and `$executeRaw` only. There is no `$queryRawUnsafe`, and a bare core table name such as `"Device"` fails with a relation-not-found error. This is the service of `hello-world`:
+
+```typescript
+// backend/hello-world.service.ts
+import { getPluginConfigToken, PLUGIN_SCHEMA_DB, PluginSchemaDb } from '@hydrahost/plugin-sdk';
+import { Inject, Injectable } from '@nestjs/common';
+
+import { Greeting, GreetingsListResponseSchema, HelloWorldConfig } from '../schemas';
+
+export const HELLO_WORLD_CONFIG_TOKEN = getPluginConfigToken('hello-world');
+
+@Injectable()
+export class HelloWorldService {
+  constructor(
+    @Inject(PLUGIN_SCHEMA_DB) private readonly db: PluginSchemaDb,
+    @Inject(HELLO_WORLD_CONFIG_TOKEN) private readonly config: HelloWorldConfig,
+  ) {}
+
+  async listGreetings(): Promise<Greeting[]> {
+    const rows = await this.db
+      .$queryRaw<unknown>`SELECT id, message, created_at AS "createdAt" FROM greetings ORDER BY created_at ASC`;
+    const greetings = GreetingsListResponseSchema.parse(rows);
+    return greetings.map((g) => ({ ...g, message: `${this.config.messagePrefix}${g.message}` }));
+  }
+}
+```
+
+`PLUGIN_SCHEMA_DB` needs `schemaName` and no grant. The token is `@experimental`. The client is a separate connection pool with a `search_path` startup option, and the hub verifies the pin at boot. The connection runs as the host database role, so the pin is not a privilege boundary: a fully qualified `public."Device"` still resolves. See [Database access](/extend/events-gates-and-host-services#database-access) for the pool size and the pooler rule.
+
+A plugin may also own triggers on core tables. Create the trigger function in your own schema, so that uninstalling the plugin (`DROP SCHEMA ... CASCADE`) drops the triggers with it. A trigger on a core table runs inside every core write to that table, so it must fail open: wrap its body in `BEGIN ... EXCEPTION WHEN OTHERS THEN RAISE WARNING ...; END` and return normally. A core column rename then logs a warning instead of aborting the write.
 
 ## Declare a typed endpoint
 
@@ -131,35 +165,112 @@ export const contractFragment = c.router(
 );
 ```
 
-The backend is a normal NestJS module. Bind handlers with `@TsRestHandler`, inject the host database client through `PLUGIN_PRISMA_CLIENT`, and validate raw rows with Zod before returning them:
+The backend is a normal NestJS module. Bind handlers with `@TsRestHandler`, inject a database client, and validate raw rows with Zod before returning them. The service above uses `PLUGIN_SCHEMA_DB`. A plugin that reads core tables injects the host client through `PLUGIN_PRISMA_CLIENT` instead. That token needs `dataAccess: 'full'` in the backend manifest and the `db:full` grant in the operator's config:
 
 ```typescript
-// backend/hello-world.service.ts
+// plugin.ts
+export const acmeBillingManifest = definePlugin({
+  ...pluginManifest,
+  schemaName: 'plugin_acme_billing',
+  migrationsDir: join(__dirname, '..', '..', 'database', 'migrations'),
+  backendModule: () => import('./backend'),
+  dataAccess: 'full',
+});
+```
+
+```typescript
+// backend/invoices.service.ts
 import { Inject, Injectable } from '@nestjs/common';
-import { getPluginConfigToken, PLUGIN_PRISMA_CLIENT, type PluginDb } from '@hydrahost/plugin-sdk';
-import { GreetingsListResponseSchema, type HelloWorldConfig } from '../schemas';
+import { PLUGIN_PRISMA_CLIENT, type PluginDb } from '@hydrahost/plugin-sdk';
+import { DeviceRowsSchema } from '../schemas';
 
 @Injectable()
-export class HelloWorldService {
-  constructor(
-    @Inject(PLUGIN_PRISMA_CLIENT) private readonly db: PluginDb,
-    @Inject(getPluginConfigToken('hello-world')) private readonly config: HelloWorldConfig,
-  ) {}
+export class InvoicesService {
+  constructor(@Inject(PLUGIN_PRISMA_CLIENT) private readonly db: PluginDb) {}
 
-  async listGreetings() {
-    const rows = await this.db.$queryRawUnsafe(
-      'SELECT id, message, created_at AS "createdAt" FROM plugin_hello_world.greetings ORDER BY created_at',
-    );
-    return GreetingsListResponseSchema.parse(rows);
+  async listDevices() {
+    const rows = await this.db.$queryRawUnsafe('SELECT id, name FROM public."Device" ORDER BY name');
+    return DeviceRowsSchema.parse(rows);
   }
 }
 ```
 
-Authentication is automatic. The host's identity guard runs before every plugin route, and the injectable request context exposes the caller's identity and permission checks. Intentionally anonymous routes use `PublicRoute`; anonymous writes also use `PluginRateLimit`, both from `@hydrahost/plugin-sdk/nest`.
+`PluginDb` holds `$queryRawUnsafe` and `$executeRawUnsafe`, so always schema-qualify the tables. Without `dataAccess: 'full'`, the first call on the injected client throws, and the error names the plugin, the declaration and the grant. Without the grant, the hub does not boot. See [Grants](/extend/installing-plugins#grants).
 
-Gate operator endpoints with `PluginOperatorGuard` from `@hydrahost/plugin-sdk/nest` (provide `PLUGIN_OPERATOR_ADMIN_ORG` from your config when the configured admin organization should also pass; omit it for instance-operator only). Do not copy a plugin-local `InstanceOperatorGuard`. See [Events, Gates, and Host Services](/extend/events-gates-and-host-services).
+Authentication is automatic. The host's identity guard runs before every plugin route, and the injectable request context exposes the caller's identity and permission checks. Intentionally anonymous routes use `PublicRoute`; anonymous writes also use `PluginRateLimit`, both from `@hydrahost/plugin-sdk/nest`. List the id of each anonymous route in the backend manifest, as `routePolicy: { default: 'tenant', public: ['<route id>'] }`. The route id is the key of its contract route. Each id declares the item `route:public:<route id>`, and the hub does not boot until a layer grants it. See [Grants](/extend/installing-plugins#grants).
 
-`operatorOnly` on the frontend manifest is UI-only. The backend must still gate.
+Gate operator endpoints with `PluginOperatorGuard` from `@hydrahost/plugin-sdk/nest`. It passes a caller in the [operator audience](/extend/events-gates-and-host-services#the-operator-audience). The `PLUGIN_OPERATOR_ADMIN_ORG` token, which also passes a configured admin organization, is deprecated. Do not copy a plugin-local `InstanceOperatorGuard`. See [Events, Gates, and Host Services](/extend/events-gates-and-host-services).
+
+A route policy can also name the audience of a route. `default` and each value of `overrides` take `tenant`, `operator` or `staff`, for example `routePolicy: { default: 'tenant', overrides: { '<route id>': 'operator' } }`. Each other value stops the boot, and `public` is one of them: only the `public` list and its grant make a route public. The host checks the audience after the identity guard and before the handler. An `operator` route passes a caller in the operator audience, and a `staff` route passes staff only. Each other caller gets a `403`. The audience is not a permission check, so the handler still calls `requirePermission`.
+
+The `operator` audience does not accept the admin organization of `PLUGIN_OPERATOR_ADMIN_ORG`. On an instance with no instance operator organization and no bound staff policy, each `operator` route answers `403`. A plugin whose operators come from `PLUGIN_OPERATOR_ADMIN_ORG` keeps `tenant` for those routes and keeps `PluginOperatorGuard` on the controller. While no staff policy is bound, each `staff` route answers `403`.
+
+`audience` on the frontend manifest, and the deprecated `operatorOnly`, are UI-only. The backend must still gate.
+
+### Declare permissions
+
+`PluginOperatorGuard` checks who the caller acts for: the operator audience, or the deprecated admin organization for an API key or while no staff policy is bound. It does not look at the caller's role, so a Reader inside an operator organization would pass it. Check a permission on every route as well: declare the keys on the manifest, then call `requirePermission(resource, action)` on the request context before the handler touches a service.
+
+```ts title="plugin.ts"
+export const nomadManifest = definePlugin({
+  ...pluginManifest,
+  permissions: [
+    { resource: 'nomad', action: 'inspect', description: 'View Nomad job status and logs', audit: 'read-only' },
+    { resource: 'nomad', action: 'run', description: 'Dispatch parameterized Nomad jobs', audit: 'mutating' },
+  ],
+  roleGrants: { operator: ['nomad:inspect', 'nomad:run'] },
+});
+```
+
+- Owner and Admin receive every declared tenant-scope key automatically.
+- `roleGrants` names the other system roles that receive keys. The slugs are `member`, `reader`, `operator` and `billing`. A plugin can only grant keys it declares itself, and an unknown slug fails boot.
+- Member receives every tenant-scope action named `read` from every plugin. Name a read-style action something else, such as `inspect`, when Members should not get it by default.
+- Set `audit` by what an auditor needs to see. A credential disclosure is `mutating` even though it only reads.
+- A key that another plugin or the core catalog already declares fails boot.
+
+`scope` decides who can hold a key. A `tenant` key is for any organization. An `operator` key is for the [operator audience](/extend/events-gates-and-host-services#the-operator-audience) only, so use it for an action that reaches past one tenant. An absent `scope` means `tenant`, and any other value fails boot. A plugin that declares an `operator` key and no `routePolicy` also fails boot, so declare the policy in the same change. `scope` is `@experimental`.
+
+```ts title="plugin.ts"
+export const acmeBillingManifest = definePlugin({
+  ...pluginManifest,
+  permissions: [
+    { resource: 'acme-billing', action: 'inspect', description: 'View invoices', audit: 'read-only' },
+    {
+      resource: 'acme-billing',
+      action: 'refund-any',
+      description: 'Refund an invoice of any organization',
+      audit: 'mutating',
+      scope: 'operator',
+    },
+  ],
+  roleGrants: { operator: ['acme-billing:inspect'] },
+});
+```
+
+The hub applies an operator scope in these places:
+
+- A system role has no row for an operator-scope key, and a `roleGrants` entry that names one stops the boot.
+- In the operator audience, an owner-capable role holds every operator-scope key of the catalog with no grant step. A role is owner-capable when it holds every tenant-scope key: the Owner role, or a custom role with the same keys. The Admin role is not owner-capable, so it does not get the key by this rule.
+- The hub adds each new tenant-scope key of a plugin to the Owner role when it starts. A custom role with the same keys gets no new row, so it stops being owner-capable when a plugin adds a tenant-scope key, and its members lose the operator-scope keys of this rule. A role edit cannot make it owner-capable again.
+- A member with an owner-capable role is the first holder of the key. That member can put the key in a custom role and assign the role. A grant still never exceeds the permissions of the member who makes it.
+- A request outside the operator audience has no operator-scope key in its permission set, even when its role holds the key. For that request `requirePermission` throws and `hasPermission` returns `false`.
+- An API key follows the same rule as a session. Its permissions are its own scope, limited to what the role of its owner holds for the audience of the key.
+- The permission picker of the role editor lists operator-scope keys only to a caller in the operator audience.
+
+<Warning>
+  The Owner of the instance operator organization receives every operator-scope key of every enabled plugin, also a key
+  that a later plugin release adds. Each API key of that Owner with an inherited scope receives the same keys. No grant
+  step and no prompt comes first, so read the operator-scope keys of a plugin before you enable it. With a bound staff
+  policy, each request that the policy accepts as staff receives the same keys when its role is owner-capable.
+</Warning>
+
+On an instance with no instance operator organization, the rule has no effect until a staff policy is bound. Then the rule follows that policy: a request that the policy accepts as staff holds the keys when its role is owner-capable. A policy that accepts no API key as staff gives no API key an operator-scope key.
+
+A `roleGrants` entry of `operator: ['acme-billing:refund-any']` in the example above stops the boot with this error:
+
+```text
+Plugin "acme-billing" grants operator-scope key "acme-billing:refund-any" to role "operator"; a system role is granted tenant-scope keys only
+```
 
 ## Validate configuration with Zod
 
@@ -238,48 +349,66 @@ A plugin without a `backend` entry in its `hydraos` key cannot take part in a co
 
 ## Ship your own UI
 
-The frontend manifest mirrors the backend manifest: the same `pluginManifest` spread, the same `contract` reference, and a lazy thunk to your React code. It must contain nothing Node-only:
+The frontend manifest mirrors the backend manifest: the same `pluginManifest` spread and a lazy thunk to your React code. It has no `contract` field. It must contain nothing Node-only:
 
 ```typescript
 // plugin-frontend.ts
 import { defineFrontendPlugin } from '@hydrahost/plugin-sdk';
-import { contractFragment } from './contract';
 import { pluginManifest } from './manifest';
 
 export const helloWorldFrontendManifest = defineFrontendPlugin({
   ...pluginManifest,
   frontend: () => import('./frontend'),
-  contract: contractFragment,
 });
 export default helloWorldFrontendManifest;
 ```
 
 The web build imports the frontend manifest by name. The name is `<name>FrontendManifest`, where `<name>` is the camelCase form of the package name without its scope. A leading `plugin-` is dropped, so `@hydrahost/plugin-hello-world` exports `helloWorldFrontendManifest`.
 
-Your frontend module contributes components to named slots, and optionally a root route:
+Set `audience` to `'operator'` or `'staff'` to keep the UI from other viewers. The web host checks it before it loads your frontend module. The default is `'tenant'`: each viewer. Core has no staff, so a `'staff'` UI loads for nobody until an edition provides the staff policy. See [The operator audience](/extend/events-gates-and-host-services#the-operator-audience).
+
+```typescript
+export const helloWorldFrontendManifest = defineFrontendPlugin({
+  ...pluginManifest,
+  audience: 'staff',
+  frontend: () => import('./frontend'),
+});
+```
+
+Your frontend module contributes components to named slots, and optionally a root route and a route table:
 
 ```typescript
 // frontend/index.ts
 import { defineFrontendModule } from '@hydrahost/plugin-sdk';
+
 import { GreetingWidget } from './greeting-widget';
-import { HelloWorldPage } from './hello-world-page';
+import { OverviewPage } from './pages/overview';
+import { pluginHref } from './router';
+import { routes } from './routes';
 
 export default defineFrontendModule({
   slots: {
     'dashboard-widget': [{ component: GreetingWidget, label: 'Greetings' }],
-    'sidebar-nav': [{ label: 'Overview', to: '/plugins/hello-world', section: 'Reference' }],
+    'sidebar-nav': [
+      { label: 'Overview', to: pluginHref('/'), section: 'Reference' },
+      { label: 'About', to: pluginHref('/about'), section: 'Reference' },
+      { label: 'Topics', to: pluginHref('/topics'), section: 'Reference' },
+    ],
   },
-  rootRoute: { component: HelloWorldPage, label: 'Hello World' },
+  rootRoute: { component: OverviewPage, label: 'Hello World' },
+  routes,
 });
 ```
 
-The `sidebar-nav` entry appears in the host sidebar, and the root route mounts at its URL.
+Each `sidebar-nav` entry appears in the host sidebar. `pluginHref` builds its `to` from a path of the route table, so a path that the table does not declare is a type error. The root route gives the plugin its entry in the `/plugins` index, and the route table declares the pages below `/plugins/hello-world` (see [Declare routes](#declare-routes)).
+
+Plugin frontend code cannot import through the host aliases `@/` and `~/`. Lint and the build reject such an import.
 
 Public-only frontends declare `publicRoutes` instead of `rootRoute`. A public route may use any absolute product URL. Unlike authenticated plugin pages (mounted at `/plugins/{id}`), public routes are not required to live under a plugin-id prefix. Query strings and fragments belong in navigation, not the declaration. The host disables plugins whose paths collide with another enabled plugin or a concrete host route; unaffected plugins continue loading.
 
-Every slot the host renders is wrapped in an error boundary, as is the root route. A plugin render crash never takes down the host page. The root route owns the whole `/plugins/hello-world` URL namespace. The component receives a `splat` prop (`''` at the bare URL, `about` at `/plugins/hello-world/about`) and dispatches its own sub-views.
+Every slot the host renders is wrapped in an error boundary, as is the root route. A plugin render crash never takes down the host page. A page of a route table has the error state of its own route. The plugin owns the whole URL namespace below `/plugins/hello-world`. A plugin with no route table has one page: the host renders the root route component at each path below that URL and passes the rest of the path as the `splat` prop.
 
-Call your endpoint with a typed client built from the same contract: `initClient(contractFragment, { baseUrl: '', baseHeaders: {} })`, then plain `useState` and `useEffect`.
+Call your endpoint with a typed client built from the same contract: `initClient(contractFragment, { baseUrl: '', baseHeaders: {} })`. A slot component calls it with plain `useState` and `useEffect`, and a page calls it from the loader of its route.
 
 <Note>
   Plugins navigate with the host router. `@tanstack/react-router` is a shared singleton, so declare it as a peer with
@@ -294,13 +423,108 @@ The slot and route APIs in the next sections are `@experimental`: a minor SDK re
 
 A plugin can define a slot with the id `<plugin-id>/<name>`. It lists the id under `frontend.slots.defines` in its `hydraos` key and adds the contribution type to `PluginSlotContributions` by declaration merging. It renders the fills with `useSlotContributions` from `@hydrahost/plugin-sdk/react`. Another plugin fills the slot under the same key and gets a type check against that contribution type. The host accepts a fill only while the defining plugin is enabled.
 
+A `sidebar-nav` contribution can set the optional `view` field to `'tenant'` or `'operator'`. The default is `'tenant'`. The shell shows one view at a time. The operator view holds plugin items only, and host pages show only in the tenant view. The header shows the view switch only to an instance operator who can open at least one operator item.
+
+```ts
+'sidebar-nav': [{ label: 'Fleet tools', to: '/plugins/foo/fleet', view: 'operator' }],
+```
+
+The `app-header-actions` slot puts a component in the app header, before the notifications bell. The component receives `view`, the nav view that the shell shows, and `organizationId`.
+
+```tsx
+'app-header-actions': [{ component: ({ view, organizationId }) => <FleetChip view={view} organizationId={organizationId} /> }],
+```
+
+The `entity-detail-tabs` slot adds a tab to the server page or the zone page. Set `entity` to `'device'` or `'zone'`. The tab opens at `<page>/plugin/<plugin-id>/<segment>`, after the host tabs. `segment` is one URL segment of lower-case letters, digits and hyphens. A member who lacks `requiredPermission` does not see the tab. The component receives `entity`, `entityId` and `organizationId`.
+
+```tsx
+'entity-detail-tabs': [
+  {
+    entity: 'device',
+    segment: 'diagnostics',
+    label: 'Diagnostics',
+    requiredPermission: { resource: 'device', action: 'read' },
+    component: ({ entityId }) => <DeviceDiagnostics deviceId={entityId} />,
+  },
+],
+```
+
+The `app-search` slot adds a search provider to the header search. The host calls `load` when the query has two characters or more, and it aborts `signal` when the query changes. A result has `label`, `group`, `to` and an optional `description`. The host drops a result whose `to` is not an internal path, and it shows `Search failed: <pluginId>` when `load` rejects. The kind of this slot, `source`, is experimental.
+
+```ts
+'app-search': [
+  {
+    async load(query, { signal }) {
+      const racks = await findRacks(query, signal);
+      return racks.map((rack) => ({ label: rack.name, group: 'Racks', to: `/plugins/foo/racks/${rack.id}` }));
+    },
+  },
+],
+```
+
 ### Replace a core slot
 
 One plugin can replace a core slot that core marks replaceable, such as `dashboard-widget`. The plugin lists the slot under `frontend.slots.replaces` and exports a renderer for it under `regions`. The renderer receives the slot props and the contributions of the other plugins. Two enabled replacers of one slot stop the hub at boot.
 
 ### Declare routes
 
-A frontend module can declare `routes` beside `rootRoute`. The host matches them in order under `/plugins/{id}/` and falls back to `rootRoute`. A route can check its search parameters with a plain `validateSearch` function and can name a `requiredPermission`. Build links to your own pages with `pluginPath`.
+A frontend module can declare a table of nested routes in `routes`, beside `rootRoute`. The host runs each entry as a route of its own router below `/plugins/{id}`. The route API is experimental.
+
+One module builds the route helpers of the plugin and names its link targets:
+
+```typescript
+// frontend/router.ts
+import { createPluginLinks, createPluginRoutes } from '@hydrahost/plugin-sdk/router';
+
+import { pluginManifest } from '../manifest';
+
+export type HelloWorldPath = '/' | '/about' | '/topics' | '/topics/$topic';
+
+export const { definePluginRoute, lazyPluginRoute, defineRoutes } = createPluginRoutes(pluginManifest.id);
+
+export const { Link, useNavigate, redirect, pluginHref } = createPluginLinks<HelloWorldPath>(pluginManifest.id);
+```
+
+A page module builds its route with `definePluginRoute` and calls the hooks of the handle that it returns. The loader below reads the greetings through the query client of the hub before the page renders:
+
+```tsx
+// frontend/pages/overview.tsx
+export const Route = definePluginRoute('/')({
+  loader: ({ context: { queryClient } }) => queryClient.ensureQueryData(greetingsQuery),
+  component: OverviewPage,
+});
+```
+
+The table lists the routes:
+
+```typescript
+// frontend/routes.ts
+export const routes = defineRoutes([
+  OverviewRoute,
+  lazyPluginRoute('/about', () => import('./pages/about')),
+  TopicsRoute,
+  TopicsIndexRoute,
+  TopicRoute,
+]);
+```
+
+- The host nests the entries by path. `/topics` is the layout of `/topics/` (its index) and of `/topics/$topic`, and it renders `<Outlet />` where the child route goes. The layout stays mounted while the user moves between its child routes.
+- A `$name` segment matches one path segment, and `useParams()` of the handle returns its value.
+- `lazyPluginRoute` loads the page module on the first visit, so the web build puts the page into a chunk of its own.
+- A route can name a `requiredPermission`. The host checks it before the chunk of a lazy page loads and before the loader runs.
+- A route can check its search parameters with a plain `validateSearch` function.
+- `Link` takes only the paths of `HelloWorldPath`, so a link to a page that the table does not declare is a type error.
+- A path below `/plugins/{id}` that no entry matches shows the host not-found page.
+
+A module with `routes` keeps its `rootRoute`. The host renders the root route component when it cannot mount the table. Code outside the plugin builds a link to a plugin page with `pluginPath`.
+
+A plugin that renders its pages in a test needs one alias in its vitest config, so that the route hooks use the same copy of the router as the test:
+
+```typescript
+'@hydrahost/plugin-sdk/router': resolve(__dirname, '../../plugin-sdk/src/router.ts'),
+```
+
+That line is from `packages/plugins/hello-world/vitest.config.ts`, and its path is relative to the root of a plugin in `packages/plugins/`. The hub web build resolves `@hydrahost/plugin-sdk/router` to the SDK source for the same reason.
 
 ### Version skew
 
@@ -336,5 +560,6 @@ Before `npm publish`, verify:
 7. `@hydrahost/plugin-sdk` is a peer dependency with a caret range. The SDK follows semver from 1.0.0, and these fields are stable within a major.
 8. At least one migration is tested against a real Postgres, and `npm pack --dry-run` shows `dist/` and `database/migrations/` in the tarball.
 9. The README documents what the plugin reads, writes, and contacts over the network.
+10. List your capabilities. The README names each gate in `allowedGates`, each Content-Security-Policy source in `csp` and `documents`, `dataAccess: 'full'` when the plugin uses `PLUGIN_PRISMA_CLIENT`, each route id in `routePolicy.public`, and each source in `staffCsp`. Each one is an item the operator must grant before the hub boots. `declaredCapabilities(manifest)` from `@hydrahost/plugin-sdk` returns the list.
 
 When the finished package lives in this repository's tree, add it as a dependency of `@hydrahost/plugins-config`. The host finds it through its `hydraos` key, and you edit no host source file. List it in the operator file when you want to set `enabled` or `settings`. See [Installing Plugins](/extend/installing-plugins).

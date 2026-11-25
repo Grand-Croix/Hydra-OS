@@ -11,12 +11,13 @@ const FIXED_NOW = 1_730_000_000_123;
 describe('ConfigAtomWriter', () => {
   let writer: ConfigAtomWriter;
   let redis: { set: Mock; get: Mock; mget: Mock; del: Mock; multi: Mock; eval: Mock };
-  let pipeline: { set: Mock; del: Mock; exec: Mock };
+  let pipeline: { set: Mock; del: Mock; incr: Mock; exec: Mock };
 
   beforeEach(async () => {
     pipeline = {
       set: vi.fn().mockReturnThis(),
       del: vi.fn().mockReturnThis(),
+      incr: vi.fn().mockReturnThis(),
       exec: vi.fn().mockResolvedValue([[null, 'OK']]),
     };
     redis = {
@@ -627,6 +628,98 @@ describe('ConfigAtomWriter', () => {
       await expect(writer.delKey(ZONE_ID, 'device:42:rescue:ssh_pub_keys')).rejects.toThrow(
         /Failed to delete key.*connection refused/,
       );
+    });
+  });
+
+  describe('zone config generation', () => {
+    const SCANNED = 'prefix:p1:config:dhcp';
+    const GEN = `${ZONE_ID}:config:gen`;
+    const schema = z.object({ a: z.number() });
+
+    it('passes the counter as a second key when the atom key is scanned', async () => {
+      await writer.writeAtomJson(ZONE_ID, SCANNED, { a: 1 }, schema, 0, { request_id: null });
+      const [script, numKeys, key, genKey] = redis.eval.mock.calls[0];
+      expect(numKeys).toBe(2);
+      expect(key).toBe(`${ZONE_ID}:${SCANNED}`);
+      expect(genKey).toBe(GEN);
+      expect(script.indexOf("return 'STALE'")).toBeLessThan(script.indexOf("'INCR'"));
+      expect(script.indexOf("'SET'")).toBeLessThan(script.indexOf("'INCR'"));
+    });
+
+    it('keeps the one-key call for a key that is not scanned', async () => {
+      await writer.writeAtomJson(ZONE_ID, 'config:dhcp', { a: 1 }, schema, 0, { request_id: null });
+      expect(redis.eval.mock.calls[0][1]).toBe(1);
+      expect(redis.eval.mock.calls[0]).not.toContain(GEN);
+    });
+
+    it('deletes a scanned key and moves the counter in one MULTI', async () => {
+      pipeline.exec.mockResolvedValueOnce([
+        [null, 1],
+        [null, 7],
+      ]);
+      await writer.delKey(ZONE_ID, SCANNED);
+      expect(pipeline.del).toHaveBeenCalledWith(`${ZONE_ID}:${SCANNED}`);
+      expect(pipeline.incr).toHaveBeenCalledWith(GEN);
+      expect(pipeline.incr.mock.invocationCallOrder[0]).toBeGreaterThan(pipeline.del.mock.invocationCallOrder[0]);
+      expect(redis.del).not.toHaveBeenCalled();
+    });
+
+    it('throws when the scanned delete transaction is discarded', async () => {
+      pipeline.exec.mockResolvedValueOnce(null);
+      await expect(writer.delKey(ZONE_ID, SCANNED)).rejects.toThrow(/Failed to delete key/);
+    });
+
+    it('deletes a key that is not scanned with one DEL', async () => {
+      await writer.delKey(ZONE_ID, 'config:dhcp');
+      expect(redis.del).toHaveBeenCalledWith(`${ZONE_ID}:config:dhcp`);
+      expect(redis.multi).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['setString', () => writer.setString(ZONE_ID, SCANNED, 'v', 0)],
+      ['writeStringNx', () => writer.writeStringNx(ZONE_ID, SCANNED, 'v', 60)],
+      ['deleteKeys', () => writer.deleteKeys(ZONE_ID, ['device:d1:pointers', SCANNED])],
+      ['deleteKeysIfValue', () => writer.deleteKeysIfValue(ZONE_ID, [SCANNED], 'v')],
+      ['writeMulti', () => writer.writeMulti(ZONE_ID, [{ op: 'set', key: SCANNED, value: 'v' }])],
+      [
+        'watchAndExecMulti',
+        () => writer.watchAndExecMulti(ZONE_ID, SCANNED, schema, () => ({ value: { a: 1 }, extraOps: [] }), 0),
+      ],
+    ])('%s refuses a scanned key and sends nothing to Redis', async (_name, call) => {
+      await expect(call()).rejects.toThrow(/scanned config key/);
+      expect(redis.set).not.toHaveBeenCalled();
+      expect(redis.del).not.toHaveBeenCalled();
+      expect(redis.eval).not.toHaveBeenCalled();
+      expect(redis.multi).not.toHaveBeenCalled();
+    });
+
+    it('watchAndExecMulti refuses a scanned extra key, releases the watch and queues nothing', async () => {
+      const conn = {
+        watch: vi.fn().mockResolvedValue('OK'),
+        unwatch: vi.fn().mockResolvedValue('OK'),
+        get: vi.fn().mockResolvedValue(null),
+        multi: vi.fn().mockReturnValue(pipeline),
+        quit: vi.fn().mockResolvedValue('OK'),
+        disconnect: vi.fn(),
+      };
+      Object.assign(redis, { duplicate: vi.fn().mockReturnValue(conn) });
+
+      await expect(
+        writer.watchAndExecMulti(
+          ZONE_ID,
+          'device:d1:pointers',
+          schema,
+          () => ({ value: { a: 1 }, extraOps: [{ op: 'set', key: SCANNED, value: 'v' }] }),
+          0,
+        ),
+      ).rejects.toThrow(/scanned config key/);
+
+      expect(conn.unwatch).toHaveBeenCalledTimes(1);
+      expect(conn.multi).not.toHaveBeenCalled();
+      expect(pipeline.set).not.toHaveBeenCalled();
+      expect(pipeline.del).not.toHaveBeenCalled();
+      expect(pipeline.incr).not.toHaveBeenCalled();
+      expect(pipeline.exec).not.toHaveBeenCalled();
     });
   });
 });

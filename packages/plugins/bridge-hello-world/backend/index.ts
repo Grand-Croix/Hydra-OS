@@ -1,9 +1,9 @@
 import {
-  BRIDGE_PLUGIN_KV,
   PLUGIN_EVENT_BUS,
+  ZONE_CONTROLLER_PLUGIN_KV,
   getPluginConfigToken,
-  type BridgePluginKv,
   type PluginEventBus,
+  type ZoneControllerPluginKv,
 } from '@hydrahost/plugin-sdk';
 import { Inject, Injectable, Logger, Module, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 
@@ -18,7 +18,7 @@ export class BridgeHelloWorldService implements OnModuleInit, OnModuleDestroy {
 
   constructor(
     @Inject(PLUGIN_EVENT_BUS) private readonly events: PluginEventBus,
-    @Inject(BRIDGE_PLUGIN_KV) private readonly kv: BridgePluginKv,
+    @Inject(ZONE_CONTROLLER_PLUGIN_KV) private readonly kv: ZoneControllerPluginKv,
     @Inject(getPluginConfigToken(PLUGIN_ID)) private readonly config: BridgeHelloWorldConfig,
   ) {}
 

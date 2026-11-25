@@ -8,7 +8,9 @@ import { z } from 'zod';
 
 import { type AssembledRegistry, assemblePluginsConfig } from './assemble.js';
 import { discoverPackages } from './discover.js';
+import { aliasForceBoss } from './edition-env.js';
 import { type LoadedHydraosConfig, loadHydraosConfig } from './hydraos-config.js';
+import type { CapabilityGrantTable } from './resolve-grants.js';
 
 const requireFromHere = createRequire(import.meta.url);
 
@@ -128,7 +130,30 @@ describe('plugins-config index', () => {
     expect(mod.enabledFrontendPlugins).toEqual(registry.enabledFrontendPlugins);
     expect(mod.pluginStatus).toEqual(registry.status);
     expect(mod.contractBindings).toEqual(registry.contracts);
+    expect(mod.pluginCapabilities).toEqual(registry.capabilities);
+    expect(mod.capabilityGrants).toEqual(registry.grants);
     expect(mod.default.map((entry) => entry.plugin.id)).toContain('webvm-terminal');
+  });
+
+  it('exports assertCapabilityGrants and throws CapabilityGrantError on a fail-level problem', async () => {
+    const { mod, logs } = await loadIndex({});
+    const problem = { level: 'fail', code: 'G1', message: 'Plugin "foo" declares gate:x, and no layer grants it.' };
+    const failing: CapabilityGrantTable = {
+      rows: [],
+      problems: [{ ...problem, level: 'fail' }],
+      capabilities: new Map(),
+    };
+
+    expect(() => mod.assertCapabilityGrants(failing)).toThrow(mod.CapabilityGrantError);
+    expect(() => mod.assertCapabilityGrants(failing)).toThrow(
+      'capability grants failed (1 problem):\n  • Plugin "foo" declares gate:x, and no layer grants it.',
+    );
+    mod.assertCapabilityGrants({
+      rows: [],
+      problems: [{ ...problem, level: 'info', code: 'G3' }],
+      capabilities: new Map(),
+    });
+    expect(logs).toContain(problem.message);
   });
 
   it('logs the binding rows through the plugins-config logger', async () => {
@@ -160,6 +185,7 @@ describe('plugins-config index', () => {
       plugins: [],
       bind: [],
       preferLists: [],
+      grants: [],
       chain: [
         { spec: file, file, version: undefined },
         { spec: '@acme/hydraos-preset', file: '/opt/node_modules/@acme/hydraos-preset/index.js', version: '1.2.0' },
@@ -180,6 +206,7 @@ describe('plugins-config index', () => {
       plugins: [],
       bind: [],
       preferLists: [],
+      grants: [],
       chain: [{ spec: '@acme/base-preset', file: '/opt/node_modules/@acme/base-preset/preset.json', version: '2.0.0' }],
       layers: [],
     });
@@ -205,6 +232,32 @@ describe('plugins-config index', () => {
     expect((await loadIndex({ HYDRAOS_PLUGIN_UFM_ENABLED: 'true' })).enabled).toMatchObject({ ufm: true });
   });
 
+  const held = (spec: string): string => `/resolved/${spec}`;
+  const absent = (spec: string): string => {
+    throw new Error(`Cannot find module '${spec}'`);
+  };
+
+  it('maps HH_FORCE_BOSS to the internal BOSS preset when the install holds it', () => {
+    expect(aliasForceBoss({ HH_FORCE_BOSS: 'true', HYDRAOS_BASE_PRESET: MANAGED_PRESET }, held)).toEqual({
+      HH_FORCE_BOSS: 'true',
+      HYDRAOS_PLUGIN_MANAGED_EDITION_ENABLED: 'false',
+      HYDRAOS_BASE_PRESET: '@hydrahost/managed-edition/preset-boss',
+    });
+  });
+
+  it('maps HH_FORCE_BOSS to the recommended preset when the install holds no internal preset', () => {
+    expect(aliasForceBoss({ HH_FORCE_BOSS: 'true', HYDRAOS_BASE_PRESET: MANAGED_PRESET }, absent)).toEqual({
+      HH_FORCE_BOSS: 'true',
+      HYDRAOS_PLUGIN_MANAGED_EDITION_ENABLED: 'false',
+      HYDRAOS_BASE_PRESET: '@hydrahost/preset-recommended',
+    });
+  });
+
+  it('leaves the env alone when the managed-edition variable is set', () => {
+    const env = { HH_FORCE_BOSS: 'true', HYDRAOS_PLUGIN_MANAGED_EDITION_ENABLED: 'true' };
+    expect(aliasForceBoss(env, held)).toBe(env);
+  });
+
   describe.skipIf(!installed('@hydrahost/managed-edition'))('managed edition switch', () => {
     const OPERATOR_POLICY_CONTRACT = 'hydraos/operator-policy/v1';
 
@@ -226,7 +279,10 @@ describe('plugins-config index', () => {
       expect(deprecations[0]).toContain('HYDRAOS_PLUGIN_MANAGED_EDITION_ENABLED=false');
     });
 
-    it('clears both variables under HH_FORCE_BOSS when the image sets the base preset', async () => {
+    it('replaces the managed base preset with the open base preset of the install under HH_FORCE_BOSS', async () => {
+      const openPreset = installed('@hydrahost/managed-edition')
+        ? '@hydrahost/managed-edition/preset-boss'
+        : '@hydrahost/preset-recommended';
       const { mod, enabled, deprecations, logs } = await loadIndex({
         HH_FORCE_BOSS: 'true',
         HYDRAOS_BASE_PRESET: MANAGED_PRESET,
@@ -234,10 +290,16 @@ describe('plugins-config index', () => {
 
       expect(enabled).toMatchObject({ 'managed-edition': false, 'operator-hub': true });
       expect(operatorPolicyRow(mod)).toMatchObject({ provider: null, reason: 'owner-fallback' });
-      expect(logs.filter((line) => line.startsWith('hydraos config presets:'))).toEqual([]);
-      expect(deprecations).toEqual([
-        'HH_FORCE_BOSS is deprecated; use HYDRAOS_PLUGIN_MANAGED_EDITION_ENABLED=false and HYDRAOS_BASE_PRESET=',
+      expect(logs.filter((line) => line.startsWith('hydraos config presets:'))).toEqual([
+        expect.stringContaining(`hydraos config presets: ${openPreset}@`),
       ]);
+      expect(logs.find((line) => line.startsWith('hydraos config presets:'))).toContain(
+        '@hydrahost/preset-recommended@',
+      );
+      expect(deprecations).toEqual([
+        `HH_FORCE_BOSS is deprecated; use HYDRAOS_PLUGIN_MANAGED_EDITION_ENABLED=false and HYDRAOS_BASE_PRESET=${openPreset}`,
+      ]);
+      expect(mod.capabilityGrants.problems.filter((problem) => problem.level === 'fail')).toEqual([]);
     });
 
     it('prefers HYDRAOS_PLUGIN_MANAGED_EDITION_ENABLED over HH_FORCE_BOSS', async () => {
@@ -271,14 +333,17 @@ describe('plugins-config index', () => {
 
     it('boots BOSS under HH_FORCE_BOSS when managed-edition throws on load', async () => {
       withThrowingManagedEdition();
-      const { mod, enabled, warnings } = await loadIndex({
+      const { mod, enabled, warnings, deprecations } = await loadIndex({
         HH_FORCE_BOSS: 'true',
         HYDRAOS_BASE_PRESET: MANAGED_PRESET,
       });
+      const packageWarnings = warnings.filter(
+        (line) => line.includes('@hydrahost/managed-edition') && !deprecations.includes(line),
+      );
 
       expect(enabled).toMatchObject({ 'managed-edition': false, 'operator-hub': true });
       expect(operatorPolicyRow(mod)).toMatchObject({ provider: null, reason: 'owner-fallback' });
-      expect(warnings.filter((line) => line.includes('@hydrahost/managed-edition'))).toEqual([
+      expect(packageWarnings).toEqual([
         'Failed to load plugin @hydrahost/managed-edition: managed edition broke; the plugin is disabled, so boot continues without it',
       ]);
     });

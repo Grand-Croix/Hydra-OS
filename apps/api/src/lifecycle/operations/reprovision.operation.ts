@@ -1,9 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import type { OperatingSystemSlug, ReprovisionDiskLayout } from '@repo/api-client';
 import { LayerKind, RequestSource } from '@repo/database';
-import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { ProvisionValidatorService } from 'src/provision/processors';
+import { DeviceContextService } from 'src/zctrl/device-context.service';
 import { LifecycleRepository } from '../lifecycle.repository';
 import { ProvisionDispatcher } from './provision-dispatch';
 

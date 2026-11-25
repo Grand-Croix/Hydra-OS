@@ -3,12 +3,13 @@ import { ResponsiveNavTabs } from '@repo/domain-ui/components/responsive-nav-tab
 import { TAG_OBJECT_TYPES, TAG_OBJECT_TYPE_LABELS } from '@repo/domain-ui/components/tag-counts';
 import { Badge } from '@repo/ui/components/badge';
 import { ColorSwatch } from '@repo/ui/components/color-swatch';
+import { HeaderFact } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute, useLocation } from '@tanstack/react-router';
-import { Pencil, Trash2 } from 'lucide-react';
+import { Code, Palette, Pencil, Tag, Trash2 } from 'lucide-react';
 import { PermissionButtonLink } from '~/components/permission-button-link';
 import { tsr } from '~/lib/api';
 
@@ -73,14 +74,21 @@ function TagLayout() {
   return (
     <div className="space-y-6">
       <PageHeader
+        variant="detail"
         title={<TypewriterText text={tag.name} />}
-        description={tag.description ?? undefined}
-        meta={
+        description={tag.description}
+        meta={<Badge variant="outline">{isGlobal ? 'Global' : 'Organization'}</Badge>}
+        facts={
           <>
-            <Badge variant="outline">{isGlobal ? 'Global' : 'Organization'}</Badge>
-            <Badge variant="secondary">Assigned {tag.counts.total.toLocaleString()}</Badge>
-            {tag.color && <ColorSwatch color={tag.color} />}
-            <span>Slug: {tag.slug}</span>
+            <HeaderFact label="Assigned" icon={Tag}>
+              {tag.counts.total.toLocaleString()}
+            </HeaderFact>
+            <HeaderFact label="Color" icon={Palette}>
+              {tag.color && <ColorSwatch color={tag.color} />}
+            </HeaderFact>
+            <HeaderFact label="Slug" icon={Code}>
+              {tag.slug}
+            </HeaderFact>
           </>
         }
         actions={

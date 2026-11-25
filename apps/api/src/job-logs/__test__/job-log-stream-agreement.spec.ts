@@ -1,9 +1,9 @@
 import { type Redis } from 'ioredis';
 import { type LoggerService } from 'src/logger/logger.service';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { setJobLogSink, type JobLogSinkPort } from '../../../../bridge/src/logger/job-log-sink-registry';
-import { ContextLogger, resetLoggerForTests } from '../../../../bridge/src/logger/logger.service';
-import { JobLogWriterService } from '../../brokkr-bridge/job-logs/job-log-writer.service';
+import { setJobLogSink, type JobLogSinkPort } from '../../../../zctrl/src/logger/job-log-sink-registry';
+import { ContextLogger, resetLoggerForTests } from '../../../../zctrl/src/logger/logger.service';
+import { JobLogWriterService } from '../../zctrl/job-logs/job-log-writer.service';
 import { jobLogStreamEntrySchema } from '../job-logs.service';
 
 const PLAN_JOB_ID = '0b0e8f7a-1c2d-4e5f-8a9b-0c1d2e3f4a5b';
@@ -26,13 +26,13 @@ function pairsToRecord(pairs: string[]): Record<string, string> {
   return record;
 }
 
-describe('job log stream field agreement (bridge sink + hub writer + hub reader)', () => {
+describe('job log stream field agreement (zone-controller sink + hub writer + hub reader)', () => {
   afterEach(() => {
     setJobLogSink(null);
     resetLoggerForTests();
   });
 
-  it('bridge sink records carry exactly the hub reader schema fields and parse through it', async () => {
+  it('zone-controller sink records carry exactly the hub reader schema fields and parse through it', async () => {
     const sink = new RecordingSink();
     setJobLogSink(sink);
     const logger = new ContextLogger(null, { LOG_LEVEL: 'info' });
@@ -56,7 +56,7 @@ describe('job log stream field agreement (bridge sink + hub writer + hub reader)
     const redis = { xadd, expire: vi.fn().mockResolvedValue(1) } as unknown as Redis;
     const writer = new JobLogWriterService(redis, { warn: vi.fn() } as unknown as LoggerService);
 
-    await writer.write('zone-1', PLAN_JOB_ID, 'error', 'saga step failed', 'BridgeResultsConsumer');
+    await writer.write('zone-1', PLAN_JOB_ID, 'error', 'saga step failed', 'ZctrlResultsConsumer');
 
     expect(xadd).toHaveBeenCalledTimes(1);
     const args: string[] = xadd.mock.calls[0];
@@ -67,7 +67,7 @@ describe('job log stream field agreement (bridge sink + hub writer + hub reader)
       log_level: 'error',
       message: 'saga step failed',
       app_name: 'brokkr-hub',
-      app_class_name: 'BridgeResultsConsumer',
+      app_class_name: 'ZctrlResultsConsumer',
     });
   });
 });

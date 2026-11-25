@@ -13,34 +13,36 @@ import { DhcpModeSchema } from './ipam';
 export const PxeOutcomeSchema = z
   .enum(TRAIL_PXE_OUTCOMES)
   .describe(
-    "Last DHCP decision the bridge recorded for the PXE MAC; 'unrecognized' when it wrote a value this hub does not know",
+    "Last DHCP decision the zone controller recorded for the PXE MAC; 'unrecognized' when it wrote a value this hub does not know",
   );
 export type { TrailPxeOutcome };
 
 export const PxeDecisionHashSchema = z.object({
-  // a newer bridge's outcome must read as unrecognized, never as a request that did not happen
+  // a newer zone controller's outcome must read as unrecognized, never as a request that did not happen
   outcome: z
     .string()
     .transform((value): TrailPxeOutcome => (isPxeOutcome(value) ? value : UNRECOGNIZED_PXE_OUTCOME))
-    .describe('The decision as the bridge wrote it, mapped to unrecognized when this hub does not know it'),
-  at: z.string().regex(/^\d+$/).describe('Epoch milliseconds as a string, the form the bridge HSETs'),
+    .describe('The decision as the zone controller wrote it, mapped to unrecognized when this hub does not know it'),
+  at: z.string().regex(/^\d+$/).describe('Epoch milliseconds as a string, the form the zone controller HSETs'),
   mode: DhcpModeSchema.exclude(['OFF'])
     .optional()
-    .describe('DHCP mode of the subnet that decided; absent from a bridge that predates the field'),
+    .describe('DHCP mode of the subnet that decided; absent from a zone controller that predates the field'),
 });
 
 export const ChainHitValueSchema = z.object({
   atMs: z.number().int().nonnegative().describe('Epoch milliseconds when the machine fetched the iPXE chain script'),
-  deviceId: z.string().nullable().describe('Device the bridge matched the MAC to; null when it knew none'),
+  deviceId: z.string().nullable().describe('Device the zone controller matched the MAC to; null when it knew none'),
   flavor: z
     .enum(DISCOVERY_FLAVORS)
     .optional()
-    .describe('Discovery image flavor the chain script booted; absent from a bridge that predates the handoff record'),
+    .describe(
+      'Discovery image flavor the chain script booted; absent from a zone controller that predates the handoff record',
+    ),
   flavorReason: z
     .enum(DISCOVERY_FLAVOR_REASONS)
     .optional()
     .describe(
-      "Why that flavor: the live OS setting that chose it ('server', 'commission', 'zone', 'platform' or 'default'), 'placeholder' for a device the bridge did not know, 'single-flavor' when the bridge syncs one image, 'enrich-override' for an enrich boot; 'tag' and 'zone-tag' come from a bridge that predates live OS",
+      "Why that flavor: the live OS setting that chose it ('server', 'commission', 'zone', 'platform' or 'default'), 'placeholder' for a device the zone controller did not know, 'single-flavor' when the zone controller syncs one image, 'enrich-override' for an enrich boot; 'tag' and 'zone-tag' come from a zone controller that predates live OS",
     ),
   kernelNetwork: z
     .enum(KERNEL_NETWORK_MODES)
@@ -81,7 +83,7 @@ export const DiscoveryFetchValueSchema = z.object({
 
 /** The ISO and live-contact markers carry only a time. */
 export const MarkerAtValueSchema = z.object({
-  atMs: markerAtMs.describe('Epoch milliseconds when the bridge recorded the event'),
+  atMs: markerAtMs.describe('Epoch milliseconds when the zone controller recorded the event'),
 });
 
 export const BootHandoffSchema = z.object({
@@ -110,7 +112,7 @@ export const BootHandoffSchema = z.object({
     'Epoch milliseconds of the first discovery ISO download for the device; null when none in 24 hours',
   ),
   liveContactAt: markerAtMsNullable.describe(
-    'Epoch milliseconds when the live OS first reached the bridge from the kernel address; null when never',
+    'Epoch milliseconds when the live OS first reached the zone controller from the kernel address; null when never',
   ),
   chainGaveUpAt: markerAtMsNullable.describe(
     'Epoch milliseconds when iPXE gave up fetching the chain script; null when it never gave up',
@@ -134,11 +136,13 @@ export const BootTrailSchema = z.object({
   pxe: z
     .object({ outcome: PxeOutcomeSchema, atMs: z.number().int().describe('Epoch milliseconds of the decision') })
     .nullable()
-    .describe('Null when no PXE request reached the bridge inside the 7-day record window'),
+    .describe('Null when no PXE request reached the zone controller inside the 7-day record window'),
   chainReached: z
     .boolean()
     .nullable()
-    .describe('True when iPXE from this MAC fetched the chain script; null when the bridge Redis could not be read'),
+    .describe(
+      'True when iPXE from this MAC fetched the chain script; null when the zone controller Redis could not be read',
+    ),
   chainAtMs: z
     .number()
     .int()
@@ -156,7 +160,7 @@ export const BootTrailSchema = z.object({
       'Set when Redis could not be read or the PXE decision hash did not parse; chainReached and pxe are then unknown, not false',
     ),
   handoff: BootHandoffSchema.describe(
-    'What the bridge recorded after the chain fetch; every field is null when the marker is absent or unreadable',
+    'What the zone controller recorded after the chain fetch; every field is null when the marker is absent or unreadable',
   ),
 });
 export type BootTrail = z.infer<typeof BootTrailSchema>;
@@ -180,7 +184,7 @@ export const PxeMacSourceSchema = z
   .enum(['marker', 'address', 'name-order'])
   .nullable()
   .describe(
-    "Why that interface: 'marker' when the bridge recorded a boot for it, 'address' when it holds an IP, 'name-order' as the last resort",
+    "Why that interface: 'marker' when the zone controller recorded a boot for it, 'address' when it holds an IP, 'name-order' as the last resort",
   );
 
 export const DeviceBootTrailSchema = z.object({
@@ -195,7 +199,7 @@ export const DeviceBootTrailSchema = z.object({
     .describe('Name of the interface whose MAC is pxeMac; null when the device has none'),
   pxeMacSource: PxeMacSourceSchema,
   candidateMacs: z.array(z.string()).describe('Other live non-management MACs on the device, in interface-name order'),
-  zoneId: z.string().uuid().nullable().describe('Zone whose bridge Redis was read'),
+  zoneId: z.string().uuid().nullable().describe('Zone whose zone controller Redis was read'),
   trail: BootTrailSchema,
   bootExpected: BootExpectedSchema.describe(
     'Drives whether silence is a finding. Outside an expected boot, a missing PXE request is plain text, not PXE-111',

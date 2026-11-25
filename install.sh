@@ -18,7 +18,9 @@
 set -eu
 
 DEFAULT_REPO_URL='https://github.com/Hydra-Host/Hydra-OS.git'
-DEFAULT_DIR='boss'
+PRIVACY_POLICY_URL='https://hydrahost.com/legal/self-hosted-privacy-policy/'
+HYDRA_CONNECT_README_URL='https://github.com/Hydra-Host/Hydra-OS/blob/master/packages/plugins/hydra-connect/README.md'
+DEFAULT_DIR='hydra-os'
 DEFAULT_DOCKER_WAIT='180'
 DEFAULT_LOG_KEEP='10'
 
@@ -45,6 +47,7 @@ DOCKER_WAIT=''
 STOP_AFTER=''
 HOST_OS=''
 HAVE_TTY=0
+TTY_DEV=/dev/tty
 SUDO_KEEPALIVE_PID=''
 SUDO_UNPRIMED=''
 PENDING_GROUPS=''
@@ -119,8 +122,8 @@ Usage:
 Options:
   --repo URL        repository to clone   (env BROKKR_REPO_URL)
   --ref REF         branch or tag         (env BROKKR_REPO_REF)
-  --ssh-key PATH    ssh key for a private remote (env BROKKR_SSH_KEY)
-  --dir PATH        clone target          (env BROKKR_DIR,           default ./boss)
+  --ssh-key PATH    ssh key for a remote that needs one (env BROKKR_SSH_KEY)
+  --dir PATH        clone target          (env BROKKR_DIR,           default ./hydra-os)
   --no-up           stop before `task up` (env BROKKR_NO_UP=1)
   --yes             never prompt          (env BROKKR_YES=1)
   --docker-wait N   macOS Docker budget   (env BROKKR_DOCKER_WAIT,   default 180)
@@ -143,7 +146,7 @@ somewhere else, --no-log writes nothing, and BROKKR_LOG_KEEP changes how many ar
 
 The installer stores no credential of its own. With no --ssh-key it reuses whatever git
 already has (an ssh agent, or a stored https credential). --ssh-key points it at an ssh
-key file you already hold — a read-only deploy key is enough: the key is referenced,
+key file you already hold — the key is referenced,
 never copied, and is wired into the clone's own git config so later fetches keep working.
 An ssh key cannot authenticate an https remote, so --ssh-key clones the default remote
 over ssh.
@@ -279,6 +282,12 @@ detect_host() {
 # directly kills the installer on any headless host. The subshell contains that exit.
 detect_tty() {
   if (true >/dev/tty) 2>/dev/null; then HAVE_TTY=1; else HAVE_TTY=0; fi
+  [ "$HAVE_TTY" = 1 ] || return 0
+  # macOS forwards each ioctl on /dev/tty to the caller's controlling terminal, so a devenv task
+  # in a new session that inherits it gets EIO from tcgetattr and Node aborts at startup
+  _dt_dev="/dev/$(ps -o tty= -p $$ 2>/dev/null | tr -d ' ')"
+  [ ! -c "$_dt_dev" ] || TTY_DEV="$_dt_dev"
+  return 0
 }
 
 confirm() {
@@ -319,6 +328,7 @@ print_plan() {
   info "libvirt/qemu virt stack (Docker Desktop on macOS). It needs sudo for the"
   info "OS packages, the nix trusted-user entry, and a scoped passwordless drop-in"
   info "for the sim's privileged operations. You are asked for it once, up front."
+  print_usage_notice
 }
 
 # ---------------------------------------------------------------- sudo
@@ -995,7 +1005,7 @@ clone_failed() {
     print_log_hint
     exit 1
   fi
-  info "For a private remote the installer reuses git's own credentials — it never takes one."
+  info "The installer reuses git's own credentials for the remote — it never takes one."
   info "  ssh URL   : make sure your key is loaded (ssh-add -l) and authorized on the host"
   info "  https URL : make sure a credential helper has a token stored"
   info "  elsewhere : point at another remote with BROKKR_REPO_URL (or --repo)"
@@ -1113,7 +1123,7 @@ can_run_up() {
 # the redirect itself fails, turning "nothing to prompt with" into an opaque error.
 devenv_run() {
   if [ "$HAVE_TTY" = 1 ]; then
-    (cd "$TARGET_DIR" && devenv --no-tui shell -- sh -c "$1") </dev/tty
+    (cd "$TARGET_DIR" && devenv --no-tui shell -- sh -c "$1") <"$TTY_DEV"
   else
     (cd "$TARGET_DIR" && devenv --no-tui shell -- sh -c "$1")
   fi
@@ -1270,7 +1280,7 @@ for p in procs:
     code = p.get('exit_code') if isinstance(p.get('exit_code'), int) else 0
     restarts = p.get('restarts') if isinstance(p.get('restarts'), int) else 0
     live = status.lower() in ('running', 'pending', 'launching', 'restarting')
-    crashed = not live and code > 0 and code not in STOP_SIGNAL_EXITS
+    crashed = not live and code != 0 and code not in STOP_SIGNAL_EXITS
     if status.lower() == 'error' or crashed:
         failed.append('pc-failed: %s (status=%s exit=%s restarts=%s)'
                       % (p.get('name') or '?', status, code, restarts))
@@ -1374,7 +1384,7 @@ exec devenv --no-tui shell -- sh -c "$2"'
       sudo -u "$(id -un)" -- \
         env -u SUDO_USER -u SUDO_UID -u SUDO_GID -u SUDO_COMMAND \
         HOME="$HOME" PATH="$PATH" \
-        sh -c "$_rs_inner" _ "$TARGET_DIR" "$_rs_cmd" "$RC_GROUPS_STALE" </dev/tty 2>&1
+        sh -c "$_rs_inner" _ "$TARGET_DIR" "$_rs_cmd" "$RC_GROUPS_STALE" <"$TTY_DEV" 2>&1
       printf '%s\n' "$?" >"$_rs_rcfile"
     } | tee_stack_log
   else
@@ -1418,7 +1428,18 @@ print_ready_but_stopped() {
   log "environment ready at $TARGET_DIR"
   info "Bring the stack up with:"
   info "  cd $TARGET_DIR && devenv --no-tui shell -- task up"
+  print_usage_notice
   print_shell_note
+}
+
+# legal requires this notice before the hub first starts; the hub web shows its own version as a banner
+print_usage_notice() {
+  printf '\n'
+  info "Your install helps shape Hydra OS"
+  info "Hydra OS shares usage data with Hydra Host. It helps us fix bugs, guide the"
+  info "roadmap, and share aggregated market insights, opt-out anytime."
+  info "Privacy Policy: $PRIVACY_POLICY_URL"
+  info "Readme: $HYDRA_CONNECT_README_URL"
 }
 
 print_shell_note() {

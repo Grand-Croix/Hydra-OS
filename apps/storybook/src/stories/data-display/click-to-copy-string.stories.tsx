@@ -14,7 +14,7 @@ export const Default: Story = {};
 
 export const TruncatedLongValue: Story = {
   args: {
-    value: 'sk_live_51OqX8mF2eZvKYlo2C9dGxT4bN7wJpRuA6sHhVcMnEyLQiD0KbWgUjPrT3aXs',
+    value: 'sk_test_51OqX8mF2eZvKYlo2C9dGxT4bN7wJpRuA6sHhVcMnEyLQiD0KbWgUjPrT3aXs',
     truncate: true,
     maxWidth: '220px',
     tooltipSide: 'bottom',

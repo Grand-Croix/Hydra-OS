@@ -8,11 +8,11 @@ The design system themes along **three orthogonal axes**, written as attributes 
 `ThemeProvider` (`@repo/ui/theme-provider`):
 
 - `data-style` — **retro** (square, techy, JetBrains Mono) or **modern** (rounded, calm, Inter)
-- `data-color` — **violet**, **blue**, **green**, **pink**, or **gold**
+- `data-color` — **violet**, **blue**, **green**, **pink**, **gold**, or **solarized**
 - `data-mode` — **dark** or **light** (always the resolved mode; "system" is a stored
   preference, never a DOM value)
 
-Every combination works: 2 styles × 5 colors × 2 modes = 20 themes.
+Every combination works: 2 styles × 6 colors × 2 modes = 24 themes.
 
 See the live [Themes gallery](?path=/story/foundations-themes--gallery), the
 [style comparison](?path=/story/foundations-themes--comparison), and the resolved
@@ -38,6 +38,7 @@ Each color contributes three seeds (from `THEME_COLORS` in `@repo/ui/theme-provi
       ['green', '#53ff99', '#15803d'],
       ['pink', '#ffaaf1', '#a21caf'],
       ['gold', '#ffdc75', '#a16207'],
+      ['solarized', '#40c0b5', '#1a746d'],
     ].map(([value, dark, light]) => (
       <tr key={value}>
         <td>
@@ -82,6 +83,15 @@ Each color contributes three seeds (from `THEME_COLORS` in `@repo/ui/theme-provi
   rounded form fields, calm tables).
 - `base.css` — resets, keyframes, and pattern helpers.
 
+### Solarized
+
+`solarized` is the one color that also sets the neutrals (backgrounds, text, borders, cards,
+inputs), each written as `light-dark()`, so light mode renders
+**Solarized** (warm cream, from the old Brokkr `solarized-light` theme) and dark mode renders
+**Solarized Black** (warm brown-gray). The pickers name it per mode through `colorLabel()` and
+the option's `darkLabel`. Its seeds live in `colors.css`; its neutrals live in
+`palette-solarized.css`, loaded after the style files so they win at equal specificity.
+
 ### Adding a color
 
 One seed block in `colors.css` plus one `THEME_COLORS` entry in `theme-provider.tsx`. The
@@ -92,7 +102,7 @@ One seed block in `colors.css` plus one `THEME_COLORS` entry in `theme-provider.
 `ThemeProvider` owns the axis attributes on `<html>` and persists three localStorage keys:
 `brokkr-style`, `brokkr-color`, and `brokkr-mode` (`dark`, `light`, or `system`). Pre-axis keys
 (`brokkr-theme`, `brokkr-preferred-dark/light`) are migrated on first load and removed — the
-old `solarized-light` theme becomes retro / violet / light.
+old `solarized-light` theme becomes retro / solarized / light.
 
 The pre-axis `data-theme` attribute is no longer a supported CSS API: no stylesheet responds to
 it, and both `ThemeProvider` and `theme-init.js` strip it from `<html>`. Code that still sets

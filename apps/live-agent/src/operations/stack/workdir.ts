@@ -1,4 +1,4 @@
-import type { StepDispatch } from '@repo/bridge-agent-protocol';
+import type { StepDispatch } from '@repo/zctrl-agent-protocol';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import type { z } from 'zod';

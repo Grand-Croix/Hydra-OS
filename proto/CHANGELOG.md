@@ -1,15 +1,62 @@
 # Proto contract changelog
 
 Wire-compatibility log for the `brokkr.agent.v1` gRPC contract (`AgentService`,
-bridge ↔ agent). External code generators and schema validators should update
-in lockstep with entries here. All changes below are additive unless marked
-**breaking**; `protocol_version` only bumps on breaking changes.
+zone controller ↔ agent). External code generators and schema validators
+should update in lockstep with entries here. All changes below are additive
+unless marked **breaking**; `protocol_version` only bumps on breaking changes.
 
-Keep the Zod envelopes in `packages/bridge-agent-protocol` in sync — the
+## 2026-11-12 — zone controller rename: no proto identifier changes (protocol_version 1)
+
+- The product concept formerly called "bridge" is now the zone controller in the
+  TypeScript packages. **No identifier in this contract changes**: the
+  `BridgeEndpoint` message and the `bridge_id` / `bridges` fields keep their
+  names and their field numbers. A provisioned device compiles against these
+  names, so the rename stops at the TypeScript boundary.
+- `protocol_version` stays at `1`. The wire bytes are unchanged; the binary
+  encoding of the endpoint, session-accepted and topology-update messages is
+  pinned by a test in `packages/zctrl-agent-protocol`.
+
+Keep the Zod envelopes in `packages/zctrl-agent-protocol` in sync — the
 `proto-zod-drift` test enforces message-name parity for every operation and
 field-set parity for the hand-listed messages (storage/deploy disk options and
 the `setup.*` inputs); other fields and envelope messages (e.g. `WorkRequest`)
 are mirrored by hand.
+
+## 2026-11-13 — agent reports a connected NetBird peer (protocol_version 1, additive)
+
+- `AgentRegistration` field 10 (`optional bool netbird_connected`): the bridge agent states whether
+  its NetBird daemon reports `Management: Connected`. `true` makes the hub skip the NetBird job of
+  the setup bundle and mint no setup key. An agent that omits it (device agents, older builds, a
+  probe that failed or timed out) gets a key on every setup bundle, as before.
+
+## 2026-11-13 — NetBird setup key leaves setup.rotateSecret (protocol_version 1, **breaking**)
+
+- **Breaking:** `SetupSecretKind.SETUP_SECRET_KIND_NETBIRD_SETUP_KEY` (value 4) is removed; the
+  number and name are reserved. A NetBird setup key is no standing secret: it is spent at
+  enrollment and the agent clears it from `secrets.env` once the peer is connected, so a rotation
+  wrote a key that nothing used. A new key goes to a bridge with `setup.deliverNetbirdSetupKey`,
+  which enrolls the bridge when it is not connected. A `setup.rotateSecret` with
+  `secret = "netbird_setup_key"` now fails schema validation on both sides. Roll the hub and the
+  agent out together (a new hub never sends it; an old hub's rotation fails on a new agent).
+
+## 2026-11-11 — read-only netplan inspection (protocol_version 1, additive)
+
+- New `setup.inspectNetworkConfig` operation (`SetupInspectNetworkConfigInput`/
+  `SetupInspectNetworkConfigOutput`): the hub can finally learn what netplan
+  config a zone controller actually holds. It reports, per file, only a sha256 and a
+  byte length — never the content — so a receipt cannot leak a config, and a
+  boolean `matches` per file pair so the hub need not recompute the
+  comparison. `SetupNetplanFileDigest`, `SetupNetplanFilePair` and
+  `SetupNetplanTrialState` are the reusable sub-messages. A missing file is
+  `present = false`, not an error: a zone controller that never had a config installed
+  is a normal state. `pending_trial` mirrors the confirm-or-revert marker
+  (`open`, `kind`, `deadline`, `target_path`) so the hub can refuse an apply
+  or fan-out while a trial may still revert the host, and
+  `unmanaged_netplan_files` lists other `/etc/netplan/*.yaml` basenames so a
+  stale legacy file is visible before an apply. The operation writes nothing.
+  Old agents return `UNKNOWN_OPERATION`. Zod counterpart lives in
+  `@repo/zctrl-agent-protocol` with message-name and field-parity drift
+  coverage, including the three sub-messages.
 
 ## 2026-11-07 — two-stage network config delivery (protocol_version 1, additive)
 

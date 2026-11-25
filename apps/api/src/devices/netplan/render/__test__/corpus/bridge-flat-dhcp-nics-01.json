@@ -1,6 +1,6 @@
 {
   "scenario": {
-    "summary": "Bridge in a FLAT zone; template bridge",
+    "summary": "Zone controller in a FLAT zone; template bridge",
     "features": {
       "live": {
         "role": "Bridge",
@@ -30,7 +30,7 @@
         "routes": [],
         "dns": "none"
       },
-      "rules": ["c9279ab5b ip-less bridge brings up each enabled nic"]
+      "rules": ["c9279ab5b ip-less zone controller brings up each enabled nic"]
     }
   },
   "context": {
@@ -249,8 +249,6 @@
               "status": "ACTIVE",
               "deletedAt": null,
               "vrfId": "00000000-0000-4000-8000-000000000003",
-              "assignedObjectType": "Interface",
-              "assignedObjectId": "00000000-0000-4000-8000-000000000005",
               "interfaceId": "00000000-0000-4000-8000-000000000005",
               "routingPrefixId": null,
               "routingPrefix": null,

@@ -1,0 +1,28 @@
+/* Solarized neutrals: Solarized (light) and Solarized Black (dark). Loaded
+   after the style files so it wins over their neutrals at equal specificity. */
+[data-color='solarized'] {
+  --color-bg-primary: light-dark(#f8f5f0, #22201d);
+  --color-bg-secondary: light-dark(#edeae4, #2b2825);
+  --color-bg-sidebar: light-dark(#eae7e1, #26231f);
+  --color-bg-sidebar-alt: light-dark(#e2dfd9, var(--color-bg-secondary));
+
+  --color-text-primary: light-dark(#2d3436, #eee8d5);
+  --color-text-muted: light-dark(#4a5658, #b9b2a3);
+  --color-text-dim: light-dark(#6b7577, #8c8578);
+  --color-text-label: light-dark(#7d8a8c, #6f695e);
+
+  --color-border: light-dark(#c4bfb6, var(--color-text-dim));
+  --color-border-dim: light-dark(#d9d5ce, #3a3631);
+
+  --color-active-bg: light-dark(#c8e6e4, color-mix(in oklab, var(--seed-accent) 18%, var(--color-bg-primary)));
+  --color-hover-bg: light-dark(#e4e0d9, color-mix(in oklab, var(--seed-accent) 8%, var(--color-bg-secondary)));
+  --color-sidebar-section-bg: light-dark(
+    color-mix(in oklab, var(--seed-accent) 12%, #f8f5f0),
+    color-mix(in oklab, var(--seed-accent) 20%, #22201d)
+  );
+
+  --color-card: light-dark(#fbf9f5, var(--color-bg-secondary));
+  --color-popover: var(--color-card);
+  --color-input-border: light-dark(var(--color-text-label), var(--color-text-dim));
+  --color-input-background: light-dark(var(--color-card), #1d1b18);
+}

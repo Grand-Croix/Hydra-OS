@@ -3,10 +3,10 @@ import { ServerLifecycleStatus, ServerPowerStatus } from '@repo/database';
 import type { Job } from 'bullmq';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { BridgeInventoryCollectionService } from '../../brokkr-bridge/lifecycle/inventory-collection.service';
-import type { BridgeQueueService } from '../../brokkr-bridge/queue/bridge-queue.service';
 import type { LoggerService } from '../../logger/logger.service';
 import type { PrismaClient } from '../../prisma/prisma.client';
+import type { ZctrlInventoryCollectionService } from '../../zctrl/lifecycle/inventory-collection.service';
+import type { ZctrlQueueService } from '../../zctrl/queue/zctrl-queue.service';
 import { InventoryCollectionCron } from '../inventory-collection.cron';
 
 const JOB = {} as Job;
@@ -26,16 +26,16 @@ function buildCron(opts?: {
     if (opts?.enqueueRejectsFor === deviceId) throw new Error('enqueue failed');
     return { jobId: `inventory-cron-${deviceId}` };
   });
-  const inventoryCollection = { startInventoryCollection } as unknown as BridgeInventoryCollectionService;
+  const inventoryCollection = { startInventoryCollection } as unknown as ZctrlInventoryCollectionService;
 
   const isZoneEnrolled = vi.fn(async (zoneId: string) => !opts?.unenrolledZones?.includes(zoneId));
-  const bridgeQueueService = { isZoneEnrolled } as unknown as BridgeQueueService;
+  const zctrlQueueService = { isZoneEnrolled } as unknown as ZctrlQueueService;
 
   const configService = { get: vi.fn().mockReturnValue(opts?.enabled ?? 'true') } as unknown as ConfigService;
 
   const logger = { log: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() } as unknown as LoggerService;
 
-  const cron = new InventoryCollectionCron(prisma, inventoryCollection, bridgeQueueService, configService, logger);
+  const cron = new InventoryCollectionCron(prisma, inventoryCollection, zctrlQueueService, configService, logger);
 
   const pause = vi.fn(async () => {});
   (cron as unknown as { _worker: { pause: typeof pause } })._worker = { pause };

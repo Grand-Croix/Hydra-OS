@@ -1,0 +1,68 @@
+{
+  "name": "@hydrahost/plugin-netris",
+  "version": "0.1.0",
+  "description": "Brokkr SDN cluster plugin for Netris. Registers a Netris ClusterNetworkProvider so vpcCapable hosts in VPC zones get isolated east/west (VPC) networking — private/public IP allocation, NAT, and Netris VNET/server-cluster wiring — at provision time.",
+  "license": "Apache-2.0",
+  "private": true,
+  "main": "./dist/cjs/plugin.js",
+  "types": "./plugin.ts",
+  "exports": {
+    ".": {
+      "types": "./plugin.ts",
+      "require": "./dist/cjs/plugin.js",
+      "import": "./dist/cjs/plugin.js"
+    },
+    "./backend": {
+      "types": "./backend/index.ts",
+      "require": "./dist/cjs/backend/index.js",
+      "import": "./dist/cjs/backend/index.js"
+    },
+    "./config": {
+      "types": "./config.d.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "hydraos": {
+    "id": "netris",
+    "backend": ".",
+    "enable": false
+  },
+  "files": [
+    "dist",
+    "database",
+    "manifest.ts",
+    "plugin.ts",
+    "config.d.ts",
+    "schemas.ts",
+    "backend"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsc -p tsconfig.build.json --watch",
+    "typecheck": "tsc --noEmit -p tsconfig.build.json",
+    "test": "vitest run",
+    "test:int": "vitest run --config vitest.config.int.ts",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@hydrahost/plugin-sdk": "workspace:*",
+    "@repo/ipam": "workspace:*",
+    "@repo/utils": "workspace:*",
+    "zod": "^3.25.0"
+  },
+  "peerDependencies": {
+    "@nestjs/common": ">=11",
+    "@repo/database": "workspace:*"
+  },
+  "devDependencies": {
+    "@hydrahost/plugin-runtime": "workspace:*",
+    "@nestjs/common": "^11.1.11",
+    "@repo/database": "workspace:*",
+    "@repo/typescript-config": "workspace:*",
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.15.0",
+    "pg": "^8.17.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.0"
+  }
+}

@@ -44,6 +44,30 @@ describe('UpdateOrganizationRequestSchema.name', () => {
   });
 });
 
+describe('UpdateOrganizationRequestSchema.country', () => {
+  it('trims surrounding whitespace before checking the length', () => {
+    expect(UpdateOrganizationRequestSchema.parse({ country: '  DE  ' }).country).toBe('DE');
+    expect(UpdateOrganizationRequestSchema.parse({ country: `  ${'a'.repeat(100)}  ` }).country).toBe('a'.repeat(100));
+    expect(UpdateOrganizationRequestSchema.safeParse({ country: `  ${'a'.repeat(101)}` }).success).toBe(false);
+  });
+
+  it('accepts null to clear the country', () => {
+    expect(UpdateOrganizationRequestSchema.parse({ country: null }).country).toBeNull();
+  });
+});
+
+describe('UpdateOrganizationRequestSchema.logo', () => {
+  it('trims surrounding whitespace', () => {
+    expect(UpdateOrganizationRequestSchema.parse({ logo: '  https://cdn.example/logo.png  ' }).logo).toBe(
+      'https://cdn.example/logo.png',
+    );
+  });
+
+  it('accepts null to clear the logo', () => {
+    expect(UpdateOrganizationRequestSchema.parse({ logo: null }).logo).toBeNull();
+  });
+});
+
 describe('UpdateOrganizationRequestSchema.email', () => {
   const domain = '@ac.baremetalgpus.com';
 

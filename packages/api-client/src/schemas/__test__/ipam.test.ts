@@ -24,44 +24,45 @@ import {
   UpdatePrefixRequestSchema,
   UpdateVlanRequestSchema,
   VlanSchema,
+  vlanDescriptionInputSchema,
   VrrpBindingSchema,
   VrrpBindingsSchema,
 } from '../ipam';
 
-const BRIDGE_A = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
-const BRIDGE_B = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+const ZCTRL_A = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+const ZCTRL_B = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 
 describe('VrrpBindingSchema.iface', () => {
   it('accepts a 15-char iface (Linux IFNAMSIZ-1)', () => {
-    expect(VrrpBindingSchema.safeParse({ bridgeId: BRIDGE_A, iface: 'a'.repeat(15) }).success).toBe(true);
+    expect(VrrpBindingSchema.safeParse({ bridgeId: ZCTRL_A, iface: 'a'.repeat(15) }).success).toBe(true);
   });
 
   it('rejects a 16-char iface', () => {
-    expect(VrrpBindingSchema.safeParse({ bridgeId: BRIDGE_A, iface: 'a'.repeat(16) }).success).toBe(false);
+    expect(VrrpBindingSchema.safeParse({ bridgeId: ZCTRL_A, iface: 'a'.repeat(16) }).success).toBe(false);
   });
 
   it('rejects an empty iface', () => {
-    expect(VrrpBindingSchema.safeParse({ bridgeId: BRIDGE_A, iface: '' }).success).toBe(false);
+    expect(VrrpBindingSchema.safeParse({ bridgeId: ZCTRL_A, iface: '' }).success).toBe(false);
   });
 });
 
 describe('VrrpBindingsSchema', () => {
-  it('accepts distinct bridges', () => {
+  it('accepts distinct zctrls', () => {
     const result = VrrpBindingsSchema.safeParse([
-      { bridgeId: BRIDGE_A, iface: 'eth0' },
-      { bridgeId: BRIDGE_B, iface: 'eth1' },
+      { bridgeId: ZCTRL_A, iface: 'eth0' },
+      { bridgeId: ZCTRL_B, iface: 'eth1' },
     ]);
     expect(result.success).toBe(true);
   });
 
   it('rejects a repeated bridgeId with a clear message', () => {
     const result = VrrpBindingsSchema.safeParse([
-      { bridgeId: BRIDGE_A, iface: 'eth0' },
-      { bridgeId: BRIDGE_A, iface: 'eth1' },
+      { bridgeId: ZCTRL_A, iface: 'eth0' },
+      { bridgeId: ZCTRL_A, iface: 'eth1' },
     ]);
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(result.error.issues.map((i) => i.message)).toContain('Duplicate bridge in VRRP bindings');
+      expect(result.error.issues.map((i) => i.message)).toContain('Duplicate zone controller in VRRP bindings');
       expect(result.error.issues[0]?.path).toEqual([1, 'bridgeId']);
     }
   });
@@ -72,20 +73,20 @@ describe('VrrpBindingsSchema', () => {
 });
 
 describe('PrefixVrrpBindingSchema', () => {
-  const binding = { bridgeId: BRIDGE_A, iface: 'eth0', bridge: { id: BRIDGE_A, name: 'bridge-a' } };
+  const binding = { bridgeId: ZCTRL_A, iface: 'eth0', bridge: { id: ZCTRL_A, name: 'zctrl-a' } };
 
-  it('accepts a binding with its bridge summary', () => {
+  it('accepts a binding with its zctrl summary', () => {
     expect(PrefixVrrpBindingSchema.safeParse(binding).success).toBe(true);
   });
 
-  it('rejects a binding without its bridge', () => {
-    const { bridge: _bridge, ...withoutBridge } = binding;
-    expect(PrefixVrrpBindingSchema.safeParse(withoutBridge).success).toBe(false);
+  it('rejects a binding without its zctrl', () => {
+    const { bridge: _bridge, ...withoutZctrl } = binding;
+    expect(PrefixVrrpBindingSchema.safeParse(withoutZctrl).success).toBe(false);
   });
 
-  it('rejects a malformed bridge summary', () => {
+  it('rejects a malformed zctrl summary', () => {
     expect(
-      PrefixVrrpBindingSchema.safeParse({ ...binding, bridge: { id: 'not-a-uuid', name: 'bridge-a' } }).success,
+      PrefixVrrpBindingSchema.safeParse({ ...binding, bridge: { id: 'not-a-uuid', name: 'zctrl-a' } }).success,
     ).toBe(false);
   });
 });
@@ -99,8 +100,6 @@ describe('IpAddress schemas — interfaceId semantics', () => {
     dnsName: null,
     organizationId: UUID,
     vrfId: null,
-    assignedObjectType: null,
-    assignedObjectId: null,
     natInsideId: null,
     createdAt: new Date(),
     updatedAt: new Date(),
@@ -136,8 +135,6 @@ describe('IpAddress read shapes', () => {
     dnsName: null,
     organizationId: UUID,
     vrfId: UUID,
-    assignedObjectType: 'Interface',
-    assignedObjectId: UUID,
     interfaceId: UUID,
     natInsideId: null,
     createdAt: new Date(),
@@ -272,7 +269,7 @@ describe('PrefixDhcpServingSchema', () => {
     expect(result.success).toBe(true);
   });
 
-  it('accepts multiple bridge DNS servers', () => {
+  it('accepts multiple zctrl DNS servers', () => {
     const result = PrefixDhcpServingSchema.safeParse({
       nextServer: '10.0.1.10',
       dnsServers: ['10.0.1.10', '10.0.1.11'],
@@ -616,6 +613,77 @@ describe('Vlan schemas — netplan tag flags', () => {
       tagServers: false,
     });
     expect(UpdateVlanRequestSchema.parse({ tagBridges: false })).toEqual({ tagBridges: false });
+  });
+});
+
+describe('VLAN description', () => {
+  const base = { name: 'servers', vid: 300 };
+  const htmlPayload = '<img src=x onerror=window.__a05fired=1>';
+  const shortMarker = 'a05-key-<b>x</b>';
+
+  const createMessages = (description: string) => {
+    const result = CreateVlanRequestSchema.safeParse({ ...base, description });
+    return result.success ? [] : result.error.issues.map((issue) => issue.message);
+  };
+
+  it('parses a plain description', () => {
+    expect(CreateVlanRequestSchema.parse({ ...base, description: '  customer traffic  ' }).description).toBe(
+      'customer traffic',
+    );
+  });
+
+  it('rejects an html payload on create', () => {
+    expect(createMessages(htmlPayload)).toEqual(['VLAN description contains characters that are not allowed: < >']);
+  });
+
+  it('rejects a short html marker on create and update', () => {
+    expect(createMessages(shortMarker)).toEqual(['VLAN description contains characters that are not allowed: < > /']);
+    const update = UpdateVlanRequestSchema.safeParse({ description: shortMarker });
+    expect(update.success).toBe(false);
+    expect(update.error?.issues.map((issue) => issue.message)).toEqual([
+      'VLAN description contains characters that are not allowed: < > /',
+    ]);
+  });
+
+  it.each([
+    ['an html entity', 'rack &amp; row', '&amp;'],
+    ['a bidi control', 'rack \u202Erow', 'U+202E'],
+  ])('rejects %s', (_label, description, token) => {
+    expect(createMessages(description)).toEqual([
+      `VLAN description contains characters that are not allowed: ${token}`,
+    ]);
+  });
+
+  it('keeps null and omitted descriptions', () => {
+    expect(UpdateVlanRequestSchema.parse({}).description).toBeUndefined();
+    expect(UpdateVlanRequestSchema.parse({ description: null }).description).toBeNull();
+  });
+
+  it('accepts an unchanged stored legacy description and rejects a changed one', () => {
+    const legacy = 'rack 3/row';
+    expect(vlanDescriptionInputSchema(legacy).parse(legacy)).toBe(legacy);
+    expect(vlanDescriptionInputSchema(`  ${legacy}  `).parse(`  ${legacy}  `)).toBe(legacy);
+    expect(vlanDescriptionInputSchema(legacy).safeParse('rack 3/row extra').success).toBe(false);
+    expect(vlanDescriptionInputSchema(null).safeParse(legacy).success).toBe(false);
+    expect(vlanDescriptionInputSchema('   ').safeParse(legacy).success).toBe(false);
+    expect(vlanDescriptionInputSchema('   ').parse('   ')).toBe('');
+  });
+
+  it('accepts an edit body that omits a legacy description and rejects one that resends it', () => {
+    const editBody = {
+      name: 'servers',
+      vid: 300,
+      status: 'ACTIVE' as const,
+      role: null,
+      vrfId: null,
+      zoneId: null,
+      vlanGroupId: null,
+      tagServers: true,
+      tagBridges: true,
+    };
+    expect(UpdateVlanRequestSchema.safeParse(editBody).success).toBe(true);
+    expect(UpdateVlanRequestSchema.safeParse({ ...editBody, description: 'rack 3/row' }).success).toBe(false);
+    expect(UpdateVlanRequestSchema.safeParse({ ...editBody, description: 'customer traffic' }).success).toBe(true);
   });
 });
 

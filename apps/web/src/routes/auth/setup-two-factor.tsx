@@ -11,7 +11,7 @@ import { InputOTP, InputOTPGroup, InputOTPSlot } from '@repo/ui/components/input
 import { Label } from '@repo/ui/components/label';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useCopyToClipboard } from '@repo/ui/hooks/use-copy-to-clipboard';
-import { BRAND_NAME } from '~/lib/branding';
+import { BRAND_NAME, BRAND_SLUG } from '~/lib/branding';
 import { sanitizeRedirect } from '~/lib/safe-redirect';
 
 const searchSchema = z.object({
@@ -110,7 +110,7 @@ export function SetupTwoFactorPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${BRAND_NAME.toLowerCase()}-backup-codes.txt`;
+    a.download = `${BRAND_SLUG}-backup-codes.txt`;
     a.click();
     URL.revokeObjectURL(url);
   };

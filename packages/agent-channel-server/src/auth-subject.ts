@@ -13,9 +13,10 @@ export interface DiscoverySubject {
   expiresAt: number;
 }
 
-// A bridge host's agent (the DEB replacement). Distinct from 'device' so authorization on the
-// setup.* secret-delivery jobs can tell a bootstrap-eligible bridge from arbitrary bare metal.
-export interface BridgeSubject {
+// A zone controller host's agent (the DEB replacement). Distinct from 'device' so authorization on the
+// setup.* secret-delivery jobs can tell a bootstrap-eligible zone controller from arbitrary bare metal.
+// The `kind` literal and `bridgeId` member are wire values and stay.
+export interface ZctrlSubject {
   kind: 'bridge';
   bridgeId: string;
   issuedAt: number;
@@ -31,4 +32,7 @@ export interface BootstrapSubject {
   expiresAt: number;
 }
 
-export type AuthSubject = DeviceSubject | DiscoverySubject | BridgeSubject | BootstrapSubject;
+export type AuthSubject = DeviceSubject | DiscoverySubject | ZctrlSubject | BootstrapSubject;
+
+/** @deprecated Use `ZctrlSubject`. */
+export type BridgeSubject = ZctrlSubject;

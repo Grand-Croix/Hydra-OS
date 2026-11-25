@@ -10,7 +10,9 @@ export {
   SYSTEM_ROLE_SLUG_BY_MEMBERSHIP_ROLE,
   isMutatingPermission,
   isOwnerCapable,
+  membershipRoleForRole,
   normalizePermissionSet,
+  operatorScopeKeys,
   ownerManagementLockKey,
   permissionKey,
   permissionsBelongToCatalog,
@@ -18,11 +20,15 @@ export {
   roleBelongsToCatalog,
   rolePermissionKeys,
   strictlyDominates,
+  tenantScopeCatalog,
 } from './types';
 export type {
+  PermissionAudienceOptions,
   PermissionDefinition,
   RbacConfig,
   RolePermissionSource,
+  RoleSnapshot,
+  RoleUpdateEmit,
   SystemRoleDefinition,
   TransactionEmit,
 } from './types';

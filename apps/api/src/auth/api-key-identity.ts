@@ -2,6 +2,11 @@ import { UnauthorizedException } from '@nestjs/common';
 import { resolveEffectiveApiKeyPermissions } from '@repo/auth';
 import { RbacResolverService } from '@repo/auth/rbac';
 
+import {
+  apiKeyAudienceFacts,
+  type AudienceFacts,
+  type OperatorAudienceService,
+} from '../common/authz/operator-audience';
 import { PrismaClient } from '../prisma/prisma.client';
 import { AuthRepository } from './auth.repo';
 import { AuthType, type ApiKeyContext, type BaseIdentityContext } from './identity-context';
@@ -18,8 +23,10 @@ export async function buildApiKeyIdentityContext(
     prisma: Pick<PrismaClient, 'apiKey'>;
     repo: Pick<AuthRepository, 'findOrganizationMember'>;
     rbacResolver: Pick<RbacResolverService, 'resolveEffectivePermissions'>;
+    operatorAudience: Pick<OperatorAudienceService, 'isOperatorAudience'>;
     logger: IdentityLogger;
   },
+  facts: Pick<AudienceFacts, 'onStaffHost'>,
 ): Promise<BaseIdentityContext & ApiKeyContext> {
   const keyRecord = await deps.prisma.apiKey.findUnique({
     where: { id: key.id },
@@ -41,9 +48,12 @@ export async function buildApiKeyIdentityContext(
   assertOrganizationNotDeleted(member.organization);
   assertUserNotBanned(member.user);
 
+  const operatorAudience = deps.operatorAudience.isOperatorAudience(
+    apiKeyAudienceFacts(member.organization, member.user.id, facts.onStaffHost),
+  );
   const permissionResolution = resolveEffectiveApiKeyPermissions(
     keyRecord?.permissions,
-    await deps.rbacResolver.resolveEffectivePermissions(member.assignedRoleId),
+    await deps.rbacResolver.resolveEffectivePermissions(member.assignedRoleId, { operatorAudience }),
   );
   if (permissionResolution.malformed) {
     deps.logger.warn('API key has malformed permission scope');

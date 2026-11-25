@@ -1,5 +1,6 @@
 import type { DcimRackRole } from '@repo/api-client';
 
+import { ListingTabs } from '@repo/domain-ui/components/listing-tabs';
 import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
 import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import { useServerTable } from '@repo/domain-ui/hooks/use-server-table';
@@ -17,6 +18,7 @@ import { EntityChip, entityIcon } from '~/components/entity-chip';
 import { EntityPanel } from '~/components/entity-panel';
 import { useIsInstanceOperator } from '~/hooks/use-is-instance-operator';
 import { tsr } from '~/lib/api';
+import { RACK_GROUP_TABS } from '~/lib/listing-tabs';
 
 const RackRoleIcon = entityIcon('rackRole');
 
@@ -72,7 +74,9 @@ function RackRolesPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Rack Roles" description="Functional roles a rack can serve." actions={createButton} />
+      <PageHeader title="Rack Roles" description="Functional roles a rack can serve." actions={createButton}>
+        <ListingTabs tabs={RACK_GROUP_TABS} />
+      </PageHeader>
       {isBlankSlate ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">

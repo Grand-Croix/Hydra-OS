@@ -6,18 +6,28 @@ import { useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
-import { EMAIL_MAX_LENGTH, EmailSchema, OrganizationNameSchema } from '@repo/api-client';
+import { EMAIL_MAX_LENGTH, EmailSchema, OrganizationCountrySchema, OrganizationNameSchema } from '@repo/api-client';
 import { useSession } from '@repo/auth/client';
+import {
+  ORGANIZATION_METADATA_HINT,
+  type OrganizationProfile,
+  organizationProfileBody,
+  organizationProfileDefaults,
+  organizationProfileFormSchema,
+} from '@repo/domain-ui/form/organization-profile-form';
 import { Badge } from '@repo/ui/components/badge';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Separator } from '@repo/ui/components/separator';
 import { FormCountrySelect } from '@repo/ui/form/form-country-select';
 import { FormInput } from '@repo/ui/form/form-input';
+import { FormTextarea } from '@repo/ui/form/form-textarea';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { formatShortDate } from '@repo/utils';
 import { BootScreen } from '~/components/boot-screen';
 import { SsoSettingsCard } from '~/components/sso-settings-card';
+import { ORGANIZATIONS_QUERY } from '~/hooks/organizations-query';
+import { activeOrganizationIdOf } from '~/hooks/use-active-organization-id';
 import { tsr } from '~/lib/api';
 import { PluginSlot } from '~/plugin-host/plugin-slot';
 
@@ -26,13 +36,14 @@ export const Route = createFileRoute('/_app/organizations/settings')({
   component: SettingsPage,
 });
 
-const updateOrganizationSchema = z.object({
-  name: OrganizationNameSchema,
-  email: EmailSchema.or(z.literal('')).optional(),
-  country: z.string().max(100).optional(),
-});
+const updateOrganizationSchema = (organization: OrganizationProfile | null) =>
+  organizationProfileFormSchema(organization).extend({
+    name: OrganizationNameSchema,
+    email: EmailSchema.or(z.literal('')).optional(),
+    country: OrganizationCountrySchema,
+  });
 
-type UpdateOrganizationFormData = z.infer<typeof updateOrganizationSchema>;
+type UpdateOrganizationFormData = z.infer<ReturnType<typeof updateOrganizationSchema>>;
 
 function SettingsSkeleton() {
   return <BootScreen />;
@@ -46,16 +57,14 @@ function SettingsPage() {
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  const activeOrgId = (session?.session as { activeOrganizationId?: string } | undefined)?.activeOrganizationId;
+  const activeOrgId = activeOrganizationIdOf(session);
 
-  const { data: organizationsData } = tsr.listOrganizations.useQuery({
-    queryKey: ['organizations'],
-    queryData: { query: { pageSize: 100 } },
-  });
+  const { data: organizationsData } = tsr.listOrganizations.useQuery(ORGANIZATIONS_QUERY);
 
   const activeOrg = organizationsData?.body?.data?.find((o) => o.id === activeOrgId);
   const canEdit = activeOrg?.permissions?.includes('organization:update') ?? false;
   const canConfigureSso = activeOrg?.permissions?.includes('organization:configure-sso') ?? false;
+  const canManageIdentityProvider = activeOrg?.permissions?.includes('organization:manage-identity-provider') ?? false;
 
   const { data: orgData, isLoading } = tsr.getOrganization.useQuery({
     queryKey: ['organization', activeOrgId],
@@ -66,11 +75,13 @@ function SettingsPage() {
   const organization = orgData?.status === 200 ? orgData.body : null;
 
   const form = useForm<UpdateOrganizationFormData>({
-    resolver: zodResolver(updateOrganizationSchema),
+    resolver: zodResolver(updateOrganizationSchema(organization)),
     defaultValues: {
       name: '',
       email: '',
       country: '',
+      logo: '',
+      metadata: '',
     },
   });
 
@@ -80,6 +91,7 @@ function SettingsPage() {
         name: organization.name,
         email: organization.email ?? '',
         country: organization.country ?? '',
+        ...organizationProfileDefaults(organization),
       });
     }
   }, [organization, form]);
@@ -87,7 +99,7 @@ function SettingsPage() {
   const updateMutation = tsr.updateOrganization.useMutation();
 
   const onSubmit = async (data: UpdateOrganizationFormData) => {
-    if (!activeOrgId) return;
+    if (!activeOrgId || !organization) return;
 
     setSaveSuccess(false);
     setSaveError(null);
@@ -97,6 +109,7 @@ function SettingsPage() {
         name: data.name,
         email: data.email || null,
         country: data.country || null,
+        ...organizationProfileBody(data, organization),
       },
     });
 
@@ -149,6 +162,22 @@ function SettingsPage() {
                 name="country"
                 label="Country"
                 description="Country where your organization is based."
+                disabled={!canEdit}
+              />
+              <FormInput
+                control={form.control}
+                name="logo"
+                label="Logo URL"
+                placeholder="https://example.com/logo.png"
+                disabled={!canEdit}
+              />
+              <FormTextarea
+                control={form.control}
+                name="metadata"
+                label="Metadata"
+                placeholder='{"costCenter": "R&D"}'
+                description={ORGANIZATION_METADATA_HINT}
+                className="font-mono text-xs"
                 disabled={!canEdit}
               />
 
@@ -216,7 +245,11 @@ function SettingsPage() {
         </Card>
       </div>
 
-      <SsoSettingsCard organizationId={organization.id} canConfigure={canConfigureSso} />
+      <SsoSettingsCard
+        organizationId={organization.id}
+        canConfigure={canConfigureSso}
+        canManageIdentityProvider={canManageIdentityProvider}
+      />
 
       {activeOrgId && <PluginSlot name="organization-settings-extras" organizationId={activeOrgId} />}
     </div>

@@ -1,8 +1,8 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { DhcpLease } from '@repo/api-client';
-import { DhcpLeaseReaderService } from 'src/brokkr-bridge/dhcp/dhcp-lease-reader.service';
 import { ContextService } from 'src/common/context/context.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { DhcpLeaseReaderService } from 'src/zctrl/dhcp/dhcp-lease-reader.service';
 
 @Injectable()
 export class DhcpLeasesService {

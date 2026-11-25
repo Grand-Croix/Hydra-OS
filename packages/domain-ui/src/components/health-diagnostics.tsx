@@ -13,7 +13,7 @@ import { HEALTH_SUMMARY_POLL_MS } from '../hooks/poll-intervals';
 import { diagnosticsKeys, useDiagnosticsApi } from '../hooks/use-diagnostics-api';
 import { type ServerColumnDef, useServerTable } from '../hooks/use-server-table';
 import { DeviceHealthSummaryCard } from './device-health-summary-card';
-import type { DiagnosticDevice } from './diagnostic-header-lines';
+import type { DiagnosticDevice } from './diagnostic-header-facts';
 import { HEALTH_CHECK_COLUMNS, HealthCheckStatusIcon, isDormantCheck } from './health-check-status-icon';
 import { ServerDataTable } from './server-data-table';
 
@@ -127,7 +127,7 @@ export function HealthHistoryCard({ deviceId, deployedOs }: { deviceId: string; 
           meta={query.data?.meta}
           isPending={query.isPending}
           isFetching={query.isFetching && !query.isPending}
-          emptyMessage="No health change recorded in the last 7 days. The bridge writes a row only when a result changes."
+          emptyMessage="No health change recorded in the last 7 days. The zone controller writes a row only when a result changes."
         />
       </CardContent>
     </Card>

@@ -37,7 +37,7 @@ export class InventoryPresenter {
         // Deliberately no privateIpv4: GET /inventory is @Public() and un-tenant-
         // scoped; private topology is served only on authenticated surfaces.
         ipv6: ServerSpecHelper.ipv6(device),
-        networkType: device.networkType,
+        egressType: ServerSpecHelper.egressType(device),
         vpcCapable: device.server?.vpcCapable ?? false,
       },
       specs: {

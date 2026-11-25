@@ -19,10 +19,11 @@ teardown() {
   rm -rf "$MOCKBIN" "$MOCKLOG"
 }
 
-@test "install_nix_and_direnv reports each tool it skipped" {
+@test "the tool install reports each tool it skipped" {
   run env BROKK_BOOTSTRAP_LIB=1 bash -c '
     . apps/local-sim/provisioning/bootstrap.sh
-    install_nix_and_direnv
+    install_nix
+    install_direnv_and_devenv
   '
   [ "$status" -eq 0 ]
   [[ "$output" == *"nix already installed"* ]]
@@ -30,10 +31,11 @@ teardown() {
   [[ "$output" == *"devenv already installed"* ]]
 }
 
-@test "install_nix_and_direnv installs nothing when the tools are present" {
+@test "the tool install installs nothing when the tools are present" {
   run env BROKK_BOOTSTRAP_LIB=1 bash -c '
     . apps/local-sim/provisioning/bootstrap.sh
-    install_nix_and_direnv
+    install_nix
+    install_direnv_and_devenv
   '
   [ "$status" -eq 0 ]
   run cat "$MOCKLOG"
@@ -137,7 +139,8 @@ major" ]
   stub_nix_log
   run env BROKK_BOOTSTRAP_LIB=1 bash -c '
     . apps/local-sim/provisioning/bootstrap.sh
-    install_nix_and_direnv
+    install_nix
+    install_direnv_and_devenv
   '
   [ "$status" -eq 0 ]
   run cat "$MOCKLOG"
@@ -178,4 +181,31 @@ major" ]
   [[ "$output" != *"is below the"* ]]
   run cat "$MOCKLOG"
   [ "$output" = "" ]
+}
+
+@test "the bootstrap trusts the user and adds the cache before it installs devenv" {
+  for os in linux-gnu darwin; do
+    run env BROKK_BOOTSTRAP_LIB=1 HOME="$BATS_TEST_TMPDIR" XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" STUB_OS="$os" bash -c '
+      . apps/local-sim/provisioning/bootstrap.sh
+      DIR="$PWD/apps/local-sim/provisioning"
+      for f in install_nix ensure_nix_trusted_user ensure_team_nix_cache install_direnv_and_devenv; do
+        eval "$f() { echo \"step:$f\"; }"
+      done
+      for f in install_docker_macos hook_direnv allow_repo print_next_steps; do
+        eval "$f() { :; }"
+      done
+      needs_os_packages() { return 1; }
+      uname() { echo arm64; }
+      OSTYPE="$STUB_OS"
+      bootstrap_main | grep "^step:" | tr "\n" " "
+    '
+    [ "$status" -eq 0 ]
+    [ "$output" = "step:install_nix step:ensure_nix_trusted_user step:ensure_team_nix_cache step:install_direnv_and_devenv " ]
+  done
+}
+
+@test "the bootstrap finds the team cache script next to itself" {
+  [ -f apps/local-sim/provisioning/nix-cache-trust.sh ]
+  run grep -c '"$DIR/nix-cache-trust.sh"' apps/local-sim/provisioning/bootstrap.sh
+  [ "$output" -eq 1 ]
 }

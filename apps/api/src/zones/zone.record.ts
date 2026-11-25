@@ -6,7 +6,7 @@ import {
   type CreateZoneRequest,
   type Zone,
   type ZoneAddressPersistence,
-  type ZoneBridge,
+  type ZoneController,
   type ZoneListItem,
 } from '@repo/api-client';
 import type { PaginatedResult, PaginationQuery } from '@repo/database/pagination';
@@ -185,7 +185,7 @@ export class ZoneRecord extends createActiveRecord(ZonePersistenceSchema, 'zone'
     return this.data.deletedAt !== null;
   }
 
-  toResponse(bridges: ZoneBridge[] = []): Zone {
+  toResponse(zctrls: ZoneController[] = []): Zone {
     return {
       id: this.data.id,
       name: this.data.name,
@@ -197,7 +197,7 @@ export class ZoneRecord extends createActiveRecord(ZonePersistenceSchema, 'zone'
         : null,
       primaryAddress: this.primaryAddress ? toZoneAddress(this.primaryAddress) : null,
       shippingAddress: this.shippingAddress ? toZoneAddress(this.shippingAddress) : null,
-      bridges,
+      bridges: zctrls,
       createdAt: this.data.createdAt,
       updatedAt: this.data.updatedAt,
     };

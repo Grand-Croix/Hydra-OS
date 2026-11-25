@@ -7,7 +7,6 @@ interface PrefixChangeSet {
   vrfId: boolean;
   parentId: boolean;
   vlanId: boolean;
-  gatewayIpId: boolean;
   vrrpVipId: boolean;
   prefixRoleId: boolean;
   bondParameters: boolean;
@@ -31,7 +30,6 @@ export class PrefixEntity {
       vrfId: false,
       parentId: false,
       vlanId: false,
-      gatewayIpId: false,
       vrrpVipId: false,
       prefixRoleId: false,
       bondParameters: false,
@@ -52,7 +50,6 @@ export class PrefixEntity {
         vrfId: input.vrfId ?? null,
         parentId: input.parentId ?? null,
         vlanId: null,
-        gatewayIpId: null,
         vrrpVipId: null,
         associatedPrefixId: null,
         prefixRoleId: input.prefixRoleId ?? null,
@@ -101,10 +98,6 @@ export class PrefixEntity {
     return this._isNew || this._changes.vrfId || this._changes.vlanId;
   }
 
-  get shouldValidateGateway(): boolean {
-    return this._isNew || this._changes.vrfId || this._changes.gatewayIpId;
-  }
-
   get shouldValidatePrefixRole(): boolean {
     return (this._isNew || this._changes.prefixRoleId) && this._prefix.prefixRoleId !== null;
   }
@@ -128,17 +121,15 @@ export class PrefixEntity {
       this._prefix.vrfId = input.vrfId ?? null;
       this._changes.vrfId = true;
     }
-    if (input.parentId !== undefined) {
+    // Value-diffed like vrfId: the edit form force-writes the unchanged parentId every PATCH, and
+    // re-validating would fail unrelated edits with "Parent prefix not found" once the parent is archived.
+    if (input.parentId !== undefined && (input.parentId ?? null) !== this._prefix.parentId) {
       this._prefix.parentId = input.parentId ?? null;
       this._changes.parentId = true;
     }
     if (input.vlanId !== undefined) {
       this._prefix.vlanId = input.vlanId ?? null;
       this._changes.vlanId = true;
-    }
-    if (input.gatewayIpId !== undefined) {
-      this._prefix.gatewayIpId = input.gatewayIpId ?? null;
-      this._changes.gatewayIpId = true;
     }
     // Value-diffed like vrfId: the edit form force-writes the unchanged prefixRoleId every PATCH;
     // presence-tracking would re-run ensurePrefixRole on unrelated edits (a needless DB query).
@@ -154,16 +145,6 @@ export class PrefixEntity {
       this._prefix.description = input.description || null;
       this._changes.description = true;
     }
-  }
-
-  setGateway(gatewayIpId: string): void {
-    this._prefix.gatewayIpId = gatewayIpId;
-    this._changes.gatewayIpId = true;
-  }
-
-  clearGateway(): void {
-    this._prefix.gatewayIpId = null;
-    this._changes.gatewayIpId = true;
   }
 
   setVrrpVip(vrrpVipId: string): void {

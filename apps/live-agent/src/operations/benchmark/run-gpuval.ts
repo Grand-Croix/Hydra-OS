@@ -1,5 +1,5 @@
-import { gpuvalReport, type GpuvalReport, type OperationInput } from '@repo/bridge-agent-protocol';
 import { isRecord } from '@repo/utils';
+import { gpuvalReport, type GpuvalReport, type OperationInput } from '@repo/zctrl-agent-protocol';
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';

@@ -24,8 +24,8 @@
     "@hydrahost/plugin-sdk": "workspace:*",
     "@repo/agent-channel-client": "workspace:*",
     "@repo/agent-runtime": "workspace:*",
-    "@repo/bridge-agent-protocol": "workspace:*",
     "@repo/utils": "workspace:*",
+    "@repo/zctrl-agent-protocol": "workspace:*",
     "js-yaml": "^4.3.0",
     "nunjucks": "^3.2.4",
     "zod": "^3.23.8"

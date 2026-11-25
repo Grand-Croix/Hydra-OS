@@ -133,7 +133,7 @@ describe('DeviceContextBuilder.build', () => {
     ]);
   });
 
-  it('rejects a zoneless device with 400 instead of rendering a firewall with no bridge subnets', async () => {
+  it('rejects a zoneless device with 400 instead of rendering a firewall with no zone-controller subnets', async () => {
     prisma.device.findUnique.mockResolvedValue({ ...DEVICE, zoneId: null, zone: null });
 
     const result = builder.build('device-1', { orgAgnosticPrefixes: true });

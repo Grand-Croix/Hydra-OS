@@ -30,7 +30,10 @@ export class ZoneAclEventSubscriber implements OnModuleInit, OnModuleDestroy {
 
   private async onCreated(payload: BrokkrEventMap['zone.created']): Promise<void> {
     try {
-      await this.provisioner.provisionZone(payload.id);
+      // Provisions the ACL only: `zone.created` carries no actor to attribute a zone-secret write
+      // to (same gap as the cron in zone-acl-run.service.ts) — a manual provision run writes it.
+      const existingAcls = await this.provisioner.listExistingZoneAcls();
+      await this.provisioner.provisionZone(payload.id, existingAcls.get(payload.id));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.error(`zone.created handler failed for zone ${payload.id}: ${message}`);

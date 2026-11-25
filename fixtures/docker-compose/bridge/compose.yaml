@@ -10,7 +10,7 @@
 
 services:
   brokkr-bridge:
-    image: ${BROKKR_BRIDGE_IMAGE}
+    image: ${HYDRAOS_ZCTRL_IMAGE}
     # Host networking: this is a single-service stack on the site machine, next to the bare
     # metal. The bridge drives real hardware — PXE/DHCP/TFTP and the VRRP floating IP must live
     # on the host's real NICs (an isolated container netns can't serve the site L2), so it
@@ -48,6 +48,8 @@ services:
       # At-rest key for device secrets (AES-256). Set + keep stable in .env.
       BRIDGE_AT_REST_KEY: ${BRIDGE_AT_REST_KEY}
       REDIS_ENABLED: 'true'
+      # The hub's Redis has no TLS here, and the bridge refuses plaintext to a remote host without this.
+      REDIS_ALLOW_PLAINTEXT: 'true'
       REDIS_URL: ${REDIS_URL}
       REDIS_PREFIX: ${BROKKR_ZONE_ID}
       BROKKR_ZONE_ID: ${BROKKR_ZONE_ID}

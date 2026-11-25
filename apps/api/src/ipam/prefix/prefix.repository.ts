@@ -19,7 +19,7 @@ import {
   ValidatePrefixGatewayRequest,
   ValidatePrefixGatewayResult,
 } from '@repo/api-client';
-import { type PrefixTreeRow, prefixTreeRowsSql, Prisma, TagObjectType } from '@repo/database';
+import { IpStatus as DbIpStatus, type PrefixTreeRow, prefixTreeRowsSql, Prisma, TagObjectType } from '@repo/database';
 import type { PaginatedResult } from '@repo/database/pagination';
 import {
   type BootIdentity,
@@ -28,6 +28,7 @@ import {
   DHCP_CONFIG_COLUMNS,
   type DhcpConfigRow,
   dhcpConfigSetSql,
+  dnsOverrideSetSql,
   findBootPrefixForDevice,
   postgresError,
   readDhcpConfig,
@@ -40,7 +41,7 @@ import { changelogSnapshot, nextFreeIpv4Prefix, parseCidr, prefixSize, prefixUti
 import { ContextService } from 'src/common/context/context.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { z } from 'zod';
-import { getBridgesInZoneFromPrisma } from '../../zones/bridge-zone-adapter';
+import { getZctrlsInZoneFromPrisma } from '../../zones/zctrl-zone-adapter';
 import { zoneAclLockKey } from '../../zones/zone-redis-acl.util';
 import { BaseIpamRepository, type IpamQueryExecutor } from '../shared/base-ipam.repository';
 import { IpAddressRow, PrefixOverlapRow, PrefixReadRow, PrefixRow, PrefixUtilizationRow } from '../shared/ipam.types';
@@ -59,7 +60,6 @@ const READ_SELECT = Prisma.sql`
     p."vrfId",
     p."parentId",
     p."vlanId",
-    p."gatewayIpId",
     p."vrrpVipId",
     p."associatedPrefixId",
     p."prefixRoleId",
@@ -75,6 +75,7 @@ const READ_SELECT = Prisma.sql`
     parent.prefix::text AS "parentPrefix",
     assoc.prefix::text AS "associatedPrefix",
     gw.address::text AS "gatewayIpAddress",
+    gw."gatewayIpId" AS "gatewayIpId",
     vip.address::text AS "vrrpVipAddress",
     (
       SELECT count(*)::int FROM "IpAddress" ip
@@ -102,7 +103,13 @@ const READ_FROM = Prisma.sql`
   LEFT JOIN "Vlan" vlan ON vlan.id = p."vlanId"
   LEFT JOIN "IpamPrefixVlanRole" role ON role.id = p."prefixRoleId"
   LEFT JOIN "Prefix" assoc ON assoc.id = p."associatedPrefixId"
-  LEFT JOIN "IpAddress" gw ON gw.id = p."gatewayIpId"
+  LEFT JOIN LATERAL (
+    SELECT gwip.address, gwip.id AS "gatewayIpId" FROM "Gateway" g
+    JOIN "IpAddress" gwip ON gwip.id = g."gatewayIpId" AND gwip."deletedAt" IS NULL
+    WHERE g."prefixId" = p.id AND family(gwip.address) = 4
+    ORDER BY g."routingPriority" ASC NULLS LAST, gwip.address ASC
+    LIMIT 1
+  ) gw ON TRUE
   LEFT JOIN "IpAddress" vip ON vip.id = p."vrrpVipId"
   LEFT JOIN "Prefix" parent ON parent.id = (
     SELECT c.id FROM "Prefix" c
@@ -115,15 +122,6 @@ const READ_FROM = Prisma.sql`
   )`;
 
 export type PrefixDetailWithoutTags = Omit<PrefixDetail, 'tags'>;
-
-// Must match the default the bridge-presence reconciler's ensureGateways writes: it is the only
-// ownership signal — a Gateway row at this priority is auto-managed, any other value is operator-set.
-const AUTO_MANAGED_ROUTING_PRIORITY = 100;
-
-export interface GatewaySyncResult {
-  action: 'created' | 'updated' | 'removed' | 'noop';
-  customRowPreserved: boolean;
-}
 
 export type DhcpAutoEnableOutcome = 'enabled' | 'already-configured' | 'ineligible' | 'not-found';
 
@@ -271,20 +269,6 @@ export class PrefixRepository extends BaseIpamRepository {
     );
   }
 
-  async ensureGateway(entity: PrefixEntity, prefixId: string, executor: IpamQueryExecutor = this): Promise<void> {
-    if (!entity.shouldValidateGateway) {
-      return;
-    }
-
-    await this.validatePrefixGateway({
-      prefixId,
-      gatewayIpId: entity.state.gatewayIpId,
-      candidatePrefix: entity.state.prefix,
-      candidateVrfId: entity.state.vrfId,
-      executor,
-    });
-  }
-
   async ensureVrrpVip(entity: PrefixEntity, prefixId: string, executor: IpamQueryExecutor = this): Promise<void> {
     // Invariants (VIP-bearing prefix must be PRIMARY-role; VIP's IP must share the prefix's VRF) can only break on a VIP (re)assign, role change, or VRF move — gate on those three.
     const vrfMoving = entity.changes.vrfId;
@@ -353,7 +337,7 @@ export class PrefixRepository extends BaseIpamRepository {
   async composeVrrpVip(
     prefixId: string,
   ): Promise<{ vip: string; ifaceByBridge: Record<string, string>; garpCount: number } | null> {
-    // INNER JOINs: no live-bridge binding → null (mirrors listAllVrrpVipBearingPrefixes); the Device join filters soft-deleted bridges so a deprovisioned bridge's iface is never published.
+    // INNER JOINs: no live zone controller binding → null (mirrors listAllVrrpVipBearingPrefixes); the Device join filters soft-deleted zone controllers so a deprovisioned zone controller's iface is never published.
     const rows = await this.queryRaw<Array<{ vip: string; ifaceByBridge: Record<string, string>; garpCount: number }>>`
       SELECT
         (host(ip.address) || '/' || masklen(p.prefix)::text) AS vip,
@@ -379,9 +363,9 @@ export class PrefixRepository extends BaseIpamRepository {
     zoneId: string | null;
     vrfId: string | null;
     cidr: string;
-  }): Promise<{ vipAddress: string | null; bridgeIps: string[] }> {
+  }): Promise<{ vipAddress: string | null; zctrlIps: string[] }> {
     // Path 1: VRRP VIP takes precedence as the single serving address — but only when it resolves to a
-    // live IPv4 row; a stale/missing/non-IPv4 vrrpVipId falls through to the bridge-NIC query below.
+    // live IPv4 row; a stale/missing/non-IPv4 vrrpVipId falls through to the zone controller NIC query below.
     if (prefix.vrrpVipId) {
       const rows = await this.queryRaw<Array<{ ip: string }>>`
         SELECT host(ip.address) AS ip
@@ -393,12 +377,12 @@ export class PrefixRepository extends BaseIpamRepository {
         LIMIT 1
       `;
       const vipAddress = rows[0]?.ip ?? null;
-      if (vipAddress) return { vipAddress, bridgeIps: [] };
+      if (vipAddress) return { vipAddress, zctrlIps: [] };
     }
 
-    // Path 2: no usable VIP — find bridge NIC IPs within this prefix, matching the reservation
+    // Path 2: no usable VIP — find zone controller NIC IPs within this prefix, matching the reservation
     // derivation's IPAM scope (org + VRF + ACTIVE) so out-of-scope IPs never leak into next-server/DNS.
-    if (!prefix.zoneId) return { vipAddress: null, bridgeIps: [] };
+    if (!prefix.zoneId) return { vipAddress: null, zctrlIps: [] };
 
     const rows = await this.queryRaw<Array<{ ip: string }>>`
       SELECT host(ip.address) AS ip
@@ -420,10 +404,10 @@ export class PrefixRepository extends BaseIpamRepository {
         AND family(ip.address) = 4
       ORDER BY ip.address
     `;
-    return { vipAddress: null, bridgeIps: rows.map((r) => r.ip) };
+    return { vipAddress: null, zctrlIps: rows.map((r) => r.ip) };
   }
 
-  // Excludes soft-deleted bridge Devices (matching composeVrrpVip) so a stale binding doesn't prefill a row that assertBridgesInZone would 400 on save.
+  // Excludes soft-deleted zone controller Devices (matching composeVrrpVip) so a stale binding doesn't prefill a row that assertZctrlsInZone would 400 on save.
   async listPrefixVrrpBindings(prefixId: string): Promise<PrefixVrrpBinding[]> {
     const rows = await this.queryRaw<Array<{ bridgeId: string; bridgeName: string; iface: string }>>`
       SELECT b."bridgeId", d.name AS "bridgeName", b.iface
@@ -441,14 +425,14 @@ export class PrefixRepository extends BaseIpamRepository {
     }));
   }
 
-  // Atom map keys must be live bridges serving this zone — a cross-zone id would publish an iface no bridge reads; the zone is already org-validated by requireLiveZone.
-  async assertBridgesInZone(zoneId: string, bridgeIds: string[]): Promise<void> {
-    if (bridgeIds.length === 0) return;
-    const zoneBridges = await getBridgesInZoneFromPrisma(this.prisma, zoneId);
-    const valid = new Set(zoneBridges.map((bridge) => bridge.id));
-    const invalid = bridgeIds.filter((id) => !valid.has(id));
+  // Atom map keys must be live zone controllers serving this zone — a cross-zone id would publish an iface no zone controller reads; the zone is already org-validated by requireLiveZone.
+  async assertZctrlsInZone(zoneId: string, zctrlIds: string[]): Promise<void> {
+    if (zctrlIds.length === 0) return;
+    const zoneZctrls = await getZctrlsInZoneFromPrisma(this.prisma, zoneId);
+    const valid = new Set(zoneZctrls.map((zctrl) => zctrl.id));
+    const invalid = zctrlIds.filter((id) => !valid.has(id));
     if (invalid.length > 0) {
-      throw new BadRequestException('One or more VRRP bindings reference a bridge not in this prefix’s zone');
+      throw new BadRequestException('One or more VRRP bindings reference a zone controller not in this prefix’s zone');
     }
   }
 
@@ -457,14 +441,14 @@ export class PrefixRepository extends BaseIpamRepository {
     bindings: Array<{ bridgeId: string; iface: string }>,
     executor: IpamQueryExecutor,
   ): Promise<void> {
-    const byBridge = (a: { bridgeId: string }, b: { bridgeId: string }) => a.bridgeId.localeCompare(b.bridgeId);
+    const byZctrl = (a: { bridgeId: string }, b: { bridgeId: string }) => a.bridgeId.localeCompare(b.bridgeId);
     const before = (
       await executor.queryRaw<Array<{ bridgeId: string; iface: string }>>`
         SELECT "bridgeId", iface FROM "PrefixVrrpBinding" WHERE "prefixId" = ${prefixId}
       `
     )
       .map(({ bridgeId, iface }) => ({ bridgeId, iface }))
-      .sort(byBridge);
+      .sort(byZctrl);
     await executor.executeRaw`DELETE FROM "PrefixVrrpBinding" WHERE "prefixId" = ${prefixId}`;
     for (const binding of bindings) {
       await executor.executeRaw`
@@ -472,7 +456,7 @@ export class PrefixRepository extends BaseIpamRepository {
         VALUES (gen_random_uuid(), ${prefixId}, ${binding.bridgeId}, ${binding.iface}, now(), now())
       `;
     }
-    const after = bindings.map(({ bridgeId, iface }) => ({ bridgeId, iface })).sort(byBridge);
+    const after = bindings.map(({ bridgeId, iface }) => ({ bridgeId, iface })).sort(byZctrl);
     // binding row ids change on every replace, so the changelog keys the whole set by its prefix
     if (JSON.stringify(before) === JSON.stringify(after)) return;
     await this.writeAudit('PrefixVrrpBinding', prefixId, { bindings: before }, { bindings: after }, executor);
@@ -532,7 +516,70 @@ export class PrefixRepository extends BaseIpamRepository {
     if (!config) {
       throw new NotFoundException('Prefix not found');
     }
-    return config;
+    return { ...config, gatewayIp: await this.resolvePrefixGatewayIp(prefixId) };
+  }
+
+  /** The primary Gateway row's address (DHCP option 3); null when the prefix has none. */
+  async resolvePrefixGatewayIp(prefixId: string): Promise<string | null> {
+    const rows = await this.prisma.$queryRaw<Array<{ address: string }>>`
+      SELECT host(ip.address) AS address
+      FROM "Gateway" g
+      JOIN "IpAddress" ip ON ip.id = g."gatewayIpId" AND ip."deletedAt" IS NULL
+      WHERE g."prefixId" = ${prefixId}
+      ORDER BY g."routingPriority" ASC NULLS LAST, ip.address ASC
+      LIMIT 1
+    `;
+    return rows[0]?.address ?? null;
+  }
+
+  private async findActiveIpId(address: string, vrfId: string | null): Promise<string | null> {
+    const rows = await this.prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM "IpAddress"
+      WHERE host(address) = host(${address}::inet)
+        AND "organizationId" = ${this.contextService.organizationId}
+        AND ("vrfId" IS NOT DISTINCT FROM ${vrfId})
+        AND "deletedAt" IS NULL
+      LIMIT 1
+    `;
+    return rows[0]?.id ?? null;
+  }
+
+  /** Containment-checked, race-safe find-or-create of the inline gateway IP; returns its IpAddress id. */
+  async resolveGatewayIpId(prefixId: string, gatewayIp: string, cidr: string): Promise<string> {
+    const contained = await this.prisma.$queryRaw<Array<{ ok: boolean }>>`
+      SELECT (${gatewayIp}::inet <<= ${cidr}::cidr) AS ok
+    `;
+    if (!contained[0]?.ok) {
+      throw new BadRequestException(`Gateway IP ${gatewayIp} is not inside prefix ${cidr}`);
+    }
+    const prefix = await this.prisma.prefix.findFirst({
+      where: { id: prefixId, deletedAt: null },
+      select: { vrfId: true },
+    });
+    if (!prefix) throw new NotFoundException('Prefix not found');
+
+    const existing = await this.findActiveIpId(gatewayIp, prefix.vrfId);
+    if (existing) return existing;
+
+    try {
+      const created = await this.prisma.ipAddress.create({
+        data: {
+          address: gatewayIp,
+          status: DbIpStatus.ACTIVE,
+          organizationId: this.contextService.organizationId,
+          vrfId: prefix.vrfId,
+        },
+        select: { id: true },
+      });
+      return created.id;
+    } catch (error) {
+      // Lost a create race with a concurrent request — the winner's row is now visible.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const raced = await this.findActiveIpId(gatewayIp, prefix.vrfId);
+        if (raced) return raced;
+      }
+      throw error;
+    }
   }
 
   async getProxyAllowlist(prefixId: string): Promise<string[]> {
@@ -572,7 +619,7 @@ export class PrefixRepository extends BaseIpamRepository {
     executor?: IpamQueryExecutor,
   ): Promise<PrefixDhcpConfig> {
     // Standalone: the UPDATE and writeAudit must share a tx so an audit failure rolls back the
-    // mode write — else the DB shows DHCP-off while the bridge keeps serving the stale enabled atom.
+    // mode write — else the DB shows DHCP-off while the zone controller keeps serving the stale enabled atom.
     if (!executor) {
       return this.transaction((tx) => this.updateDhcpConfigInner(prefixId, input, tx));
     }
@@ -826,10 +873,7 @@ export class PrefixRepository extends BaseIpamRepository {
       ),
       updated AS (
         UPDATE "Prefix" p
-        SET
-          "dnsServeDns" = ${input.serveDns},
-          "dnsUpstreamOverride" = ${input.upstreamOverride}::text[],
-          "updatedAt" = now()
+        SET ${dnsOverrideSetSql(input)}, "updatedAt" = now()
         FROM before
         WHERE p.id = ${prefixId}
           AND p."organizationId" = ${this.contextService.organizationId}
@@ -939,7 +983,6 @@ export class PrefixRepository extends BaseIpamRepository {
         }
         await this.ensureParent(entity, entity.state.id, tx);
         await this.ensureVlanCompatibility(entity, tx);
-        await this.ensureGateway(entity, entity.state.id, tx);
         await this.ensureVrrpVip(entity, entity.state.id, tx);
         await this.ensureZone(entity, tx);
         const updated = await this.save(entity, before, tx);
@@ -995,7 +1038,6 @@ export class PrefixRepository extends BaseIpamRepository {
           "vrfId",
           "parentId",
           "vlanId",
-          "gatewayIpId",
           "prefixRoleId",
           "bondParameters",
           description,
@@ -1012,7 +1054,6 @@ export class PrefixRepository extends BaseIpamRepository {
           ${entity.state.vrfId},
           ${entity.state.parentId},
           ${entity.state.vlanId},
-          ${entity.state.gatewayIpId},
           ${entity.state.prefixRoleId},
           ${entity.state.bondParameters === null ? null : JSON.stringify(entity.state.bondParameters)}::jsonb,
           ${entity.state.description},
@@ -1029,7 +1070,6 @@ export class PrefixRepository extends BaseIpamRepository {
           "vrfId",
           "parentId",
           "vlanId",
-          "gatewayIpId",
           "vrrpVipId",
           "prefixRoleId",
           "bondParameters",
@@ -1062,8 +1102,7 @@ export class PrefixRepository extends BaseIpamRepository {
           p."vrfId",
           p."parentId",
           p."vlanId",
-          p."gatewayIpId",
-          p."vrrpVipId",
+                p."vrrpVipId",
           p."prefixRoleId",
           p."bondParameters",
           p."description",
@@ -1119,11 +1158,6 @@ export class PrefixRepository extends BaseIpamRepository {
           THEN ${entity.state.vlanId}
           ELSE p."vlanId"
         END,
-        "gatewayIpId" = CASE
-          WHEN ${entity.changes.gatewayIpId}
-          THEN ${entity.state.gatewayIpId}
-          ELSE p."gatewayIpId"
-        END,
         "vrrpVipId" = CASE
           WHEN ${entity.changes.vrrpVipId}
           THEN ${entity.state.vrrpVipId}
@@ -1158,8 +1192,7 @@ export class PrefixRepository extends BaseIpamRepository {
         p."vrfId",
         p."parentId",
         p."vlanId",
-        p."gatewayIpId",
-        p."vrrpVipId",
+            p."vrrpVipId",
         p."prefixRoleId",
         p."bondParameters",
         p."description",
@@ -1195,8 +1228,7 @@ export class PrefixRepository extends BaseIpamRepository {
         p."vrfId",
         p."parentId",
         p."vlanId",
-        p."gatewayIpId",
-        p."vrrpVipId",
+            p."vrrpVipId",
         p."prefixRoleId",
         p."bondParameters",
         p."description",
@@ -1225,8 +1257,6 @@ export class PrefixRepository extends BaseIpamRepository {
         ip."dnsName",
         ip."organizationId",
         ip."vrfId",
-        ip."assignedObjectType",
-        ip."assignedObjectId",
         ip."interfaceId",
         ip."natInsideId",
         ip."createdAt",
@@ -1357,7 +1387,6 @@ export class PrefixRepository extends BaseIpamRepository {
           "vrfId",
           "parentId",
           "vlanId",
-          "gatewayIpId",
           "createdAt",
           "updatedAt"
         )
@@ -1385,7 +1414,6 @@ export class PrefixRepository extends BaseIpamRepository {
           "vrfId",
           "parentId",
           "vlanId",
-          "gatewayIpId",
           "vrrpVipId",
           "prefixRoleId",
           "bondParameters",
@@ -1495,85 +1523,5 @@ export class PrefixRepository extends BaseIpamRepository {
       }
       throw error;
     }
-  }
-
-  // Keeps the Gateway table coherent with Prefix.gatewayIpId. Auto-managed-priority rows sync in
-  // lockstep; any other priority is operator-customized — never touched, only reported via customRowPreserved.
-  async syncGatewayRecordOnSet(
-    prefixId: string,
-    gatewayIpId: string,
-    previousGatewayIpId: string | null,
-    vrfId: string | null,
-    executor: IpamQueryExecutor = this,
-  ): Promise<GatewaySyncResult> {
-    const rowsForNew = await executor.queryRaw<Array<{ id: string }>>`
-      SELECT id FROM "Gateway"
-      WHERE "prefixId" = ${prefixId} AND "gatewayIpId" = ${gatewayIpId}
-      LIMIT 1
-    `;
-    const changingFrom =
-      previousGatewayIpId !== null && previousGatewayIpId !== gatewayIpId ? previousGatewayIpId : null;
-    let customRowPreserved = false;
-    if (changingFrom !== null) {
-      const customRows = await executor.queryRaw<Array<{ id: string }>>`
-        SELECT id FROM "Gateway"
-        WHERE "prefixId" = ${prefixId} AND "gatewayIpId" = ${changingFrom}
-          AND "routingPriority" IS DISTINCT FROM ${AUTO_MANAGED_ROUTING_PRIORITY}
-        LIMIT 1
-      `;
-      customRowPreserved = customRows.length > 0;
-    }
-    if (rowsForNew.length > 0) {
-      if (changingFrom !== null) {
-        await executor.executeRaw`
-          DELETE FROM "Gateway"
-          WHERE "prefixId" = ${prefixId} AND "gatewayIpId" = ${changingFrom}
-            AND "routingPriority" = ${AUTO_MANAGED_ROUTING_PRIORITY}
-        `;
-      }
-      return { action: 'noop', customRowPreserved };
-    }
-    if (changingFrom !== null) {
-      const updatedCount = await executor.executeRaw`
-        UPDATE "Gateway"
-        SET "gatewayIpId" = ${gatewayIpId}, "vrfId" = ${vrfId}, "updatedAt" = now()
-        WHERE "prefixId" = ${prefixId} AND "gatewayIpId" = ${changingFrom}
-          AND "routingPriority" = ${AUTO_MANAGED_ROUTING_PRIORITY}
-      `;
-      if (updatedCount > 0) {
-        return { action: 'updated', customRowPreserved };
-      }
-    }
-    await executor.executeRaw`
-      INSERT INTO "Gateway" (id, "gatewayIpId", "prefixId", "vrfId", "routingPriority", "createdAt", "updatedAt")
-      VALUES (gen_random_uuid(), ${gatewayIpId}, ${prefixId}, ${vrfId}, ${AUTO_MANAGED_ROUTING_PRIORITY}, now(), now())
-    `;
-    return { action: 'created', customRowPreserved };
-  }
-
-  async syncGatewayRecordOnClear(
-    prefixId: string,
-    previousGatewayIpId: string | null,
-    executor: IpamQueryExecutor = this,
-  ): Promise<GatewaySyncResult> {
-    if (previousGatewayIpId === null) {
-      return { action: 'noop', customRowPreserved: false };
-    }
-    const removedCount = await executor.executeRaw`
-      DELETE FROM "Gateway"
-      WHERE "prefixId" = ${prefixId} AND "gatewayIpId" = ${previousGatewayIpId}
-        AND "routingPriority" = ${AUTO_MANAGED_ROUTING_PRIORITY}
-    `;
-    // No (prefixId, gatewayIpId) unique constraint: a custom row can coexist with the auto-managed
-    // one, so probe for survivors even after a successful delete.
-    const customRows = await executor.queryRaw<Array<{ id: string }>>`
-      SELECT id FROM "Gateway"
-      WHERE "prefixId" = ${prefixId} AND "gatewayIpId" = ${previousGatewayIpId}
-      LIMIT 1
-    `;
-    return {
-      action: removedCount > 0 ? 'removed' : 'noop',
-      customRowPreserved: customRows.length > 0,
-    };
   }
 }

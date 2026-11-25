@@ -36,7 +36,7 @@ export class HeartbeatMonitorCron extends WorkerHost implements OnApplicationBoo
 
     const startTime = Date.now();
     try {
-      const zoneStatuses = await this.heartbeatMonitorService.checkBridgePresence();
+      const zoneStatuses = await this.heartbeatMonitorService.checkZctrlPresence();
 
       const offlineZones = zoneStatuses.filter((z) => !z.isOnline);
       for (const zone of offlineZones) {
@@ -53,7 +53,7 @@ export class HeartbeatMonitorCron extends WorkerHost implements OnApplicationBoo
 
       const duration = Date.now() - startTime;
       this.logger.log(
-        `Bridge presence check completed in ${duration}ms - ${zoneStatuses.length} zones, ${offlineZones.length} offline`,
+        `Zone controller presence check completed in ${duration}ms - ${zoneStatuses.length} zones, ${offlineZones.length} offline`,
       );
       if (duration > HEARTBEAT_MONITOR_INTERVAL_MS) {
         this.logger.warn(

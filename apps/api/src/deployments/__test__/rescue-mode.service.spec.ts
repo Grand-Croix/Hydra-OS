@@ -1,12 +1,12 @@
 import { BadRequestException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { LayerRecord } from '@repo/layers';
-import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
-import { DeviceRecordPublisher } from 'src/brokkr-bridge/device-record/device-record-publisher.service';
-import { LiveOsReader } from 'src/brokkr-bridge/device-record/live-os.reader';
-import { BridgePowerControlService } from 'src/brokkr-bridge/lifecycle/power-control.service';
-import { ServerTokenService } from 'src/brokkr-bridge/server-token/server-token.service';
 import { ConfigAtomWriter } from 'src/common/redis/config-atom-writer.service';
+import { DeviceContextService } from 'src/zctrl/device-context.service';
+import { DeviceRecordPublisher } from 'src/zctrl/device-record/device-record-publisher.service';
+import { LiveOsReader } from 'src/zctrl/device-record/live-os.reader';
+import { ZctrlPowerControlService } from 'src/zctrl/lifecycle/power-control.service';
+import { ServerTokenService } from 'src/zctrl/server-token/server-token.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DeploymentPresenter } from '../deployment.presenter';
 import { RescueModeService } from '../rescue-mode.service';
@@ -37,7 +37,7 @@ describe('RescueModeService', () => {
         { provide: ConfigAtomWriter, useValue: atomWriter },
         { provide: ServerTokenService, useValue: { writeForDeviceBestEffort: vi.fn() } },
         { provide: DeviceRecordPublisher, useValue: { writeForDevice: vi.fn().mockResolvedValue({ written: true }) } },
-        { provide: BridgePowerControlService, useValue: { rebootDevice: vi.fn() } },
+        { provide: ZctrlPowerControlService, useValue: { rebootDevice: vi.fn() } },
         { provide: LiveOsReader, useValue: liveOsReader },
         { provide: 'LoggerServiceRescueModeService', useValue: { warn: vi.fn(), log: vi.fn(), error: vi.fn() } },
       ],

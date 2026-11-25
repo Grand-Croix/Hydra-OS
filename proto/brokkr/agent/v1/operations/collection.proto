@@ -64,8 +64,8 @@ message CollectionVersionOutput {
 }
 
 message CollectionVersionInfo {
-  // Agent version string. The bridge overlays its own __version__ here for
-  // Backward compatibility.
+  // Agent version string. The zone controller overlays its own __version__
+  // here for backward compatibility.
   string collector_version = 1;
   // brokkr-live ISO version, when detectable from disk metadata.
   optional string iso_version = 2;

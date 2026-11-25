@@ -1,6 +1,8 @@
 import { useSession } from '@repo/auth/client';
 import { createFileRoute, Navigate } from '@tanstack/react-router';
 import { Loader2 } from 'lucide-react';
+import { ORGANIZATIONS_QUERY } from '~/hooks/organizations-query';
+import { activeOrganizationIdOf } from '~/hooks/use-active-organization-id';
 import { tsr } from '~/lib/api';
 import { getLandingRoute } from '~/lib/landing-route';
 
@@ -10,11 +12,10 @@ export const Route = createFileRoute('/')({
 
 function IndexRedirect() {
   const { data: session, isPending: sessionPending } = useSession();
-  const activeOrgId = (session?.session as { activeOrganizationId?: string } | undefined)?.activeOrganizationId;
+  const activeOrgId = activeOrganizationIdOf(session);
 
   const { data: organizations, isPending: orgsPending } = tsr.listOrganizations.useQuery({
-    queryKey: ['organizations'],
-    queryData: { query: { pageSize: 100 } },
+    ...ORGANIZATIONS_QUERY,
     enabled: !!session,
   });
 

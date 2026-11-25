@@ -21,6 +21,7 @@ const deviceModel = {
   isFullDepth: true,
   heightU: 2,
   maxPowerW: 750,
+  airflow: null,
   deviceCount: 4,
   createdAt: '2026-10-15T00:00:00.000Z',
   updatedAt: '2026-10-15T00:00:00.000Z',
@@ -112,6 +113,15 @@ describe('Create and update requests', () => {
     expect(CreateDeviceModelRequestSchema.safeParse({ ...create, maxPowerW: -100 }).success).toBe(false);
     expect(UpdateDeviceModelRequestSchema.safeParse({ heightU: -5 }).success).toBe(false);
     expect(UpdateDeviceModelRequestSchema.safeParse({ maxPowerW: -100 }).success).toBe(false);
+  });
+
+  it('accepts a known airflow or null and rejects an unknown one', () => {
+    const create = { manufacturerId: MANUFACTURER_ID, model: 'R740' };
+
+    expect(CreateDeviceModelRequestSchema.safeParse({ ...create, airflow: 'FrontToRear' }).success).toBe(true);
+    expect(CreateDeviceModelRequestSchema.safeParse({ ...create, airflow: 'Diagonal' }).success).toBe(false);
+    expect(UpdateDeviceModelRequestSchema.parse({ airflow: null })).toEqual({ airflow: null });
+    expect(UpdateDeviceModelRequestSchema.safeParse({ airflow: 'Diagonal' }).success).toBe(false);
   });
 
   it('caps height at a rack-plausible 1000U and leaves power draw uncapped', () => {

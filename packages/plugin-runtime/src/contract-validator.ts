@@ -7,6 +7,11 @@ interface ValidatedPluginRoute {
   route: AppRoute;
 }
 
+/** The API path prefix that every route of a plugin sits under, with no trailing slash. */
+export function pluginRoutePrefix(pluginId: string): string {
+  return `${API_PREFIX}/plugins/${pluginId}`;
+}
+
 export function validateAndMergePluginContracts(
   manifests: readonly PluginManifest[],
   coreRouteKeys: readonly string[] = [],
@@ -16,7 +21,7 @@ export function validateAndMergePluginContracts(
   const merged: Record<string, AppRoute> = {};
 
   for (const { pluginId, routeKey, route } of iteratePluginRoutes(manifests)) {
-    const expectedPrefix = `${API_PREFIX}/plugins/${pluginId}/`;
+    const expectedPrefix = `${pluginRoutePrefix(pluginId)}/`;
     if (!route.path.startsWith(expectedPrefix)) {
       throw new Error(
         `Plugin "${pluginId}" contract route "${routeKey}" has path "${route.path}". ` +

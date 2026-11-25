@@ -15,6 +15,7 @@ let
     lab = 3002; # control-center API (NestJS)
     labWeb = 5175; # control-center web (Vite)
     docs = 5200; # docs site (Vite; processes.docs, off with stack.docs.enable)
+    private0 = 3005; # reserved for a private app's process (apps/<name>/devenv.nix); a third hub replica's admin band reaches it
     hubApi = {
       base = 3000;
       step = 2;
@@ -209,7 +210,8 @@ let
       # here: the password is a control-center knob, so keep it URL-safe.
       redisAuth = if redisPassword == "" then "" else ":${redisPassword}@";
       # http, because this repo terminates no TLS. Better Auth derives the cookie `secure` flag from
-      # it, so an operator serving https pins the hub URLs through stackDefaults.hub instead.
+      # it, so an operator serving https pins the hub URLs through stackDefaults.hub instead. The staff
+      # hostname is then off (modules/hub.nix) until stackOverrides.hub.STAFF_BASE_URL names an https URL.
       originsFor = host: {
         hubApi = "http://${hostPort host ports.hubApi.base}";
         hubAdmin = "http://${hostPort host ports.hubAdmin.base}";
@@ -223,6 +225,8 @@ let
       browser = originsFor publicHost;
       local = originsFor hosts.hubPublic;
       dial = originsFor hosts.loopback;
+      # the hub web app on its staff hostname: a browser resolves *.localhost to loopback
+      staffWeb = "http://${hostPort "staff.${hosts.hubPublic}" ports.hubWeb}";
     };
 
   # named env vars spliced onto the lab process so the TS apps read the map (no Nix in TS): numbers
@@ -293,6 +297,7 @@ let
         mailpitSmtp = B + 7;
         mailpitWeb = B + 8;
         dex = B + 18;
+        private0 = B + 19;
         thanosHttp = B + 9;
         thanosGrpc = B + 10;
         thanosRemoteWrite = B + 11;

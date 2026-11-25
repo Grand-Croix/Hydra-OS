@@ -21,7 +21,7 @@ _AGENT_SERVICE_REL = Path(
 )
 
 
-_LIVE_SRC = "apps/bridge/boot/initrd-live"
+_LIVE_SRC = "apps/zctrl/boot/initrd-live"
 
 
 class LiveInitrdBuildError(RuntimeError):
@@ -56,7 +56,7 @@ def _check_agent_inputs() -> tuple[Path, Path]:
     if not bundle.is_file():
         raise LiveInitrdBuildError(
             f"agent bundle missing: {bundle}. Build it first: `cd {repo} && pnpm install && "
-            "pnpm --filter @repo/bridge-agent-protocol build && pnpm --filter bridge-agent build`."
+            "pnpm --filter @repo/zctrl-agent-protocol build && pnpm --filter zctrl-agent build`."
         )
     service = repo / _AGENT_SERVICE_REL
     if not service.is_file():

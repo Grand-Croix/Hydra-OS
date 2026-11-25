@@ -29,4 +29,16 @@ describe('useNavigationShortcuts', () => {
     expect(navigate).toHaveBeenCalledExactlyOnceWith({ to: shortcut.route });
     unmount();
   });
+
+  it('sends the zone controller chord to the live path, not the retired /dcim/bridges redirect', () => {
+    const shortcut = navigationShortcuts['dcim.bridges'];
+    const { unmount } = renderHook(() => useNavigationShortcuts());
+    pressChord(shortcut.key);
+    expect(navigate).toHaveBeenCalledExactlyOnceWith({ to: '/dcim/zctrls' });
+    unmount();
+  });
+
+  it('keeps no shortcut on a retired /bridges path', () => {
+    expect(Object.values(navigationShortcuts).filter((s) => /^\/dcim\/bridges(\/|$)/.test(s.route))).toEqual([]);
+  });
 });

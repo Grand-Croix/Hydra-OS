@@ -347,7 +347,7 @@
       "pinEnv": null
     },
     {
-      "description": "Instance-operator org UUID \u2014 hub BROKKR_ADMIN_ORG_ID + sim SIM_HYDRAHOST_ORG_ID derive from this single value. A change needs a reseed to reach the seeded org.",
+      "description": "Instance-operator org UUID \u2014 hub HYDRAOS_OPERATOR_ORG_ID + sim SIM_HYDRAHOST_ORG_ID derive from this single value. A change needs a reseed to reach the seeded org.",
       "path": "identity.orgId",
       "default": "00000000-0000-0000-0000-000000000000",
       "kind": "text",
@@ -1351,7 +1351,7 @@
       "pinEnv": null
     },
     {
-      "description": "Declared for the bridge but read nowhere in apps/bridge or apps/live-agent, so flipping it has no runtime effect today.",
+      "description": "Declared for the bridge but read nowhere in apps/zctrl or apps/live-agent, so flipping it has no runtime effect today.",
       "path": "stackDefaults.spoke.AGENT_SSH_FORCE_REDEPLOY",
       "default": "true",
       "kind": "bool",
@@ -1663,7 +1663,7 @@
       "pinEnv": null
     },
     {
-      "description": "Hub private key (base64) \u2192 the hub's BROKKR_HUB_PRIVATE_KEY, and the master switch for the\nwhole subsystem. Defaults to a committed NON-SECRET local-dev key so a fresh\noffline `task up` keys the hub and the sim self-enrolls. Set to \"\" to go dormant (hub /enroll\nreturns 503; every bridge stays in the pre-S1 plaintext path with no BROKKR_HUB_URL). One key\nserves all zones. Regenerate with `pnpm --filter api key:generate-hub` in the hub repo (copy\nthe base64 stdout line) only if you rotate the local-dev key.\n",
+      "description": "Hub private key (base64) \u2192 the hub's HYDRAOS_HUB_PRIVATE_KEY, and the master switch for the\nwhole subsystem. Defaults to a committed NON-SECRET local-dev key so a fresh\noffline `task up` keys the hub and the sim self-enrolls. Set to \"\" to go dormant (hub /enroll\nreturns 503; every bridge stays in the pre-S1 plaintext path with no BROKKR_HUB_URL). One key\nserves all zones. Regenerate with `pnpm --filter api key:generate-hub` in the hub repo (copy\nthe base64 stdout line) only if you rotate the local-dev key.\n",
       "path": "zoneCrypto.hubPrivateKey",
       "default": "CLgn641z7sEoBORwcShY+RdjAUnrluM/y+dzOa3oEko=",
       "kind": "text",
@@ -2230,6 +2230,12 @@
         "devenv/modules/hub.nix"
       ],
       "perKey": {
+        "ADMIN_HYDRAOS_API_KEY": [
+          "devenv/modules/hub.nix"
+        ],
+        "ADMIN_HYDRAOS_URL": [
+          "devenv/modules/hub.nix"
+        ],
         "ADMIN_OIDC_ALLOWED_EMAIL_DOMAINS": [
           "devenv/modules/hub.nix"
         ],
@@ -2254,9 +2260,6 @@
         "BETTER_AUTH_SECRET": [
           "devenv/modules/hub.nix"
         ],
-        "BROKKR_ADMIN_ORG_ID": [
-          "devenv/modules/hub.nix"
-        ],
         "CLICKHOUSE_HOST": [
           "devenv/modules/hub.nix"
         ],
@@ -2273,12 +2276,6 @@
           "devenv/modules/hub.nix"
         ],
         "EMAIL_FROM": [
-          "devenv/modules/hub.nix"
-        ],
-        "GRAVWELL_API_TOKEN": [
-          "devenv/modules/hub.nix"
-        ],
-        "GRAVWELL_BASE_URL": [
           "devenv/modules/hub.nix"
         ],
         "HUBSPOT_ACCESS_TOKEN": [
@@ -2299,7 +2296,7 @@
         "HUBSPOT_TRACKER_PORTAL_ID": [
           "devenv/modules/hub.nix"
         ],
-        "HUB_OPERATOR_API_KEY": [
+        "HYDRAOS_OPERATOR_ORG_ID": [
           "devenv/modules/hub.nix"
         ],
         "HYPERVISOR_DEVICE_TYPE_ID": [
@@ -2462,9 +2459,6 @@
           "devenv/modules/hub.nix"
         ],
         "WEB_BASE_URL": [
-          "devenv/modules/hub.nix"
-        ],
-        "HUB_API_URL": [
           "devenv/modules/hub.nix"
         ],
         "BETTER_AUTH_TRUSTED_ORIGINS": [

@@ -2,6 +2,7 @@ import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } fr
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { SummaryRow } from '../detail-section';
 import { TagChip, TagChipButton } from '../tag-chip';
 
 window.scrollTo = vi.fn();
@@ -17,6 +18,22 @@ describe('TagChip', () => {
     const link = await screen.findByRole('link', { name: /Cabling Red/ });
     expect(link).toHaveAttribute('href', '/tags/t1');
     expect(link).toHaveStyle({ borderLeftColor: '#ff0000' });
+  });
+
+  it('stays a chip inside a summary row', async () => {
+    const rootRoute = createRootRoute({
+      component: () => (
+        <SummaryRow label="Tags">
+          <TagChip to="/tags/$id" params={{ id: 't1' }} name="Cabling Red" color="ff0000" />
+        </SummaryRow>
+      ),
+    });
+    const router = createRouter({ routeTree: rootRoute, history: createMemoryHistory({ initialEntries: ['/'] }) });
+    render(<RouterProvider router={router} />);
+
+    const link = await screen.findByRole('link', { name: /Cabling Red/ });
+    expect(link).toHaveClass('border');
+    expect(link.querySelector('svg')).not.toBeNull();
   });
 });
 

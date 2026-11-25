@@ -7,6 +7,7 @@ import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
 import { Pencil, Trash2 } from 'lucide-react';
+import { EntityFact } from '~/components/entity-chip';
 import { PermittedAction } from '~/components/permitted-action';
 import { tsr } from '~/lib/api';
 import { IpamDetailLayoutSkeleton } from '../../-detail-layout-skeleton';
@@ -50,8 +51,14 @@ function GatewayLayout() {
   return (
     <div className="space-y-6">
       <PageHeader
+        variant="detail"
         title={<TypewriterText text={`Gateway ${gateway.gatewayIp.address}`} />}
-        meta={<span className="font-mono">on {gateway.prefix.prefix}</span>}
+        facts={
+          <>
+            <EntityFact label="Prefix" kind="prefix" target={{ id: gateway.prefix.id, name: gateway.prefix.prefix }} />
+            <EntityFact label="VRF" kind="vrf" target={gateway.vrf} />
+          </>
+        }
         actions={
           <>
             <PermittedAction resource="ipam" action="update">

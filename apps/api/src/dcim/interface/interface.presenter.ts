@@ -10,7 +10,7 @@ function member({ id, name, type, enabled }: Member) {
 }
 
 export class InterfacePresenter {
-  // The `as` bridges the nominal Prisma-enum vs api-client-zod-enum gap; the values are string-equal.
+  // The `as` bridges the nominal Prisma-enum and api-client-zod-enum gap; the values are string-equal.
   static toResponse(record: InterfaceRecord, tags: TagSummaryRow[], connection: Connection): DcimInterface {
     const src = record.data;
     return {

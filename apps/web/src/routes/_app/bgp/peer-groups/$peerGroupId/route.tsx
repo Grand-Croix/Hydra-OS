@@ -1,14 +1,14 @@
 import type { BgpPeerGroup } from '@repo/api-client';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { BGP_PEER_GROUP_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
-import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
+import { HeaderFactLink } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
-import { Pencil, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, Pencil, Trash2 } from 'lucide-react';
 import { tsr } from '~/lib/api';
 import { loadDetailItem } from '~/lib/load-detail';
 
@@ -46,9 +46,19 @@ function BgpPeerGroupLayout() {
       {!isPending && !group && <p className="text-text-muted py-8 text-center">BGP peer group not found.</p>}
       {!isPending && group && (
         <PageHeader
+          variant="detail"
           title={<TypewriterText text={group.name} />}
-          description={group.description ?? undefined}
-          meta={<Badge variant="secondary">Sessions {group.sessionCount}</Badge>}
+          description={group.description}
+          facts={
+            <HeaderFactLink
+              to="/bgp/peer-groups/$peerGroupId/sessions"
+              params={{ peerGroupId }}
+              label="Sessions"
+              icon={ArrowLeftRight}
+            >
+              {group.sessionCount}
+            </HeaderFactLink>
+          }
           actions={
             <>
               <ButtonLink variant="outline" size="sm" to="/bgp/peer-groups/$peerGroupId/edit" params={{ peerGroupId }}>

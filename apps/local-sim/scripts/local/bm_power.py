@@ -43,7 +43,7 @@ _RESET_TYPES: dict[PowerAction, list[str]] = {
     "powercycle": ["PowerCycle", "ForceRestart"],
 }
 
-# ipmitool `chassis power` verb per action (mirrors apps/bridge ipmi/handlers/power.ts
+# ipmitool `chassis power` verb per action (mirrors apps/zctrl ipmi/handlers/power.ts
 # POWER_OPS). `powercycle` maps to `cycle`; `reset` to `reset`.
 _IPMI_POWER_VERB: dict[PowerAction, str] = {
     "on": "on",
@@ -292,11 +292,11 @@ def bm_reset_redfish(base: str, auth: str, system_path: str, action: PowerAction
     return state
 
 
-# IPMI fallback (ipmitool over lanplus; mirrors apps/bridge ipmi handlers)
+# IPMI fallback (ipmitool over lanplus; mirrors apps/zctrl ipmi handlers)
 
 
 def _ipmitool_base(node: BareMetalNode, creds: BmcCreds) -> list[str]:
-    # Match apps/bridge command.ts buildBaseCommand: -H/-U/-P on argv, -I lanplus.
+    # Match apps/zctrl command.ts buildBaseCommand: -H/-U/-P on argv, -I lanplus.
     # The app itself passes -P on argv (no keyring/env mechanism), so we mirror it.
     return [
         "ipmitool",

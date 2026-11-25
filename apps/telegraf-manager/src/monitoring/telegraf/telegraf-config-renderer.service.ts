@@ -4,15 +4,15 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
+  BRIDGE_CREDENTIALS_TOKEN_HEADER,
   CHASSIS_STATUS_MEASUREMENTS,
   KIND_PDU,
   KIND_SWITCH,
   TELEGRAF_DEFAULT_PING_COUNT,
   TELEGRAF_DEFAULT_SCRAPE_TIMEOUT_SECONDS,
   TELEGRAF_DEFAULT_SNMP_TIMEOUT_SECONDS,
-  type MonitoringTier,
   type SnmpV3Params,
-  type SwitchNos,
+  type TargetDevice,
   type TelegrafIntervalGroup,
 } from '@repo/monitoring-common';
 import * as nunjucks from 'nunjucks';
@@ -20,11 +20,15 @@ import * as nunjucks from 'nunjucks';
 import { resolveAssetsDir } from '../../config/telegraf-manager.config';
 import { CDU_TIER_GROUPS, cduMeasurements, type CduMeasurementEntry } from '../common/cdu-scrape-plan.service';
 import { defaultVendorHints, type VendorHints } from '../common/device-vendor-hints';
-import { IPMI_CHASSIS_MEASUREMENTS, IPMI_INVENTORY_MEASUREMENTS } from '../common/ipmi-sensors';
+import {
+  IPMI_CHASSIS_MEASUREMENTS,
+  IPMI_GAP_FILL_MEASUREMENTS,
+  IPMI_INVENTORY_MEASUREMENTS,
+} from '../common/ipmi-sensors';
 import { ALL_MEASUREMENTS, INFO_MEASUREMENTS, buildGroupedScrapePlan } from '../common/scrape-plan.service';
 import { CORRECTED_LABELS, RESOLVED_LABELS } from './resolved-labels';
 
-import { PDU_PROFILES } from './pdu-snmp-profiles';
+import { PDU_PROFILES, pduProfileMetricNames } from './pdu-snmp-profiles';
 import { SNMP_SECRET_STORE_ID, snmpSecretKey } from './snmp-secret-store';
 import { STATIC_LABELS } from './static-labels';
 import {
@@ -196,16 +200,19 @@ export function staticLabelMap(devices: Iterable<OwnedDevice>): Record<string, R
     for (const name of SENSOR_MEASUREMENTS) want(name);
   }
   if (list.some(rendersSwitchSnmp)) for (const name of SWITCH_METRIC_NAMES) want(name);
+  // the catalog pins a pdu name to the one vendor that first emitted it; the input already tags each pdu with
+  // its own profile's vendor, which a second vendor sharing the name must keep
+  const wantPdu = (name: string): void => {
+    want(name);
+    const labels = wanted.get(name);
+    if (labels !== undefined) {
+      wanted.set(name, Object.fromEntries(Object.entries(labels).filter(([label]) => label !== 'vendor')));
+    }
+  };
   for (const device of list) {
     const profile = pduProfileFor(device);
     if (profile === null) continue;
-    for (const field of profile.fields) want(`pdu_${field.name}`);
-    for (const table of profile.tables) {
-      for (const tf of table.fields) {
-        if (tf.is_tag === true) continue;
-        want(`${table.name}_${tf.name}`);
-      }
-    }
+    for (const name of pduProfileMetricNames(profile)) wantPdu(name);
   }
   const out: Record<string, Record<string, string>> = {};
   for (const [key, labels] of [...wanted].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
@@ -250,26 +257,8 @@ function rendersSwitchSnmp(device: OwnedDevice): boolean {
   );
 }
 
-export interface OwnedDevice {
-  device_id: string;
-  kind?: string;
-  pdu_profile?: string | null;
-  bmc_ip?: string | null;
-  // ICMP families the device has an address for; undefined renders all (a family the device
-  // lacks would otherwise emit a probe the bridge answers with 400 every scrape).
-  address_families?: readonly string[];
-  // family -> IP the bridge resolved, so telegraf can ping the device directly (native inputs.ping).
-  icmp_addresses?: Record<string, string>;
-  // Throttle tier from the bridge's live OOB outcomes; drives which groups render + their cadence.
-  monitoring_tier?: MonitoringTier;
-  // pdu or switch usm parameters
-  snmp_v3?: SnmpV3Params | null;
-  // per-device v2c community; a pdu with neither falls back to the shared community, a switch is not polled
-  snmp_community?: string | null;
-  switch_nos?: SwitchNos | null;
-  // the hub's Device.internalName, the series' hostname; a device without one is not rendered
-  internal_name?: string | null;
-}
+// the descriptor the zone controller pushes; the wire schema is the one definition of it
+export type OwnedDevice = TargetDevice;
 
 // a device is collected only under its internal name, its series' hostname
 export function internalNameOf(device: OwnedDevice): string | null {
@@ -279,9 +268,9 @@ export function internalNameOf(device: OwnedDevice): string | null {
 export type RenderGroup = TelegrafIntervalGroup;
 
 export interface RenderConfig {
-  // /ping (ICMP) target — stays the bridge, which resolves the address + pings.
-  bridge_api_url: string;
-  // /device/sensors target — the manager itself. Defaults to bridge_api_url when unset.
+  // /ping (ICMP) target — stays the zone controller, which resolves the address + pings.
+  zctrl_api_url: string;
+  // /device/sensors target — the manager itself. Defaults to zctrl_api_url when unset.
   sensors_base_url?: string;
   poll_interval?: string;
   timeout?: string;
@@ -299,7 +288,8 @@ export interface RenderConfig {
   disabled_sources?: readonly string[];
 }
 
-// telegraf (gosnmp) names Reeder AES-256 AES256C, the variant the bridge probe and old pysnmp bridge use
+// telegraf (gosnmp) names Reeder AES-256 AES256C, the variant the zone controller probe and old pysnmp
+// implementation use
 const TELEGRAF_PRIV_PROTOCOLS: Record<NonNullable<SnmpV3Params['priv_protocol']>, string> = {
   DES: 'DES',
   AES128: 'AES',
@@ -343,8 +333,8 @@ export function renderOwnedDevicesConf(devices: Iterable<OwnedDevice>, config: R
   const poll = config.poll_interval ?? DEFAULT_POLL_INTERVAL;
   const intervalOf = (group: RenderGroup): string => config.intervals?.[group] ?? poll;
   const renderConfig = {
-    bridge_api_url: config.bridge_api_url,
-    sensors_base_url: config.sensors_base_url ?? config.bridge_api_url,
+    zctrl_api_url: config.zctrl_api_url,
+    sensors_base_url: config.sensors_base_url ?? config.zctrl_api_url,
     poll_interval: poll,
     timeout: config.timeout ?? DEFAULT_TIMEOUT,
     scrape_timeout: config.scrape_timeout ?? DEFAULT_SCRAPE_TIMEOUT,
@@ -360,7 +350,12 @@ export function renderOwnedDevicesConf(devices: Iterable<OwnedDevice>, config: R
     component: COMPONENT_MEASUREMENTS.filter((c) => groupOfMeasurement(c.name) === name),
     info: infoPairs.filter((i) => groupOfMeasurement(i.name) === name),
     ipmi:
-      name === 'chassis_status' ? IPMI_CHASSIS_MEASUREMENTS : name === 'inventory' ? IPMI_INVENTORY_MEASUREMENTS : [],
+      name === 'chassis_status'
+        ? // the gap-fill readings are optional per device, so a server whose redfish supplies them sends none here
+          [...IPMI_CHASSIS_MEASUREMENTS, ...IPMI_GAP_FILL_MEASUREMENTS]
+        : name === 'inventory'
+          ? IPMI_INVENTORY_MEASUREMENTS
+          : [],
   }));
 
   const snmpReady = new Set(config.snmp_v3_ready ?? []);
@@ -385,7 +380,7 @@ export function renderOwnedDevicesConf(devices: Iterable<OwnedDevice>, config: R
           : ICMP_FAMILIES.filter((fam) => families.includes(fam.family));
       return {
         ...device,
-        // Native ping needs a concrete address, so drop any family the bridge didn't resolve an IP for.
+        // Native ping needs a concrete address, so drop any family the zone controller didn't resolve an IP for.
         icmp_families: familyEntries
           .map((fam) => ({ ...fam, ip: device.icmp_addresses?.[fam.family] }))
           .filter((fam): fam is { family: string; suffix: string; ip: string } => typeof fam.ip === 'string'),
@@ -436,6 +431,7 @@ export function renderOwnedDevicesConf(devices: Iterable<OwnedDevice>, config: R
       ? {
           id: SNMP_SECRET_STORE_ID,
           url: `${renderConfig.sensors_base_url}/api/telegraf/secrets`,
+          token_header: BRIDGE_CREDENTIALS_TOKEN_HEADER,
           revision: config.snmp_secrets_revision ?? '',
         }
       : null,

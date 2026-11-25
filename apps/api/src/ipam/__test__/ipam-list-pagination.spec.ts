@@ -65,8 +65,6 @@ const IP_ADDRESS_READ_ROW = {
   dnsName: 'gpu-01.lab',
   organizationId: 'org-1',
   vrfId: 'vrf-1',
-  assignedObjectType: 'Interface',
-  assignedObjectId: 'iface-1',
   interfaceId: 'iface-1',
   natInsideId: 'ip-0',
   createdAt: new Date('2026-01-01T00:00:00Z'),
@@ -254,15 +252,13 @@ describe('IPAM raw-SQL list pagination', () => {
     expect(pageQuery()?.values).toEqual(expect.arrayContaining(['tag-1', 'tenant-a', 'access']));
   });
 
-  it('names the bridge on each vrrp binding of a prefix', async () => {
-    pageRows = [{ bridgeId: 'bridge-1', bridgeName: 'spoke-a', iface: 'eth0.100' }];
+  it('names the zctrl on each vrrp binding of a prefix', async () => {
+    pageRows = [{ bridgeId: 'zctrl-1', bridgeName: 'spoke-a', iface: 'eth0.100' }];
 
     const bindings = await new PrefixRepository(prisma, contextService).listPrefixVrrpBindings('prefix-1');
 
     expect(captured[0]?.sql).toContain('d.name AS "bridgeName"');
-    expect(bindings).toEqual([
-      { bridgeId: 'bridge-1', iface: 'eth0.100', bridge: { id: 'bridge-1', name: 'spoke-a' } },
-    ]);
+    expect(bindings).toEqual([{ bridgeId: 'zctrl-1', iface: 'eth0.100', bridge: { id: 'zctrl-1', name: 'spoke-a' } }]);
   });
 
   it('matches the prefix search against the description too', async () => {

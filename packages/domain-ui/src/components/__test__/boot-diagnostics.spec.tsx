@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { fakeDiagnosticsApi, renderWithDiagnostics } from '../../test/diagnostics-harness';
 import { BootDiagnostics } from '../boot-diagnostics';
-import type { DiagnosticDevice } from '../diagnostic-header-lines';
+import type { DiagnosticDevice } from '../diagnostic-header-facts';
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ to, children }: { to: string; children: ReactNode }) => <a href={to}>{children}</a>,
@@ -84,7 +84,7 @@ describe('BootDiagnostics', () => {
     expect(bootReadiness).toHaveBeenCalledWith(DEVICE);
   });
 
-  it('names the pxe interface the bridge recorded a boot for', async () => {
+  it('names the pxe interface the zone controller recorded a boot for', async () => {
     renderWithDiagnostics(
       <BootDiagnostics device={device} />,
       fakeDiagnosticsApi({
@@ -109,7 +109,7 @@ describe('BootDiagnostics', () => {
     expect(await screen.findByText(/no address and no boot recorded/)).toBeInTheDocument();
   });
 
-  it('flags a chain hit the bridge matched to another device', async () => {
+  it('flags a chain hit the zone controller matched to another device', async () => {
     renderWithDiagnostics(
       <BootDiagnostics device={device} />,
       fakeDiagnosticsApi({
@@ -117,7 +117,7 @@ describe('BootDiagnostics', () => {
         bootReadiness: async () => readiness(),
       }),
     );
-    expect(await screen.findByText('The bridge matched this MAC to another device.')).toBeInTheDocument();
+    expect(await screen.findByText('The zone controller matched this MAC to another device.')).toBeInTheDocument();
   });
 
   it('mutes the findings when no boot is expected', async () => {
@@ -160,7 +160,9 @@ describe('BootDiagnostics', () => {
           }),
       }),
     );
-    expect(await screen.findByText('The device has no zone, so no bridge Redis was read.')).toBeInTheDocument();
+    expect(
+      await screen.findByText('The device has no zone, so no zone-controller Redis was read.'),
+    ).toBeInTheDocument();
     expect(await screen.findByText(/hub prefix checks not evaluated · boot trail unreadable/)).toBeInTheDocument();
     expect(screen.getByText(/No hub-side finding\./)).toBeInTheDocument();
   });

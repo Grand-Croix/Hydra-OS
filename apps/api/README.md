@@ -46,6 +46,34 @@ the spoofable-`cf-connecting-ip` bypasses.
   from the `x-forwarded-for` chain Cloudflare appends. The app does not read
   `cf-connecting-ip`; do not rely on it for rate-limit keying.
 
+## Staff hostname
+
+`STAFF_BASE_URL` names a second hostname of the hub for staff, such as
+`https://staff.example.com`. With no value the hub has no staff hostname. The value
+must be an `http` or `https` URL with a scheme and a host only, and the host must
+be one DNS hostname or one IP literal with no wildcard and no trailing dot. It
+needs `BASE_URL` and the scheme of `BASE_URL`, and its hostname must differ from
+the hostname of `BASE_URL` and of `WEB_BASE_URL`: another port is not enough. A
+bad value stops the boot.
+
+- **The hub compares the `Host` header and reads no forwarded header**
+  (`src/common/staff-host.ts`). The proxy in front of the hub must route by `Host`
+  and must send that header on unchanged, and the hub port must not be public. A
+  client that reaches the hub port directly can send any `Host` header.
+- **A session is valid only on the hostname that created it.** Each session row
+  holds the hostname of the request that created it, and the identity guard
+  refuses the session on the other hostname.
+- **The staff hostname refuses each request of another origin**
+  (`src/common/staff-host-isolation.ts`). An `Origin` header that is not the staff
+  origin gets 403, and so does a same-site or cross-site request with no `Origin`
+  that is not a `GET` or `HEAD` navigation. The CORS answer names the origin of
+  the hostname of the request.
+- **The staff hostname gets a content policy from `staffCsp` sources only**
+  (`src/common/content-security-policy.ts`). No `csp` source and no document
+  source of a plugin applies there.
+- **Each identity provider needs the callback URL of each hostname**:
+  `https://<hostname>/api/v1/auth/sso/callback`.
+
 ## API Documentation
 
 This app uses ts-rest + `@ts-rest/open-api` to generate OpenAPI docs from the shared API contract.

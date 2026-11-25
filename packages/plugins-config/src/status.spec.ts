@@ -31,6 +31,7 @@ function pkg(
     meta: { enable: true, ...meta },
     version,
     installedIn: options.installedIn ?? 'plugins-config',
+    usesRecords: false,
     manifest:
       meta.backend === undefined
         ? undefined
@@ -56,6 +57,7 @@ function operatorConfig(entries: readonly ConfigEntry[] = []): LoadedHydraosConf
     plugins: [...merged.values()],
     bind: [],
     preferLists: [],
+    grants: [],
     chain: [],
     layers: [
       { spec: BASE_PRESET, file: '/opt/node_modules/@example/base-preset/preset.json', version: '3.0.0' },

@@ -7,11 +7,13 @@ import { MonitoringTierTracker } from '@repo/monitoring-common';
 import { MockAgent } from 'undici';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
-import type { BmcCredentials, BridgeProxyClient } from '../../bridge/bridge-proxy.client';
+import type { BmcCredentials, ZctrlProxyClient } from '../../zctrl/zctrl-proxy.client';
 import { BmcCredentialCache, DirectRedfishProbeClient, buildBmcDispatcher } from '../direct-redfish';
 
 const ORIGINAL: BmcCredentials = { bmcIp: '10.0.0.5', username: 'admin', password: 'old' };
 const ROTATED: BmcCredentials = { bmcIp: '10.0.0.5', username: 'admin', password: 'new' };
+
+const ALL_TARGETS = { has: () => true, secretsRevOf: () => undefined };
 
 function basic(creds: BmcCredentials): string {
   return `Basic ${Buffer.from(`${creds.username}:${creds.password}`).toString('base64')}`;
@@ -23,30 +25,28 @@ function opts(signal?: AbortSignal) {
 
 describe('DirectRedfishProbeClient', () => {
   let agent: MockAgent;
-  let bridge: { bmcCredentials: Mock<BridgeProxyClient['bmcCredentials']> };
+  let zctrl: { bmcCredentials: Mock<ZctrlProxyClient['bmcCredentials']> };
   let tiers: MonitoringTierTracker;
   let probe: DirectRedfishProbeClient;
 
   beforeEach(() => {
     agent = new MockAgent();
     agent.disableNetConnect();
-    bridge = {
-      bmcCredentials: vi.fn<BridgeProxyClient['bmcCredentials']>(async (_id, refresh) =>
-        refresh ? ROTATED : ORIGINAL,
-      ),
+    zctrl = {
+      bmcCredentials: vi.fn<ZctrlProxyClient['bmcCredentials']>(async (_id, refresh) => (refresh ? ROTATED : ORIGINAL)),
     };
     tiers = new MonitoringTierTracker();
-    probe = new DirectRedfishProbeClient(new BmcCredentialCache(bridge), tiers, agent);
+    probe = new DirectRedfishProbeClient(new BmcCredentialCache(zctrl, ALL_TARGETS), tiers, agent);
   });
 
-  it('reads the BMC directly with the bridge-supplied creds', async () => {
+  it('reads the BMC directly with the zone controller-supplied creds', async () => {
     agent
       .get('https://10.0.0.5')
       .intercept({ path: '/redfish/v1/Chassis/1', headers: { authorization: basic(ORIGINAL) } })
       .reply(200, { Id: '1' });
 
     expect(await probe.get('', '/redfish/v1/Chassis/1', opts())).toEqual({ Id: '1' });
-    expect(bridge.bmcCredentials).toHaveBeenCalledWith('dev-1', false);
+    expect(zctrl.bmcCredentials).toHaveBeenCalledWith('dev-1', false);
     expect(probe.authRejected).toBe(false);
   });
 
@@ -56,21 +56,57 @@ describe('DirectRedfishProbeClient', () => {
     pool.intercept({ path: '/redfish/v1/', headers: { authorization: basic(ROTATED) } }).reply(200, { Id: 'root' });
 
     expect(await probe.get('', '/redfish/v1/', opts())).toEqual({ Id: 'root' });
-    expect(bridge.bmcCredentials).toHaveBeenLastCalledWith('dev-1', true);
+    expect(zctrl.bmcCredentials).toHaveBeenLastCalledWith('dev-1', true);
     expect(probe.authRejected).toBe(false);
   });
 
-  it('trips authRejected and demotes the device after repeated rejections', async () => {
-    agent.get('https://10.0.0.5').intercept({ path: '/redfish/v1/' }).reply(401, {}).times(6);
+  it('stops asking the BMC once the refreshed creds are rejected, so a wrong password costs two logins per scrape', async () => {
+    agent.get('https://10.0.0.5').intercept({ path: '/redfish/v1/' }).reply(401, {}).times(2);
 
-    for (let i = 0; i < 3; i++) expect(await probe.get('', '/redfish/v1/', opts())).toBeNull();
+    for (let i = 0; i < 5; i++) expect(await probe.get('', '/redfish/v1/', opts())).toBeNull();
 
     expect(probe.authRejected).toBe(true);
+    agent.assertNoPendingInterceptors();
+    expect(zctrl.bmcCredentials.mock.calls.filter(([, refresh]) => refresh)).toHaveLength(1);
+  });
+
+  it('shares one zone controller refresh between the probes in flight when the BMC first rejects them', async () => {
+    agent.get('https://10.0.0.5').intercept({ path: '/redfish/v1/' }).reply(401, {}).times(6);
+
+    await Promise.all([0, 1, 2].map(() => probe.get('', '/redfish/v1/', opts())));
+
+    expect(zctrl.bmcCredentials.mock.calls.filter(([, refresh]) => refresh)).toHaveLength(1);
+  });
+
+  it('keeps reading other devices on a shared client after one device rejects its creds', async () => {
+    zctrl.bmcCredentials.mockImplementation(async (id) => ({
+      ...ORIGINAL,
+      bmcIp: id === 'dev-1' ? '10.0.0.5' : '10.0.0.6',
+    }));
+    agent.get('https://10.0.0.5').intercept({ path: '/redfish/v1/' }).reply(401, {}).times(2);
+    agent.get('https://10.0.0.6').intercept({ path: '/redfish/v1/' }).reply(200, { Id: 'root' });
+
+    expect(await probe.get('', '/redfish/v1/', opts())).toBeNull();
+    expect(await probe.get('', '/redfish/v1/', { ...opts(), jobId: 'dev-2' })).toEqual({ Id: 'root' });
+
+    agent.get('https://10.0.0.5').intercept({ path: '/redfish/v1/' }).reply(200, { Id: 'root' });
+    probe.resetAuth('dev-1');
+    expect(await probe.get('', '/redfish/v1/', opts())).toEqual({ Id: 'root' });
+  });
+
+  it('demotes the device to unauthorized after three rejected scrapes', async () => {
+    agent.get('https://10.0.0.5').intercept({ path: '/redfish/v1/' }).reply(401, {}).times(6);
+
+    for (let i = 0; i < 3; i++) {
+      probe.resetAuth();
+      expect(await probe.get('', '/redfish/v1/', opts())).toBeNull();
+    }
+
     expect(tiers.tierOf('dev-1', Date.now(), 300_000)).toBe('unauthorized');
   });
 
-  it('skips the BMC entirely when the bridge has no creds', async () => {
-    bridge.bmcCredentials.mockResolvedValue(null);
+  it('skips the BMC entirely when the zone controller has no creds', async () => {
+    zctrl.bmcCredentials.mockResolvedValue(null);
 
     for (let i = 0; i < 3; i++) expect(await probe.get('', '/redfish/v1/', opts())).toBeNull();
     expect(tiers.tierOf('dev-1', Date.now(), 300_000)).toBe('full');
@@ -84,12 +120,40 @@ describe('DirectRedfishProbeClient', () => {
     expect(tiers.tierOf('dev-1', Date.now(), 300_000)).toBe('suspended');
   });
 
-  it('does not count its own scrape deadline against the BMC', async () => {
+  it('does not count a scrape deadline against a BMC that answered another probe of the same scrape', async () => {
+    agent.get('https://10.0.0.5').intercept({ path: '/redfish/v1/' }).reply(200, { Id: 'root' }).times(3);
     const aborted = AbortSignal.abort();
 
-    for (let i = 0; i < 3; i++) expect(await probe.get('', '/redfish/v1/', opts(aborted))).toBeNull();
+    for (let scrape = 0; scrape < 3; scrape++) {
+      probe.resetAuth();
+      await probe.get('', '/redfish/v1/', opts());
+      for (let i = 0; i < 5; i++) expect(await probe.get('', '/redfish/v1/Slow', opts(aborted))).toBeNull();
+    }
 
     expect(tiers.tierOf('dev-1', Date.now(), 300_000)).toBe('full');
+  });
+
+  it('suspends a hung BMC after three scrapes in which it answered nothing before the deadline', async () => {
+    const aborted = AbortSignal.abort();
+
+    for (let scrape = 0; scrape < 2; scrape++) {
+      probe.resetAuth();
+      for (let i = 0; i < 5; i++) expect(await probe.get('', '/redfish/v1/', opts(aborted))).toBeNull();
+    }
+    expect(tiers.tierOf('dev-1', Date.now(), 300_000)).toBe('degraded');
+
+    probe.resetAuth();
+    await probe.get('', '/redfish/v1/', opts(aborted));
+    expect(tiers.tierOf('dev-1', Date.now(), 300_000)).toBe('suspended');
+  });
+
+  it('stops sending probes to a BMC that left three of them unanswered, so a hung BMC does not hold the scrape', async () => {
+    const aborted = AbortSignal.abort();
+    for (let i = 0; i < 3; i++) await probe.get('', '/redfish/v1/', opts(aborted));
+    agent.get('https://10.0.0.5').intercept({ path: '/redfish/v1/' }).reply(200, { Id: 'root' });
+
+    expect(await probe.get('', '/redfish/v1/', opts())).toBeNull();
+    expect(agent.pendingInterceptors()).toHaveLength(1);
   });
 
   it('returns null for a non-2xx body', async () => {
@@ -101,38 +165,56 @@ describe('DirectRedfishProbeClient', () => {
 });
 
 describe('BmcCredentialCache', () => {
-  it('shares one bridge lookup across a scrape and reloads after the ttl', async () => {
+  it('shares one zone controller lookup across a scrape and holds the credentials, since they rarely change', async () => {
     let now = 0;
-    const bridge = { bmcCredentials: vi.fn<BridgeProxyClient['bmcCredentials']>(async () => ORIGINAL) };
-    const cache = new BmcCredentialCache(bridge, () => now);
+    const zctrl = { bmcCredentials: vi.fn<ZctrlProxyClient['bmcCredentials']>(async () => ORIGINAL) };
+    const cache = new BmcCredentialCache(zctrl, ALL_TARGETS, () => now);
 
     await Promise.all([cache.get('dev-1'), cache.get('dev-1'), cache.get('dev-1')]);
-    expect(bridge.bmcCredentials).toHaveBeenCalledTimes(1);
-
-    now += 5 * 60 * 1000;
+    now += 24 * 60 * 60 * 1000;
     await cache.get('dev-1');
-    expect(bridge.bmcCredentials).toHaveBeenCalledTimes(2);
+
+    expect(zctrl.bmcCredentials).toHaveBeenCalledTimes(1);
   });
 
-  it("drops a departed device's secret once its ttl passes instead of holding it until restart", async () => {
-    let now = 0;
-    const cache = new BmcCredentialCache({ bmcCredentials: async () => ORIGINAL }, () => now);
+  it('loads again when the zone controller reports a change to the device', async () => {
+    let rev: number | undefined = undefined;
+    const zctrl = { bmcCredentials: vi.fn<ZctrlProxyClient['bmcCredentials']>(async () => ORIGINAL) };
+    const cache = new BmcCredentialCache(zctrl, { has: () => true, secretsRevOf: () => rev });
+    await cache.get('dev-1');
 
+    rev = 1;
+    await cache.get('dev-1');
+    await cache.get('dev-1');
+
+    expect(zctrl.bmcCredentials).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops a departed device's secret instead of holding it until restart", async () => {
+    let now = 0;
+    const known = new Set(['departed', 'dev-1']);
+    const cache = new BmcCredentialCache(
+      { bmcCredentials: async () => ORIGINAL },
+      { has: (id) => known.has(id), secretsRevOf: () => undefined },
+      () => now,
+    );
     await cache.get('departed');
-    now += 5 * 60 * 1000;
+
+    known.delete('departed');
+    now += 60_000;
     await cache.get('dev-1');
 
     expect([...cache['entries'].keys()]).toEqual(['dev-1']);
   });
 
-  it('asks again on the next call when the bridge had nothing', async () => {
-    const bridge = {
+  it('asks again on the next call when the zone controller had nothing', async () => {
+    const zctrl = {
       bmcCredentials: vi
-        .fn<BridgeProxyClient['bmcCredentials']>()
+        .fn<ZctrlProxyClient['bmcCredentials']>()
         .mockResolvedValueOnce(null)
         .mockResolvedValue(ORIGINAL),
     };
-    const cache = new BmcCredentialCache(bridge);
+    const cache = new BmcCredentialCache(zctrl, ALL_TARGETS);
 
     expect(await cache.get('dev-1')).toBeNull();
     expect(await cache.get('dev-1')).toEqual(ORIGINAL);
@@ -164,7 +246,10 @@ describe('DirectRedfishProbeClient tls verification', () => {
 
   const clientFor = (tlsVerify: boolean) =>
     new DirectRedfishProbeClient(
-      new BmcCredentialCache({ bmcCredentials: async () => ({ bmcIp: address, username: 'u', password: 'p' }) }),
+      new BmcCredentialCache(
+        { bmcCredentials: async () => ({ bmcIp: address, username: 'u', password: 'p' }) },
+        ALL_TARGETS,
+      ),
       new MonitoringTierTracker(),
       buildBmcDispatcher(tlsVerify),
     );

@@ -1,9 +1,14 @@
 import { Module } from '@nestjs/common';
-import { HostConcurrencyGovernor, MonitoringTierTracker, moreSevereTier } from '@repo/monitoring-common';
+import {
+  HostConcurrencyGovernor,
+  MonitoringTierTracker,
+  moreSevereTier,
+  type MonitoringTier,
+} from '@repo/monitoring-common';
 
-import { BridgeProxyClient, undiciTransport } from '../../bridge/bridge-proxy.client';
 import { loadTelegrafManagerConfig } from '../../config/telegraf-manager.config';
 import { logWarning } from '../../logger';
+import { ZctrlProxyClient, undiciTransport } from '../../zctrl/zctrl-proxy.client';
 import { CachingDeviceVendorHints } from '../common/device-vendor-hints';
 import { RedfishDeviceVendorHints } from '../common/redfish-device-vendor-hints';
 import {
@@ -14,7 +19,7 @@ import {
   extractPoints,
 } from '../common/scrape-plan.service';
 import { BmcCredentialCache, DirectRedfishProbeClient, buildBmcDispatcher } from '../direct-redfish';
-import { ProxyIpmiReader } from '../proxy-adapters';
+import { IpmitoolReader } from '../ipmitool-reader';
 
 import { TargetRegistry } from '../telegraf/target-registry';
 import { TargetsModule } from '../telegraf/targets.module';
@@ -36,17 +41,19 @@ export function buildDeviceSensorsService(
     );
   }
   const zone = () => registry.zoneConfig()?.config;
-  const proxy = new BridgeProxyClient(undiciTransport(env.bridgeApiUrl, env.credentialsToken));
+  const proxy = new ZctrlProxyClient(undiciTransport(env.zctrlApiUrl, env.credentialsToken));
 
   const baseIntervals = buildGroupIntervalSeconds();
-  const creds = new BmcCredentialCache(proxy);
-  // the bridge no longer sees redfish outcomes, so their tier is tracked here and floored by the bridge's.
-  const tiers = new MonitoringTierTracker(() => ({
+  const creds = new BmcCredentialCache(proxy, registry);
+  const thresholds = () => ({
     degradeAfter: zone()?.degradeAfter ?? env.tierThresholds.degradeAfter,
     unauthorizedAfter: zone()?.unauthorizedAfter ?? env.tierThresholds.unauthorizedAfter,
     suspendAfter: zone()?.suspendAfter ?? env.tierThresholds.suspendAfter,
     recoverSuccesses: zone()?.recoverSuccesses ?? env.tierThresholds.recoverSuccesses,
-  }));
+  });
+  // the zone controller sees no bmc outcomes, so tiers are tracked here, per source so one cannot recover the other
+  const tiers = new MonitoringTierTracker(thresholds);
+  const ipmiTiers = new MonitoringTierTracker(thresholds);
 
   const vendorHints = new CachingDeviceVendorHints(
     new RedfishDeviceVendorHints(new DirectRedfishProbeClient(creds, tiers, dispatcher)),
@@ -65,7 +72,7 @@ export function buildDeviceSensorsService(
     () => new DirectRedfishProbeClient(creds, tiers, dispatcher),
     scrapePlan,
     {
-      ipmi: new ProxyIpmiReader(proxy),
+      ipmi: new IpmitoolReader(creds, ipmiTiers),
       governor: new HostConcurrencyGovernor(() => ({
         redfish: zone()?.redfishHostConcurrency ?? env.hostConcurrency.redfish,
         ipmi: zone()?.ipmiHostConcurrency ?? env.hostConcurrency.ipmi,
@@ -73,9 +80,13 @@ export function buildDeviceSensorsService(
       probeTimeoutSeconds: () => zone()?.probeTimeoutSeconds ?? env.probeTimeoutSeconds,
       tierOf: (deviceId) => {
         const cooldownSeconds = zone()?.halfOpenCooldownSeconds ?? env.halfOpenCooldownSeconds;
-        const floor = registry.tierOf(deviceId);
-        if (!tiers.has(deviceId)) return floor;
-        return moreSevereTier(floor ?? 'full', tiers.tierOf(deviceId, Date.now(), cooldownSeconds * 1000));
+        return [tiers, ipmiTiers]
+          .filter((tracker) => tracker.has(deviceId))
+          .reduce<MonitoringTier | null>(
+            (tier, tracker) =>
+              moreSevereTier(tier ?? 'full', tracker.tierOf(deviceId, Date.now(), cooldownSeconds * 1000)),
+            registry.tierOf(deviceId),
+          );
       },
       groupIntervalSeconds: () => withZoneIntervalSeconds(baseIntervals, registry.zoneConfig()),
       sourceDisabled: (source) => zone()?.disabledSources?.includes(source) ?? false,

@@ -2,14 +2,17 @@ import { type contract } from '@repo/api-client';
 import { type ClientInferResponseBody } from '@ts-rest/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const plugins = vi.hoisted(() => ({
-  tabled: vi.fn(async () => ({
-    rootRoute: { component: () => null, label: 'Tabled' },
-    routes: [{ path: 'users/$userId', component: () => null }],
-  })),
-  orphan: vi.fn(async () => ({ routes: [{ path: '', component: () => null }] })),
-  publicTabled: vi.fn(async () => ({ publicRoutes: [], routes: [{ path: '', component: () => null }] })),
-}));
+const plugins = vi.hoisted(() => {
+  const entry = (pluginId: string, path: string) => ({ kind: 'route', pluginId, path, options: {} });
+  return {
+    tabled: vi.fn(async () => ({
+      rootRoute: { component: () => null, label: 'Tabled' },
+      routes: [entry('tabled', '/users/$userId'), entry('tabled', '/users/$userId/keys')],
+    })),
+    orphan: vi.fn(async () => ({ routes: [entry('orphan', '/')] })),
+    publicTabled: vi.fn(async () => ({ publicRoutes: [], routes: [entry('publicTabled', '/')] })),
+  };
+});
 
 const enabledPlugins = vi.hoisted(
   () =>
@@ -45,7 +48,11 @@ describe('loadPluginRegistry declared route tables', () => {
   it('keeps the declared table beside the root route', async () => {
     const registry = await loadPluginRegistry(noCorePath);
 
-    expect(registry.routes.get('tabled')?.table.map((route) => route.path)).toEqual(['users/$userId']);
+    expect(registry.routes.get('tabled')?.table.map((route) => route.path)).toEqual([
+      '/users/$userId',
+      '/users/$userId/keys',
+    ]);
+    expect(registry.routes.get('tabled')?.audience).toBe('tenant');
   });
 
   it('ignores a table that has no root route, and logs it', async () => {

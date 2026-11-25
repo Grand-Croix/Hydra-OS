@@ -1,5 +1,5 @@
 import type { DeviceModelDetail } from '@repo/api-client';
-import { deviceModelLabel } from '@repo/domain-ui/components/device-views';
+import { airflowLabel, deviceModelLabel } from '@repo/domain-ui/components/device-views';
 import { DetailSection, SummaryRow } from '@repo/ui/components/detail-section';
 import { linkOptions } from '@tanstack/react-router';
 import { HardDrive, Info } from 'lucide-react';
@@ -34,6 +34,7 @@ export const deviceModelPanel = definePanel<DeviceModelDetail>(entityIcon('devic
         <SummaryRow label="Height (U)">{model.heightU}</SummaryRow>
         <SummaryRow label="Full depth">{model.isFullDepth ? 'Yes' : 'No'}</SummaryRow>
         <SummaryRow label="Max power (W)">{model.maxPowerW}</SummaryRow>
+        <SummaryRow label="Airflow">{airflowLabel(model.airflow)}</SummaryRow>
         <SummaryRow label="Slug">{model.slug}</SummaryRow>
         <SummaryRow label="Description">{model.description}</SummaryRow>
       </DetailSection>

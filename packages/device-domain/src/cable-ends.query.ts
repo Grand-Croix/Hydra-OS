@@ -13,10 +13,23 @@ import {
 } from '@repo/database';
 import {
   createPaginationConfig,
+  type ListFilterFieldSpec,
   type PaginatedResult,
   type PaginationQuery,
   parseFiltersString,
 } from '@repo/database/pagination';
+
+const FLAGS: Record<string, boolean> = { Yes: true, No: false };
+const FLAG_PILL: ListFilterFieldSpec = { type: 'enum', allowedValues: Object.keys(FLAGS) };
+
+// Keyed like CABLE_PILLS, which applies them, so a validated pill is always an applied one.
+const CABLE_CALLER_PILLS = {
+  zone: { type: 'enum' },
+  rack: { type: 'enum' },
+  device: { type: 'string' },
+  unterminated: FLAG_PILL,
+  typeMismatch: FLAG_PILL,
+} satisfies Record<keyof typeof CABLE_PILLS, ListFilterFieldSpec>;
 
 // Search and the zone, rack, device and flag pills match a cable's ends; `cableListConditions` owns those.
 export const cablePaginationConfig = createPaginationConfig<
@@ -39,6 +52,7 @@ export const cablePaginationConfig = createPaginationConfig<
     status: { prismaField: 'status', type: 'enum' },
     length: { prismaField: 'length', type: 'number' },
   },
+  callerFilterFields: CABLE_CALLER_PILLS,
 });
 
 export interface CableListFilters {
@@ -80,26 +94,30 @@ function ilike(column: Prisma.Sql, text: string): Prisma.Sql {
   return Prisma.sql`${column} ILIKE ${containsPattern(text)} ESCAPE '\\'`;
 }
 
-const FLAGS: Record<string, boolean> = { Yes: true, No: false };
+const named = (column: Prisma.Sql, value: string) => Prisma.sql`lower(${column}) = ${value.toLowerCase()}`;
+
+function flagPill(condition: (cable: Prisma.Sql, holds: boolean) => Prisma.Sql) {
+  return (cable: Prisma.Sql, value: string) => {
+    const flag = FLAGS[value];
+    return flag === undefined ? null : condition(cable, flag);
+  };
+}
 
 // `eq` compares names case-insensitively; the flags take `Yes` or `No`.
+const CABLE_PILLS = {
+  zone: (cable: Prisma.Sql, value: string) =>
+    endsWhere(cable, Prisma.sql`${DEVICE_JOIN} JOIN "Zone" z ON z.id = d."zoneId"`, named(Prisma.sql`z.name`, value)),
+  rack: (cable: Prisma.Sql, value: string) =>
+    endsWhere(cable, Prisma.sql`${RACK_JOIN} JOIN "Rack" r ON r.id = ra."rackId"`, named(Prisma.sql`r.name`, value)),
+  device: (cable: Prisma.Sql, value: string) => endsWhere(cable, DEVICE_JOIN, named(Prisma.sql`d.name`, value)),
+  unterminated: flagPill(unterminated),
+  typeMismatch: flagPill(typeMismatch),
+};
+
 function pillCondition(cable: Prisma.Sql, field: string, value: string): Prisma.Sql | null {
-  const named = (column: Prisma.Sql) => Prisma.sql`lower(${column}) = ${value.toLowerCase()}`;
-  const flag = FLAGS[value];
-  switch (field) {
-    case 'zone':
-      return endsWhere(cable, Prisma.sql`${DEVICE_JOIN} JOIN "Zone" z ON z.id = d."zoneId"`, named(Prisma.sql`z.name`));
-    case 'rack':
-      return endsWhere(cable, Prisma.sql`${RACK_JOIN} JOIN "Rack" r ON r.id = ra."rackId"`, named(Prisma.sql`r.name`));
-    case 'device':
-      return endsWhere(cable, DEVICE_JOIN, named(Prisma.sql`d.name`));
-    case 'unterminated':
-      return flag === undefined ? null : unterminated(cable, flag);
-    case 'typeMismatch':
-      return flag === undefined ? null : typeMismatch(cable, flag);
-    default:
-      return null;
-  }
+  return Object.prototype.hasOwnProperty.call(CABLE_PILLS, field)
+    ? CABLE_PILLS[field as keyof typeof CABLE_PILLS](cable, value)
+    : null;
 }
 
 /** Pills over the termination-derived fields, with paginateQuery's semantics: `eq` pills on one field OR together. */

@@ -16,7 +16,7 @@ import { DeviceSecretService } from '../device-secret.service';
 const DEVICE_UUID = '11111111-2222-3333-4444-555555555555';
 const ZONE_UUID = '22222222-3333-4444-5555-666666666666';
 const KEY_UUID = '33333333-4444-5555-6666-777777777777';
-const BRIDGE_ACTOR = { type: DeviceSecretActorType.BRIDGE, id: 'bridge-a' };
+const ZCTRL_ACTOR = { type: DeviceSecretActorType.BRIDGE, id: 'zctrl-a' };
 
 function rowFixture(overrides: Record<string, unknown> = {}) {
   return {
@@ -85,7 +85,7 @@ describe('DeviceSecretService.getCurrentSealedByKind', () => {
       DEVICE_UUID,
       DeviceSecretPurpose.BMC,
       DeviceSecretKind.USER,
-      BRIDGE_ACTOR,
+      ZCTRL_ACTOR,
     );
 
     expect(findFirst).toHaveBeenCalledWith({
@@ -103,11 +103,11 @@ describe('DeviceSecretService.getCurrentSealedByKind', () => {
     expect(update).not.toHaveBeenCalled();
   });
 
-  it('emits a DISPATCH audit event (with the bridge actor) on a successful resolve', async () => {
+  it('emits a DISPATCH audit event (with the zone-controller actor) on a successful resolve', async () => {
     findFirst.mockResolvedValueOnce(rowFixture());
     findEnrollmentByZoneId.mockResolvedValueOnce({ id: KEY_UUID, generation: 5, zonePub: new Uint8Array() });
 
-    await service.getCurrentSealedByKind(DEVICE_UUID, DeviceSecretPurpose.BMC, DeviceSecretKind.USER, BRIDGE_ACTOR);
+    await service.getCurrentSealedByKind(DEVICE_UUID, DeviceSecretPurpose.BMC, DeviceSecretKind.USER, ZCTRL_ACTOR);
 
     expect(auditRecord).toHaveBeenCalledOnce();
     expect(auditRecord.mock.calls[0][0]).toMatchObject({
@@ -116,7 +116,7 @@ describe('DeviceSecretService.getCurrentSealedByKind', () => {
       purpose: DeviceSecretPurpose.BMC,
       kind: DeviceSecretKind.USER,
       version: 2,
-      actor: BRIDGE_ACTOR,
+      actor: ZCTRL_ACTOR,
       payload: { zoneId: ZONE_UUID, keyGen: 5 },
     });
   });
@@ -148,7 +148,7 @@ describe('DeviceSecretService.getCurrentSealedByKind', () => {
       DEVICE_UUID,
       DeviceSecretPurpose.BMC,
       DeviceSecretKind.USER,
-      BRIDGE_ACTOR,
+      ZCTRL_ACTOR,
     );
     expect(result).toBeNull();
     expect(findEnrollmentByZoneId).not.toHaveBeenCalled();
@@ -163,7 +163,7 @@ describe('DeviceSecretService.getCurrentSealedByKind', () => {
       DEVICE_UUID,
       DeviceSecretPurpose.BMC,
       DeviceSecretKind.USER,
-      BRIDGE_ACTOR,
+      ZCTRL_ACTOR,
     );
 
     expect(result).toBeNull();
@@ -184,7 +184,7 @@ describe('DeviceSecretService.getCurrentSealedByKind', () => {
       DEVICE_UUID,
       DeviceSecretPurpose.BMC,
       DeviceSecretKind.USER,
-      BRIDGE_ACTOR,
+      ZCTRL_ACTOR,
     );
 
     expect(result).toBeNull();
@@ -206,13 +206,13 @@ describe('DeviceSecretService.getCurrentSealedByKind', () => {
       DEVICE_UUID,
       DeviceSecretPurpose.SNMP,
       DeviceSecretKind.SNMP_V3,
-      BRIDGE_ACTOR,
+      ZCTRL_ACTOR,
     );
     const v2c = await service.getCurrentSealedByKind(
       DEVICE_UUID,
       DeviceSecretPurpose.SNMP,
       DeviceSecretKind.SNMP_V2C,
-      BRIDGE_ACTOR,
+      ZCTRL_ACTOR,
     );
 
     expect(findFirst).toHaveBeenCalledWith({

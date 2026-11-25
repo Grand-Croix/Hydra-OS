@@ -2,14 +2,9 @@ import { type BrokkrCommandHandler, TerminalWindow } from '@hydrahost/plugin-web
 import { StrictMode } from 'react';
 import ReactDOM from 'react-dom/client';
 
-import { BRAND_NAME } from '~/lib/branding';
 import { claimNavPopupLock } from '~/lib/nav';
 
 import './brokkr.css';
-
-// The branding Vite plugin rewrites every HTML <title> to the bare brand name;
-// re-qualify it here so the popup window is identifiable in the taskbar.
-document.title = `${BRAND_NAME} Linux Terminal`;
 
 // Entry for the /webvm-terminal popup — the only page served with COOP/COEP; it
 // only wires the browser CLI bundle into the plugin-owned terminal.

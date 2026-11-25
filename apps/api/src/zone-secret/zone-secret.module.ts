@@ -1,14 +1,14 @@
 import { Module, forwardRef } from '@nestjs/common';
-import { BrokkrBridgeModule } from 'src/brokkr-bridge/brokkr-bridge.module';
 import { RedisModule } from 'src/common/redis';
 import { DeviceSecretCoreModule } from 'src/device-secret/device-secret-core.module';
 import { PrismaModule } from 'src/prisma/prisma.module';
+import { ZctrlModule } from 'src/zctrl/zctrl.module';
 import { ZoneCryptoModule } from 'src/zone-crypto/zone-crypto.module';
 
 import { ZoneSecretService } from './zone-secret.service';
 
 @Module({
-  imports: [PrismaModule, ZoneCryptoModule, DeviceSecretCoreModule, RedisModule, forwardRef(() => BrokkrBridgeModule)],
+  imports: [PrismaModule, ZoneCryptoModule, DeviceSecretCoreModule, RedisModule, forwardRef(() => ZctrlModule)],
   providers: [ZoneSecretService],
   exports: [ZoneSecretService],
 })

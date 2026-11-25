@@ -4,7 +4,7 @@ import { getSession } from '../config/store.js';
 export type Credential = { apiKey: string } | { cookie: string };
 
 // Same priority as getAuthenticatedMcpClient so raw-fetch callers act as the
-// same identity: BROKKR_API_KEY > session apiKey > session cookie > config env key.
+// same identity: HYDRAOS_API_KEY > session apiKey > session cookie > config env key.
 export function findCredential(): Credential | null {
   const processApiKey = getProcessApiKey();
   if (processApiKey) return { apiKey: processApiKey };

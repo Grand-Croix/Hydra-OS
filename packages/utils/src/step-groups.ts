@@ -18,12 +18,12 @@ export function isStepGroupId(value: string): value is StepGroupId {
   return STEP_GROUP_IDS.has(value);
 }
 
-// a group a newer bridge declares reads as its id until this build learns its label
+// a group a newer zone controller declares reads as its id until this build learns its label
 export function stepGroupLabel(id: string): string {
   return isStepGroupId(id) ? STEP_GROUP_LABELS[id] : id;
 }
 
-// rows the hub stamps itself are never in the bridge plan
+// rows the hub stamps itself are never in the zone controller plan
 export const HUB_STEP_GROUPS: ReadonlyMap<string, StepGroupId> = new Map<string, StepGroupId>([
   ['phone_home', 'check_in'],
 ]);

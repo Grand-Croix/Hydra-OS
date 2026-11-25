@@ -48,7 +48,7 @@ export const UserSchema = z.object({
 
 export type User = z.infer<typeof UserSchema>;
 
-// Deliberately omits internal account state (role, ban fields, auth0Id, phoneNumber, emailVerified) so a profile update never serializes moderation/identity fields back to the caller.
+// Deliberately omits internal account state (role, ban fields, phoneNumber, emailVerified) so a profile update never serializes moderation/identity fields back to the caller.
 export const UserProfileSchema = z.object({
   id: z.string().describe('Unique identifier for the user'),
   email: z.string().email().describe('Email address of the user'),

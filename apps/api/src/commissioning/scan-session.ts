@@ -1,7 +1,7 @@
 import type { ScanSubnetState } from '@repo/api-client';
 import { SCAN_FAILURE_REASON_LIST, type ScanFailureReason } from '@repo/utils';
-import { SCAN_SAGA_FAILED_MESSAGE, SCAN_STEP_FAILED_MESSAGE } from 'src/brokkr-bridge/lifecycle/network-scan.messages';
-import type { NetworkScanPollResult } from 'src/brokkr-bridge/lifecycle/network-scan.service';
+import { SCAN_SAGA_FAILED_MESSAGE, SCAN_STEP_FAILED_MESSAGE } from 'src/zctrl/lifecycle/network-scan.messages';
+import type { NetworkScanPollResult } from 'src/zctrl/lifecycle/network-scan.service';
 import { z } from 'zod';
 
 export const SCAN_FAILED_MESSAGE = 'scan failed';
@@ -10,7 +10,7 @@ export const SCAN_MALFORMED_MESSAGE = 'Scan returned malformed results';
 
 export const scanSubnetResultSchema = z.object({
   errored: z.boolean().optional().default(false),
-  // the bridge's failure text and reason code for an errored subnet, when its output carries them
+  // the zone controller's failure text and reason code for an errored subnet, when its output carries them
   error: z.string().optional(),
   reason: z.string().optional(),
   results: z
@@ -35,7 +35,7 @@ export const scanStepOutputSchema = z.union([
   scanResultsMapSchema,
 ]);
 
-// one plan scans one subnet, so a sole entry is that subnet however the bridge spelled it
+// one plan scans one subnet, so a sole entry is that subnet however the zone controller spelled it
 export function subnetResultFromOutput(subnet: string, output: ScanResultsMap): ScanSubnetResult | null {
   const direct = output[subnet];
   if (direct !== undefined) return direct;
@@ -43,17 +43,17 @@ export function subnetResultFromOutput(subnet: string, output: ScanResultsMap): 
   return sole !== undefined && rest.length === 0 ? sole : null;
 }
 
-type BridgeScanFailureReason = Exclude<ScanFailureReason, 'expired' | 'unknown'>;
+type ZctrlScanFailureReason = Exclude<ScanFailureReason, 'expired' | 'unknown'>;
 
-// expired and unknown are the hub's own verdicts; every other registry reason is one the bridge sends
-function isBridgeScanFailureReason(reason: ScanFailureReason): reason is BridgeScanFailureReason {
+// expired and unknown are the hub's own verdicts; every other registry reason is one the zone controller sends
+function isZctrlScanFailureReason(reason: ScanFailureReason): reason is ZctrlScanFailureReason {
   return reason !== 'expired' && reason !== 'unknown';
 }
 
-export const BRIDGE_REASONS: readonly BridgeScanFailureReason[] =
-  SCAN_FAILURE_REASON_LIST.filter(isBridgeScanFailureReason);
+export const ZCTRL_REASONS: readonly ZctrlScanFailureReason[] =
+  SCAN_FAILURE_REASON_LIST.filter(isZctrlScanFailureReason);
 
-// text fallbacks for a bridge that predates the reason code
+// text fallbacks for a zone controller that predates the reason code
 const TEXT_RULES: ReadonlyArray<readonly [RegExp, ScanFailureReason]> = [
   [/timed out/, 'discovery_timeout'],
   [/^nmap scan failed/, 'nmap_failed'],
@@ -64,8 +64,8 @@ const TEXT_RULES: ReadonlyArray<readonly [RegExp, ScanFailureReason]> = [
 const HUB_FAILURE_MESSAGES: ReadonlySet<string> = new Set([SCAN_STEP_FAILED_MESSAGE, SCAN_SAGA_FAILED_MESSAGE]);
 
 export function classifyScanFailure(message: string | undefined, reason?: string): ScanFailureReason {
-  const fromBridge = BRIDGE_REASONS.find((known) => known === reason);
-  if (fromBridge !== undefined) return fromBridge;
+  const fromZctrl = ZCTRL_REASONS.find((known) => known === reason);
+  if (fromZctrl !== undefined) return fromZctrl;
   if (message === undefined) return 'unknown';
   if (HUB_FAILURE_MESSAGES.has(message)) return 'bridge_failed';
   const rule = TEXT_RULES.find(([pattern]) => pattern.test(message));

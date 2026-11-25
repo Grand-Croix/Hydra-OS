@@ -14,6 +14,7 @@ function row(overrides: Record<string, unknown> = {}) {
     server: null,
     internalName: 'PDU-A1',
     deviceModel: { slug: 'geist-rcxr', model: 'rCXR', manufacturer: { name: 'Vertiv' } },
+    deviceSecrets: [],
     interfaces: [iface({ id: 'if-mgmt', name: 'mgmt0', mgmtOnly: true, ips: ['10.4.0.20/24'] })],
     ...overrides,
   };
@@ -49,19 +50,24 @@ function makeSync(
     return opts.rows ?? [];
   });
   const ops: Array<[string, string, string?, string?]> = [];
+  const stored = new Map<string, string>((opts.present ?? []).map((key) => [key, 'stale']));
   const pipeline = () => {
     const queued: Array<() => [null, unknown]> = [];
     const p = {
+      get: (key: string) => {
+        queued.push(() => [null, stored.get(key) ?? null]);
+        return p;
+      },
       set: (key: string, value: string, nx?: 'NX') => {
-        queued.push(() => (ops.push(['set', key, value, nx]), [null, 'OK']));
+        queued.push(() => (ops.push(['set', key, value, nx]), stored.set(key, value), [null, 'OK']));
         return p;
       },
       del: (key: string) => {
-        queued.push(() => (ops.push(['del', key]), [null, 1]));
+        queued.push(() => (ops.push(['del', key]), stored.delete(key), [null, 1]));
         return p;
       },
       exists: (key: string) => {
-        queued.push(() => [null, (opts.present ?? []).includes(key) ? 1 : 0]);
+        queued.push(() => [null, stored.has(key) ? 1 : 0]);
         return p;
       },
       exec: async () => queued.map((run) => run()),
@@ -78,6 +84,7 @@ function makeSync(
   const ipAddressFindMany = vi.fn(async () => opts.ipAddresses ?? []);
   const tagAssignmentFindMany = vi.fn(async () => (opts.northSouth ?? []).map((objectId) => ({ objectId })));
   const logger = { log: vi.fn(), warn: vi.fn() };
+  const onChanged = vi.fn(async () => undefined);
   const sync = new DeviceTelemetrySync(
     {
       device: { findMany },
@@ -87,8 +94,9 @@ function makeSync(
     } as unknown as DeviceTelemetryPrisma,
     redis as unknown as DeviceTelemetryRedis,
     logger,
+    onChanged,
   );
-  return { sync, findMany, ops, logger, redis, interfaceFindMany, ipAddressFindMany, tagAssignmentFindMany };
+  return { sync, findMany, ops, logger, redis, interfaceFindMany, ipAddressFindMany, tagAssignmentFindMany, onChanged };
 }
 
 describe('DeviceTelemetrySync', () => {
@@ -108,6 +116,8 @@ describe('DeviceTelemetrySync', () => {
       private_ip: null,
       public_ip: null,
       internal_name: 'PDU-A1',
+      snmp_own_secret: false,
+      snmp_default_purpose: 'SNMP_PDU',
       device_type: { slug: 'geist-rcxr', model: 'rCXR', manufacturer: { name: 'Vertiv' } },
     });
   });
@@ -181,6 +191,29 @@ describe('DeviceTelemetrySync', () => {
     expect(blob).toMatchObject({ private_ip: '10.9.0.5', public_ip: null });
   });
 
+  it('tells the zone controller which SNMP secret to read: the zone default until the device has its own', async () => {
+    const blobOf = async (overrides: Record<string, unknown>) => {
+      const { sync, ops } = makeSync({ rows: [row(overrides)] });
+      sync.markDirty(['pdu-1']);
+      await sync.flush();
+      return JSON.parse(ops[0]?.[2] ?? '{}');
+    };
+
+    expect(await blobOf({})).toMatchObject({ snmp_own_secret: false, snmp_default_purpose: 'SNMP_PDU' });
+    expect(await blobOf({ deviceSecrets: [{ id: 's1' }] })).toMatchObject({ snmp_own_secret: true });
+    expect(await blobOf({ role: DeviceRole.NetworkSwitch })).toMatchObject({ snmp_default_purpose: 'SNMP_SWITCH' });
+  });
+
+  it('carries no SNMP source for a role that is not polled over SNMP', async () => {
+    const { sync, ops } = makeSync({ rows: [row({ role: DeviceRole.Server, server: null })] });
+    sync.markDirty(['pdu-1']);
+    await sync.flush();
+
+    const blob = JSON.parse(ops[0]?.[2] ?? '{}');
+    expect(blob).not.toHaveProperty('snmp_own_secret');
+    expect(blob).not.toHaveProperty('snmp_default_purpose');
+  });
+
   it('rebuilds a burst of changes to one device with one query and one write', async () => {
     const { sync, findMany, ops } = makeSync({ rows: [row()] });
 
@@ -198,8 +231,16 @@ describe('DeviceTelemetrySync', () => {
     ['an unmonitored role', { role: DeviceRole.RackBrush }],
     ['a bridge, which does not monitor itself', { role: DeviceRole.Bridge }],
     ['a powered-off server', { role: DeviceRole.Server, server: { powerStatus: ServerPowerStatus.Off } }],
+    // an offline server keeps powerStatus On in the db, so power alone would leave it probed and shown as suspended
+    [
+      'an offline server still recorded as powered on',
+      {
+        role: DeviceRole.Server,
+        server: { powerStatus: ServerPowerStatus.On, lifecycleStatus: ServerLifecycleStatus.OFFLINE },
+      },
+    ],
   ])('withdraws the atom of %s so telegraf stops scraping it', async (_label, overrides) => {
-    const { sync, ops } = makeSync({ rows: [row(overrides)] });
+    const { sync, ops } = makeSync({ rows: [row(overrides)], present: [`${ZONE}:device:pdu-1:telemetry`] });
 
     sync.markDirty(['pdu-1']);
     await sync.flush();
@@ -208,7 +249,7 @@ describe('DeviceTelemetrySync', () => {
   });
 
   it('removes the atom left in the zone a device moved out of', async () => {
-    const { sync, ops } = makeSync({ rows: [row({ zoneId: 'zone-2' })] });
+    const { sync, ops } = makeSync({ rows: [row({ zoneId: 'zone-2' })], present: [`${ZONE}:device:pdu-1:telemetry`] });
 
     sync.markDirty(['pdu-1'], { previousZoneId: ZONE });
     await sync.flush();
@@ -275,6 +316,112 @@ describe('DeviceTelemetrySync', () => {
     await sync.backfill();
 
     expect(ops.map(([op, key, , nx]) => [op, key, nx])).toEqual([['set', `${ZONE}:device:pdu-2:telemetry`, 'NX']]);
+  });
+
+  it('reconcile overwrites a present atom from the row, so a change whose mark never ran still lands', async () => {
+    const { sync, ops } = makeSync({
+      page: [{ id: 'pdu-1' }],
+      present: [`${ZONE}:device:pdu-1:telemetry`],
+      rows: [row()],
+    });
+
+    await expect(sync.reconcile()).resolves.toBe(1);
+
+    expect(ops.map(([op, key, , nx]) => [op, key, nx])).toEqual([['set', `${ZONE}:device:pdu-1:telemetry`, undefined]]);
+  });
+
+  it('writes nothing for a mark that leaves the atom as it was, so an unrelated edit does not churn the zone', async () => {
+    const { sync, ops } = makeSync({ rows: [row()] });
+    sync.markDirty(['pdu-1']);
+    await sync.flush();
+
+    sync.markDirty(['pdu-1']);
+    await sync.flush();
+
+    expect(ops).toHaveLength(1);
+  });
+
+  it('reports the devices whose atom changed, per zone, and stays silent when a mark changed nothing', async () => {
+    const { sync, onChanged } = makeSync({
+      rows: [row({ zoneId: 'zone-2' })],
+      present: [`${ZONE}:device:pdu-1:telemetry`],
+    });
+
+    sync.markDirty(['pdu-1'], { previousZoneId: ZONE });
+    await sync.flush();
+    expect(onChanged.mock.calls).toEqual([
+      [ZONE, ['pdu-1']],
+      ['zone-2', ['pdu-1']],
+    ]);
+
+    onChanged.mockClear();
+    sync.markDirty(['pdu-1']);
+    await sync.flush();
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it('reconcile leaves a matching atom alone and counts only the ones it corrected', async () => {
+    const { sync, ops } = makeSync({ page: [{ id: 'pdu-1' }], rows: [row()] });
+    await expect(sync.reconcile()).resolves.toBe(1);
+
+    await expect(sync.reconcile()).resolves.toBe(0);
+    expect(ops).toHaveLength(1);
+  });
+
+  it('reconcile withdraws the atom of a device that is no longer monitored', async () => {
+    const { sync, ops } = makeSync({
+      page: [{ id: 'pdu-1' }],
+      rows: [row({ role: DeviceRole.Bridge })],
+      present: [`${ZONE}:device:pdu-1:telemetry`],
+    });
+
+    await sync.reconcile();
+
+    expect(ops).toEqual([['del', `${ZONE}:device:pdu-1:telemetry`]]);
+  });
+
+  it('reconcile walks every page, carrying the cursor past a full one', async () => {
+    const fullPage = Array.from({ length: 500 }, (_, i) => ({ id: `pdu-${String(i).padStart(3, '0')}` }));
+    const { sync, findMany } = makeSync();
+    findMany.mockImplementation(async ({ select, cursor }: { select: Record<string, unknown>; cursor?: unknown }) => {
+      if (select.interfaces !== undefined) return [];
+      return cursor ? [{ id: 'pdu-500' }] : fullPage;
+    });
+
+    await sync.reconcile();
+
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ cursor: { id: 'pdu-499' }, skip: 1 }));
+  });
+
+  it('reconcile waits its turn behind a flush in progress, so it cannot write an older row back over that flush', async () => {
+    const order: string[] = [];
+    let releaseFlush: () => void = () => undefined;
+    const flushRead = new Promise<void>((resolve) => (releaseFlush = resolve));
+    const { sync, findMany } = makeSync({ page: [{ id: 'pdu-1' }] });
+    findMany.mockImplementation(async ({ select }: { select: Record<string, unknown> }) => {
+      if (select.interfaces === undefined) return [{ id: 'pdu-1' }];
+      const fromFlush = order.length === 0;
+      order.push(fromFlush ? 'flush read' : 'reconcile read');
+      if (fromFlush) await flushRead;
+      return [row()];
+    });
+
+    sync.markDirty(['pdu-1']);
+    const flushing = sync.onModuleDestroy();
+    const reconciling = sync.reconcile();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(order).toEqual(['flush read']);
+
+    releaseFlush();
+    await Promise.all([flushing, reconciling]);
+    expect(order).toEqual(['flush read', 'reconcile read']);
+  });
+
+  it('reconcile rejects when a chunk fails, so the caller counts it instead of reporting a clean pass', async () => {
+    const { sync, findMany } = makeSync({ page: [{ id: 'pdu-1' }] });
+    findMany.mockResolvedValueOnce([{ id: 'pdu-1' }]).mockRejectedValueOnce(new Error('connection reset'));
+
+    await expect(sync.reconcile()).rejects.toThrow('connection reset');
   });
 
   it('leaves the startup backfill to whichever instance holds the lock', async () => {

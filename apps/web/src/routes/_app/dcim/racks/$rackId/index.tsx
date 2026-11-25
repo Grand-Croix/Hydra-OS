@@ -2,6 +2,7 @@ import { RackSpaceBar, RackStatusBadge } from '@repo/domain-ui/components/rack-v
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { SummaryRow } from '@repo/ui/components/detail-section';
 import { FactCard } from '@repo/ui/components/fact-card';
+import { FactGrid, FactStack } from '@repo/ui/components/fact-grid';
 import { createFileRoute } from '@tanstack/react-router';
 import { PackageOpen, Pencil, Ruler } from 'lucide-react';
 import { DeviceRoleCountRows } from '~/components/devices/device-role-counts';
@@ -23,7 +24,7 @@ function RackOverview() {
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 sm:grid-cols-2">
+      <FactGrid>
         <FactCard
           icon={RackIcon}
           title="Rack"
@@ -59,12 +60,14 @@ function RackOverview() {
             <SummaryChip kind="rackRole" summary={rack.role} />
           </SummaryRow>
           <SummaryRow label="Facility ID">{rack.facilityId}</SummaryRow>
+          <SummaryRow label="Serial">{rack.serial}</SummaryRow>
+          <SummaryRow label="Asset tag">{rack.assetTag}</SummaryRow>
           <SummaryRow label="Description">{rack.description}</SummaryRow>
           <SummaryRow label="Space">
             <RackSpaceBar rack={rack} detailed className="w-72" />
           </SummaryRow>
         </FactCard>
-        <div className="space-y-4">
+        <FactStack>
           <FactCard icon={Ruler} title="Dimensions">
             <SummaryRow label="Height">{rack.heightU}U</SummaryRow>
             <SummaryRow label="Starting unit">U{rack.startingUnit}</SummaryRow>
@@ -77,8 +80,8 @@ function RackOverview() {
               emptyMessage="Every device in this zone is racked."
             />
           </FactCard>
-        </div>
-      </div>
+        </FactStack>
+      </FactGrid>
     </div>
   );
 }

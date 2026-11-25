@@ -1,8 +1,8 @@
 import { Module } from '@nestjs/common';
-import { NetplanModule } from 'src/brokkr-bridge/netplan/netplan.module';
 import { CascadeDeleteModule } from 'src/common/cascade-delete/cascade-delete.module';
 import { PrismaModule } from 'src/prisma';
 import { TagModule } from 'src/tags/tag.module';
+import { NetplanModule } from 'src/zctrl/netplan/netplan.module';
 import { CableController } from './cable/cable.controller';
 import { CableService } from './cable/cable.service';
 import { PortCascadeService } from './cable/port-cascade.service';

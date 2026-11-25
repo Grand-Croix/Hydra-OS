@@ -84,8 +84,9 @@ const STATUS_RULES: readonly Rule[] = [
   },
 ];
 
-// readings the redfish plan also ships stay redfish-only (hydra-d5zz); a first match here drops the reading
-// rather than letting it fall through to a later rule, exactly as the exporter's first-match would.
+// readings the redfish plan also ships stay redfish-only (hydra-d5zz) while redfish supplies them; a first
+// match here drops the reading rather than letting it fall through to a later rule, exactly as the exporter's
+// first-match would. The caller names the ones redfish does not supply for this device, and ipmi keeps those.
 export const REDFISH_OWNED: ReadonlySet<string> = new Set(
   ALL_MEASUREMENTS.filter((m) => [...READING_RULES, ...STATUS_RULES].some((rule) => rule.measurement === m)),
 );
@@ -121,8 +122,8 @@ export interface IpmiMeasurement {
   readonly field: 'value' | 'info';
 }
 
-const SENSOR_TAGS = ['component', 'metric_type', 'sensor'];
-const ZONE_TAGS = [...SENSOR_TAGS, 'zone'];
+// the tags telegraf lifts off a point are the labels its rule emits, plus the sensor name
+const tagsOf = (rule: Rule): string[] => [...Object.keys(rule.labels), 'sensor'];
 
 /** `chassis_status` tier: one `sensor list` plus the extras read off the existing `chassis status` call. */
 export const IPMI_CHASSIS_MEASUREMENTS: readonly IpmiMeasurement[] = [
@@ -133,13 +134,19 @@ export const IPMI_CHASSIS_MEASUREMENTS: readonly IpmiMeasurement[] = [
     )
     .map((rule) => ({
       name: rule.measurement,
-      tags: 'zone' in rule.labels ? ZONE_TAGS : SENSOR_TAGS,
+      tags: tagsOf(rule),
       field: 'value' as const,
     })),
   { name: 'bmc_chassis_power_status', tags: ['component', 'metric_type', 'value'], field: 'info' },
   { name: 'last_power_event', tags: ['component'], field: 'value' },
   { name: 'bmc_collector_status', tags: ['component', 'metric_type', 'collector'], field: 'value' },
 ];
+
+/** Parsed out of the `chassis_status` tier too, for a device whose redfish does not supply them. */
+export const IPMI_GAP_FILL_MEASUREMENTS: readonly IpmiMeasurement[] = READING_RULES.filter(
+  (rule, i, all) =>
+    REDFISH_OWNED.has(rule.measurement) && all.findIndex((r) => r.measurement === rule.measurement) === i,
+).map((rule) => ({ name: rule.measurement, tags: tagsOf(rule), field: 'value' as const }));
 
 /** `inventory` tier: `fru print`, near-static and slow on some BMCs; the collect merge keeps only the FRU fields redfish lacks. */
 export const IPMI_INVENTORY_MEASUREMENTS: readonly IpmiMeasurement[] = [
@@ -160,9 +167,10 @@ function classify(rules: readonly Rule[], item: string): Rule | null {
   return rules.find((rule) => rule.pattern.test(item)) ?? null;
 }
 
-// `sensor list` as the bridge runs it, with `-c`: name, then 9 fields (value, unit, status, 6 thresholds); numeric rows only, discrete/unread sensors produce no items.
+// `sensor list` as the zone controller runs it, with `-c`: name, then 9 fields (value, unit, status, 6
+// thresholds); numeric rows only, discrete/unread sensors produce no items.
 // Dell repeats names per socket ("Temp", "VCCD VR"); repeats are suffixed " #2", " #3" so each socket keeps its own series.
-export function ipmiSensorPoints(stdout: string): MeasurementPoints {
+export function ipmiSensorPoints(stdout: string, fill: ReadonlySet<string> = new Set()): MeasurementPoints {
   const points: MeasurementPoints = {};
   const occurrences = new Map<string, number>();
   for (const line of stdout.split('\n')) {
@@ -178,7 +186,7 @@ export function ipmiSensorPoints(stdout: string): MeasurementPoints {
     const rawName = nth === 1 ? firstName : `${firstName} #${nth}`;
 
     const reading = classify(READING_RULES, `${rawName}, ${rawUnit}`);
-    if (reading !== null && !REDFISH_OWNED.has(reading.measurement)) {
+    if (reading !== null && (fill.has(reading.measurement) || !REDFISH_OWNED.has(reading.measurement))) {
       if (PERCENT_TERMS.some((term) => `${rawName}, ${rawUnit}`.toLowerCase().includes(term))) {
         value = Math.min(Math.max(value > 1000 ? value / 10000 : value, 0), 100);
       }

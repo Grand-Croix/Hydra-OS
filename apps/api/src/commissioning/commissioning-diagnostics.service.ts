@@ -9,7 +9,7 @@ import type {
   LifecycleJobSummary,
   PaginationQuery,
   ZoneBootReadiness,
-  ZoneBridgeDhcpHealth,
+  ZoneControllerDhcpHealth,
 } from '@repo/api-client';
 import { JobType } from '@repo/database';
 import type { PaginatedResult } from '@repo/database/pagination';
@@ -26,11 +26,15 @@ import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { REDIS_CLIENT } from 'src/common/redis';
-import { readZoneDhcpHealth } from 'src/dcim-bridges/zone-dhcp-health.reader';
+import { readZoneDhcpHealth } from 'src/dcim-zctrls/zone-dhcp-health.reader';
 import { LifecycleJobEventsService } from 'src/jobs/lifecycle-job-events.service';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
-import { requireCommissioningZone } from './commissioning-gate';
+import {
+  type CommissioningZone,
+  requireCommissioningZone,
+  requireOperatorCommissioningZone,
+} from './commissioning-gate';
 import { DiscoveryPendingReader } from './discovery-pending.reader';
 import { requireZoneEnrichmentJob } from './zone-enrichment-job';
 
@@ -42,7 +46,7 @@ export class CommissioningDiagnosticsService {
 
   constructor(
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
-    private readonly prisma: PrismaClient,
+    protected readonly prisma: PrismaClient,
     private readonly contextService: ContextService,
     private readonly pendingReader: DiscoveryPendingReader,
     private readonly jobEvents: LifecycleJobEventsService,
@@ -52,14 +56,14 @@ export class CommissioningDiagnosticsService {
     this.logReader = new JobLogStreamReader(redis, logger);
   }
 
-  private async requireZone(zoneId: string): Promise<{ id: string; organizationId: string }> {
+  protected async requireZone(zoneId: string): Promise<CommissioningZone> {
     return requireCommissioningZone(this.contextService, this.prisma, zoneId);
   }
 
   async getPreflight(zoneId: string): Promise<ZoneBootReadiness> {
     const { organizationId } = await this.requireZone(zoneId);
     const checkedAt = new Date().toISOString();
-    const bridges = await this.readBridges(zoneId);
+    const zctrls = await this.readZctrls(zoneId);
     const serving = await listZoneServingPrefixes(this.prisma, { zoneId, organizationId });
     const prefixes = await Promise.all(
       serving.map(async (prefix) => ({
@@ -67,15 +71,15 @@ export class CommissioningDiagnosticsService {
         gateway: await readPrefixGateway(this.prisma, { prefixId: prefix.id, organizationId }),
       })),
     );
-    return zoneBootReadiness({ zoneId, bridges, prefixes, checkedAt });
+    return zoneBootReadiness({ zoneId, zctrls, prefixes, checkedAt });
   }
 
-  // a redis outage is an unevaluated check, not a zone with no bridge
-  private async readBridges(zoneId: string): Promise<ZoneBridgeDhcpHealth[] | null> {
+  // a redis outage is an unevaluated check, not a zone with no zone controller
+  private async readZctrls(zoneId: string): Promise<ZoneControllerDhcpHealth[] | null> {
     try {
       return await readZoneDhcpHealth(this.redis, zoneId);
     } catch (error) {
-      this.logger.warn(`Bridge presence unreadable for zone ${zoneId}: ${getErrorMessage(error)}`);
+      this.logger.warn(`Zone controller presence unreadable for zone ${zoneId}: ${getErrorMessage(error)}`);
       return null;
     }
   }
@@ -130,10 +134,17 @@ export class CommissioningDiagnosticsService {
   async getAttemptLogs(zoneId: string, jobId: string, query: JobLogsQuery): Promise<JobLogsResponse> {
     await this.requireZone(zoneId);
     await requireZoneEnrichmentJob(zoneId, jobId);
-    // an enrichment job has no device row; its hub and bridge log lines are keyed under the zone
+    // an enrichment job has no device row; its hub and zone controller log lines are keyed under the zone
     const page = await this.logReader.readPage(zoneId, jobId, query.cursor, query.limit);
     const audit = this.contextService.buildAuditPayload();
     this.logger.log(`Attempt logs read: zone=${zoneId} job=${jobId} actor=${audit.triggeredBy}`);
     return page;
+  }
+}
+
+@Injectable()
+export class OperatorCommissioningDiagnosticsService extends CommissioningDiagnosticsService {
+  protected override async requireZone(zoneId: string): Promise<CommissioningZone> {
+    return requireOperatorCommissioningZone(this.prisma, zoneId);
   }
 }

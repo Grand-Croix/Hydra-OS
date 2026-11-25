@@ -88,7 +88,14 @@ export function SnmpCredentialsForm({
 
   async function submit(values: FormValues) {
     setError(null);
-    const message = await onSubmit(toCredentials(values));
+    let message: string | null;
+    try {
+      message = await onSubmit(toCredentials(values));
+    } catch (error) {
+      // a caller that lets a request error escape must not leave the operator with a form that says nothing
+      console.warn('SNMP credential save failed', error);
+      message = 'Failed to save the credentials.';
+    }
     if (message === null) form.reset();
     setError(message);
   }

@@ -10,8 +10,8 @@ import { tsr } from '~/lib/api';
 
 const columns: ColumnDef<PrefixVrrpBinding>[] = [
   {
-    id: 'bridge',
-    header: 'Bridge',
+    id: 'zctrl',
+    header: 'Zone Controller',
     cell: ({ row }) => <EntityChip kind="bridge" id={row.original.bridge.id} label={row.original.bridge.name} />,
   },
   {
@@ -42,7 +42,7 @@ export function PrefixVrrpBindingsCard({ prefixId, vrrpVip, zoneId }: PrefixVrrp
           <RadioTower className="h-5 w-5" />
           VRRP bindings
         </CardTitle>
-        <CardDescription>The floating IP and the NIC each bridge in the zone binds it on.</CardDescription>
+        <CardDescription>The floating IP and the NIC each zone controller in the zone binds it on.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {zoneId === null ? (
@@ -55,7 +55,9 @@ export function PrefixVrrpBindingsCard({ prefixId, vrrpVip, zoneId }: PrefixVrrp
             <DataTable
               columns={columns}
               data={bindings}
-              emptyMessage={isPending ? 'Loading…' : isError ? 'Failed to load VRRP bindings' : 'No bridges bound'}
+              emptyMessage={
+                isPending ? 'Loading…' : isError ? 'Failed to load VRRP bindings' : 'No zone controllers bound'
+              }
             />
           </>
         )}

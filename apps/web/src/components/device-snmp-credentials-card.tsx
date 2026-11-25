@@ -1,4 +1,5 @@
 import { SnmpCredentialsForm } from '@repo/domain-ui/components/snmp-credentials-form';
+import { httpStatusOf } from '@repo/domain-ui/hooks/api-errors';
 import { Badge } from '@repo/ui/components/badge';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
@@ -47,16 +48,22 @@ export function DeviceSnmpCredentialsCard({
             submitLabel="Save new version"
             onCancel={() => setCreating(false)}
             onSubmit={async ({ kind, secret }) => {
-              const res = await write({ params: { deviceId }, body: { purpose: 'SNMP', kind, secret } });
-              if (res.status === 201) {
+              // the call can resolve with a non-2xx response or throw it; the status is read off either
+              let status: number | undefined;
+              try {
+                status = httpStatusOf(await write({ params: { deviceId }, body: { purpose: 'SNMP', kind, secret } }));
+              } catch (error) {
+                status = httpStatusOf(error);
+              }
+              if (status === 201) {
                 setCreating(false);
                 await versionsQuery.refetch();
                 return null;
               }
-              if (res.status === 409) {
-                return 'The device’s zone is not enrolled yet; its bridge key is required to seal secrets.';
+              if (status === 409) {
+                return 'The device’s zone is not enrolled yet; its zone controller key is required to seal secrets.';
               }
-              if (res.status === 400) return 'The hub rejected these credentials; check the protocols and passphrases.';
+              if (status === 400) return 'The hub rejected these credentials; check the protocols and passphrases.';
               return 'Failed to save the credentials.';
             }}
           />

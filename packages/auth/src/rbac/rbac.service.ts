@@ -6,11 +6,18 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, PrismaClient } from '@repo/database';
+import { humanUserWhere, Prisma, PrismaClient } from '@repo/database';
 import { RBAC_CONFIG } from './constants';
 import { PRISMA_CLIENT } from './rbac-resolver.service';
-import type { RbacConfig, RolePermissionSource, TransactionEmit } from './types';
+import type {
+  PermissionAudienceOptions,
+  RbacConfig,
+  RolePermissionSource,
+  RoleUpdateEmit,
+  TransactionEmit,
+} from './types';
 import {
+  audienceCatalog,
   isOwnerCapable,
   OWNER_MANAGEMENT_PERMISSION,
   ownerManagementLockKey,
@@ -29,6 +36,12 @@ const rolePermissionsInclude = {
 
 type RoleWithPermissions = Prisma.OrganizationMemberRoleGetPayload<{ include: typeof rolePermissionsInclude }>;
 
+const visibleToOrganization = (organizationId: string) =>
+  ({
+    archivedAt: null,
+    OR: [{ organizationId }, { isSystem: true, organizationId: null }],
+  }) satisfies Prisma.OrganizationMemberRoleWhereInput;
+
 const memberRoleInclude = {
   assignedRole: { include: { rolePermissions: { include: { permission: true } } } },
   user: { select: { banned: true, banExpires: true } },
@@ -45,8 +58,12 @@ export class RbacService {
 
   /** Projected, not returned raw: `audit` is internal capture configuration and the contract schema for this
    *  endpoint does not declare it, so returning the catalog verbatim would leak it to every client. */
-  listAllPermissions(): { resource: string; action: string; description: string }[] {
-    return this.config.permissions.map(({ resource, action, description }) => ({ resource, action, description }));
+  listAllPermissions(options?: PermissionAudienceOptions): { resource: string; action: string; description: string }[] {
+    return audienceCatalog(this.config.permissions, options).map(({ resource, action, description }) => ({
+      resource,
+      action,
+      description,
+    }));
   }
 
   listSystemRoleDefinitions() {
@@ -58,10 +75,7 @@ export class RbacService {
   async listOrganizationRoles(organizationId: string) {
     const now = new Date();
     const roles = await this.prisma.organizationMemberRole.findMany({
-      where: {
-        archivedAt: null,
-        OR: [{ organizationId }, { isSystem: true, organizationId: null }],
-      },
+      where: visibleToOrganization(organizationId),
       include: {
         rolePermissions: { include: { permission: true } },
         _count: {
@@ -268,122 +282,12 @@ export class RbacService {
     );
   }
 
-  async updateCustomRoleMetadata(
-    roleId: string,
-    organizationId: string,
-    data: { name?: string; description?: string | null },
-    actorPermissions: ReadonlySet<string>,
-  ) {
-    return this.withOwnerLock(organizationId, async (tx) => {
-      const role = await tx.organizationMemberRole.findUnique({
-        where: { id: roleId },
-        select: {
-          id: true,
-          archivedAt: true,
-          isSystem: true,
-          organizationId: true,
-          rolePermissions: {
-            select: {
-              permissionId: true,
-              permission: { select: { resource: true, action: true } },
-            },
-          },
-        },
-      });
-      if (
-        !role ||
-        role.archivedAt ||
-        (role.organizationId !== null && role.organizationId !== organizationId) ||
-        !this.roleBelongsToCatalog(role)
-      ) {
-        throw new NotFoundException('Role not found');
-      }
-      if (role.isSystem || role.organizationId !== organizationId) {
-        throw new ForbiddenException('System roles cannot be modified');
-      }
-      this.assertRoleManageableBy(role, actorPermissions);
-      const updated = await tx.organizationMemberRole.update({
-        where: { id: roleId },
-        data,
-        include: {
-          rolePermissions: { include: { permission: true } },
-          _count: {
-            select: {
-              members: { where: { organizationId, deletedAt: null } },
-              invitations: {
-                where: { organizationId, status: 'pending', expiresAt: { gt: new Date() } },
-              },
-            },
-          },
-        },
-      });
-      return { ...updated, isOwnerCapable: this.roleIsOwnerCapable(updated) };
-    });
-  }
-
-  async updateRolePermissions(
-    roleId: string,
-    permissions: string[],
-    organizationId: string,
-    actorPermissions: ReadonlySet<string>,
-    emit?: TransactionEmit,
-  ) {
-    const role = await this.prisma.organizationMemberRole.findUnique({
-      where: { id: roleId },
-      include: rolePermissionsInclude,
-    });
-    if (
-      !role ||
-      role.archivedAt ||
-      (role.organizationId !== null && role.organizationId !== organizationId) ||
-      !this.roleBelongsToCatalog(role)
-    ) {
-      throw new NotFoundException('Role not found');
-    }
-    if (role.isSystem) {
-      throw new ForbiddenException('Cannot modify system role permissions');
-    }
-    if (!role.organizationId) {
-      throw new ForbiddenException('Cannot modify a role without an organization');
-    }
-
-    this.assertRoleManageableBy(role, actorPermissions);
-    this.validatePermissionKeys(permissions);
-    this.assertPermissionsWithinActor(actorPermissions, permissions);
-    this.assertOwnerPermissionShape(permissions, actorPermissions);
-    if (this.roleIsOwnerCapable(role) !== this.isOwnerCapable(permissions)) {
-      throw new ForbiddenException('Role owner capability can only change through dedicated owner-management flows');
-    }
-
-    const permissionRecords = await this.resolvePermissionRecords(permissions);
-
-    // Only replace grants within this instance's catalog: grants from another instance's superset catalog must survive a save untouched.
-    const catalogKeys = this.catalogKeys();
-    await this.prisma.$transaction(async (tx) => {
-      const existing = await tx.rolePermission.findMany({
-        where: { roleId },
-        include: { permission: { select: { resource: true, action: true } } },
-      });
-      const replaceableIds = existing
-        .filter((rp) => catalogKeys.has(permissionKey(rp.permission.resource, rp.permission.action)))
-        .map((rp) => rp.permissionId);
-      await tx.rolePermission.deleteMany({ where: { roleId, permissionId: { in: replaceableIds } } });
-      await tx.rolePermission.createMany({
-        data: permissionRecords.map((perm) => ({ roleId, permissionId: perm.id })),
-        skipDuplicates: true,
-      });
-      await emit?.(tx);
-    });
-
-    return this.getRoleById(roleId, organizationId);
-  }
-
-  /** Permissions replace + metadata update in one transaction; catalog-scoped replacement as in updateRolePermissions. */
   async updateRolePermissionsAndMetadata(
     roleId: string,
     organizationId: string,
     data: { permissions?: string[]; name?: string; description?: string | null },
     actorPermissions: ReadonlySet<string>,
+    emit?: RoleUpdateEmit,
   ) {
     if (data.permissions) {
       this.validatePermissionKeys(data.permissions);
@@ -410,6 +314,20 @@ export class RbacService {
         throw new ForbiddenException('System roles cannot be modified');
       }
       this.assertRoleManageableBy(role, actorPermissions);
+
+      if (data.name !== undefined && data.name !== role.name) {
+        const nameTaken = await tx.organizationMemberRole.findFirst({
+          where: {
+            ...visibleToOrganization(organizationId),
+            id: { not: roleId },
+            name: { equals: data.name, mode: 'insensitive' },
+          },
+          select: { id: true },
+        });
+        if (nameTaken) {
+          throw new BadRequestException(`Role name "${data.name}" is already in use`);
+        }
+      }
 
       if (data.permissions && permissionRecords) {
         if (this.roleIsOwnerCapable(role) !== this.isOwnerCapable(data.permissions)) {
@@ -445,6 +363,7 @@ export class RbacService {
           },
         },
       });
+      await emit?.(tx, { name: role.name, description: role.description });
       return { ...updated, isOwnerCapable: this.roleIsOwnerCapable(updated) };
     });
   }
@@ -465,6 +384,7 @@ export class RbacService {
             select: {
               members: { where: { organizationId, deletedAt: null } },
               invitations: { where: { organizationId, status: 'pending', expiresAt: { gt: now } } },
+              ssoProviderDefaults: true,
             },
           },
         },
@@ -491,9 +411,14 @@ export class RbacService {
           `Cannot archive role "${role.name}" — ${role._count.invitations} pending invitation(s) still reference it.`,
         );
       }
+      if (role._count.ssoProviderDefaults > 0) {
+        throw new BadRequestException(
+          `Cannot archive role "${role.name}" — it is the default role of an SSO provider. Change the default role of the provider first.`,
+        );
+      }
       const archived = await tx.organizationMemberRole.update({
         where: { id: roleId },
-        data: { archivedAt: now },
+        data: { archivedAt: now, slug: `${role.slug}-archived-${role.id.slice(0, 8)}` },
       });
       await emit?.(tx);
       return archived;
@@ -720,7 +645,10 @@ export class RbacService {
   }
 
   private loadMember(tx: Prisma.TransactionClient, memberId: string) {
-    return tx.member.findUnique({ where: { id: memberId }, include: memberRoleInclude });
+    return tx.member.findUnique({
+      where: { id: memberId, user: humanUserWhere },
+      include: memberRoleInclude,
+    });
   }
 
   private loadRole(tx: Prisma.TransactionClient, roleId: string) {
@@ -744,13 +672,22 @@ export class RbacService {
     return role;
   }
 
-  private async countOwnerCapableMembers(tx: Prisma.TransactionClient, organizationId: string): Promise<number> {
+  /** Same predicate as the `revokeOwnerAccess` last-owner guard, exposed for projections that need it. */
+  async countActiveOwnerCapableMembers(organizationId: string): Promise<number> {
+    return this.countOwnerCapableMembers(this.prisma, organizationId);
+  }
+
+  private async countOwnerCapableMembers(
+    client: Prisma.TransactionClient | PrismaClient,
+    organizationId: string,
+  ): Promise<number> {
     const now = new Date();
-    const members = await tx.member.findMany({
+    const members = await client.member.findMany({
       where: {
         organizationId,
         deletedAt: null,
         user: {
+          ...humanUserWhere,
           OR: [{ banned: false }, { banExpires: { lte: now } }],
         },
         assignedRole: {
@@ -833,8 +770,9 @@ export class RbacService {
     }
   }
 
-  private async resolvePermissionRecords(keys: string[]) {
-    const records = await this.prisma.permission.findMany({
+  /** Throws when a key has no row. Pass `tx` to read inside the transaction of the caller. */
+  async resolvePermissionRecords(keys: string[], tx?: Prisma.TransactionClient) {
+    const records = await (tx ?? this.prisma).permission.findMany({
       where: {
         OR: keys.map((key) => {
           const [resource, action] = key.split(':');

@@ -802,7 +802,7 @@ describe('ZonesService.getVrrpPrefixSummary', () => {
     const P1 = '00000000-0000-4000-8000-000000000001';
     const P2 = '00000000-0000-4000-8000-000000000002';
     const rows = [
-      { prefixId: P1, cidr: '10.0.0.0/24', role: 'PRIMARY', vip: '10.0.0.1/24', ifaceByBridge: { 'bridge-1': 'eth0' } },
+      { prefixId: P1, cidr: '10.0.0.0/24', role: 'PRIMARY', vip: '10.0.0.1/24', ifaceByBridge: { 'zctrl-1': 'eth0' } },
       { prefixId: P2, cidr: '10.0.1.0/24', role: 'MANAGEMENT', vip: '10.0.1.1/24', ifaceByBridge: {} },
     ];
     const { service } = makeService({ queryRawResult: rows });
@@ -816,7 +816,7 @@ describe('ZonesService.getVrrpPrefixSummary', () => {
       cidr: '10.0.0.0/24',
       role: 'PRIMARY',
       vip: '10.0.0.1/24',
-      ifaceByBridge: { 'bridge-1': 'eth0' },
+      ifaceByBridge: { 'zctrl-1': 'eth0' },
     });
 
     expect(result[1]).toEqual({
@@ -833,8 +833,8 @@ describe('ZonesService.getVrrpPrefixSummary', () => {
     const P1 = '00000000-0000-4000-8000-000000000001';
     const P2 = '00000000-0000-4000-8000-000000000002';
     const rows = [
-      { prefixId: P1, cidr: '10.0.0.0/24', role: 'PRIMARY', vip: '10.0.0.1/24', ifaceByBridge: { 'bridge-1': 'eth0' } },
-      { prefixId: P2, cidr: '10.0.2.0/24', role: 'PRIMARY', vip: null, ifaceByBridge: { 'bridge-1': 'eth1' } },
+      { prefixId: P1, cidr: '10.0.0.0/24', role: 'PRIMARY', vip: '10.0.0.1/24', ifaceByBridge: { 'zctrl-1': 'eth0' } },
+      { prefixId: P2, cidr: '10.0.2.0/24', role: 'PRIMARY', vip: null, ifaceByBridge: { 'zctrl-1': 'eth1' } },
     ];
     const { service, logger } = makeService({ queryRawResult: rows });
 

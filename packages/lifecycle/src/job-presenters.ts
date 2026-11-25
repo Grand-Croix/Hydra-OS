@@ -75,7 +75,7 @@ export function toCustomerJobSummary(summary: LifecycleJobSummary): LifecycleJob
   };
 }
 
-/** The renter's view of a step: results, bridge errors and bridge warnings carry hardware and network detail. */
+/** The renter's view of a step: results, zone controller errors and zone controller warnings carry hardware and network detail. */
 export function toCustomerJobEvent(event: LifecycleJobEventDto): LifecycleJobEventDto {
   return {
     id: event.id,

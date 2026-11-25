@@ -26,7 +26,7 @@ interface IfaceFix {
   type?: InterfaceType;
   /** MAC address; omit for MAC-less interfaces (e.g. a WireGuard overlay). */
   mac?: string | null;
-  /** NetBox mgmt_only flag; VPC bridges set it on their real bridge ports too. */
+  /** NetBox mgmt_only flag; VPC zone controllers set it on their real NIC ports too. */
   mgmtOnly?: boolean;
   ips?: IpFix[];
   /** Tag slugs assigned to this interface (e.g. 'oob-upstream'). */
@@ -35,7 +35,7 @@ interface IfaceFix {
 interface PrefixFix {
   id: string;
   cidr: string;
-  /** prefixRole (IpamPrefixVlanRole) slug — drives all bridge/VPC classification. */
+  /** prefixRole (IpamPrefixVlanRole) slug — drives all zone controller and VPC classification. */
   roleSlug?: string;
   vlanVid?: number;
   bonded?: boolean;
@@ -110,7 +110,7 @@ function buildContext(fix: CtxFix): DeviceContext {
 
   const device = {
     id: 'device-1',
-    name: 'bridge-1',
+    name: 'zctrl-1',
     role: DeviceRole.Bridge,
     zone: { id: 'zone-1', networkType: fix.networkType ?? ZoneNetworkType.FLAT },
     interfaces,
@@ -145,7 +145,7 @@ function routeRules(ctx: DeviceContext) {
     .filter((line) => line.startsWith('ufw route'));
 }
 
-// A non-VPC bridge attached to one primary prefix, with a WireGuard overlay
+// A non-VPC zone controller attached to one primary prefix, with a WireGuard overlay
 // interface (VIRTUAL, no MAC) that the netbird rules key off.
 const NON_VPC: CtxFix = {
   interfaces: [
@@ -160,13 +160,13 @@ const NON_VPC: CtxFix = {
 const VPC: CtxFix = {
   networkType: ZoneNetworkType.VPC,
   interfaces: [
-    { name: 'enp1s0', ips: [{ id: 'ip-b', address: '10.2.0.5/16', prefixId: 'p-bridge' }] },
+    { name: 'enp1s0', ips: [{ id: 'ip-b', address: '10.2.0.5/16', prefixId: 'p-zctrl' }] },
     { name: 'enp2s0', ips: [{ id: 'ip-m', address: '10.3.0.5/16', prefixId: 'p-bmc' }] },
     { name: 'eno2', tags: ['oob'], ips: [{ id: 'ip-o', address: '10.100.0.2/16', prefixId: 'p-oob' }] },
     { name: 'eno1', tags: ['oob-upstream'], ips: [{ id: 'ip-u', address: '172.16.0.2/24', prefixId: 'p-up' }] },
   ],
   prefixes: [
-    { id: 'p-bridge', cidr: '10.2.0.0/16', roleSlug: 'primary' },
+    { id: 'p-zctrl', cidr: '10.2.0.0/16', roleSlug: 'primary' },
     { id: 'p-bmc', cidr: '10.3.0.0/16', roleSlug: 'management' },
     { id: 'p-oob', cidr: '10.100.0.0/16' },
     { id: 'p-up', cidr: '172.16.0.0/24' },
@@ -176,7 +176,7 @@ const VPC: CtxFix = {
 // ---------------------------------------------------------------------------
 
 describe('planFirewallRuleset — non-VPC', () => {
-  it('emits SSH, bridge-network deny+allow, hydra DC, netbird, and public ports', () => {
+  it('emits SSH, zone-controller-network deny+allow, hydra DC, netbird, and public ports', () => {
     const { ruleset, text } = block(buildContext(NON_VPC), 'firewall-rules');
 
     expect(ruleset.isVpc).toBe(false);
@@ -198,7 +198,7 @@ describe('planFirewallRuleset — non-VPC', () => {
     expect(text).not.toContain('100.64.0.0/10');
   });
 
-  it('does not block CIFS/NetBIOS on a non-VPC bridge (those are VPC-only denies)', () => {
+  it('does not block CIFS/NetBIOS on a non-VPC zone controller (those are VPC-only denies)', () => {
     const { text } = block(buildContext(NON_VPC), 'firewall-rules');
     expect(text).not.toContain('port 445');
     expect(text).not.toContain('port 139');
@@ -209,7 +209,7 @@ describe('planFirewallRuleset — non-VPC', () => {
     expect(serializeRule(rulesBlock.rules[0])).toBe('ufw --force reset');
   });
 
-  it('orders the deny before the allow for the same bridge network', () => {
+  it('orders the deny before the allow for the same zone-controller network', () => {
     const { text } = block(buildContext(NON_VPC), 'firewall-rules');
     const denyIdx = text.indexOf('ufw deny from 10.0.0.0/24');
     const allowIdx = text.indexOf('ufw allow from 10.0.0.0/24');
@@ -248,7 +248,7 @@ describe('planFirewallRuleset — non-VPC', () => {
     expect(text).not.toContain('in on bond0.100');
   });
 
-  it('excludes wt0 and IPMI interfaces from bridge networks', () => {
+  it('excludes wt0 and IPMI interfaces from zone-controller networks', () => {
     const ctx = buildContext({
       interfaces: [
         { name: 'wt0', type: InterfaceType.VIRTUAL, ips: [{ id: 'ip-wt', address: '100.64.0.1/16' }] },
@@ -265,8 +265,8 @@ describe('planFirewallRuleset — non-VPC', () => {
     expect(text).not.toContain('out on wt0');
   });
 
-  // bridge-2247-334-242-3427: eth3/eth4 carry the bridge networks but are flagged mgmt like the BMC
-  it('keeps mgmt-flagged bridge ports in the bridge rules, dropping only the ipmi-named BMC', () => {
+  // eth3/eth4 carry the zone controller networks but are flagged mgmt like the BMC
+  it('keeps mgmt-flagged zone-controller ports in the zone-controller rules, dropping only the ipmi-named BMC', () => {
     const ctx = buildContext({
       interfaces: [
         { name: 'eth3', mgmtOnly: true, ips: [{ id: 'ip-p', address: '10.2.0.2/16', prefixId: 'p-primary' }] },
@@ -379,7 +379,7 @@ describe('planFirewallRuleset — non-VPC', () => {
 });
 
 describe('planFirewallRuleset — routed L3 subnets', () => {
-  it('treats a routed prefix (primary/management) as a bridge network', () => {
+  it('treats a routed prefix (primary/management) as a zone-controller network', () => {
     const ctx = buildContext({
       interfaces: [{ name: 'enp1s0', ips: [{ id: 'ip-1', address: '10.0.0.5/24', prefixId: 'p-attached' }] }],
       prefixes: [
@@ -412,17 +412,17 @@ describe('planFirewallRuleset — routed L3 subnets', () => {
 });
 
 describe('planFirewallRuleset — VPC', () => {
-  it('allows all traffic from each bridge network (primary + management) and marks isVpc', () => {
+  it('allows all traffic from each zone-controller network (primary + management) and marks isVpc', () => {
     const { ruleset, text } = block(buildContext(VPC), 'firewall-rules');
     expect(ruleset.isVpc).toBe(true);
     expect(text).toContain("ufw allow from 10.2.0.0/16 comment 'primary network'");
     expect(text).toContain("ufw allow from 10.3.0.0/16 comment 'management network'");
-    // OOB and upstream prefixes carry no bridge role, so they are not allowed as networks.
+    // OOB and upstream prefixes carry no zone controller role, so they are not allowed as networks.
     expect(text).not.toContain('ufw allow from 10.100.0.0/16 comment');
     expect(text).not.toContain('172.16.0.0/24');
   });
 
-  it('denies CIFS and internal ports from every bridge subnet, BMC included, as datacenter-control-center does', () => {
+  it('denies CIFS and internal ports from every zone-controller subnet, BMC included, as datacenter-control-center does', () => {
     const { text } = block(buildContext(VPC), 'firewall-rules');
     expect(text).toContain(
       "ufw deny from 10.3.0.0/16 to any port 445 proto tcp comment 'VPC - Block CIFS/SMB from 10.3.0.0/16'",
@@ -434,7 +434,7 @@ describe('planFirewallRuleset — VPC', () => {
     expect(text).not.toContain('ufw allow from 10.3.0.0/16 to any port 445');
   });
 
-  it('opens only SSH to the public on both VPC and non-VPC bridges', () => {
+  it('opens only SSH to the public on both VPC and non-VPC zone controllers', () => {
     const expectedPortRules = [{ kind: 'port', action: 'allow', port: '22', proto: 'tcp', comment: 'SSH access' }];
     expect(block(buildContext(VPC), 'firewall-rules').block.rules.filter((r) => r.kind === 'port')).toEqual(
       expectedPortRules,
@@ -450,7 +450,7 @@ describe('planFirewallRuleset — VPC', () => {
     expect(block(buildContext(NON_VPC), 'firewall-rules').text).not.toContain('51820');
   });
 
-  it('emits DRBD sync from the OOB subnet and the primary bridge subnet', () => {
+  it('emits DRBD sync from the OOB subnet and the primary zone-controller subnet', () => {
     const { text } = block(buildContext(VPC), 'firewall-rules');
     expect(text).toContain(
       "ufw allow from 10.100.0.0/16 to any port 7788 proto tcp comment 'VPC - UFM HA DRBD sync from OOB'",
@@ -489,6 +489,8 @@ describe('planFirewallRuleset — VPC', () => {
     // after netfilter-persistent too: its iptables-restore flushes the nat table it loads
     expect(text).toContain('After=docker.service netbird.service network-online.target netfilter-persistent.service');
     expect(text).toContain('ExecStart=/usr/local/sbin/hydra-bridge-nat.sh');
+    // the unit description is written to the device, so its bytes are pinned
+    expect(text).toContain('Description=Hydra bridge VPC NAT (reapplied after docker/netbird)');
     expect(text).toContain('systemctl daemon-reload && systemctl enable --now hydra-bridge-nat.service');
     expect(text).not.toContain('netfilter-persistent save');
   });
@@ -504,11 +506,11 @@ describe('planFirewallRuleset — VPC', () => {
     );
   });
 
-  it('does not anti-spoof a bridge prefix attached to the upstream itself, since it legitimately arrives there', () => {
+  it('does not anti-spoof a zone-controller prefix attached to the upstream itself, since it legitimately arrives there', () => {
     const ctx = buildContext({
       networkType: ZoneNetworkType.VPC,
       interfaces: [
-        { name: 'enp1s0', ips: [{ id: 'ip-b', address: '10.2.0.5/16', prefixId: 'p-bridge' }] },
+        { name: 'enp1s0', ips: [{ id: 'ip-b', address: '10.2.0.5/16', prefixId: 'p-zctrl' }] },
         {
           name: 'eno1',
           tags: ['oob', 'oob-upstream'],
@@ -516,7 +518,7 @@ describe('planFirewallRuleset — VPC', () => {
         },
       ],
       prefixes: [
-        { id: 'p-bridge', cidr: '10.2.0.0/16', roleSlug: 'primary' },
+        { id: 'p-zctrl', cidr: '10.2.0.0/16', roleSlug: 'primary' },
         { id: 'p-oob', cidr: '10.100.0.0/16', roleSlug: 'management' },
       ],
     });
@@ -525,12 +527,12 @@ describe('planFirewallRuleset — VPC', () => {
     expect(text).not.toContain('ufw deny in on eno1 from 10.100.0.0/16');
   });
 
-  it('emits no anti-spoof rules on a non-VPC bridge', () => {
+  it('emits no anti-spoof rules on a non-VPC zone controller', () => {
     expect(block(buildContext(NON_VPC), 'firewall-rules').text).not.toContain('Anti-spoof');
   });
 
   it('emits the FORWARD accepts when one interface is both the oob and the egress side', () => {
-    // a single-interface bridge NATs hairpin out the same NIC; docker overrides `-P FORWARD ACCEPT`,
+    // a single-interface zone controller NATs hairpin out the same NIC; docker overrides `-P FORWARD ACCEPT`,
     // so the accepts must be emitted regardless
     const ctx = buildContext({
       networkType: ZoneNetworkType.VPC,
@@ -552,9 +554,9 @@ describe('planFirewallRuleset — VPC', () => {
     );
   });
 
-  it('selects the OOB subnet (non-bridge-role) when the oob interface carries several addresses', () => {
-    // The oob interface holds a primary bridge IP *before* the OOB IP. First-match-wins would pick the
-    // bridge subnet for NAT/DRBD; the OOB network is the non-bridge-role prefix and must win regardless.
+  it('selects the OOB subnet (not a zone-controller role) when the oob interface carries several addresses', () => {
+    // The oob interface holds a primary zone controller IP *before* the OOB IP. First-match-wins would pick
+    // the zone controller subnet for NAT/DRBD; the OOB network is the prefix with no role and must win regardless.
     const ctx = buildContext({
       networkType: ZoneNetworkType.VPC,
       interfaces: [
@@ -562,14 +564,14 @@ describe('planFirewallRuleset — VPC', () => {
           name: 'eno2',
           tags: ['oob'],
           ips: [
-            { id: 'ip-b2', address: '10.2.0.9/16', prefixId: 'p-bridge' },
+            { id: 'ip-b2', address: '10.2.0.9/16', prefixId: 'p-zctrl' },
             { id: 'ip-o', address: '10.100.0.2/16', prefixId: 'p-oob' },
           ],
         },
         { name: 'eno1', tags: ['oob-upstream'], ips: [{ id: 'ip-u', address: '172.16.0.2/24', prefixId: 'p-up' }] },
       ],
       prefixes: [
-        { id: 'p-bridge', cidr: '10.2.0.0/16', roleSlug: 'primary' },
+        { id: 'p-zctrl', cidr: '10.2.0.0/16', roleSlug: 'primary' },
         { id: 'p-oob', cidr: '10.100.0.0/16' },
         { id: 'p-up', cidr: '172.16.0.0/24' },
       ],
@@ -633,7 +635,7 @@ describe('serializeRule', () => {
     );
   });
 
-  it('persists sysctl toggles, since a bridge that loses ip_forward on reboot silently stops routing', () => {
+  it('persists sysctl toggles, since a zone controller that loses ip_forward on reboot silently stops routing', () => {
     expect(serializeRule({ kind: 'sysctl', key: 'net.ipv4.ip_forward', value: '1' })).toBe(
       "sysctl -w net.ipv4.ip_forward=1\necho 'net.ipv4.ip_forward=1' > /etc/sysctl.d/60-net-ipv4-ip_forward.conf",
     );

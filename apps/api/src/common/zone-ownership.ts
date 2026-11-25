@@ -10,7 +10,7 @@ export function deviceOwningOrganizationId(device: {
 }
 
 export async function requireZoneOwnership(
-  prisma: PrismaClient,
+  prisma: Pick<PrismaClient, 'zone'>,
   zoneId: string,
   organizationId: string,
 ): Promise<{ id: string; organizationId: string }> {

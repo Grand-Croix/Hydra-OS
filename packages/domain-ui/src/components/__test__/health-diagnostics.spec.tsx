@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { fakeDiagnosticsApi, renderWithDiagnostics } from '../../test/diagnostics-harness';
-import type { DiagnosticDevice } from '../diagnostic-header-lines';
+import type { DiagnosticDevice } from '../diagnostic-header-facts';
 import { HealthDiagnostics } from '../health-diagnostics';
 
 vi.mock('@tanstack/react-router', () => ({

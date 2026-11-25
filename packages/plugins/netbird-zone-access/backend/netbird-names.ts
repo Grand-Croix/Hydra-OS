@@ -1,45 +1,55 @@
-import type { ActiveZone, PrefixRole } from './brokkr-state.reader';
+import { slugify } from '@repo/utils';
+import type { ZoneRow } from './brokkr-state.reader';
 
-const PREFIX_ROLE_LABELS: Record<PrefixRole, string> = {
-  MANAGEMENT: 'Management',
-  PRIMARY: 'Primary',
-  COMMON: 'Common',
-};
+const LABEL_SLUGS = new Map([
+  ['BMC Management', 'bmc'],
+  ['OOB Management', 'oob'],
+  ['Meters (PDUs, CDUs)', 'meters'],
+  ['In-Band Management', 'inband'],
+  ['Management', 'mgmt'],
+  ['Common', 'common'],
+]);
 
-function zoneKey(zone: Pick<ActiveZone, 'id' | 'uuidSuffix'>): string {
+const JIT_NAME_PREFIX = 'Brokkr JIT ';
+
+function labelSlug(label: string): string {
+  return LABEL_SLUGS.get(label) ?? slugify(label);
+}
+
+function zoneKey(zone: Pick<ZoneRow, 'id' | 'uuidSuffix'>): string {
   return zone.uuidSuffix ?? zone.id;
 }
 
-function zoneLabel(zone: Pick<ActiveZone, 'id' | 'name' | 'uuidSuffix'>): string {
+function zoneLabel(zone: Pick<ZoneRow, 'id' | 'name' | 'uuidSuffix'>): string {
   return `(${zoneKey(zone)}) - ${zone.name}`;
 }
 
-export function zoneObjectNames(zone: Pick<ActiveZone, 'id' | 'name' | 'uuidSuffix'>) {
-  const label = zoneLabel(zone);
-  return {
-    zoneGroup: `Brokkr Zone ${label}`,
-    bridgeGroup: `Brokkr Zone Bridges ${label}`,
-    hostsGroup: `Brokkr Zone Hosts ${label}`,
-    network: `Brokkr Zone ${label}`,
-    policyBridgeHosts: `Brokkr Zone Bridges to Hosts ${label}`,
-    policySupport: `Brokkr Zone Support ${label}`,
-    policyHydraAdmins: `Brokkr Zone Hydra-Admins ${label}`,
-  } as const;
+export function zoneObjectNames(zone: Pick<ZoneRow, 'id' | 'name' | 'uuidSuffix'>) {
+  const name = `Brokkr Zone ${zoneLabel(zone)}`;
+  return { zoneGroup: name, network: name, policySupport: name } as const;
 }
 
-export function networkResourceName(zone: Pick<ActiveZone, 'id' | 'uuidSuffix'>, role: PrefixRole): string {
-  return `(${zoneKey(zone)}) ${PREFIX_ROLE_LABELS[role]}`;
+export function isJitGroupName(name: string): boolean {
+  return name.startsWith(`${JIT_NAME_PREFIX}(`);
 }
 
-export function bridgeSetupKeyName(zone: Pick<ActiveZone, 'id' | 'name' | 'uuidSuffix'>, bridgeName?: string): string {
-  const base = `Brokkr Bridge ${zoneLabel(zone)}`;
-  return bridgeName ? `${base} - ${bridgeName}` : base;
+export function networkResourceName(zone: Pick<ZoneRow, 'id' | 'uuidSuffix'>, label: string, cidr: string): string {
+  return `${zoneKey(zone)}-${labelSlug(label)}-${cidr}`;
+}
+
+export function legacyNetworkResourceName(zone: Pick<ZoneRow, 'id' | 'uuidSuffix'>, label: string): string {
+  return `(${zoneKey(zone)}) ${label}`;
+}
+
+/** The name is data: it exists in live NetBird accounts and must not change. */
+export function zctrlSetupKeyName(zone: Pick<ZoneRow, 'id' | 'name' | 'uuidSuffix'>, zctrlName: string): string {
+  return `Brokkr Bridge ${zoneLabel(zone)} - ${zctrlName}`;
 }
 
 export function jitGrantName(
-  zone: Pick<ActiveZone, 'id' | 'name' | 'uuidSuffix'>,
+  zone: Pick<ZoneRow, 'id' | 'name' | 'uuidSuffix'>,
   requester: string,
   shortId: string,
 ): string {
-  return `Brokkr JIT ${zoneLabel(zone)} - ${requester} - ${shortId}`;
+  return `${JIT_NAME_PREFIX}${zoneLabel(zone)} - ${requester} - ${shortId}`;
 }

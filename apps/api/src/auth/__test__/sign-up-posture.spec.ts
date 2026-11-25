@@ -45,6 +45,7 @@ describe('buildAuthClient sign-up posture wiring', () => {
       { provision: vi.fn(async () => {}) },
       { recordBestEffort: vi.fn(async () => {}) } as never,
       { requestFields: vi.fn(() => ({})), requestId: null } as never,
+      { findStrictByBreakGlassUser: vi.fn(async () => []) },
     );
     const response = await authClient.handler(new Request('http://localhost:3000/api/v1/auth/sign-up/mode'));
     return z.object({ mode: z.string() }).parse(await response.json()).mode;
@@ -59,7 +60,7 @@ describe('buildAuthClient sign-up posture wiring', () => {
     expect(await modeFor(true)).toBe('unverified');
   });
 
-  it('bridges email delivery availability into unavailable', async () => {
+  it('maps email delivery availability into unavailable', async () => {
     expect(await modeFor(false)).toBe('unavailable');
   });
 });

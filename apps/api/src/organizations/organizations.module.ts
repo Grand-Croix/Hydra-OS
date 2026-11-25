@@ -5,8 +5,7 @@ import { DeploymentsModule } from 'src/deployments/deployments.module';
 import { WebhookModule } from 'src/webhook/webhook.module';
 import { EmailModule } from '../email/email.module';
 import { PrismaModule } from '../prisma/prisma.module';
-import { OrganizationApiKeysController } from './api-keys/organization-api-keys.controller';
-import { OrganizationApiKeysService } from './api-keys/organization-api-keys.service';
+import { OrganizationApiKeysModule } from './api-keys/organization-api-keys.module';
 import { OrganizationInvitationsController } from './invitations/organization-invitations.controller';
 import { OrganizationInvitationsService } from './invitations/organization-invitations.service';
 import { OrganizationMembershipsController } from './members/organization-members.controller';
@@ -16,6 +15,8 @@ import { OrganizationsController } from './organizations.controller';
 import { OrganizationsRepository } from './organizations.repository';
 import { OrganizationsService } from './organizations.service';
 import { ORGANIZATIONS_SERVICE } from './organizations.tokens';
+import { OrganizationServiceUsersModule } from './service-users/organization-service-users.module';
+import { OPERATOR_SSO_SEEDED_ROLE_MAPPINGS, operatorSsoMappingsFromEnv } from './sso/operator-sso-seed';
 import { OrganizationSsoRepositoryModule } from './sso/organization-sso-repository.module';
 import { OrganizationSsoController } from './sso/organization-sso.controller';
 import { OrganizationSsoService } from './sso/organization-sso.service';
@@ -37,11 +38,12 @@ import { OrganizationWebhooksService } from './webhooks/organization-webhooks.se
     SsoRoleMappingModule,
     OrganizationSsoRepositoryModule,
     RedisModule,
+    OrganizationApiKeysModule,
+    OrganizationServiceUsersModule,
   ],
   controllers: [
     OrganizationMembershipsController,
     OrganizationInvitationsController,
-    OrganizationApiKeysController,
     OrganizationWebhooksController,
     OrganizationSsoController,
     OrganizationsController,
@@ -54,13 +56,13 @@ import { OrganizationWebhooksService } from './webhooks/organization-webhooks.se
     },
     OrganizationsRepository,
     OrganizationMembershipsService,
-    OrganizationApiKeysService,
     OrganizationInvitationsService,
     OrganizationWebhooksService,
     OrganizationSsoService,
     SsoDomainCheckThrottleGuard,
     SsoVerifyDomainThrottleGuard,
     { provide: SSO_DOMAIN_TXT_RESOLVER, useClass: DnsSsoDomainTxtResolver },
+    { provide: OPERATOR_SSO_SEEDED_ROLE_MAPPINGS, useFactory: () => operatorSsoMappingsFromEnv() },
   ],
   exports: [
     OrganizationsService,

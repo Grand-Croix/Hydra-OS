@@ -14,7 +14,7 @@ function PduSnmpCredentialsPage() {
   return (
     <DeviceSnmpCredentialsCard
       deviceId={deviceId}
-      description="The bridge polls this PDU with its own v3 credentials or v2c community; without either it uses the shared v2c community. Secrets are sealed to the zone and only its bridge can open them."
+      description="The zone controller polls this PDU with its own v3 credentials or v2c community; without either it uses the shared v2c community. Secrets are sealed to the zone and only its zone controller can open them."
       emptyText="No SNMP credentials stored; this PDU is polled with the shared v2c community."
     />
   );

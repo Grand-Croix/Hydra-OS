@@ -36,9 +36,16 @@ export const cduRoutes = c.router({
     path: '/cdus/:deviceId',
     pathParams: DeviceIdParamSchema,
     body: UpdateCduRequestSchema,
-    responses: { ...authedErrorResponses, 200: CduSchema, 400: ErrorResponseSchema, 404: ErrorResponseSchema },
+    responses: {
+      ...authedErrorResponses,
+      200: CduSchema,
+      400: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+    },
     summary: 'Update CDU',
-    description: 'Updates the editable fields of a coolant distribution unit by its Device UUID.',
+    description:
+      'Updates the editable fields of a coolant distribution unit by its Device UUID. Accepts the shared device fields (name, serials, asset tag, status, model, zone) alongside the role fields; a serial or asset tag already on another live device returns 409.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   decommissionCdu: {

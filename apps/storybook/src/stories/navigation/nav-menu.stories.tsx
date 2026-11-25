@@ -105,7 +105,7 @@ function Favorites() {
       <NavTabPanel value="pinned">
         <ul className="flex flex-col">
           <Row title="Servers" pinned draggable />
-          <Row title="Bridges" pinned draggable />
+          <Row title="Zone Controllers" pinned draggable />
         </ul>
       </NavTabPanel>
       <NavTabPanel value="recent">
@@ -145,7 +145,7 @@ export const FullSidebar: Story = {
         <Section icon={HardDrive} title="Physical Infrastructure">
           <ul className="flex flex-col">
             <Row title="Zones" />
-            <Row title="Bridges" pinned />
+            <Row title="Zone Controllers" pinned />
             <Row title="Racks" />
           </ul>
         </Section>

@@ -15,7 +15,7 @@ Built-in plugins add features without changes to application code. [The built-in
 `packages/plugins-config` is the plugin registry. Both the hub API and the web SPA import it. Backend modules and frontend routes stay in lockstep. Its source names no plugin. It finds each plugin package through the `hydraos` key in the package's `package.json`:
 
 - The backend registry is the package's main export. Each entry pairs a plugin manifest with an `enabled` flag and its `settings`. At startup the hub derives both from the package keys and the operator file, and from the environment.
-- The frontend registry is `@hydrahost/plugins-config/frontend`. A build step generates it from the keys, so it lists only the packages that ship a frontend, in sidebar order. Backend-only plugins such as `rediscloud-zone-acl` do not appear. It declares no enablement. The SPA fetches enablement from the server at runtime.
+- The frontend registry is `@hydrahost/plugins-config/frontend`. A build step generates it from the keys, so it lists only the packages that ship a frontend, in sidebar order. It declares no enablement. The SPA fetches enablement from the server at runtime.
 
 You do not edit the registry source to install a plugin or to turn one on or off. The hub considers a package when it is a dependency of `@hydrahost/plugins-config` or of the operator root, or when the operator file lists it (see [Writing a Plugin](/extend/writing-a-plugin)). Environment variables or the operator file turn a plugin on or off.
 
@@ -34,7 +34,9 @@ To replace the default, set the override variable to `true` or `false` and resta
 
 | Plugin                | Package                                 | Default         | Override                                     |
 | --------------------- | --------------------------------------- | --------------- | -------------------------------------------- |
+| `hydra-connect`       | `@hydrahost/plugin-hydra-connect`       | On              | `HYDRAOS_PLUGIN_HYDRA_CONNECT_ENABLED`       |
 | `netbird-zone-access` | `@hydrahost/plugin-netbird-zone-access` | When configured | `HYDRAOS_PLUGIN_NETBIRD_ZONE_ACCESS_ENABLED` |
+| `netris`              | `@hydrahost/plugin-netris`              | Off             | `HYDRAOS_PLUGIN_NETRIS_ENABLED`              |
 | `nomad`               | `@hydrahost/plugin-nomad`               | Off             | `HYDRAOS_PLUGIN_NOMAD_ENABLED`               |
 | `radar-geocoding`     | `@hydrahost/plugin-radar-geocoding`     | When configured | `HYDRAOS_PLUGIN_RADAR_GEOCODING_ENABLED`     |
 | `rediscloud-zone-acl` | `@hydrahost/plugin-rediscloud-zone-acl` | When configured | `HYDRAOS_PLUGIN_REDISCLOUD_ZONE_ACL_ENABLED` |
@@ -47,6 +49,10 @@ Each plugin's README and the [configuration reference](/self-host/configuration-
 The table lists the plugins in the open-source tree. Proprietary plugins load the same way when their packages are installed. The hub skips a dependency that is not installed and logs `plugin <package> not installed — skipped`.
 
 A plugin appears in the table when three things are true: its package is in the open-source tree, `@hydrahost/plugins-config` lists it as a dependency or an optional dependency, and its `package.json` has a `hydraos` key.
+
+### VPC zones need an SDN provider
+
+A `vpcCapable` server in a `VPC` zone provisions only when a plugin that provides `hydraos/sdn-provider/v1`, such as `netris`, is enabled. Otherwise the provision fails before it reaches the zone controller, and the customer sees a generic error while the hub log names the device, the zone and the fixes. A deprovision of such a server skips the SDN detach with a warning, and the wipe continues. To provision these servers without an SDN provider, make the zone `FLAT` or set the server's `vpcCapable` to `false`.
 
 ### HubSpot and Salesforce share lead capture
 
@@ -176,7 +182,7 @@ Keep secrets out of the file. Set them as environment variables (see [Environmen
 
 The layers merge by package name. The file wins over its bases, and a later base wins over an earlier one. A layer that sets `enabled` replaces it. The base preset that `HYDRAOS_BASE_PRESET` names is the lowest layer, so every `extends` preset and the file win over it. A `prefer` list never turns a plugin off. For each contract, the `prefer` list of the highest layer replaces the lists below it. `settings` objects merge key by key; arrays and scalars are replaced.
 
-The hub ships one package preset, `@hydrahost/preset-recommended`. It is empty in this release, so a file that extends it enables the same plugins as a file that does not. A later release can add recommended defaults to it, and a file that extends it picks them up without an edit.
+The hub ships one package preset, `@hydrahost/preset-recommended`. It grants the public plugins the capabilities they declare, and the images name it as the base preset. A file that extends it keeps those grants and can add its own.
 
 ```json
 { "extends": ["@hydrahost/preset-recommended"] }
@@ -233,18 +239,77 @@ contract bindings failed (1 problem):
 
 The image build cannot see the operator file or the runtime environment, so a contest shows first at boot.
 
+### Grants
+
+A plugin declares what it asks of the host. Its manifest lists each gate in `allowedGates`, each Content-Security-Policy source in `csp` and `documents`, `dataAccess: 'full'` when it uses the full host database client, each public route id in `routePolicy.public`, and each source that it needs on a staff hostname in `staffCsp`. Each one is a **capability item**: `gate:<name>`, `csp:<source>`, `db:full`, `route:public:<route id>` or `csp-staff:<source>`. The `grants` key of the operator file, or of a preset, lists the items you accept for each plugin id:
+
+```json
+{
+  "extends": ["@hydrahost/preset-recommended"],
+  "grants": {
+    "acme-billing": ["gate:provision.authorize", "db:full", "route:public:acmeBillingGetPlans"],
+    "acme-widgets": ["csp:https://cdn.acme.example"],
+    "acme-ops": ["csp-staff:https://cdn.acme.example"]
+  }
+}
+```
+
+An item is a kind, a colon, then one token with no space, `;` or `,`. The file loader rejects any other value and names the file and the path. `HYDRAOS_PLUGIN_<ID>_GRANTS` takes a comma-separated list of items and joins the union. Blank entries are dropped.
+
+Grants merge as a union per plugin id, in layer order, with each item once. The first layer that names an item is its source. No layer removes an item. A plugin's capabilities are the items it declares that are also granted. An item that a plugin does not declare widens nothing, and the hub logs a warning for it. A grant for a plugin id that no installed package has logs an info line.
+
+At boot the hub checks every enabled plugin. A declared item with no grant stops the boot:
+
+```text
+capability grants failed (1 problem):
+  • Plugin "acme-billing" declares gate:provision.authorize, and no layer grants it.
+    Fix: add this to /etc/hydraos/hydraos.config.json:
+      "grants": { "acme-billing": ["gate:provision.authorize"] }
+    Or set HYDRAOS_PLUGIN_ACME_BILLING_GRANTS=gate:provision.authorize
+    Or disable it: HYDRAOS_PLUGIN_ACME_BILLING_ENABLED=false
+```
+
+With no operator file, the fix line says to create one and point `HYDRAOS_CONFIG` at it. When several items are missing, one problem lists them all. A disabled plugin gets no check.
+
+A public route is a grant too. A route needs no session only when its id is in `routePolicy.public` and a layer grants the item of that id. A public route with no grant stops the boot with the same problem:
+
+```text
+capability grants failed (1 problem):
+  • Plugin "acme-billing" declares route:public:acmeBillingGetPlans, and no layer grants it.
+    Fix: add this to /etc/hydraos/hydraos.config.json:
+      "grants": { "acme-billing": ["route:public:acmeBillingGetPlans"] }
+    Or set HYDRAOS_PLUGIN_ACME_BILLING_GRANTS=route:public:acmeBillingGetPlans
+    Or disable it: HYDRAOS_PLUGIN_ACME_BILLING_ENABLED=false
+```
+
+One problem comes from the package of a plugin and not from a missing grant. A plugin that depends on `@repo/active-record` reads through the full host client, so its manifest must declare `dataAccess: 'full'`. The hub reads the `package.json` of each enabled plugin, and a plugin that lists the package outside `devDependencies` with no declaration stops the boot with the problem `G6`:
+
+```text
+capability grants failed (1 problem):
+  • Plugin "acme-reports" depends on @repo/active-record, and its manifest does not declare dataAccess: 'full'.
+    Fix: add dataAccess: 'full' to the manifest of the plugin, and grant db:full.
+    Or disable it: HYDRAOS_PLUGIN_ACME_REPORTS_ENABLED=false
+```
+
+The fix is in the plugin and not in the operator file. With the declaration, the plugin needs the `db:full` grant like each other plugin that declares it. This path is for a plugin in the tree of a managed deployment. See "Records in a managed plugin" under [Database access](/extend/events-gates-and-host-services#database-access).
+
+`@hydrahost/preset-recommended` grants the public in-tree plugins the items they declare: `webvm-terminal` its five `csp:` items, and `netbird-zone-access` and `rediscloud-zone-acl` `db:full`. The managed preset adds the private plugins. A hub with an empty `HYDRAOS_BASE_PRESET` and no `grants` of its own stops on the first in-tree plugin that declares an item.
+
+A grant is not a sandbox. A plugin runs in the hub process with the hub's privileges. The grant records that you read what the plugin asks for and accepted it. The `grants` array of `/plugins/status` shows each enabled plugin's declared, granted and missing items with the layer that granted each one.
+
 ### Trust
 
 The operator file and every preset run at boot with the hub's privileges, so treat them as code. Use JSON for a less trusted surface: a JSON file runs no code of its own. A package preset is pinned by the hub's dependency list, because the hub loads only a preset that it can resolve from its own installed packages.
 
 ### Environment overrides
 
-Two variables override any installed plugin. The plugin can be built in or listed in the operator file:
+Three variables override any installed plugin. The plugin can be built in or listed in the operator file:
 
-| Variable                       | Value             | Effect                                                        |
-| ------------------------------ | ----------------- | ------------------------------------------------------------- |
-| `HYDRAOS_PLUGIN_<ID>_ENABLED`  | `true` or `false` | Replaces `enabled`                                            |
-| `HYDRAOS_PLUGIN_<ID>_SETTINGS` | A JSON object     | Merges over `settings`, with the same rules as a preset layer |
+| Variable                       | Value                           | Effect                                                        |
+| ------------------------------ | ------------------------------- | ------------------------------------------------------------- |
+| `HYDRAOS_PLUGIN_<ID>_ENABLED`  | `true` or `false`               | Replaces `enabled`                                            |
+| `HYDRAOS_PLUGIN_<ID>_SETTINGS` | A JSON object                   | Merges over `settings`, with the same rules as a preset layer |
+| `HYDRAOS_PLUGIN_<ID>_GRANTS`   | A comma-separated list of items | Joins the `grants` union; see [Grants](#grants)               |
 
 `<ID>` is the plugin's manifest id in upper case, with each character that is not a letter or a digit changed to `_`. For example, `radar-geocoding` becomes `RADAR_GEOCODING`. The variables win over the file. An entry that the variables turn on is validated like any enabled entry. A variable that names no installed plugin logs a warning and is ignored. A plugin's own variables, such as `RADAR_SECRET_KEY`, still supply the defaults of its settings. `_SETTINGS` and the file win over them. Two installed plugin ids that map to the same `<ID>` fail boot and name both.
 
@@ -316,6 +381,12 @@ Plugins         4 installed, 2 enabled
 │greenops-energy/power-source/v1  │one-per-key  │RARITAN → raritan-pdu  │only candidate        │
 └─────────────────────────────────┴─────────────┴───────────────────────┴──────────────────────┘
 
+┌──────────────────┬────────────────────────────┬──────────────────────┐
+│PLUGIN            │GRANTED                     │FROM                  │
+├──────────────────┼────────────────────────────┼──────────────────────┤
+│mapbox-geocoding  │csp:https://api.mapbox.com  │operator file         │
+└──────────────────┴────────────────────────────┴──────────────────────┘
+
 Not bound (other contributions stay active)
   opencage-geocoding   hydraos/geocoder/v1   mapbox-geocoding holds the binding
 
@@ -325,7 +396,7 @@ Notices
 
 `--json` prints the route body unchanged. The command exits 1 when the session is missing, when the caller is not the instance operator, when the hub has no status route, and when the hub does not answer. A hub that fails a boot check does not answer, so read its boot log for the fix.
 
-The contract table shows which plugin holds each contract binding and why. "Not bound" lists each enabled plugin that provides a one-provider contract and does not hold it. Its other contributions stay active. "Notices" prints the binding notes and warnings from boot, with warnings in yellow.
+The contract table shows which plugin holds each contract binding and why. The GRANTS table lists each enabled plugin that declares or is granted capability items, with the granted items and the layer each one comes from. "Not bound" lists each enabled plugin that provides a one-provider contract and does not hold it. Its other contributions stay active. "Notices" prints the binding notes and warnings from boot, with warnings in yellow.
 
 ## Disable or uninstall
 
@@ -373,4 +444,5 @@ The script automates only the database side. It ends by printing the manual foll
 - [Plugins overview](/extend/plugins-overview) describes the architecture behind the registry.
 - [Writing a plugin](/extend/writing-a-plugin) shows how to build and register your own.
 - [Events, gates, and host services](/extend/events-gates-and-host-services) lists what plugins can hook into.
-- [Bridge and agent plugins](/extend/bridge-and-agent-plugins) covers extending the Bridge and the Brokkr Live Agent.
+- [Plugin CSP and documents](/extend/plugin-csp-and-documents) covers the sources a plugin adds and the pages it serves.
+- [Zone controller and agent plugins](/extend/bridge-and-agent-plugins) covers extending the zone controller and the Brokkr Live Agent.

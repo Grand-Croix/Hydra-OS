@@ -16,18 +16,19 @@ import {
   type ZoneSnmpCredentialsRequest,
 } from '@repo/api-client';
 import {
+  DeviceRole,
   DeviceSecretActorType,
   DeviceSecretAuditEventType,
   DeviceSecretKind,
   DeviceSecretPurpose,
   Prisma,
   type DeviceSecretAuditEvent,
+  type ZoneSecretPurpose,
 } from '@repo/database';
 import { createPaginationConfig, paginateQuery, type ModelFieldPaths } from '@repo/database/pagination';
 import { Redis } from 'ioredis';
 import { randomUUID } from 'node:crypto';
 import { AuthType } from 'src/auth/identity-context';
-import { BridgeQueueService } from 'src/brokkr-bridge/queue/bridge-queue.service';
 import { ContextService, type PermissionIntentHandle } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
@@ -36,6 +37,7 @@ import { EventLogService } from 'src/event-log/event-log.service';
 import type { EventLogMetadata } from 'src/event-log/event-log.types';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { ZctrlQueueService } from 'src/zctrl/queue/zctrl-queue.service';
 import { ZoneCryptoConfig } from 'src/zone-crypto/zone-crypto.config';
 import { ZONE_SNMP_PURPOSES, ZoneSecretService } from 'src/zone-secret/zone-secret.service';
 import { ZONE_TELEMETRY_POLICY, type ZoneTelemetryPolicy } from 'src/zones/zone-telemetry-policy';
@@ -91,7 +93,7 @@ export class DeviceSecretAccessService {
     private readonly contextService: ContextService,
     private readonly prisma: PrismaClient,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
-    @Inject(forwardRef(() => BridgeQueueService)) private readonly bridgeQueue: BridgeQueueService,
+    @Inject(forwardRef(() => ZctrlQueueService)) private readonly zctrlQueue: ZctrlQueueService,
     private readonly zoneCryptoConfig: ZoneCryptoConfig,
     private readonly audit: DeviceSecretAuditService,
     private readonly atomPublisher: DeviceSecretAtomPublisher,
@@ -161,15 +163,15 @@ export class DeviceSecretAccessService {
     );
 
     const userIds = new Set<string>();
-    const bridgeIds = new Set<string>();
+    const zctrlIds = new Set<string>();
     for (const row of page.data) {
       if (!row.actor) continue;
       if (row.actorType === DeviceSecretActorType.USER) userIds.add(row.actor);
-      if (row.actorType === DeviceSecretActorType.BRIDGE) bridgeIds.add(row.actor);
+      if (row.actorType === DeviceSecretActorType.BRIDGE) zctrlIds.add(row.actor);
     }
     const [emailByUserId, zoneNameById] = await Promise.all([
       resolveUserEmails(this.prisma, [...userIds]),
-      this.resolveZoneNames([...bridgeIds]),
+      this.resolveZoneNames([...zctrlIds]),
     ]);
 
     return {
@@ -260,7 +262,7 @@ export class DeviceSecretAccessService {
       this.logger.warn(
         `Device secret v${version} written but its Redis atom was not refreshed ` +
           `(${unrefreshed}): device=${deviceId} ${purpose}/${kind} — ` +
-          `the bridge will keep using the previous credential until the atom updates`,
+          `the zone controller will keep using the previous credential until the atom updates`,
       );
     }
   }
@@ -297,7 +299,7 @@ export class DeviceSecretAccessService {
   ): Promise<{ requestId: string; status: 'pending' }> {
     // Reject up front when hub crypto is dormant: the stash needs the hub key, so the reveal could never complete.
     if (this.zoneCryptoConfig.privateKey === null) {
-      throw new ConflictException('Hub crypto is dormant (BROKKR_HUB_PRIVATE_KEY not set); cannot reveal a secret');
+      throw new ConflictException('Hub crypto is dormant (HYDRAOS_HUB_PRIVATE_KEY not set); cannot reveal a secret');
     }
     await this.assertDeviceExists(deviceId);
     const sealed = await this.deviceSecretService.getRevealableVersion(deviceId, purpose, version);
@@ -336,7 +338,7 @@ export class DeviceSecretAccessService {
         tx,
       ),
     );
-    await this.bridgeQueue.enqueueSagaJob(
+    await this.zctrlQueue.enqueueSagaJob(
       sealed.zoneId,
       'secret_reveal',
       requestId,
@@ -407,7 +409,7 @@ export class DeviceSecretAccessService {
       return { status: { status: 'unavailable', secret: null }, correlated: null };
     }
     if (stash.kind === 'expired') {
-      this.logger.warn(`Reveal ${deviceId}/${requestId} passed its deadline without a readable bridge reply`);
+      this.logger.warn(`Reveal ${deviceId}/${requestId} passed its deadline without a readable zone controller reply`);
       return { status: { status: 'unavailable', secret: null }, correlated: null };
     }
     if (stash.kind === 'unreadable') {
@@ -497,8 +499,7 @@ export class DeviceSecretAccessService {
     if (handle) this.contextService.finalizeIntents([handle]);
   }
 
-  // saves the zone default for each chosen role; a device's own SNMP secret is never touched, and one without
-  // falls back to the default when its bridge next asks, so the push here only spares it the wait
+  // saves the zone default for each chosen role; a device's own SNMP secret is never touched
   async writeZoneSnmpCredentials(
     zoneId: string,
     { roles, credentials }: ZoneSnmpCredentialsRequest,
@@ -510,37 +511,54 @@ export class DeviceSecretAccessService {
 
     const audit = this.contextService.buildAuditPayload();
     const actor = { userId: this.contextService.userId, email: audit.triggeredByEmail };
-    for (const purpose of new Set(roles.flatMap((role) => ZONE_SNMP_PURPOSES[role] ?? []))) {
+    let written = 0;
+    const purposes: ZoneSecretPurpose[] = [...new Set(roles.flatMap((role) => ZONE_SNMP_PURPOSES[role] ?? []))];
+    for (const purpose of purposes) {
       await this.zoneSecretService.writeFor(actor, zoneId, {
         purpose,
         kind: credentials.kind,
         secret: credentials.secret,
         ifAbsent: false,
       });
+      written += await this.applyZoneSnmpDefault(zoneId, purpose, actor.userId);
     }
+    // nothing is pushed per device any more, so no device can be left behind
+    return { written, failed: [] };
+  }
 
-    const devices = await this.prisma.device.findMany({
-      where: {
-        zoneId,
-        role: { in: roles },
-        deletedAt: null,
-        deviceSecrets: { none: { purpose: DeviceSecretPurpose.SNMP, invalidatedAt: null } },
-      },
-      select: { id: true },
-    });
-    const failed: string[] = [];
-    for (const { id } of devices) {
-      try {
-        await this.atomPublisher.publishCurrent(id, DeviceSecretPurpose.SNMP, credentials.kind, {
-          type: DeviceSecretActorType.USER,
-          id: actor.userId,
-        });
-      } catch (error) {
-        this.logger.warn(`Zone SNMP default push failed for device ${id} in zone ${zoneId}: ${getErrorMessage(error)}`);
-        failed.push(id);
-      }
+  /** Publishes the zone default atom and tells zone controllers which devices use it; returns that count. The row is
+   * already committed, so a failure is logged, not thrown: the hourly reconcile republishes. */
+  async applyZoneSnmpDefault(zoneId: string, purpose: ZoneSecretPurpose, userId: string): Promise<number> {
+    let deviceIds: string[];
+    try {
+      const devices = await this.prisma.device.findMany({
+        where: {
+          zoneId,
+          role: { in: Object.values(DeviceRole).filter((role) => ZONE_SNMP_PURPOSES[role] === purpose) },
+          deletedAt: null,
+          deviceSecrets: { none: { purpose: DeviceSecretPurpose.SNMP, invalidatedAt: null } },
+        },
+        select: { id: true },
+      });
+      deviceIds = devices.map(({ id }) => id);
+    } catch (error) {
+      this.logger.warn(
+        `Zone SNMP default ${purpose} stored for zone ${zoneId} but not announced: ${getErrorMessage(error)}`,
+      );
+      return 0;
     }
-    return { written: devices.length - failed.length, failed };
+    try {
+      await this.zoneSecretService.publishSnmpDefaultAtom(zoneId, purpose, {
+        type: DeviceSecretActorType.USER,
+        id: userId,
+      });
+      // copies of the default the hub used to keep under each device's own keys would shadow nothing now, but go
+      await this.atomPublisher.withdrawSnmp(zoneId, deviceIds);
+      await this.atomPublisher.announceChanged(zoneId, deviceIds);
+    } catch (error) {
+      this.logger.warn(`Zone SNMP default ${purpose} publish failed for zone ${zoneId}: ${getErrorMessage(error)}`);
+    }
+    return deviceIds.length;
   }
 
   private async assertDeviceExists(deviceId: string): Promise<void> {

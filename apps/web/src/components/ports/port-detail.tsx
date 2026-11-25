@@ -4,6 +4,7 @@ import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { ConnectionPathBadge } from '@repo/ui/components/connection-card';
 import { SummaryRow } from '@repo/ui/components/detail-section';
+import { FactGrid } from '@repo/ui/components/fact-grid';
 import { MetadataFacts } from '@repo/ui/components/metadata-facts';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
@@ -16,7 +17,7 @@ import type { ReactNode } from 'react';
 import { ConnectionCard } from '~/components/connection-card';
 import { entityIcon } from '~/components/entity-chip';
 import { FactCard } from '~/components/fact-card';
-import { DeviceChip } from '~/components/summary-chips';
+import { DeviceFact } from '~/components/summary-chips';
 import { TagsEditor } from '~/components/tags-editor';
 import { usePermissions } from '~/hooks/use-permissions';
 import { PORT_KINDS, type BasePortRow, type PortKind, type PortKindConfig } from './port-kinds';
@@ -68,15 +69,16 @@ function PortDetailHeader<Row extends BasePortRow>({
       {!isPending && !port && <p className="text-text-muted py-8 text-center">{config.label} not found.</p>}
       {!isPending && port && (
         <PageHeader
+          variant="detail"
           title={<TypewriterText text={port.name} />}
-          description={port.description ?? undefined}
+          description={port.description}
           meta={
-            <div className="flex flex-wrap items-center gap-2">
-              <DeviceChip summary={port.device} />
+            <>
               <Badge variant="outline">{config.label}</Badge>
               <ConnectionPathBadge status={port.pathStatus} />
-            </div>
+            </>
           }
+          facts={<DeviceFact summary={port.device} />}
           tags={<TagsEditor key={port.id} objectType={config.tagObjectType} objectId={port.id} />}
           actions={
             <>
@@ -114,7 +116,7 @@ function PortOverview<Row extends BasePortRow>({ config, portId }: { config: Por
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 sm:grid-cols-2">
+      <FactGrid>
         <FactCard icon={entityIcon(config.entityKind)} title="Port">
           <SummaryRow label="Name">{port.name}</SummaryRow>
           {config.fields(port)}
@@ -125,7 +127,7 @@ function PortOverview<Row extends BasePortRow>({ config, portId }: { config: Por
           connection={port}
           onChanged={() => void queryClient.invalidateQueries({ queryKey: [config.itemKey, portId] })}
         />
-      </div>
+      </FactGrid>
       {config.detailExtras?.(port)}
     </div>
   );

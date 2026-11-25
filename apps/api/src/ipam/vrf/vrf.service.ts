@@ -107,7 +107,7 @@ export class VrfService {
     return this.present(await this.vrfRepository.findWithRelations(id, true));
   }
 
-  /** Archives the VRF with everything it holds in one transaction; bridge atoms are withdrawn once it commits. */
+  /** Archives the VRF with everything it holds in one transaction; the zone controller atoms are withdrawn once it commits. */
   private async forceArchiveVrf(id: string): Promise<Vrf> {
     const handles = this.cascadeAudit.requirePermissions([IPAM_DELETE]);
     const before = await this.vrfRepository.restore(id);

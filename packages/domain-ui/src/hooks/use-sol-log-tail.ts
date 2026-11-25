@@ -2,7 +2,7 @@ import type { JobLogEntry, JobSolLogEntry } from '@repo/api-client';
 import { diagnosticsKeys, useDiagnosticsApi } from './use-diagnostics-api';
 import { usePagedLogTail, type PagedLogTail } from './use-paged-log-tail';
 
-// the bridge ends a session after 300 s without a console line and flushes within 5 s; the rest covers two polls of hub latency
+// the zone controller ends a session after 300 s without a console line and flushes within 5 s; the rest covers two polls of hub latency
 export const SOL_TAIL_GRACE_MS = 330_000;
 
 export type SolLogTail = PagedLogTail;

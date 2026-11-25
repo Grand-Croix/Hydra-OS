@@ -4,6 +4,7 @@ import {
   type PluginCspDirective,
   type PluginDocumentHeaders,
 } from '@hydrahost/plugin-sdk';
+import type { PluginCapabilities } from '@hydrahost/plugins-config';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { isRecord } from '@repo/utils';
 import type { NextFunction, Request, Response } from 'express';
@@ -13,11 +14,12 @@ import { join, posix } from 'node:path';
 export interface PluginDocumentEntry {
   enabled: boolean;
   // unknown on purpose: discovery checks only id and version, so these fields reach the hub unchecked.
-  plugin: { id: string; csp?: unknown; documents?: unknown };
+  plugin: { id: string; csp?: unknown; documents?: unknown; staffCsp?: unknown };
 }
 
 export interface PluginDocumentsOptions {
   webDistDir?: string;
+  capabilities: GrantedCspMap;
 }
 
 export interface ServedPluginDocument {
@@ -98,11 +100,16 @@ function declaredDocuments(value: unknown): DeclaredDocument[] | undefined {
   return documents;
 }
 
-function checkCsp(problems: string[], pluginId: string, value: unknown): PluginCspContribution {
+function checkCsp(
+  problems: string[],
+  pluginId: string,
+  value: unknown,
+  field: 'csp' | 'staffCsp' = 'csp',
+): PluginCspContribution {
   const csp: PluginCspContribution = {};
   if (value === undefined) return csp;
   if (!isRecord(value)) {
-    problems.push(`plugin ${pluginId} sets csp to a value that does not match PluginCspContribution`);
+    problems.push(`plugin ${pluginId} sets ${field} to a value that does not match PluginCspContribution`);
     return csp;
   }
   for (const [key, sources] of Object.entries(value)) {
@@ -112,7 +119,7 @@ function checkCsp(problems: string[], pluginId: string, value: unknown): PluginC
     }
     if (sources === undefined) continue;
     if (!Array.isArray(sources)) {
-      problems.push(`plugin ${pluginId} sets csp to a value that does not match PluginCspContribution`);
+      problems.push(`plugin ${pluginId} sets ${field} to a value that does not match PluginCspContribution`);
       continue;
     }
     const accepted: string[] = [];
@@ -128,6 +135,23 @@ function checkCsp(problems: string[], pluginId: string, value: unknown): PluginC
     csp[key] = accepted;
   }
   return csp;
+}
+
+/** The granted csp sources per plugin id, manifest and document sources together. */
+export type GrantedCspMap = ReadonlyMap<string, Pick<PluginCapabilities, 'csp'>>;
+
+export function grantedSources(
+  csp: PluginCspContribution,
+  granted: PluginCspContribution | undefined,
+): PluginCspContribution {
+  const kept: PluginCspContribution = {};
+  for (const directive of PLUGIN_CSP_DIRECTIVES) {
+    const sources = csp[directive];
+    if (sources === undefined) continue;
+    const allowed = granted?.[directive] ?? [];
+    kept[directive] = sources.filter((source) => allowed.includes(source));
+  }
+  return kept;
 }
 
 function checkLocation(problems: string[], pluginId: string, kind: 'path' | 'file', location: string): boolean {
@@ -205,7 +229,7 @@ function checkDocument(
     paths,
     file,
     headers: checkHeaders(problems, pluginId, document.headers),
-    csp: checkCsp(problems, pluginId, document.csp),
+    csp: grantedSources(checkCsp(problems, pluginId, document.csp), options.capabilities.get(pluginId)?.csp),
   };
 }
 
@@ -218,6 +242,7 @@ export function collectPluginDocuments(
   for (const { enabled, plugin } of entries) {
     if (!enabled) continue;
     checkCsp(problems, plugin.id, plugin.csp);
+    checkCsp(problems, plugin.id, plugin.staffCsp, 'staffCsp');
     const documents = declaredDocuments(plugin.documents);
     if (documents === undefined) {
       problems.push(`plugin ${plugin.id} declares documents that do not match PluginDocument[]`);

@@ -1,6 +1,6 @@
 ---
 title: 'AI agents and MCP'
-description: An MCP server that gives Claude or any MCP client 57 tools to rent, provision, power-cycle, and rescue real servers, and an in-browser Debian terminal with a pre-authenticated CLI.
+description: An MCP server that gives Claude or any MCP client 58 tools to rent, provision, power-cycle, and rescue real servers, and an in-browser Debian terminal with a pre-authenticated CLI.
 section: api
 order: 10
 slug: api/ai-agents-and-mcp
@@ -8,7 +8,7 @@ slug: api/ai-agents-and-mcp
 
 import { BRAND_NAME } from '~/lib/branding';
 
-{BRAND_NAME} ships an [MCP](https://modelcontextprotocol.io) server that exposes 57 infrastructure tools to Claude or any Model Context Protocol client, and a browser terminal that boots a full Debian VM with a `brokkr` CLI already authenticated as you. An AI agent can rent a real server, install an operating system on it, reboot it, and put it into rescue mode. Every call goes through the same authenticated, permission-checked API a human uses.
+{BRAND_NAME} ships an [MCP](https://modelcontextprotocol.io) server that exposes 58 infrastructure tools to Claude or any Model Context Protocol client, and a browser terminal that boots a full Debian VM with a `brokkr` CLI already authenticated as you. An AI agent can rent a real server, install an operating system on it, reboot it, and put it into rescue mode. Every call goes through the same authenticated, permission-checked API a human uses.
 
 ## The MCP server
 
@@ -32,26 +32,26 @@ claude mcp list
 
 Credentials resolve in this order:
 
-| Priority | Source                   | How to set                                                                                                                                          |
-| -------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1        | `BROKKR_API_KEY` env var | Set in your shell or the MCP client config                                                                                                          |
-| 2        | Session file API key     | `brokkr login -k`                                                                                                                                   |
-| 3        | Session file cookie      | `brokkr login` (email/password)                                                                                                                     |
-| 4        | Config file API key      | Add `"apiKey"` to the active environment's entry (for example `environments.brokkr`) in `~/.config/brokkr/config.json`. A top-level key is ignored. |
+| Priority | Source                    | How to set                                                                                                                                          |
+| -------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1        | `HYDRAOS_API_KEY` env var | Set in your shell or the MCP client config                                                                                                          |
+| 2        | Session file API key      | `brokkr login -k`                                                                                                                                   |
+| 3        | Session file cookie       | `brokkr login` (email/password)                                                                                                                     |
+| 4        | Config file API key       | Add `"apiKey"` to the active environment's entry (for example `environments.brokkr`) in `~/.config/brokkr/config.json`. A top-level key is ignored. |
 
-For MCP use, set `BROKKR_API_KEY`. It requires no login flow and survives server restarts. API keys are org-scoped, so they carry organization context and `brokkr org select` is not needed. Create keys in the dashboard or with the `create_api_key` tool itself. See [API authentication](/brokkr-api-authentication).
+For MCP use, set `HYDRAOS_API_KEY`. It requires no login flow and survives server restarts. API keys are org-scoped, so they carry organization context and `brokkr org select` is not needed. Create keys in the dashboard or with the `create_api_key` tool itself. See [API authentication](/brokkr-api-authentication).
 
 ### Tool coverage
 
-The 57 tools cover these categories:
+The 58 tools cover these categories:
 
-| Category     | Tools | Examples                                                                                                         |
-| ------------ | ----- | ---------------------------------------------------------------------------------------------------------------- |
-| Deployments  | 14    | List and inspect deployments; power on/off/cycle; rescue mode; lock toggle; deprovision; reprovision; projects   |
-| Marketplace  | 3     | `list_inventory`, `get_inventory_item`, `provision_inventory_device` (rent a server)                             |
-| DCIM         | 10    | Zones, bridges, baremetal servers, marketplace listings and pricing, provisioning for a customer (supplier-only) |
-| Organization | 24    | Members, invitations, API keys, webhooks, org settings, `whoami`                                                 |
-| Account      | 6     | User profile and SSH keys                                                                                        |
+| Category     | Tools | Examples                                                                                                                  |
+| ------------ | ----- | ------------------------------------------------------------------------------------------------------------------------- |
+| Deployments  | 14    | List and inspect deployments; power on/off/cycle; rescue mode; lock toggle; deprovision; reprovision; projects            |
+| Marketplace  | 3     | `list_inventory`, `get_inventory_item`, `provision_inventory_device` (rent a server)                                      |
+| DCIM         | 11    | Zones, zone controllers, baremetal servers, marketplace listings and pricing, provisioning for a customer (supplier-only) |
+| Organization | 24    | Members, invitations, API keys, webhooks, org settings, `whoami`                                                          |
+| Account      | 6     | User profile and SSH keys                                                                                                 |
 
 Supplier-side tools (server listings, pricing, decommissioning) are marked supplier-only in their descriptions. For a consumer organization they return no data. Baremetal records are tenant-scoped to the supplier, so list tools return empty lists and per-device tools return not-found errors. See [renting](/deployments/renting) and [selling capacity](/deployments/selling-capacity) for the two sides of the marketplace.
 
@@ -73,7 +73,7 @@ Agents that drive the CLI instead of MCP have their own reference. `brokkr docs`
 
 ## The browser terminal (WebVM)
 
-The **Linux Terminal** sidebar entry opens a popup window that boots a full Debian VM entirely in your browser, powered by [WebVM](https://webvm.io)/CheerpX. There is nothing to download or install locally, and no SSH target is involved. Inside the VM, the `brokkr` shell command runs the {BRAND_NAME} CLI and bridges its API calls to the host using your logged-in session. You are authenticated when the prompt appears, and tab completion for `brokkr` is already configured.
+The **Linux Terminal** sidebar entry opens a popup window that boots a full Debian VM entirely in your browser, powered by [WebVM](https://webvm.io)/CheerpX. There is nothing to download or install locally, and no SSH target is involved. Inside the VM, the `brokkr` shell command runs the {BRAND_NAME} CLI and relays its API calls to the host using your logged-in session. You are authenticated when the prompt appears, and tab completion for `brokkr` is already configured.
 
 The popup is required for cross-origin isolation. CheerpX needs `SharedArrayBuffer`, which browsers grant only to cross-origin-isolated documents. The host sets the COOP half of that isolation on every response. It serves the COEP header only on the dedicated `/webvm-terminal` path. COEP breaks third-party iframes, so this scoping keeps the main app and its payment iframes unaffected.
 

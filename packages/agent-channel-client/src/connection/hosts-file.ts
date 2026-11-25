@@ -56,7 +56,7 @@ export function parseHostsFileContent(raw: string): { entries: HostsEntry[]; res
     const [ip, hostname, ...rest] = line.trim().split(/\s+/);
     const entry = { ip: ip ?? '', hostname: hostname ?? '' };
     if (rest.length !== 0 || !isValidHostsEntry(entry)) {
-      logger.warn('skipping malformed bridge hosts row', { row: line });
+      logger.warn('skipping malformed zone controller hosts row', { row: line });
       continue;
     }
     entries.push(entry);
@@ -75,7 +75,7 @@ export function mergeHostsEntries(
   }
   for (const entry of incoming) {
     if (!isValidHostsEntry(entry)) {
-      logger.warn('skipping malformed bridge hosts entry', { entry });
+      logger.warn('skipping malformed zone controller hosts entry', { entry });
       continue;
     }
     byHostname.set(entry.hostname, entry);
@@ -83,8 +83,8 @@ export function mergeHostsEntries(
   return [...byHostname.values()];
 }
 
-// Block format must stay in sync with the bridge-side SSH-bootstrap writer.
-export async function writeBridgeHostsBlock(hostsPath: string, original: string, entries: HostsEntry[]): Promise<void> {
+// Block format must stay in sync with the zone-controller-side SSH-bootstrap writer.
+export async function writeZctrlHostsBlock(hostsPath: string, original: string, entries: HostsEntry[]): Promise<void> {
   const parsed = parseHostsFileContent(original);
   if (parsed === null) {
     const counts = markerCounts(original.split('\n'));
@@ -100,7 +100,7 @@ export async function writeBridgeHostsBlock(hostsPath: string, original: string,
 
   const validEntries = entries.filter((entry) => {
     if (!isValidHostsEntry(entry)) {
-      logger.warn('skipping malformed bridge hosts entry', { entry });
+      logger.warn('skipping malformed zone controller hosts entry', { entry });
       return false;
     }
     return true;
@@ -127,3 +127,6 @@ export async function writeBridgeHostsBlock(hostsPath: string, original: string,
     }
   }
 }
+
+/** @deprecated Use `writeZctrlHostsBlock`. */
+export const writeBridgeHostsBlock = writeZctrlHostsBlock;

@@ -9,7 +9,7 @@ import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
 import { Pencil, Trash2 } from 'lucide-react';
-import { DeviceChip } from '~/components/summary-chips';
+import { DeviceFact } from '~/components/summary-chips';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/bgp/sessions/$sessionId')({
@@ -54,14 +54,11 @@ function BgpSessionLayout() {
   return (
     <div className="space-y-6">
       <PageHeader
+        variant="detail"
         title={<TypewriterText text={session.name} />}
-        description={session.description ?? undefined}
-        meta={
-          <>
-            <BgpSessionStatusBadge status={session.status} />
-            <DeviceChip summary={session.device} empty={null} />
-          </>
-        }
+        description={session.description}
+        meta={<BgpSessionStatusBadge status={session.status} />}
+        facts={<DeviceFact summary={session.device} />}
         actions={
           <>
             <ButtonLink variant="outline" size="sm" to="/bgp/sessions/$sessionId/edit" params={{ sessionId }}>

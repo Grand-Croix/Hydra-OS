@@ -1,13 +1,13 @@
 import { forwardRef, Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { BrokkrBridgeModule } from 'src/brokkr-bridge/brokkr-bridge.module';
-import { SolLogModule } from 'src/brokkr-bridge/sol-logs/sol-log.module';
 import { CloudInitTemplatesModule } from 'src/cloud-init-templates/cloud-init-templates.module';
 import { LifecycleModule } from 'src/lifecycle/lifecycle.module';
 import { PrismaModule } from 'src/prisma/prisma.module';
 import { ProvisionModule } from 'src/provision/provision.module';
 import { SshKeysModule } from 'src/sshkeys/sshkeys.module';
 import { WebhookModule } from 'src/webhook/webhook.module';
+import { SolLogModule } from 'src/zctrl/sol-logs/sol-log.module';
+import { ZctrlModule } from 'src/zctrl/zctrl.module';
 import { DeploymentJobsController } from './controllers/deployment-jobs.controller';
 import { DeploymentsController } from './controllers/deployments.controller';
 import { DeploymentsProjectsController } from './controllers/deployments.projects.controller';
@@ -26,7 +26,7 @@ import { LifecycleRequestsService } from './services/lifecycle-requests.service'
     ConfigModule,
     SolLogModule,
     WebhookModule,
-    forwardRef(() => BrokkrBridgeModule),
+    forwardRef(() => ZctrlModule),
     forwardRef(() => LifecycleModule),
     CloudInitTemplatesModule,
   ],

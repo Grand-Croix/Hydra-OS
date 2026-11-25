@@ -3,7 +3,7 @@ import { deviceKindForRole } from '@repo/domain-ui/components/tag-counts';
 import { asdot, asnLabel } from '@repo/utils';
 import type { ReactNode } from 'react';
 import { EmptyCell } from '~/components/empty-cell';
-import { EntityChip, type EntityKind } from '~/components/entity-chip';
+import { EntityChip, EntityFact, type EntityKind } from '~/components/entity-chip';
 
 interface ChipProps<T> {
   summary: T | null;
@@ -21,6 +21,11 @@ export function SummaryChip({
 
 export function DeviceChip({ summary, empty = <EmptyCell /> }: ChipProps<DeviceRoleSummary>) {
   return summary ? <EntityChip kind={deviceKindForRole(summary.role)} id={summary.id} label={summary.name} /> : empty;
+}
+
+/** Header fact box for a device, linking to its role page. */
+export function DeviceFact({ label = 'Device', summary }: { label?: string; summary: DeviceRoleSummary | null }) {
+  return <EntityFact label={label} kind={deviceKindForRole(summary?.role)} target={summary} />;
 }
 
 export function CircuitChip({ summary, empty = <EmptyCell /> }: ChipProps<CircuitSummary>) {

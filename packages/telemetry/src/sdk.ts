@@ -36,7 +36,7 @@ import {
   recordMetricExportSuccess,
 } from './status';
 
-export type TelemetryPreset = 'hub' | 'bridge';
+export type TelemetryPreset = 'hub' | 'bridge' | 'zctrl';
 
 export interface StartSdkOptions {
   serviceName: string;
@@ -214,10 +214,18 @@ function buildLogRecordProcessor(): LogRecordProcessor {
   return new BatchLogRecordProcessor({ exporter: new CountingLogExporter(exporter) });
 }
 
-function ignoreProbeRequests(probePath: string) {
+// the health check paths of each app: this package cannot import them, so each app's own routes must match
+const PROBE_PATHS: Record<TelemetryPreset, readonly string[]> = {
+  hub: ['/healthcheck', '/healthcheck/ready'],
+  bridge: ['/api/health'],
+  zctrl: ['/api/health'],
+};
+
+export function ignoreProbeRequests(preset: TelemetryPreset) {
+  const probePaths = new Set(PROBE_PATHS[preset]);
   return (request: { url?: string }) => {
-    const path = (request.url ?? '').split('?')[0];
-    return path === probePath;
+    const [path = ''] = (request.url ?? '').split('?');
+    return probePaths.has(path);
   };
 }
 
@@ -225,7 +233,7 @@ function buildInstrumentations(preset: TelemetryPreset) {
   switch (preset) {
     case 'hub':
       return [
-        new HttpInstrumentation({ ignoreIncomingRequestHook: ignoreProbeRequests('/healthcheck') }),
+        new HttpInstrumentation({ ignoreIncomingRequestHook: ignoreProbeRequests('hub') }),
         new ExpressInstrumentation(),
         new NestInstrumentation(),
         new IORedisInstrumentation(),
@@ -235,8 +243,9 @@ function buildInstrumentations(preset: TelemetryPreset) {
         new RuntimeNodeInstrumentation(),
       ];
     case 'bridge':
+    case 'zctrl':
       return [
-        new HttpInstrumentation({ ignoreIncomingRequestHook: ignoreProbeRequests('/api/health') }),
+        new HttpInstrumentation({ ignoreIncomingRequestHook: ignoreProbeRequests('zctrl') }),
         // instrumentation-fastify is dead upstream; @fastify/otel requires instrumentation-http alongside it for upstream trace propagation.
         new FastifyOtelInstrumentation({ registerOnInitialization: true }),
         new NestInstrumentation(),
@@ -291,6 +300,6 @@ export function startSdk(options: StartSdkOptions): TelemetryHandle {
     instrumentations: buildInstrumentations(options.preset),
   });
   sdk.start();
-  // No process signal listeners: shutdown is caller-owned (hub: Nest shutdown hook; bridge: explicit signal handlers where flush must never delay VRRP VIP release).
+  // No process signal listeners: shutdown is caller-owned (hub: Nest shutdown hook; zone controller: explicit signal handlers where flush must never delay VRRP VIP release).
   return { shutdown: () => sdk.shutdown() };
 }

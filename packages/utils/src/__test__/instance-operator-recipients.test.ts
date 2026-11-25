@@ -16,7 +16,7 @@ describe('findInstanceOperatorRecipients', () => {
     });
 
     expect(findMany).toHaveBeenCalledWith({
-      where: { organization: { isInstanceOperator: true }, deletedAt: null },
+      where: { organization: { isInstanceOperator: true }, deletedAt: null, user: { kind: 'Human' } },
       select: { organizationId: true, user: { select: { id: true } } },
     });
   });
@@ -29,13 +29,13 @@ describe('findInstanceOperatorRecipients', () => {
     });
   });
 
-  it('queries instance-operator members that are not deleted', async () => {
+  it('queries human instance-operator members that are not deleted', async () => {
     const findMany = vi.fn().mockResolvedValue([]);
 
     await findInstanceOperatorRecipients(findMany);
 
     expect(findMany).toHaveBeenCalledWith({
-      where: { organization: { isInstanceOperator: true }, deletedAt: null },
+      where: { organization: { isInstanceOperator: true }, deletedAt: null, user: { kind: 'Human' } },
       select: { organizationId: true, user: { select: { id: true } } },
     });
   });

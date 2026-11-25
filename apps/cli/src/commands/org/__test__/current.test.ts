@@ -36,7 +36,7 @@ describe('brokkr org current', () => {
     configFile('config.json', { activeEnv: 'spec', environments: { spec: { apiUrl: API_URL } } });
     vi.stubEnv('HOME', home);
     vi.stubEnv('BROKKR_BRIDGE', undefined);
-    vi.stubEnv('BROKKR_API_KEY', undefined);
+    vi.stubEnv('HYDRAOS_API_KEY', undefined);
     fetchMock = vi.fn(fakeApi);
     vi.stubGlobal('fetch', fetchMock);
     vi.resetModules();
@@ -69,8 +69,8 @@ describe('brokkr org current', () => {
     return { output: lines.length ? JSON.parse(lines.join('\n')) : undefined, exitCode };
   }
 
-  it('reports the org bound to BROKKR_API_KEY when no org file exists', async () => {
-    vi.stubEnv('BROKKR_API_KEY', ENV_KEY);
+  it('reports the org bound to HYDRAOS_API_KEY when no org file exists', async () => {
+    vi.stubEnv('HYDRAOS_API_KEY', ENV_KEY);
 
     const { output, exitCode } = await runCurrentJson();
 
@@ -78,8 +78,8 @@ describe('brokkr org current', () => {
     expect(output).toEqual(KEY_ORG);
   });
 
-  it('reports the org bound to BROKKR_API_KEY over a stale stored org', async () => {
-    vi.stubEnv('BROKKR_API_KEY', ENV_KEY);
+  it('reports the org bound to HYDRAOS_API_KEY over a stale stored org', async () => {
+    vi.stubEnv('HYDRAOS_API_KEY', ENV_KEY);
     configFile('org-spec.json', STALE_ORG);
 
     const { output, exitCode } = await runCurrentJson();
@@ -99,7 +99,7 @@ describe('brokkr org current', () => {
   });
 
   it('exits 1 without reporting an org when the API key is rejected', async () => {
-    vi.stubEnv('BROKKR_API_KEY', 'brk_revoked');
+    vi.stubEnv('HYDRAOS_API_KEY', 'brk_revoked');
     configFile('org-spec.json', STALE_ORG);
 
     const { output, exitCode } = await runCurrentJson();

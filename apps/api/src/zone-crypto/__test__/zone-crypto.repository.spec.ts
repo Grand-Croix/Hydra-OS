@@ -48,7 +48,7 @@ describe('ZoneCryptoRepository', () => {
     zoneSecret: { findMany: Mock; updateMany: Mock };
     deviceSecretAuditEvent: { createMany: Mock };
   };
-  let prisma: { $transaction: Mock };
+  let prisma: { $transaction: Mock; zoneEnrollment: { findUnique: Mock; findMany: Mock; updateMany: Mock } };
   let repo: ZoneCryptoRepository;
 
   beforeEach(() => {
@@ -59,7 +59,14 @@ describe('ZoneCryptoRepository', () => {
       zoneSecret: { findMany: vi.fn().mockResolvedValue([]), updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
       deviceSecretAuditEvent: { createMany: vi.fn().mockResolvedValue({ count: 0 }) },
     };
-    prisma = { $transaction: vi.fn(async (callback) => callback(tx)) };
+    prisma = {
+      $transaction: vi.fn(async (callback) => callback(tx)),
+      zoneEnrollment: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        findMany: vi.fn().mockResolvedValue([]),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
     repo = new ZoneCryptoRepository(prisma as unknown as PrismaClient);
   });
 
@@ -85,6 +92,14 @@ describe('ZoneCryptoRepository', () => {
       expect(updateArg.data.consumedAt).toBeInstanceOf(Date);
     });
 
+    it('clears the zone controller zone_crypto backup when a re-enrollment rotates the zone key', async () => {
+      await repo.consumeTokenAndUpsertEnrollment(INPUT);
+
+      const upsertArg = tx.zoneEnrollment.upsert.mock.calls[0]?.[0];
+      expect(upsertArg.update).toMatchObject({ bridgeCryptoBlob: null, bridgeCryptoBlobCapturedAt: null });
+      expect(upsertArg.create).not.toHaveProperty('bridgeCryptoBlob');
+    });
+
     it('invalidates earlier-generation secrets and writes one INVALIDATED audit row per secret', async () => {
       tx.deviceSecret.findMany.mockResolvedValue([STALE_SECRET]);
 
@@ -97,6 +112,8 @@ describe('ZoneCryptoRepository', () => {
           enrolledAt: expect.any(Date),
           consumedTokenId: INPUT.tokenId,
           generation: { increment: 1 },
+          bridgeCryptoBlob: null,
+          bridgeCryptoBlobCapturedAt: null,
         },
         create: {
           zoneId: INPUT.zoneId,
@@ -197,6 +214,66 @@ describe('ZoneCryptoRepository', () => {
       prisma.$transaction.mockRejectedValue(err);
 
       await expect(repo.consumeTokenAndUpsertEnrollment(INPUT)).rejects.toBe(err);
+    });
+  });
+
+  describe('findEnrollmentByZoneId', () => {
+    it('never returns the zone controller zone_crypto backup', async () => {
+      await repo.findEnrollmentByZoneId(INPUT.zoneId);
+
+      expect(prisma.zoneEnrollment.findUnique).toHaveBeenCalledWith({
+        where: { zoneId: INPUT.zoneId },
+        omit: { bridgeCryptoBlob: true, bridgeCryptoBlobCapturedAt: true },
+      });
+    });
+  });
+
+  describe('listZctrlCryptoBackups', () => {
+    it('lists the backup of every enrollment whose zone is not deleted', async () => {
+      await repo.listZctrlCryptoBackups();
+
+      expect(prisma.zoneEnrollment.findMany).toHaveBeenCalledWith({
+        where: { zone: { deletedAt: null } },
+        select: { zoneId: true, generation: true, bridgeCryptoBlob: true },
+        orderBy: { zoneId: 'asc' },
+      });
+    });
+  });
+
+  describe('findZctrlCryptoBackup', () => {
+    it('re-reads one live zone backup with its generation and nothing else', async () => {
+      const current = { zoneId: INPUT.zoneId, generation: 2, bridgeCryptoBlob: 'blob' };
+      prisma.zoneEnrollment.findUnique.mockResolvedValue(current);
+
+      await expect(repo.findZctrlCryptoBackup(INPUT.zoneId)).resolves.toBe(current);
+
+      expect(prisma.zoneEnrollment.findUnique).toHaveBeenCalledWith({
+        where: { zoneId: INPUT.zoneId, zone: { deletedAt: null } },
+        select: { zoneId: true, generation: true, bridgeCryptoBlob: true },
+      });
+    });
+  });
+
+  describe('saveZctrlCryptoBackup', () => {
+    const capturedAt = new Date('2026-11-13T00:00:00Z');
+
+    it('writes the backup only while the enrollment is still on the generation that was read', async () => {
+      await expect(
+        repo.saveZctrlCryptoBackup({ zoneId: INPUT.zoneId, generation: 2, blob: 'blob', capturedAt }),
+      ).resolves.toBe(true);
+
+      expect(prisma.zoneEnrollment.updateMany).toHaveBeenCalledWith({
+        where: { zoneId: INPUT.zoneId, generation: 2 },
+        data: { bridgeCryptoBlob: 'blob', bridgeCryptoBlobCapturedAt: capturedAt },
+      });
+    });
+
+    it('reports false when a re-enrollment moved the generation', async () => {
+      prisma.zoneEnrollment.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(
+        repo.saveZctrlCryptoBackup({ zoneId: INPUT.zoneId, generation: 2, blob: 'blob', capturedAt }),
+      ).resolves.toBe(false);
     });
   });
 });

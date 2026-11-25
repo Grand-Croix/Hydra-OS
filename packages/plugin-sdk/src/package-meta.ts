@@ -33,7 +33,9 @@ export const hydraosPackageMetaSchema = z
       .string()
       .startsWith('.')
       .optional()
-      .describe('Package subpath whose default export is the plugin manifest. Absent for a bridge-only package.'),
+      .describe(
+        'Package subpath whose default export is the plugin manifest. Absent for a zone-controller-only package.',
+      ),
     frontend: z
       .object({
         kind: z
@@ -47,7 +49,11 @@ export const hydraosPackageMetaSchema = z
       .strict()
       .optional()
       .describe('The frontend the package contributes to the web app.'),
-    bridge: z.string().startsWith('.').optional().describe('Package subpath that exports the bridge plugin manifest.'),
+    bridge: z
+      .string()
+      .startsWith('.')
+      .optional()
+      .describe('Package subpath that exports the zone controller plugin manifest.'),
     agent: z.string().startsWith('./').optional().describe('Package subpath that exports the device agent plugin.'),
     enable: z
       .union([z.boolean(), z.literal('when-configured')])

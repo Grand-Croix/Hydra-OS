@@ -1,4 +1,5 @@
 import { IpStatusSchema, type IpAddressRead } from '@repo/api-client';
+import { enumOptions } from '@repo/domain-ui/enum-options';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormSelect } from '@repo/ui/form/form-select';
 import { useEffect, useRef } from 'react';
@@ -10,7 +11,6 @@ import {
   seedOption,
   VrfCombobox,
 } from '~/components/fk-comboboxes';
-import { enumOptions } from '~/lib/enum-options';
 import type { IpAddressFormData } from './-ip-address-form';
 
 const STATUS_OPTIONS = enumOptions(IpStatusSchema);

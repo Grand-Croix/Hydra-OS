@@ -1,4 +1,4 @@
-import { DeviceNetworkType } from '@repo/database';
+import { EgressType } from '@repo/database';
 import { describe, expect, it } from 'vitest';
 import { DeviceSpecHelper, type DeviceSpecColumns } from '../device-spec.helper';
 
@@ -64,7 +64,7 @@ describe('DeviceSpecHelper.privateIpv4', () => {
 
   it('returns the NAT inside address on a mapped NAT device, pairing with the public ipv4()', () => {
     const device = {
-      networkType: DeviceNetworkType.NAT,
+      egressType: EgressType.NAT,
       interfaces: [natIface(false, [{ address: '10.0.0.5/24', natOutside }])],
     };
 
@@ -74,7 +74,7 @@ describe('DeviceSpecHelper.privateIpv4', () => {
 
   it('prefers the address that owns the public mapping over earlier unmapped data IPv4s', () => {
     const device = {
-      networkType: DeviceNetworkType.NAT,
+      egressType: EgressType.NAT,
       interfaces: [natIface(false, [{ address: '10.5.0.83/24' }, { address: '10.0.0.5/24', natOutside }])],
     };
 
@@ -83,7 +83,7 @@ describe('DeviceSpecHelper.privateIpv4', () => {
 
   it('falls back to the first data IPv4 on an unmapped NAT device, where ipv4() is suppressed', () => {
     const device = {
-      networkType: DeviceNetworkType.NAT,
+      egressType: EgressType.NAT,
       interfaces: [natIface(false, [{ address: '10.5.0.83/24' }])],
     };
 
@@ -93,7 +93,7 @@ describe('DeviceSpecHelper.privateIpv4', () => {
 
   it('returns null on a Public device, where the interface address is the public one', () => {
     const device = {
-      networkType: DeviceNetworkType.Public,
+      egressType: EgressType.Public,
       interfaces: [natIface(false, [{ address: '203.0.113.5/24' }])],
     };
 
@@ -101,11 +101,11 @@ describe('DeviceSpecHelper.privateIpv4', () => {
     expect(DeviceSpecHelper.ipv4(device)).toBe('203.0.113.5');
   });
 
-  it('returns null on an unclassified device (networkType null), where ipv4() is the unverified interface address', () => {
-    // Discovery never wrote networkType; ipv4() falls through to the raw,
+  it('returns null on an unclassified device (egressType null, no zone default), where ipv4() is the unverified interface address', () => {
+    // Discovery never wrote egressType and no zone default was read; ipv4() falls through to the raw,
     // possibly-private interface address, so privateIpv4 must not echo it.
     const device = {
-      networkType: null,
+      egressType: null,
       interfaces: [natIface(false, [{ address: '10.5.0.83/24' }])],
     };
 
@@ -113,9 +113,49 @@ describe('DeviceSpecHelper.privateIpv4', () => {
     expect(DeviceSpecHelper.ipv4(device)).toBe('10.5.0.83');
   });
 
+  it('shows the interface address on an unmapped Private device and has no separate private half', () => {
+    const device = {
+      egressType: EgressType.Private,
+      interfaces: [natIface(false, [{ address: '10.10.10.5/24' }])],
+    };
+
+    expect(DeviceSpecHelper.ipv4(device)).toBe('10.10.10.5');
+    expect(DeviceSpecHelper.privateIpv4(device)).toBeNull();
+  });
+
+  it('inherits the zone default when the device egressType is null', () => {
+    const iface = natIface(false, [{ address: '10.10.10.5/24' }]);
+    const zone = { name: 'z', region: null };
+
+    expect(
+      DeviceSpecHelper.ipv4({
+        egressType: null,
+        zone: { ...zone, defaultEgressType: EgressType.NAT },
+        interfaces: [iface],
+      }),
+    ).toBe('');
+    expect(
+      DeviceSpecHelper.ipv4({
+        egressType: null,
+        zone: { ...zone, defaultEgressType: EgressType.Private },
+        interfaces: [iface],
+      }),
+    ).toBe('10.10.10.5');
+  });
+
+  it('lets the device egressType override the zone default', () => {
+    const device = {
+      egressType: EgressType.Private,
+      zone: { name: 'z', region: null, defaultEgressType: EgressType.NAT },
+      interfaces: [natIface(false, [{ address: '10.10.10.5/24' }])],
+    };
+
+    expect(DeviceSpecHelper.ipv4(device)).toBe('10.10.10.5');
+  });
+
   it('skips mgmt-only interfaces and non-IPv4 addresses', () => {
     const device = {
-      networkType: DeviceNetworkType.NAT,
+      egressType: EgressType.NAT,
       interfaces: [natIface(true, [{ address: '192.168.1.1/24' }]), natIface(false, [{ address: '2001:db8::1/64' }])],
     };
 
@@ -126,7 +166,7 @@ describe('DeviceSpecHelper.privateIpv4', () => {
     const first = { address: '10.0.0.5/24', natOutside: [{ address: '203.0.113.5/32' }] };
     const second = { address: '10.0.0.6/24', natOutside: [{ address: '203.0.113.6/32' }] };
     const device = {
-      networkType: DeviceNetworkType.NAT,
+      egressType: EgressType.NAT,
       interfaces: [natIface(false, [first, second])],
     };
 
@@ -203,6 +243,7 @@ describe('DeviceSpecHelper.mac', () => {
       portState: null,
       maxSpeedGbps: null,
       pciDeviceId: null,
+      deviceComponentId: null,
       lldpNeighborName: null,
       lldpNeighborPort: null,
       lldpNeighborDescr: null,
@@ -227,8 +268,6 @@ describe('DeviceSpecHelper.mac', () => {
         deletedAt: null,
         organizationId: 'org-1',
         vrfId: null,
-        assignedObjectType: 'Interface',
-        assignedObjectId: id,
         interfaceId: id,
         natInsideId: null,
         routingPrefixId: null,

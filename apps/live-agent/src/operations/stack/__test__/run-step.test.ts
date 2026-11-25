@@ -15,7 +15,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   };
 });
 
-import { deviceCatalog, type OperationInput, type StepResult, type WorkResponse } from '@repo/bridge-agent-protocol';
+import { deviceCatalog, type OperationInput, type StepResult, type WorkResponse } from '@repo/zctrl-agent-protocol';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';

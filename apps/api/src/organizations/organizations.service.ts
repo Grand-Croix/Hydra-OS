@@ -13,6 +13,7 @@ import type { SecondaryStorage } from '@repo/auth';
 import { RbacResolverService, roleBelongsToCatalog } from '@repo/auth/rbac';
 import { OrganizationMembershipRole, TenantType } from '@repo/database';
 import { paginateArray, type PaginationQuery } from '@repo/database/pagination';
+import { NO_SESSION_FACTS, OperatorAudienceService, sessionAudienceFacts } from 'src/common/authz/operator-audience';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
@@ -48,6 +49,8 @@ export class OrganizationsService {
     @Inject(ALLOWED_ORG_TYPES)
     private readonly allowedOrgTypes: AllowedOrgTypesProvider,
     private readonly rbacResolver: RbacResolverService,
+    @Inject(OperatorAudienceService)
+    private readonly operatorAudience: Pick<OperatorAudienceService, 'isOperatorAudience'>,
     private readonly prisma: PrismaClient,
     private readonly eventLog: EventLogService,
     @Logger(OrganizationsService.name) private readonly logger: LoggerService,
@@ -98,7 +101,18 @@ export class OrganizationsService {
     const organizations = await Promise.all(
       memberships.map(async (m) => {
         const roleVisible = roleBelongsToCatalog(MAIN_APP_PERMISSIONS, m.assignedRole);
-        const permissions = Array.from(await this.rbacResolver.resolveEffectivePermissions(m.assignedRoleId));
+        // a @SessionOnly route binds no identity, so the facts are the membership and the session that the guard stored
+        const operatorAudience = this.operatorAudience.isOperatorAudience(
+          sessionAudienceFacts(
+            m.organization,
+            userId,
+            this.contextService.sessionOnlyFacts ?? NO_SESSION_FACTS,
+            this.contextService.onStaffHost,
+          ),
+        );
+        const permissions = Array.from(
+          await this.rbacResolver.resolveEffectivePermissions(m.assignedRoleId, { operatorAudience }),
+        );
         return {
           id: m.organization.id,
           name: m.organization.name,

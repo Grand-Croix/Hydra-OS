@@ -16,7 +16,7 @@ paths = [
   '''pnpm-lock\.yaml''',
   '''package-lock\.json''',
   # synthetic test fixtures — explicit audited roots only, NOT a blanket __test__/fixtures glob
-  '''apps/api/src/brokkr-bridge/discovery/__test__/fixtures/''',
+  '''apps/api/src/zctrl/discovery/__test__/fixtures/''',
   '''apps/live-agent/src/render/__test__/fixtures/''',
   # recorded (VCR-style) HTTP interaction cassettes for the packages/verify E2E harness; synthetic tokens
   '''packages/verify/\.e2e/cache/''',
@@ -28,11 +28,11 @@ paths = [
   '''apps/api/src/webhook/__test__/webhook-delivery\.service\.spec\.ts''',
   # one spec file name under any app, on purpose: audit each new file that this entry matches
   '''apps/[^/]+/src/ssh-?keys/__test__/ssh-?keys\.service\.spec\.ts''',
-  '''apps/bridge/test/live/provision/__test__/live-verify-tee-blast-radius\.spec\.ts''',
+  '''apps/zctrl/test/live/provision/__test__/live-verify-tee-blast-radius\.spec\.ts''',
   # self-signed TLS cert/key pair generated for the hub-probe test suite (localhost CN, no real use)
   # one test file name under any app, on purpose: audit each new file that this entry matches
   '''apps/[^/]+/src/operations/setup/__test__/hub-probe\.test\.ts''',
-  # storybook demo value (fake sk_live key used to demo truncation)
+  # storybook demo value (fake sk_test key used to demo truncation)
   '''apps/storybook/src/stories/data-display/click-to-copy-string\.stories\.tsx''',
   # local-dev secrets (gitignored)
   '''apps/api/\.env''',
@@ -47,9 +47,7 @@ regexes = [
   '''^"password"$''',
   # base64 of "not-a-real-key-just-for-linting=" (scripts/ci/helm-lint.sh synthetic key)
   '''^bm90LWEtcmVhbC1rZXktanVzdC1mb3ItbGludGluZz0=$''',
-  # synthetic stripe-style demo value in the ClickToCopyString truncation story
-  '''^sk_live_51OqX8mF2eZvKYlo2C9dGxT4bN7wJpRuA6sHhVcMnEyLQiD0KbWgUjPrT3aXs$''',
-  # shared synthetic BRIDGE_AT_REST_KEY fixture in apps/bridge redis-client specs
+  # shared synthetic BRIDGE_AT_REST_KEY fixture in apps/zctrl redis-client specs
   '''^wmjZhYLXlEQTYtwCVFNg1Q4k\+5yQEQHLa87eDmf0Tmo=$''',
   # synthetic BMC/IPMI test passwords in the agent bootstrap specs
   '''^Zq7mP2vX9kLw$''',

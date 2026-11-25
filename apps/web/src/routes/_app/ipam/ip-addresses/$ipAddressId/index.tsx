@@ -1,5 +1,6 @@
 import { ReferenceCard } from '@repo/domain-ui/components/related-card';
 import { SummaryRow } from '@repo/ui/components/detail-section';
+import { FactGrid } from '@repo/ui/components/fact-grid';
 import { createFileRoute } from '@tanstack/react-router';
 import { Cable, Rocket, Server } from 'lucide-react';
 import { entityIcon } from '~/components/entity-chip';
@@ -27,7 +28,7 @@ function IpAddressOverview() {
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 sm:grid-cols-2">
+      <FactGrid>
         <FactCard icon={IpAddressIcon} title="IP address" description="Address, lifecycle, VRF and NAT pairing.">
           <SummaryRow label="Address">
             <span className="font-mono">{ipAddress.address}</span>
@@ -40,7 +41,7 @@ function IpAddressOverview() {
         <FactCard icon={Cable} title="Assignment" description="Interface the address is on and where its device sits.">
           <IpAddressAssignmentRows ipAddress={ipAddress} />
         </FactCard>
-      </div>
+      </FactGrid>
       <ReferenceCard
         icon={PrefixIcon}
         title="Parent prefixes"

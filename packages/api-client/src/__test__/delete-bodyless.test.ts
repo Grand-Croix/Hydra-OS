@@ -40,6 +40,7 @@ const BODYLESS_DELETE_ROUTES = [
   'deleteDcimRackRole',
   'deleteRegion',
   'decommissionRouter',
+  'revokeServiceUserApiKey',
   'decommissionSwitch',
   'deleteTag',
   'unassignTag',

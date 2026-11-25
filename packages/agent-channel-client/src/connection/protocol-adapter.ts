@@ -16,7 +16,7 @@ import type {
   WorkProgress as ZodWorkProgress,
   WorkRequest as ZodWorkRequest,
   WorkResponse as ZodWorkResponse,
-} from '@repo/bridge-agent-protocol';
+} from '@repo/zctrl-agent-protocol';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();

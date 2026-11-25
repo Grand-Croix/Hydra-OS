@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
-import { DnsRecordsModule } from 'src/brokkr-bridge/dns/dns-records.module';
 import { ContextModule } from 'src/common/context/context.module';
 import { PrismaModule } from 'src/prisma';
+import { DnsRecordsModule } from 'src/zctrl/dns/dns-records.module';
 import { DnsController } from './dns.controller';
 import { DnsService } from './dns.service';
 

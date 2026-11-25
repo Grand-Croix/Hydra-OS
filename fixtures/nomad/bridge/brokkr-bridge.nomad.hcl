@@ -5,7 +5,7 @@
 variable "image" {
   type        = string
   default     = "hydrahost/hydra-os-bridge:latest"
-  description = "Bridge container image (BROKKR_BRIDGE_IMAGE in the Compose contract)."
+  description = "Bridge container image (HYDRAOS_ZCTRL_IMAGE in the Compose contract)."
 }
 
 variable "registry_auth_username" {
@@ -142,14 +142,16 @@ job "brokkr-bridge" {
       # Stack defaults mirroring the compose environment block; the contract
       # knobs come from the Nomad Variable (bridge.env.tpl) and win on conflict.
       env {
-        ENVIRONMENT                  = "dev"
-        LOCAL_SIMULATION_ENABLED     = "true"
-        GRPC_INSECURE                = "true"
-        PORT                         = var.bridge_port
-        HOST                         = "0.0.0.0"
-        GRPC_INTERNAL_HOST           = "0.0.0.0"
-        BRIDGE_ORCHESTRATOR_ENABLED  = "true"
-        REDIS_ENABLED                = "true"
+        ENVIRONMENT                 = "dev"
+        LOCAL_SIMULATION_ENABLED    = "true"
+        GRPC_INSECURE               = "true"
+        PORT                        = var.bridge_port
+        HOST                        = "0.0.0.0"
+        GRPC_INTERNAL_HOST          = "0.0.0.0"
+        BRIDGE_ORCHESTRATOR_ENABLED = "true"
+        REDIS_ENABLED               = "true"
+        # The hub's Redis has no TLS here, and the bridge refuses plaintext to a remote host without this.
+        REDIS_ALLOW_PLAINTEXT        = "true"
         MTLS_ENABLED                 = "false"
         VPN_ENABLED                  = "false"
         REGISTER_BRIDGE              = "false"

@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "license": "Apache-2.0",
   "private": true,
-  "description": "Server side of the bridge<->agent gRPC channel: connection registry, dispatch plumbing, AgentService servicer, bearer-token auth interceptor, and transport factory. Framework-free mechanism; NestJS wiring and app policy stay in the consuming app.",
+  "description": "Server side of the zone-controller<->agent gRPC channel: connection registry, dispatch plumbing, AgentService servicer, bearer-token auth interceptor, and transport factory. Framework-free mechanism; NestJS wiring and app policy stay in the consuming app.",
   "main": "./dist/index.js",
   "types": "./src/index.ts",
   "exports": {
@@ -30,8 +30,8 @@
     "@grpc/grpc-js": "^1.12.4",
     "@grpc/proto-loader": "^0.7.13",
     "@opentelemetry/api": "1.9.1",
-    "@repo/bridge-agent-protocol": "workspace:*",
     "@repo/utils": "workspace:*",
+    "@repo/zctrl-agent-protocol": "workspace:*",
     "zod": "^3.23.8"
   },
   "devDependencies": {

@@ -69,3 +69,16 @@ export const MarkAllNotificationsReadResponseSchema = z.object({
 });
 
 export type MarkAllNotificationsReadResponse = z.infer<typeof MarkAllNotificationsReadResponseSchema>;
+
+export const NotificationPreferencesSchema = z.object({
+  inApp: z.boolean().describe('Whether notifications appear in the bell'),
+  email: z.boolean().describe('Whether those notifications are also emailed'),
+});
+
+export type NotificationPreferences = z.infer<typeof NotificationPreferencesSchema>;
+
+/** What a user with no saved preference receives: every channel on. */
+export const DEFAULT_NOTIFICATION_PREFERENCES: Readonly<NotificationPreferences> = Object.freeze({
+  inApp: true,
+  email: true,
+});

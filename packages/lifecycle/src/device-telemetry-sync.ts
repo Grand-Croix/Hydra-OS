@@ -1,5 +1,7 @@
+import { SNMP_POLLED_ROLES, ZONE_SNMP_DEFAULT_PURPOSES } from '@repo/api-client';
 import {
   DeviceRole,
+  DeviceSecretPurpose,
   Prisma,
   ServerLifecycleStatus,
   ServerPowerStatus,
@@ -7,15 +9,16 @@ import {
   ZoneNetworkType,
   type PrismaClient,
 } from '@repo/database';
+import type { DeviceSnmpSource } from '@repo/monitoring-common';
 import { getErrorMessage } from '@repo/utils';
 import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 
-/** device:{id}:telemetry, read by the bridge's telegraf publisher; plain JSON, no envelope. */
+/** device:{id}:telemetry, read by the zone controller's telegraf publisher; plain JSON, no envelope. */
 export const deviceTelemetry = (id: string): string => `device:${id}:telemetry`;
 
-// Roles the bridge's telegraf publisher monitors; infrastructure hardware is polled but never PXE-boots.
-// bridges are left out: they do not monitor themselves.
+// Roles the zone controller's telegraf publisher monitors; infrastructure hardware is polled but never PXE-boots.
+// Zone controllers are left out: they do not monitor themselves.
 export const MONITORED_DEVICE_ROLES: ReadonlySet<DeviceRole> = new Set([
   DeviceRole.Server,
   DeviceRole.PDU,
@@ -35,6 +38,12 @@ export const deviceTelemetrySyncSelect = {
   zone: { select: { networkType: true } },
   server: { select: { powerStatus: true, lifecycleStatus: true } },
   deviceModel: { select: { slug: true, model: true, manufacturer: { select: { name: true } } } },
+  // only whether a live one exists: the zone controller reads the device's own SNMP secret or the zone default by it
+  deviceSecrets: {
+    where: { purpose: DeviceSecretPurpose.SNMP, invalidatedAt: null },
+    select: { id: true },
+    take: 1,
+  },
   interfaces: {
     where: { deletedAt: null },
     select: {
@@ -66,6 +75,7 @@ const flushSelect = {
 export type DeviceTelemetryPrisma = Pick<PrismaClient, 'device' | 'interface' | 'ipAddress' | 'tagAssignment'>;
 
 export interface DeviceTelemetryPipeline {
+  get(key: string): unknown;
   set(key: string, value: string, nx?: 'NX'): unknown;
   del(key: string): unknown;
   exists(key: string): unknown;
@@ -96,7 +106,8 @@ const BACKFILL_LOCK_TTL_SECONDS = 15 * 60;
  * Owns device:{id}:telemetry. Every path that changes a held value (role, internal name, model, zone,
  * interfaces, their tags, addresses or nat mappings), a server's power or lifecycle state, or a device's deletion calls markDirty
  * after its transaction commits; the batch is rebuilt once, so a burst (discovery, bulk interface edits)
- * costs one query. Startup only fills atoms that are missing.
+ * costs one query. Startup only fills atoms that are missing; the hub's hourly reconcile checks them all
+ * against their rows, so a change whose mark never ran (a crash before the flush, a path with no mark) still lands.
  */
 export class DeviceTelemetrySync {
   private pending = new Set<string>();
@@ -109,6 +120,8 @@ export class DeviceTelemetrySync {
     // null where the process runs without REDIS_URL: changes are dropped, nothing is published
     private readonly redis: DeviceTelemetryRedis | null,
     private readonly logger: DeviceTelemetryLogger,
+    // told which devices' atoms changed, per zone, so the zone controllers can be announced to; it must not reject
+    private readonly onChanged?: (zoneId: string, deviceIds: string[]) => Promise<void>,
   ) {}
 
   /** `previousZoneId`: the zone the devices left, whose atom must go. */
@@ -125,9 +138,21 @@ export class DeviceTelemetrySync {
     if (this.pending.size > 0 && this.timer === null) {
       this.timer = setTimeout(() => {
         this.timer = null;
-        this.chain = this.chain.then(() => this.flush());
+        void this.enqueue(() => this.flush());
       }, FLUSH_DELAY_MS);
     }
+  }
+
+  // every flush and reconcile chunk runs through here, one at a time, so the two never interleave a read and a
+  // write of the same device. The chain itself never rejects; the caller gets the operation's own outcome.
+  // The startup backfill writes off the chain and is safe because it only SETs with NX.
+  private enqueue<T>(op: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(op);
+    this.chain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
   // these run after the write commits, so a failed read is logged rather than turning the write into an error
@@ -203,7 +228,7 @@ export class DeviceTelemetrySync {
     if (this.timer !== null) {
       clearTimeout(this.timer);
       this.timer = null;
-      this.chain = this.chain.then(() => this.flush());
+      void this.enqueue(() => this.flush());
     }
     await this.chain;
   }
@@ -231,24 +256,74 @@ export class DeviceTelemetrySync {
     }
   }
 
-  private async syncChunk(ids: string[], previousZones: Map<string, Set<string>>): Promise<void> {
-    if (this.redis === null) return;
+  // Writes only the atoms whose content differs from the row, and returns how many it wrote or withdrew.
+  // Most marks leave the atom as it was (an interface description, a rename the atom does not carry), and
+  // the reconcile visits every device, so an unconditional write would churn the whole zone for nothing.
+  private async syncChunk(ids: string[], previousZones: Map<string, Set<string>>): Promise<number> {
+    if (this.redis === null) return 0;
     const rows = await this.prisma.device.findMany({ where: { id: { in: ids } }, select: flushSelect });
     const northSouth = await this.northSouthInterfaceIds(rows);
-    const pipeline = this.redis.pipeline();
+    // null withdraws the atom
+    const wanted: Array<{ zoneId: string; id: string; key: string; value: string | null }> = [];
     for (const row of rows) {
       for (const zoneId of previousZones.get(row.id) ?? []) {
-        if (zoneId !== row.zoneId) pipeline.del(`${zoneId}:${deviceTelemetry(row.id)}`);
+        if (zoneId !== row.zoneId) {
+          wanted.push({ zoneId, id: row.id, key: `${zoneId}:${deviceTelemetry(row.id)}`, value: null });
+        }
       }
       if (!row.zoneId) continue;
-      const key = `${row.zoneId}:${deviceTelemetry(row.id)}`;
-      if (isMonitored(row)) {
-        pipeline.set(key, JSON.stringify(buildDeviceTelemetryBlob(row, northSouth)));
-      } else {
-        pipeline.del(key);
-      }
+      wanted.push({
+        zoneId: row.zoneId,
+        id: row.id,
+        key: `${row.zoneId}:${deviceTelemetry(row.id)}`,
+        value: isMonitored(row) ? JSON.stringify(buildDeviceTelemetryBlob(row, northSouth)) : null,
+      });
     }
-    await execOrThrow(pipeline);
+    if (wanted.length === 0) return 0;
+
+    const reads = this.redis.pipeline();
+    for (const { key } of wanted) reads.get(key);
+    const current = await execOrThrow(reads);
+    const changed = wanted.filter(({ value }, i) => (current[i]?.[1] ?? null) !== value);
+    if (changed.length === 0) return 0;
+
+    const writes = this.redis.pipeline();
+    for (const { key, value } of changed) {
+      if (value === null) writes.del(key);
+      else writes.set(key, value);
+    }
+    await execOrThrow(writes);
+    if (this.onChanged !== undefined) {
+      const byZone = new Map<string, string[]>();
+      for (const { zoneId, id } of changed) byZone.set(zoneId, [...(byZone.get(zoneId) ?? []), id]);
+      for (const [zoneId, deviceIds] of byZone) await this.onChanged(zoneId, deviceIds);
+    }
+    return changed.length;
+  }
+
+  /** Checks the atom of every live zoned device against its row and returns how many it had to correct; rejects on the first chunk that fails. */
+  async reconcile(): Promise<number> {
+    if (this.redis === null) return 0;
+    let corrected = 0;
+    let cursor: string | undefined;
+    for (;;) {
+      // every role: a device that stopped being monitored (powered off, role changed) loses its atom here
+      const page = await this.prisma.device.findMany({
+        where: { deletedAt: null, zoneId: { not: null } },
+        select: { id: true },
+        orderBy: { id: 'asc' },
+        take: DEVICE_DATA_SYNC_CHUNK_SIZE,
+        ...(cursor === undefined ? {} : { cursor: { id: cursor }, skip: 1 }),
+      });
+      if (page.length === 0) break;
+      // on the same chain a flush runs on, a chunk at a time: off it, a chunk that read a row before a change
+      // committed could write the old atom back after that change's flush, and nothing would correct it
+      const ids = page.map((row) => row.id);
+      corrected += await this.enqueue(() => this.syncChunk(ids, new Map()));
+      if (page.length < DEVICE_DATA_SYNC_CHUNK_SIZE) break;
+      cursor = page[page.length - 1].id;
+    }
+    return corrected;
   }
 
   // one instance fills what is missing; a restarting fleet with every atom present loads no device rows
@@ -285,7 +360,11 @@ export class DeviceTelemetrySync {
           deletedAt: null,
           zoneId: { not: null },
           OR: [{ role: { in: [...MONITORED_DEVICE_ROLES] } }, { role: null }],
-          NOT: { server: { is: { powerStatus: ServerPowerStatus.Off } } },
+          NOT: {
+            server: {
+              is: { OR: [{ powerStatus: ServerPowerStatus.Off }, { lifecycleStatus: ServerLifecycleStatus.OFFLINE }] },
+            },
+          },
         },
         select: { id: true, zoneId: true },
         orderBy: { id: 'asc' },
@@ -353,12 +432,14 @@ async function execOrThrow(pipeline: DeviceTelemetryPipeline): Promise<Array<[Er
 function isMonitored(row: {
   role: DeviceRole | null;
   deletedAt: Date | null;
-  server: { powerStatus: ServerPowerStatus | null } | null;
+  server: { powerStatus: ServerPowerStatus | null; lifecycleStatus: ServerLifecycleStatus } | null;
 }): boolean {
   return (
     row.deletedAt === null &&
     (row.role === null || MONITORED_DEVICE_ROLES.has(row.role)) &&
-    row.server?.powerStatus !== ServerPowerStatus.Off
+    row.server?.powerStatus !== ServerPowerStatus.Off &&
+    // an offline server keeps a stale powerStatus, so it would be probed and reported as suspended
+    row.server?.lifecycleStatus !== ServerLifecycleStatus.OFFLINE
   );
 }
 
@@ -382,6 +463,14 @@ export function deviceRoleSlug(role: DeviceRole | null): string | null {
 }
 
 const hostOf = (address: string): string => address.split('/')[0] ?? address;
+
+// SNMP-polled roles only. A device without its own secret reads the zone default, a single atom, so the
+// default is never copied per device; a role with no default purpose (a router) carries neither field.
+function snmpSource(device: DeviceTelemetrySyncRow): DeviceSnmpSource | null {
+  const role = SNMP_POLLED_ROLES.find((polled) => polled === device.role);
+  if (role === undefined) return null;
+  return { snmp_own_secret: device.deviceSecrets.length > 0, snmp_default_purpose: ZONE_SNMP_DEFAULT_PURPOSES[role] };
+}
 
 function buildDeviceTelemetryBlob(
   device: DeviceTelemetrySyncRow,
@@ -414,6 +503,7 @@ function buildDeviceTelemetryBlob(
     private_ip: privateHost,
     public_ip: publicHidden || publicHost === privateHost ? null : publicHost,
     internal_name: device.internalName,
+    ...(snmpSource(device) ?? {}),
     device_type: device.deviceModel
       ? {
           slug: device.deviceModel.slug,

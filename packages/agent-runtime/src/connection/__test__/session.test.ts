@@ -89,7 +89,7 @@ describe('runSession SessionAccepted version drift', () => {
     setLogSink(null);
   });
 
-  it('logs a warn entry when the bridge-echoed agent_version differs from AGENT_VERSION', async () => {
+  it('logs a warn entry when the echoed agent_version differs from AGENT_VERSION', async () => {
     const driftedVersion = `${AGENT_VERSION}-differs-for-test`;
     const client = makeClientYieldingAccept(driftedVersion);
 
@@ -130,7 +130,7 @@ describe('runSession SessionAccepted version drift', () => {
     expect(driftWarns).toHaveLength(0);
   });
 
-  it('does not log a drift warn when the bridge echoes an empty string (pre-populated bridges)', async () => {
+  it('does not log a drift warn when the zone controller echoes an empty string (pre-populated zone controllers)', async () => {
     const client = makeClientYieldingAccept('');
 
     await runSession(
@@ -184,6 +184,19 @@ describe('runSession registration facts', () => {
       collectRegistrationFacts: async () => ({ nomadCertsPresent: true }),
     });
     expect(registration.nomadCertsPresent).toBe(true);
+  });
+
+  it('sends the netbird_connected fact only when the collector reports it', async () => {
+    const connected = await registerWith({
+      ...runtime,
+      collectRegistrationFacts: async () => ({ nomadCertsPresent: true, netbirdConnected: true }),
+    });
+    const unknown = await registerWith({
+      ...runtime,
+      collectRegistrationFacts: async () => ({ nomadCertsPresent: true }),
+    });
+    expect(connected).toMatchObject({ netbirdConnected: true });
+    expect(Reflect.get(unknown, 'netbirdConnected')).toBeUndefined();
   });
 
   it('re-evaluates the collector on every session attempt', async () => {
@@ -516,7 +529,7 @@ describe('runSession workRequest timeout fallback', () => {
     expect(zodReq.timeout_ms).toBe(config.agent.work_timeout_default_ms);
   });
 
-  it('preserves an explicit bridge-supplied timeout_ms', async () => {
+  it('preserves an explicit zone controller-supplied timeout_ms', async () => {
     const work = create(WorkRequestSchema, {
       workId: 'w-with-deadline',
       operation: 'system.getArchitecture',
@@ -701,15 +714,15 @@ describe('runSession TopologyUpdate forwarding', () => {
     );
 
     expect(onTopologyUpdate).toHaveBeenCalledTimes(1);
-    const [bridgesArg, hostsArg] = onTopologyUpdate.mock.calls[0]!;
-    expect(bridgesArg).toEqual([]);
+    const [zctrlsArg, hostsArg] = onTopologyUpdate.mock.calls[0]!;
+    expect(zctrlsArg).toEqual([]);
     expect(hostsArg).toEqual([
       { ip: '10.0.0.231', hostname: 'bridge-1' },
       { ip: '10.0.0.232', hostname: 'bridge-2' },
     ]);
   });
 
-  it('forwards an empty hostsEntries list when bridge omits the field', async () => {
+  it('forwards an empty hostsEntries list when zone controller omits the field', async () => {
     const stream = (async function* () {
       yield create(ServerMessageSchema, {
         kind: {
@@ -776,9 +789,9 @@ describe('runSession result outbox fallback', () => {
     return sendResult!;
   }
 
-  it('parks the terminal result in the outbox and settles the send when every bridge failed', async () => {
+  it('parks the terminal result in the outbox and settles the send when every zone controller failed', async () => {
     const reporter = makeStubReporter();
-    vi.mocked(reporter.reportResult).mockRejectedValue(new Error('all 1 bridges failed'));
+    vi.mocked(reporter.reportResult).mockRejectedValue(new Error('all 1 zone controllers failed'));
     const outbox = { enqueue: vi.fn().mockResolvedValue(undefined), flush: vi.fn(), list: vi.fn() };
 
     await expect(sendResultThroughSession(reporter, outbox)).resolves.toBeUndefined();
@@ -789,8 +802,8 @@ describe('runSession result outbox fallback', () => {
 
   it('still rejects the send without an outbox (legacy behaviour)', async () => {
     const reporter = makeStubReporter();
-    vi.mocked(reporter.reportResult).mockRejectedValue(new Error('all 1 bridges failed'));
-    await expect(sendResultThroughSession(reporter, undefined)).rejects.toThrow('all 1 bridges failed');
+    vi.mocked(reporter.reportResult).mockRejectedValue(new Error('all 1 zone controllers failed'));
+    await expect(sendResultThroughSession(reporter, undefined)).rejects.toThrow('all 1 zone controllers failed');
   });
 
   it('a per-RPC deadline on a dead link parks the result after ONE attempt (real reporter, no retry storm)', async () => {
@@ -798,7 +811,7 @@ describe('runSession result outbox fallback', () => {
     const pool = {
       listAddresses: () => ['https://test-bridge:443'],
       getClient: () => ({ reportResult }) as never,
-      removeBridge: () => {},
+      removeZctrl: () => {},
     };
     const reporter = createResultReporter(pool, { deadlineMs: 10_000 });
     const outbox = { enqueue: vi.fn().mockResolvedValue(undefined), flush: vi.fn(), list: vi.fn() };
@@ -807,5 +820,99 @@ describe('runSession result outbox fallback', () => {
     expect(reportResult).toHaveBeenCalledTimes(1);
     expect(reportResult).toHaveBeenCalledWith(expect.anything(), { timeoutMs: 10_000 });
     expect(outbox.enqueue).toHaveBeenCalledWith(expect.objectContaining({ work_id: 'w-outbox', status: 'success' }));
+  });
+});
+
+describe('runSession progress after a terminal result', () => {
+  type Send = Parameters<typeof mockDispatch>[1];
+
+  beforeEach(() => {
+    vi.mocked(mockDispatch).mockClear();
+    // Near-full jitter: a failed progress report sits ~200 ms in backoff before its retry.
+    vi.spyOn(Math, 'random').mockReturnValue(0.99);
+  });
+
+  afterEach(() => {
+    vi.mocked(Math.random).mockRestore();
+  });
+
+  async function openSessionWith(
+    workIds: string[],
+    reportResult: ReturnType<typeof vi.fn>,
+    outbox?: SessionRuntime['outbox'],
+  ) {
+    let linkUp = false;
+    const reportProgress = vi.fn(async (_progress: { workId: string }) => {
+      if (!linkUp) throw new ConnectError('link down', Code.Unavailable);
+    });
+    const pool = {
+      listAddresses: () => ['https://test-bridge:443'],
+      getClient: () => ({ reportResult, reportProgress }) as never,
+      removeZctrl: () => {},
+    };
+    const sends = new Map<string, Send>();
+    vi.mocked(mockDispatch).mockImplementation(async (req, send) => {
+      sends.set(req.work_id, send);
+    });
+    const works = workIds.map((workId) => create(WorkRequestSchema, { workId, operation: 'system.getArchitecture' }));
+    await runSession(
+      makeClientYieldingWorks(works) as unknown as Parameters<typeof runSession>[0],
+      'https://test-bridge:443',
+      makeConfig(),
+      createResultReporter(pool),
+      { onRegistered: vi.fn(), onTopologyUpdate: vi.fn() },
+      new AbortController().signal,
+      { ...runtime, ...(outbox === undefined ? {} : { outbox }) },
+    );
+    const attempts = (workId: string) => reportProgress.mock.calls.filter(([p]) => p.workId === workId).length;
+    const progress = (workId: string) =>
+      sends.get(workId)!({ type: 'work.progress', work_id: workId, progress: 0.5, message: 'trial in progress' });
+    const result = (workId: string) =>
+      sends.get(workId)!({ type: 'work.response', work_id: workId, status: 'success', output: {} });
+    return { attempts, progress, result, restoreLink: () => (linkUp = true) };
+  }
+
+  it('drops progress in backoff once the result is accepted; another work item still delivers', async () => {
+    const s = await openSessionWith(['w-1', 'w-2'], vi.fn().mockResolvedValue(undefined));
+    void s.progress('w-1');
+    void s.progress('w-2');
+    await vi.waitFor(() => expect([s.attempts('w-1'), s.attempts('w-2')]).toEqual([1, 1]));
+
+    s.restoreLink();
+    await s.result('w-1');
+    void s.progress('w-1');
+
+    // w-2's retry shares w-1's backoff schedule, so once it lands w-1's would have too.
+    await vi.waitFor(() => expect(s.attempts('w-2')).toBe(2));
+    expect(s.attempts('w-1')).toBe(1);
+  });
+
+  it('a result parked in the outbox also abandons pending progress for that work item', async () => {
+    const reportResult = vi.fn().mockRejectedValue(new ConnectError('bad token', Code.Unauthenticated));
+    const outbox = { enqueue: vi.fn().mockResolvedValue(undefined), flush: vi.fn(), list: vi.fn() };
+    const s = await openSessionWith(['w-1', 'w-2'], reportResult, outbox);
+    void s.progress('w-1');
+    void s.progress('w-2');
+    await vi.waitFor(() => expect([s.attempts('w-1'), s.attempts('w-2')]).toEqual([1, 1]));
+
+    await s.result('w-1');
+    expect(outbox.enqueue).toHaveBeenCalledWith(expect.objectContaining({ work_id: 'w-1' }));
+    s.restoreLink();
+
+    await vi.waitFor(() => expect(s.attempts('w-2')).toBe(2));
+    expect(s.attempts('w-1')).toBe(1);
+  });
+
+  it('settling the same work item twice is harmless and keeps its later progress dropped', async () => {
+    const reportResult = vi.fn().mockResolvedValue(undefined);
+    const s = await openSessionWith(['w-1'], reportResult);
+    s.restoreLink();
+
+    await expect(s.result('w-1')).resolves.toBeUndefined();
+    await expect(s.result('w-1')).resolves.toBeUndefined();
+    await s.progress('w-1');
+
+    expect(reportResult).toHaveBeenCalledTimes(2);
+    expect(s.attempts('w-1')).toBe(0);
   });
 });

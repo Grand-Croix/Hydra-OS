@@ -122,7 +122,7 @@ describe('trailFindings', () => {
 });
 
 describe('PXE_OUTCOMES', () => {
-  it('names the seven bridge decisions and adds unrecognized only on the trail side', () => {
+  it('names the seven zctrl decisions and adds unrecognized only on the trail side', () => {
     expect(PXE_OUTCOMES).toEqual([
       'offered',
       'refused-allowlist',
@@ -135,7 +135,7 @@ describe('PXE_OUTCOMES', () => {
     expect(TRAIL_PXE_OUTCOMES).toEqual([...PXE_OUTCOMES, 'unrecognized']);
   });
 
-  it('recognizes the bridge outcomes and nothing else', () => {
+  it('recognizes the zctrl outcomes and nothing else', () => {
     for (const outcome of PXE_OUTCOMES) expect(isPxeOutcome(outcome)).toBe(true);
     expect(isPxeOutcome('unrecognized')).toBe(false);
     expect(isPxeOutcome('bogus')).toBe(false);

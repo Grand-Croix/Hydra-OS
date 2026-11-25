@@ -241,7 +241,7 @@ export class ProvisionValidatorService {
     const rootCount = layouts.filter((l) => l.mountpoint === '/').length;
     if (rootCount !== 1) {
       throw new BadRequestException(
-        `Exactly one disk group must have mountpoint "/"; got ${rootCount}. Without an OS disk the bridge cannot build an EFI/root partition.`,
+        `Exactly one disk group must have mountpoint "/"; got ${rootCount}. Without an OS disk the zone controller cannot build an EFI/root partition.`,
       );
     }
   }

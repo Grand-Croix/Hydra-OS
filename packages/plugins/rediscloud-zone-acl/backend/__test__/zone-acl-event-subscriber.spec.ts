@@ -38,7 +38,8 @@ function makeBus() {
 
 function makeProvisioner() {
   return {
-    provisionZone: vi.fn().mockResolvedValue(undefined),
+    listExistingZoneAcls: vi.fn().mockResolvedValue(new Map()),
+    provisionZone: vi.fn().mockResolvedValue('created'),
     deactivateZone: vi.fn().mockResolvedValue(undefined),
   };
 }
@@ -66,8 +67,22 @@ describe('ZoneAclEventSubscriber', () => {
     await handlerFor('zone.created')({ id: 'z1', name: 'Zone 1', networkType: 'FLAT' });
     await handlerFor('zone.deactivated')({ id: 'z2' });
 
-    expect(provisioner.provisionZone).toHaveBeenCalledExactlyOnceWith('z1');
+    expect(provisioner.listExistingZoneAcls).toHaveBeenCalledOnce();
+    expect(provisioner.provisionZone).toHaveBeenCalledExactlyOnceWith('z1', undefined);
     expect(provisioner.deactivateZone).toHaveBeenCalledExactlyOnceWith('z2');
+  });
+
+  it('looks up an existing ACL for the zone and adopts it instead of failing on a duplicate name', async () => {
+    const { bus, handlerFor } = makeBus();
+    const provisioner = makeProvisioner();
+    const existing = { userId: 30, roleId: 20, ruleId: 10 };
+    provisioner.listExistingZoneAcls.mockResolvedValue(new Map([['z1', existing]]));
+    const subscriber = await makeSubscriber(bus, provisioner);
+
+    subscriber.onModuleInit();
+    await handlerFor('zone.created')({ id: 'z1', name: 'Zone 1', networkType: 'FLAT' });
+
+    expect(provisioner.provisionZone).toHaveBeenCalledExactlyOnceWith('z1', existing);
   });
 
   it('catches and logs a throwing provisioner rather than propagating to the bus', async () => {

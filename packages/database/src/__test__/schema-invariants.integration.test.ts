@@ -22,7 +22,7 @@ describe.skipIf(!connectionString)('schema invariants', () => {
       SELECT table_name, column_name, is_nullable
       FROM information_schema.columns
       WHERE table_schema = 'public'
-        AND table_name IN ('Invitation', 'OrganizationMembershipInvitation')
+        AND table_name = 'Invitation'
         AND column_name IN ('role', 'assignedRoleId')
       ORDER BY table_name, column_name
     `;
@@ -97,6 +97,20 @@ describe.skipIf(!connectionString)('schema invariants', () => {
   });
 
   // Postgres does not index a foreign key, so without this a per-device job list scans every Job row
+  it('has no auth0-era tables, columns or indexes after dropping them', async () => {
+    const tables = await prisma.$queryRaw<Array<{ table_name: string }>>`
+      SELECT table_name FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_name IN ('OrganizationMembershipInvitation', 'Whitelist')
+    `;
+    expect(tables).toEqual([]);
+
+    const columns = await prisma.$queryRaw<Array<{ table_name: string; column_name: string }>>`
+      SELECT table_name, column_name FROM information_schema.columns
+      WHERE table_schema = 'public' AND column_name IN ('auth0OrganizationId', 'auth0Id')
+    `;
+    expect(columns).toEqual([]);
+  });
+
   it('indexes Job by deviceId so a per-device job list is not a sequential scan', async () => {
     const rows = await prisma.$queryRaw<Array<{ indexdef: string }>>`
       SELECT indexdef FROM pg_indexes WHERE tablename = 'Job'

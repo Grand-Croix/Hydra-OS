@@ -17,8 +17,8 @@ const logger = { warn: (message: string) => console.warn(`resolvePluginDocs: ${m
 export function resolvePluginDocs(
   options: { env?: NodeJS.ProcessEnv; cwd?: string; requireFn?: NodeJS.Require } = {},
 ): ResolvedPluginDocs[] {
-  const env = aliasForceBoss(options.env ?? process.env);
   const requireFn = options.requireFn ?? createRequire(import.meta.url);
+  const env = aliasForceBoss(options.env ?? process.env, (spec) => requireFn.resolve(spec));
   const { config, candidates } = pluginCandidates({ env, cwd: options.cwd, requireFn, logger });
   const enable = enableOf(config, env);
 

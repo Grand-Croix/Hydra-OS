@@ -4,9 +4,8 @@
 The ``prefixRole`` slug (not the coarse ``IpamRole`` enum) is what the hub's netplan planner reads. The PRIMARY
 prefix always carries a ``.1`` gateway address and a ``Gateway`` row (the planner's default route); should the bridge
 presence reconciler have soft-deleted that address, every run revives it or re-points the ``Gateway`` row at its live
-twin (see :func:`_gateway_heal_sql`). ``network.dhcp`` additionally sets ``dhcpMode=AUTHORITATIVE``, points
-``Prefix.gatewayIpId`` at that address (the heal covers this pointer too, in that mode only) and adds a client pool;
-off leaves ``dhcpMode`` NULL so the reconciler clears the atom. Zone 0's management prefix gets a harmless
+twin (see :func:`_gateway_heal_sql`). ``network.dhcp`` additionally sets ``dhcpMode=AUTHORITATIVE`` and adds a
+client pool; off leaves ``dhcpMode`` NULL so the reconciler clears the atom. Zone 0's management prefix gets a harmless
 ``Gateway`` catalog fixture for admin CRUD testing. Resolves ``organizationId`` from the ``Zone`` row, so 46 > 45."""
 
 from __future__ import annotations
@@ -79,17 +78,15 @@ ON CONFLICT (id) DO UPDATE SET
 """
 
 
-def _gateway_heal_sql(gw_ip_id: str, gw_addr: str, gw_id: str, prefix_id: str, zone_id: str, *, dhcp: bool) -> str:
+def _gateway_heal_sql(gw_ip_id: str, gw_addr: str, gw_id: str, zone_id: str) -> str:
     """Converge the primary gateway after the bridge presence reconciler soft-deleted its address.
 
     The reconciler adopts the unattached ``.1`` row onto the bridge's data NIC and soft-deletes it
-    with that NIC when a restart reports the NIC missing, so the ``Gateway`` row (and, in DHCP mode,
-    ``Prefix.gatewayIpId``) dangles; once the NIC returns, a fresh live twin of the address appears
-    that nothing references. The seed never deletes an address row: with no live twin it revives its
-    own row, detached so the reconciler re-adopts it instead of minting another twin, and otherwise
-    it re-points the ``Gateway`` row at the live twin. The ``Prefix`` pointer is re-pointed in DHCP
-    mode only: static mode writes it NULL in :func:`_prefix_sql` the statement before, so there it
-    can never dangle. Every statement is a no-op on a healthy fleet.
+    with that NIC when a restart reports the NIC missing, so the ``Gateway`` row dangles; once the
+    NIC returns, a fresh live twin of the address appears that nothing references. The seed never
+    deletes an address row: with no live twin it revives its own row, detached so the reconciler
+    re-adopts it instead of minting another twin, and otherwise it re-points the ``Gateway`` row at
+    the live twin. Every statement is a no-op on a healthy fleet.
     """
     org = f'(SELECT "organizationId" FROM "Zone" WHERE id = {q(zone_id)})'
     live_twin = f"""SELECT id FROM "IpAddress" twin
@@ -98,8 +95,7 @@ def _gateway_heal_sql(gw_ip_id: str, gw_addr: str, gw_id: str, prefix_id: str, z
     ORDER BY twin."createdAt" LIMIT 1"""
     statements = [
         "-- heal a gateway address the presence reconciler soft-deleted (no-op on a healthy fleet)",
-        f"""UPDATE "IpAddress" SET "deletedAt" = NULL, "interfaceId" = NULL,
-    "assignedObjectType" = NULL, "assignedObjectId" = NULL, "updatedAt" = NOW()
+        f"""UPDATE "IpAddress" SET "deletedAt" = NULL, "interfaceId" = NULL, "updatedAt" = NOW()
 WHERE id = {q(gw_ip_id)} AND "deletedAt" IS NOT NULL
     AND NOT EXISTS ({live_twin});""",
         f"""UPDATE "Gateway" AS g SET "gatewayIpId" = twin.id, "updatedAt" = NOW()
@@ -107,20 +103,13 @@ FROM ({live_twin}) AS twin
 WHERE g.id = {q(gw_id)}
     AND EXISTS (SELECT 1 FROM "IpAddress" dead WHERE dead.id = g."gatewayIpId" AND dead."deletedAt" IS NOT NULL);""",
     ]
-    if dhcp:
-        statements.append(
-            f"""UPDATE "Prefix" AS p SET "gatewayIpId" = twin.id, "updatedAt" = NOW()
-FROM ({live_twin}) AS twin
-WHERE p.id = {q(prefix_id)}
-    AND EXISTS (SELECT 1 FROM "IpAddress" dead WHERE dead.id = p."gatewayIpId" AND dead."deletedAt" IS NOT NULL);"""
-        )
     return "\n".join(statements) + "\n"
 
 
 _PREFIX_UPDATE = """    prefix = EXCLUDED.prefix, status = EXCLUDED.status, role = EXCLUDED.role,
     "organizationId" = EXCLUDED."organizationId", "zoneId" = EXCLUDED."zoneId",
     "prefixRoleId" = EXCLUDED."prefixRoleId",
-    "dhcpMode" = EXCLUDED."dhcpMode", "gatewayIpId" = EXCLUDED."gatewayIpId",
+    "dhcpMode" = EXCLUDED."dhcpMode",
     "updatedAt" = NOW()"""
 
 
@@ -132,7 +121,6 @@ def _prefix_sql(
     zone_id: str,
     *,
     dhcp: bool = False,
-    gw_ip_id: str | None = None,
     removed: bool = False,
 ) -> str:
     org = f'(SELECT "organizationId" FROM "Zone" WHERE id = {q(zone_id)})'
@@ -140,18 +128,17 @@ def _prefix_sql(
     # DHCP columns always written (real on the DHCP primary; NULL otherwise) so toggling dhcp off
     # converges — dhcpMode NULL → reconciler clears the atom. DNS is bridge-derived (no hub column).
     dhcp_mode = "'AUTHORITATIVE'::\"DhcpMode\"" if dhcp else "NULL"
-    gateway_ip = q(gw_ip_id) if (dhcp and gw_ip_id) else "NULL"
     label = " (DHCP AUTHORITATIVE)" if dhcp else ""
     return f"""-- {slug} prefix {cidr} → zone={zone_id}{label}
 INSERT INTO "Prefix" (
     id, prefix, status, role,
     "organizationId", "zoneId", "prefixRoleId",
-    "dhcpMode", "gatewayIpId",
+    "dhcpMode",
     "createdAt", "updatedAt"
 ) VALUES (
     {q(prefix_id)}, {q(cidr)}::cidr, 'ACTIVE'::"PrefixStatus", {q(role_enum)}::"IpamRole",
     {org}, {q(zone_id)}, {role_id},
-    {dhcp_mode}, {gateway_ip},
+    {dhcp_mode},
     NOW(), NOW()
 )
 {on_conflict(_PREFIX_UPDATE, removed=removed)}
@@ -223,13 +210,9 @@ def generate() -> str:
             legacy_gw_ip_id = str(uuid.uuid5(LOCAL_NS, f"rendered-gw-ip:{zid}"))
             out.append(_legacy_gateway_delete_sql(gw_id, legacy_gw_ip_id))
             out.append(_gateway_ip_sql(gw_ip_id, gw_addr, net.prefixlen, zid))
-            out.append(
-                _prefix_sql(
-                    prefix_id, cidr, role_enum, slug, zid, dhcp=dhcp_enabled, gw_ip_id=gw_ip_id, removed=prefix_removed
-                )
-            )
+            out.append(_prefix_sql(prefix_id, cidr, role_enum, slug, zid, dhcp=dhcp_enabled, removed=prefix_removed))
             out.append(_gateway_row_sql(gw_id, gw_ip_id, prefix_id))
-            out.append(_gateway_heal_sql(gw_ip_id, gw_addr, gw_id, prefix_id, zid, dhcp=dhcp_enabled))
+            out.append(_gateway_heal_sql(gw_ip_id, gw_addr, gw_id, zid))
             if dhcp_enabled:
                 pool_id = str(uuid.uuid5(LOCAL_NS, f"dhcp-pool:{zid}"))
                 pool_start_offset, pool_end_offset = _dhcp_pool_offsets(net, node_count)

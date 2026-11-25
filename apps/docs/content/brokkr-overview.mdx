@@ -1,6 +1,6 @@
 ---
 title: 'What is {BRAND_NAME}'
-description: 'An open-source, self-hostable bare-metal cloud. Brokkr and per-zone Bridges provision, rent, and manage GPU servers on hardware you own.'
+description: 'An open-source, self-hostable bare-metal cloud. Brokkr and the zone controllers provision, rent, and manage GPU servers on hardware you own.'
 section: about
 order: 1
 slug: brokkr-overview
@@ -8,7 +8,7 @@ slug: brokkr-overview
 
 import { BRAND_NAME } from '~/lib/branding';
 
-{BRAND_NAME} (Brokkr Open Source Software) is an open-source platform for running a bare-metal cloud on your own hardware. Brokkr provides the control plane, and a Bridge in each zone handles network boot and BMC control. Once installed, customers rent servers by the hour and manage them through the web UI, the REST API, or the CLI, and {BRAND_NAME} provisions each order over the network. The platform is designed for GPU fleets and is licensed under Apache 2.0.
+{BRAND_NAME} (Brokkr Open Source Software) is an open-source platform for running a bare-metal cloud on your own hardware. Brokkr provides the control plane, and a zone controller in each zone handles network boot and BMC control. Once installed, customers rent servers by the hour and manage them through the web UI, the REST API, or the CLI, and {BRAND_NAME} provisions each order over the network. The platform is designed for GPU fleets and is licensed under Apache 2.0.
 
 You can evaluate the full platform on a laptop against a simulated fleet, run it in production on your own racks, or skip operating it entirely and rent servers from an operator who already runs it.
 
@@ -19,10 +19,10 @@ You can evaluate the full platform on a laptop against a simulated fleet, run it
 | Component             | Role  | Where it runs                     | What it does                                                                                                                       |
 | --------------------- | ----- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | **Brokkr**            | hub   | one central machine               | The control plane: database, authentication, organizations, provisioning workflows, the web UI, and the API.                       |
-| **Bridge**            | spoke | each zone, next to the bare metal | Drives BMCs and PXE provisioning, serves the zone's boot services, and pulls jobs from Brokkr over a password-protected Redis bus. |
-| **Brokkr Live Agent** | agent | each server                       | Holds a persistent gRPC session to its zone's Bridges and executes operations on the device.                                       |
+| **Zone controller**   | spoke | each zone, next to the bare metal | Drives BMCs and PXE provisioning, serves the zone's boot services, and pulls jobs from Brokkr over a password-protected Redis bus. |
+| **Brokkr Live Agent** | agent | each server                       | Holds a persistent gRPC session to its zone's zone controllers and executes operations on the device.                              |
 
-Deploy Brokkr first. Then create a zone in the UI, mint a registration token, and start the Bridge with that token to enroll it. A Bridge reaches Brokkr over the Redis bus and one enrollment call; Brokkr never connects into the zone. See [{BRAND_NAME} components](/brokkr-components) for the full architecture and [Create and enroll a zone](/zones/create-and-enroll) for the procedure.
+Deploy Brokkr first. Then create a zone in the UI, mint a registration token, and start the zone controller with that token to enroll it. A zone controller reaches Brokkr over the Redis bus and one enrollment call; Brokkr never connects into the zone. See [{BRAND_NAME} components](/brokkr-components) for the full architecture and [Create and enroll a zone](/zones/create-and-enroll) for the procedure.
 
 The web UI, the [REST API](/brokkr-api-overview), and the [CLI](/api/cli) are built on the same typed API contract. The REST API is documented with OpenAPI, and the CLI supports `--json` output for scripting.
 
@@ -30,7 +30,7 @@ The web UI, the [REST API](/brokkr-api-overview), and the [CLI](/api/cli) are bu
 
 ### Provisioning
 
-A customer orders a server and receives a running OS. Brokkr owns the deployment lifecycle. The Bridge power-cycles the server through its BMC and network-boots it into the OS the customer selected. Read [Deployment lifecycle](/deployments/lifecycle) and [Network boot](/network/network-boot).
+A customer orders a server and receives a running OS. Brokkr owns the deployment lifecycle. The zone controller power-cycles the server through its BMC and network-boots it into the OS the customer selected. Read [Deployment lifecycle](/deployments/lifecycle) and [Network boot](/network/network-boot).
 
 ### OS builds
 
@@ -38,7 +38,7 @@ A deployed OS is assembled from a catalog of layers: a base OS plus components s
 
 ### Network source of truth
 
-Brokkr's IPAM owns prefixes, addresses, and their roles. Bridges carry no network configuration of their own. Brokkr derives per-prefix DHCP configuration from IPAM and publishes it to each zone, and a leader-elected Bridge holds a VRRP virtual IP so boot services survive a Bridge failure. Read [IPAM](/network/ipam), [DHCP and PXE](/network/dhcp-and-pxe), and [Gateways, VRRP, BGP, and circuits](/network/gateways-vrrp-bgp-circuits).
+Brokkr's IPAM owns prefixes, addresses, and their roles. Zone controllers carry no network configuration of their own. Brokkr derives per-prefix DHCP configuration from IPAM and publishes it to each zone, and a leader-elected zone controller holds a VRRP virtual IP so boot services survive a zone controller failure. Read [IPAM](/network/ipam), [DHCP and PXE](/network/dhcp-and-pxe), and [Gateways, VRRP, BGP, and circuits](/network/gateways-vrrp-bgp-circuits).
 
 ### Marketplace
 
@@ -46,7 +46,7 @@ Operators list inventory by hardware category. Customers rent on demand by the h
 
 ### Operations
 
-Discovery collects hardware inventory from each server. Bridges report zone health with per-device checks. Operators get out-of-band power control. Read [Inventory and discovery](/infrastructure/inventory-and-discovery) and [Out-of-band](/infrastructure/out-of-band).
+Discovery collects hardware inventory from each server. Zone controllers report zone health with per-device checks. Operators get out-of-band power control. Read [Inventory and discovery](/infrastructure/inventory-and-discovery) and [Out-of-band](/infrastructure/out-of-band).
 
 ## How provisioning is verified
 
@@ -56,14 +56,14 @@ The same check protects teardown. If a deployed OS phones home while a server is
 
 ## Open source, open core
 
-Brokkr, the Bridge, the Brokkr Live Agent, the CLI, and the sim lab all ship in the open-source core under Apache 2.0. A proprietary managed edition adds policy overrides for hosted operators, such as allowed organization types and operator and supply-tenancy policies. Internal builds also add proprietary plugins and an admin panel. When no overrides are present, Brokkr runs with its core defaults and is fully functional. [Editions](/about/editions#what-the-open-source-tree-withholds) lists the withheld areas.
+Brokkr, the zone controller, the Brokkr Live Agent, the CLI, and the sim lab all ship in the open-source core under Apache 2.0. A proprietary managed edition adds policy overrides for hosted operators, such as allowed organization types and operator and supply-tenancy policies. Internal builds also add proprietary plugins and an admin panel. When no overrides are present, Brokkr runs with its core defaults and is fully functional. [Editions](/about/editions#what-the-open-source-tree-withholds) lists the withheld areas.
 
 ## Where to start
 
-| Entry point   | You have                       | Start here                                                                                                                                                                            |
-| ------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Sim lab**   | a laptop, no hardware          | One command brings up Brokkr, a Bridge, and a simulated fleet with simulated IPMI and Redfish BMCs. Read [Sim lab](/get-started/sim-lab).                                             |
-| **Self-host** | racks and a machine for Brokkr | Two Docker Compose units: Brokkr on one central machine, a Bridge at each site. Read [Installation overview](/installation-overview) and [Docker Compose](/self-host/docker-compose). |
-| **Hosted**    | a workload                     | Sign in to a platform an operator already runs and deploy servers from its marketplace. Read [Quickstart](/get-started/quickstart).                                                   |
+| Entry point   | You have                       | Start here                                                                                                                                                                                     |
+| ------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Sim lab**   | a laptop, no hardware          | One command brings up Brokkr, a zone controller, and a simulated fleet with simulated IPMI and Redfish BMCs. Read [Sim lab](/get-started/sim-lab).                                             |
+| **Self-host** | racks and a machine for Brokkr | Two Docker Compose units: Brokkr on one central machine, a zone controller at each site. Read [Installation overview](/installation-overview) and [Docker Compose](/self-host/docker-compose). |
+| **Hosted**    | a workload                     | Sign in to a platform an operator already runs and deploy servers from its marketplace. Read [Quickstart](/get-started/quickstart).                                                            |
 
 Wherever you start, read [{BRAND_NAME} components](/brokkr-components) next for the architecture behind these surfaces.

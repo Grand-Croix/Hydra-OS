@@ -1,6 +1,6 @@
 import { isRecord } from '@repo/utils';
 
-// one reading of REDFISH_TLS_VERIFY for the bridge relay and telegraf-manager's direct bmc calls: on only for "true"
+// one reading of REDFISH_TLS_VERIFY for the zone controller relay and telegraf-manager's direct bmc calls: on only for "true"
 export function redfishTlsVerifyFrom(raw: string | undefined): boolean {
   return (raw ?? 'false').toLowerCase() === 'true';
 }

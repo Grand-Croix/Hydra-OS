@@ -1,6 +1,6 @@
 import { DeviceStatus, ServerLifecycleStatus, ServerPowerStatus } from '@repo/database';
 
-// Status slugs are Brokkr's interchange format — also the on-wire device_record contract the bridge parses.
+// Status slugs are Brokkr's interchange format — also the on-wire device_record contract the zone controller parses.
 
 export const TRANSITIONAL_SERVER_POWER_STATUSES = [
   ServerPowerStatus.PoweringOn,

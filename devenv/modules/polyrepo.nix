@@ -128,7 +128,7 @@ let
     # contention, stale BullMQ consumption). Match on supervision + command instead of a port.
     # Unlike the port pass (whose port list is already slot-scoped), nothing here confines the
     # match to this stack, so scope it by checkout: the spoke execs a RELATIVE
-    # `apps/bridge/dist/main.js` after cd'ing to $HUB_REPO_PATH, so cwd — not the command line —
+    # `apps/zctrl/dist/main.js` after cd'ing to $HUB_REPO_PATH, so cwd — not the command line —
     # is what tells this checkout's orphan apart from a sibling's. No checkout, no reaping.
     check_portless_orphans() {
       local pid pgid cmd started cwd repo
@@ -146,7 +146,7 @@ let
         ${lsofBin} -nP -p "$pid" -a -iTCP -sTCP:LISTEN -t >/dev/null 2>&1 && continue
         # macOS has no /proc — lsof's cwd fd is the portable read
         cwd="$(${lsofBin} -a -p "$pid" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -1)"
-        if [ "$cwd" != "$repo" ] && ! printf '%s' "$cmd" | grep -qF "$repo/apps/bridge/dist/main"; then
+        if [ "$cwd" != "$repo" ] && ! printf '%s' "$cmd" | grep -qF "$repo/apps/zctrl/dist/main"; then
           continue
         fi
         started="$(ps -o lstart= -p "$pid" 2>/dev/null)"
@@ -162,7 +162,7 @@ let
           echo "⚠ orphaned spoke (PID $pid, group $pgid, no listening port) survived a group kill — still alive"
           warned=$((warned+1))
         fi
-      done < <(ps -A -o pid=,command= 2>/dev/null | grep -E 'apps/bridge/dist/main' | grep -v grep)
+      done < <(ps -A -o pid=,command= 2>/dev/null | grep -E 'apps/zctrl/dist/main' | grep -v grep)
     }
 
     # multi-stack: each registered slot's data plane is 192.168.(200+S).0/24 — warn when the

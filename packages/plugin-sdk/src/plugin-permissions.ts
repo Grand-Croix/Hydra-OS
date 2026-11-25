@@ -1,19 +1,28 @@
+/** The audience that may hold a key: any organization, or the operator audience only. @experimental */
+export type PluginPermissionScope = 'tenant' | 'operator';
+
 export interface PluginPermissionDefinition {
   resource: string;
   action: string;
   description: string;
   /** Capture config, independent of the action name. Same contract as the host catalog. */
   audit: 'mutating' | 'read-only';
+  /** Default 'tenant'. A system role has no row for an operator-scope key. @experimental */
+  scope?: PluginPermissionScope;
 }
+
+export type PluginRoleGrants = Readonly<Record<string, readonly string[]>>;
 
 export interface PluginPermissionSource {
   plugin: {
     id: string;
     permissions?: readonly PluginPermissionDefinition[];
+    roleGrants?: PluginRoleGrants;
   };
 }
 
 const AUDIT_VALUES = new Set<PluginPermissionDefinition['audit']>(['mutating', 'read-only']);
+const SCOPE_VALUES = new Set<PluginPermissionScope>(['tenant', 'operator']);
 
 function permissionKey(resource: string, action: string): string {
   return `${resource}:${action}`;
@@ -33,6 +42,11 @@ function assertPermissionShape(pluginId: string, permission: PluginPermissionDef
   if (!AUDIT_VALUES.has(permission.audit)) {
     throw new Error(
       `Plugin "${pluginId}" permission ${permissionKey(permission.resource, permission.action)} must set audit to mutating or read-only`,
+    );
+  }
+  if (permission.scope !== undefined && !SCOPE_VALUES.has(permission.scope)) {
+    throw new Error(
+      `Plugin "${pluginId}" permission ${permissionKey(permission.resource, permission.action)} must set scope to tenant or operator`,
     );
   }
 }
@@ -64,4 +78,35 @@ export function mergePluginPermissions(
   }
 
   return merged;
+}
+
+export function collectPluginRoleGrants(
+  plugins: readonly PluginPermissionSource[],
+): ReadonlyMap<string, readonly string[]> {
+  const grants = new Map<string, string[]>();
+  for (const entry of plugins) {
+    const declared = entry.plugin.roleGrants;
+    if (declared === undefined) continue;
+    const permissions = entry.plugin.permissions ?? [];
+    const own = new Set(permissions.map((p) => permissionKey(p.resource, p.action)));
+    const operatorScoped = new Set(
+      permissions.filter((p) => p.scope === 'operator').map((p) => permissionKey(p.resource, p.action)),
+    );
+    for (const [slug, keys] of Object.entries(declared)) {
+      for (const key of keys) {
+        if (!own.has(key)) {
+          throw new Error(
+            `Plugin "${entry.plugin.id}" grants "${key}" to role "${slug}" but does not declare it in permissions`,
+          );
+        }
+        if (operatorScoped.has(key)) {
+          throw new Error(
+            `Plugin "${entry.plugin.id}" grants operator-scope key "${key}" to role "${slug}"; a system role is granted tenant-scope keys only`,
+          );
+        }
+      }
+      grants.set(slug, [...(grants.get(slug) ?? []), ...keys]);
+    }
+  }
+  return grants;
 }

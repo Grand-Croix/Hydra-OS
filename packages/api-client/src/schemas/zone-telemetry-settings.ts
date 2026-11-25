@@ -9,7 +9,7 @@ const intervalSeconds = (what: string) =>
     .nullable()
     .describe(`Telegraf ${what} collection interval in seconds (10s to 1 day). Null uses the default.`);
 
-// the bridge and process knobs default to null so a client that predates them still saves
+// the zone controller and process knobs default to null so a client that predates them still saves
 const bridgeSeconds = (min: number, max: number, what: string) =>
   z
     .number()
@@ -18,7 +18,9 @@ const bridgeSeconds = (min: number, max: number, what: string) =>
     .max(max)
     .nullable()
     .default(null)
-    .describe(`${what} In seconds, ${min} to ${max}. Null or absent uses the bridge env var, else the default.`);
+    .describe(
+      `${what} In seconds, ${min} to ${max}. Null or absent uses the zone controller env var, else the default.`,
+    );
 
 const processInt = (min: number, max: number, what: string) =>
   z
@@ -29,7 +31,7 @@ const processInt = (min: number, max: number, what: string) =>
     .nullable()
     .default(null)
     .describe(
-      `${what} Allowed: ${min} to ${max}. Null or absent uses the bridge or telegraf-manager env var, else the default.`,
+      `${what} Allowed: ${min} to ${max}. Null or absent uses the zone controller or telegraf-manager env var, else the default.`,
     );
 
 // mirrors TELEGRAF_COLLECTION_SOURCES in @repo/monitoring-common
@@ -69,18 +71,22 @@ export const ZoneTelemetrySettingsSchema = z.object({
   activeDeviceRescanSeconds: bridgeSeconds(
     60,
     86_400,
-    'How often each bridge rescans the zone for added or removed devices.',
+    'How often each zone controller rescans the zone for added or removed devices.',
   ),
-  unresolvedRetrySeconds: bridgeSeconds(10, 3600, 'How soon a bridge retries a device it could not resolve yet.'),
+  unresolvedRetrySeconds: bridgeSeconds(
+    10,
+    3600,
+    'How soon a zone controller retries a device it could not resolve yet.',
+  ),
   snmpProbeSeconds: bridgeSeconds(
     10,
     3600,
-    'How often a bridge checks each PDU and switch for SNMP reachability and credentials; sets its collection state.',
+    'How often a zone controller checks each PDU and switch for SNMP reachability and credentials; sets its collection state.',
   ),
   stateRefreshSeconds: bridgeSeconds(
     30,
     3600,
-    'How often a bridge rewrites unchanged device states; must stay below the state TTL.',
+    'How often a zone controller rewrites unchanged device states; must stay below the state TTL.',
   ),
   stateTtlSeconds: bridgeSeconds(
     60,
@@ -95,7 +101,7 @@ export const ZoneTelemetrySettingsSchema = z.object({
   targetRefreshSeconds: bridgeSeconds(
     60,
     86_400,
-    'How long a bridge reuses a resolved device target (role, addresses, credentials) before resolving it again.',
+    'How long a zone controller reuses a resolved device target (role, addresses, credentials) before resolving it again.',
   ),
   degradeAfter: processInt(1, 20, 'Consecutive failures of any kind before a device is throttled to degraded.'),
   unauthorizedAfter: processInt(1, 20, 'Consecutive credential rejections before a device is marked unauthorized.'),
@@ -163,7 +169,7 @@ export const ZoneTelemetrySettingsResponseSchema = z.object({
 export type ZoneTelemetrySettingsResponse = z.infer<typeof ZoneTelemetrySettingsResponseSchema>;
 
 // the roles the zone telegraf collects from; routers have no profile yet, patch panels and brushes are passive,
-// and bridges do not monitor themselves. legacy NetworkSwitch devices are reported as Switch
+// and zone controllers do not monitor themselves. legacy NetworkSwitch devices are reported as Switch
 export const ZONE_TELEMETRY_DEVICE_ROLES = ['Server', 'PDU', 'CDU', 'Switch'] as const;
 export const ZoneTelemetryDeviceRoleSchema = z.enum(ZONE_TELEMETRY_DEVICE_ROLES);
 export type ZoneTelemetryDeviceRole = z.infer<typeof ZoneTelemetryDeviceRoleSchema>;
@@ -180,7 +186,7 @@ export const ZONE_TELEMETRY_DEVICE_STATES = [
 export const ZoneTelemetryDeviceStateSchema = z
   .enum(ZONE_TELEMETRY_DEVICE_STATES)
   .describe(
-    'Collection state the owning bridge last reported: ok, degraded (intermittent failures), credentials_rejected (BMC or SNMP v3 credentials refused, or a PDU with v3 credentials that only answers v2c), unreachable, paused, powered_off (a server switched off, which no bridge collects) or no_data (no bridge has reported the device recently).',
+    'Collection state the owning zone controller last reported: ok, degraded (intermittent failures), credentials_rejected (BMC or SNMP v3 credentials refused, or a PDU with v3 credentials that only answers v2c), unreachable, paused, powered_off (a server switched off, which no zone controller collects) or no_data (no zone controller has reported the device recently).',
   );
 export type ZoneTelemetryDeviceState = z.infer<typeof ZoneTelemetryDeviceStateSchema>;
 

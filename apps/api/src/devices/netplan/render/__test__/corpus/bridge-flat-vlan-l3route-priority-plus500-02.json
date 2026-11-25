@@ -1,6 +1,6 @@
 {
   "scenario": {
-    "summary": "Bridge in a FLAT zone; template bridge; VLANs on-nic-addressed",
+    "summary": "Zone controller in a FLAT zone; template bridge; VLANs on-nic-addressed",
     "features": {
       "live": {
         "role": "Bridge",
@@ -97,8 +97,6 @@
               "status": "ACTIVE",
               "deletedAt": null,
               "vrfId": "00000000-0000-4000-8000-00000000000c",
-              "assignedObjectType": "Interface",
-              "assignedObjectId": "00000000-0000-4000-8000-000000000020",
               "interfaceId": "00000000-0000-4000-8000-000000000020",
               "routingPrefixId": null,
               "routingPrefix": null,
@@ -228,8 +226,6 @@
               "status": "ACTIVE",
               "deletedAt": null,
               "vrfId": "00000000-0000-4000-8000-00000000000c",
-              "assignedObjectType": "Interface",
-              "assignedObjectId": "00000000-0000-4000-8000-00000000001c",
               "interfaceId": "00000000-0000-4000-8000-00000000001c",
               "routingPrefixId": null,
               "routingPrefix": null,
@@ -244,8 +240,6 @@
               "status": "ACTIVE",
               "deletedAt": null,
               "vrfId": "00000000-0000-4000-8000-00000000000c",
-              "assignedObjectType": "Interface",
-              "assignedObjectId": "00000000-0000-4000-8000-00000000001c",
               "interfaceId": "00000000-0000-4000-8000-00000000001c",
               "routingPrefixId": null,
               "routingPrefix": null,
@@ -280,8 +274,6 @@
               "status": "ACTIVE",
               "deletedAt": null,
               "vrfId": "00000000-0000-4000-8000-000000000006",
-              "assignedObjectType": "Interface",
-              "assignedObjectId": "00000000-0000-4000-8000-000000000001",
               "interfaceId": "00000000-0000-4000-8000-000000000001",
               "routingPrefixId": null,
               "routingPrefix": null,
@@ -345,8 +337,6 @@
                 "status": "ACTIVE",
                 "deletedAt": null,
                 "vrfId": "00000000-0000-4000-8000-00000000000c",
-                "assignedObjectType": null,
-                "assignedObjectId": null,
                 "interfaceId": null,
                 "routingPrefixId": null
               },
@@ -400,8 +390,6 @@
                 "status": "ACTIVE",
                 "deletedAt": null,
                 "vrfId": "00000000-0000-4000-8000-00000000000c",
-                "assignedObjectType": null,
-                "assignedObjectId": null,
                 "interfaceId": null,
                 "routingPrefixId": "00000000-0000-4000-8000-000000000004"
               },
@@ -459,8 +447,6 @@
                 "status": "ACTIVE",
                 "deletedAt": null,
                 "vrfId": "00000000-0000-4000-8000-00000000000c",
-                "assignedObjectType": null,
-                "assignedObjectId": null,
                 "interfaceId": null,
                 "routingPrefixId": null
               },

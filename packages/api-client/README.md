@@ -2,13 +2,12 @@
 
 The ts-rest contract shared by `apps/api` and every frontend. One Zod schema per resource under
 `src/schemas/<domain>.ts`, one router per domain under `src/contract/<domain>.ts`, wired into
-`allRoutes` in `src/contract/index.ts`. The root `CLAUDE.md` ("Adding new API endpoints") has the
+`allRoutes` in `src/contract/index.ts`. The root `README.md` ("Adding an endpoint") has the
 step list; this file holds the schema conventions.
 
 ## Descriptions
 
-Every route has `summary` and `description`; every Zod field calls `.describe()`. Rules and examples:
-`.agents/skills/api-contract-descriptions/SKILL.md`.
+Every route has `summary` and `description`; every Zod field calls `.describe()` with a concise purpose.
 
 ## Summary schemas (nested FKs)
 

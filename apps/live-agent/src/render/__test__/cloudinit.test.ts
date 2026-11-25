@@ -378,7 +378,7 @@ describe('renderRoceCfg', () => {
     const writeFiles = parsed['write_files'] as { path: string }[];
     const runcmd = parsed['runcmd'] as string[];
     expect(writeFiles.map((f) => f.path)).toContain('/etc/apt/preferences.d/doca-pin');
-    expect(writeFiles.map((f) => f.path)).toContain('/etc/systemd/system/hydra-roce-qos.service');
+    expect(writeFiles.map((f) => f.path)).not.toContain('/etc/systemd/system/hydra-roce-qos.service');
     expect(runcmd.some((c) => c.includes('https://linux.mellanox.com/repo/doca/X'))).toBe(true);
   });
 });

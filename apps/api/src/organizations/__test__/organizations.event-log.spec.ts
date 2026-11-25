@@ -55,6 +55,7 @@ function build() {
     null as never,
     { getAllowedOrgTypes: () => [] } as never,
     { resolveEffectivePermissions: vi.fn() } as never,
+    { isOperatorAudience: () => false } as never,
     prisma as never,
     eventLog as never,
     logger as never,

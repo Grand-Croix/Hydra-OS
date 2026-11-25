@@ -1,7 +1,7 @@
 import { CableTerminationType, InterfaceType, Prisma, TagObjectType } from '@repo/database';
-import type { AdvancedFilterFieldConfig, PaginationQuery } from '@repo/database/pagination';
+import type { AdvancedFilterFieldConfig, ListFilterFieldSpec, PaginationQuery } from '@repo/database/pagination';
 import { parseFiltersString, yesNoWanted } from '@repo/database/pagination';
-import type { DcimChangelogTable, FilterPill } from '@repo/utils';
+import { type DcimChangelogTable, FEED_SIDES, type FeedSide, type FilterPill, isFeedSide } from '@repo/utils';
 
 export function filterPills(query: PaginationQuery): FilterPill[] {
   return typeof query.filters === 'string' ? parseFiltersString(query.filters) : [];
@@ -151,32 +151,67 @@ export function portCablePredicates(port: PortTable) {
   };
 }
 
+const YES_NO_PILL: ListFilterFieldSpec = { type: 'boolean' };
+
+/** Applies each pill field of `readers`, passing its key so the field is named once. */
+type PillReaders = Record<string, (pills: FilterPill[], field: string) => Prisma.Sql[]>;
+
+function readPills(readers: PillReaders, pills: FilterPill[]): Prisma.Sql[] {
+  return Object.entries(readers).flatMap(([field, read]) => read(pills, field));
+}
+
+type PortFlag = keyof ReturnType<typeof portCablePredicates>;
+
+// Keyed like portCablePredicates and the readers below, so a validated pill is always an applied one.
+export const PORT_CALLER_PILLS = {
+  cabled: YES_NO_PILL,
+  connected: YES_NO_PILL,
+  occupied: YES_NO_PILL,
+} satisfies Record<PortFlag, ListFilterFieldSpec>;
+
 export function portPillConditions(port: PortTable, pills: FilterPill[]): Prisma.Sql[] {
-  const { cabled, connected, occupied } = portCablePredicates(port);
-  return [
-    ...flagPillConditions(pills, 'cabled', cabled),
-    ...flagPillConditions(pills, 'connected', connected),
-    ...flagPillConditions(pills, 'occupied', occupied),
-  ];
+  const predicates = portCablePredicates(port);
+  return (Object.keys(PORT_CALLER_PILLS) as PortFlag[]).flatMap((flag) =>
+    flagPillConditions(pills, flag, predicates[flag]),
+  );
 }
 
 export const INTERFACE_HAS_IP = Prisma.sql`EXISTS (
   SELECT 1 FROM "IpAddress" ip WHERE ip."interfaceId" = p."id" AND ip."deletedAt" IS NULL
 )`;
 
+const INTERFACE_KIND_CONDITIONS = { physical: Prisma.sql`NOT ${isVirtual}`, virtual: isVirtual };
+export const INTERFACE_KINDS = Object.keys(INTERFACE_KIND_CONDITIONS) as Array<keyof typeof INTERFACE_KIND_CONDITIONS>;
+
 export function interfaceKindCondition(kind: string): Prisma.Sql | null {
-  if (kind === 'virtual') return isVirtual;
-  return kind === 'physical' ? Prisma.sql`NOT ${isVirtual}` : null;
+  return Object.prototype.hasOwnProperty.call(INTERFACE_KIND_CONDITIONS, kind)
+    ? INTERFACE_KIND_CONDITIONS[kind as keyof typeof INTERFACE_KIND_CONDITIONS]
+    : null;
 }
+
+const INTERFACE_PILL_READERS = {
+  kind: (pills, field) => valuePillConditions(pills, field, interfaceKindCondition),
+  hasIp: (pills, field) => flagPillConditions(pills, field, INTERFACE_HAS_IP),
+} satisfies PillReaders;
+
+export const INTERFACE_CALLER_PILLS = {
+  ...PORT_CALLER_PILLS,
+  kind: { type: 'enum', allowedValues: INTERFACE_KINDS },
+  hasIp: YES_NO_PILL,
+} satisfies Record<PortFlag | keyof typeof INTERFACE_PILL_READERS, ListFilterFieldSpec>;
 
 export function interfacePillConditions(pills: FilterPill[]): Prisma.Sql[] {
-  return [
-    ...valuePillConditions(pills, 'kind', interfaceKindCondition),
-    ...flagPillConditions(pills, 'hasIp', INTERFACE_HAS_IP),
-  ];
+  return readPills(INTERFACE_PILL_READERS, pills);
 }
 
+const FEED_SIDE_PILL = 'feedSide';
+
+export const FEED_SIDE_CALLER_PILLS = {
+  ...PORT_CALLER_PILLS,
+  [FEED_SIDE_PILL]: { type: 'enum', allowedValues: FEED_SIDES },
+} satisfies Record<PortFlag | typeof FEED_SIDE_PILL, ListFilterFieldSpec>;
+
 /** Feed side pills, matched through `sideIs` since the side is read from labels rather than stored. */
-export function feedSidePillConditions(pills: FilterPill[], sideIs: (side: 'A' | 'B') => Prisma.Sql): Prisma.Sql[] {
-  return valuePillConditions(pills, 'feedSide', (value) => (value === 'A' || value === 'B' ? sideIs(value) : null));
+export function feedSidePillConditions(pills: FilterPill[], sideIs: (side: FeedSide) => Prisma.Sql): Prisma.Sql[] {
+  return valuePillConditions(pills, FEED_SIDE_PILL, (value) => (isFeedSide(value) ? sideIs(value) : null));
 }

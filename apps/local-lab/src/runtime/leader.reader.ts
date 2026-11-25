@@ -4,8 +4,8 @@ import { getErrorMessage } from '@repo/utils';
 import type { ZoneLeader } from '../contract';
 import { RedisConnectionsService } from '../datastore/redis-connections.service';
 import {
-  type BridgePresenceHash,
-  BridgePresenceHashSchema,
+  type ZoneControllerPresenceHash,
+  ZoneControllerPresenceHashSchema,
   instanceIdFromKey,
   instanceScanPattern,
   leaderKey,
@@ -16,7 +16,7 @@ const INSTANCE_SCAN_CAP = 200;
 
 export interface PresenceRecord {
   instanceId: string;
-  hash: BridgePresenceHash;
+  hash: ZoneControllerPresenceHash;
 }
 
 @Injectable()
@@ -56,7 +56,7 @@ export class LeaderReaderService {
     for (const key of [...new Set(keys)]) {
       const instanceId = instanceIdFromKey(key);
       if (!instanceId) continue;
-      const parsed = BridgePresenceHashSchema.safeParse(await client.hgetall(key));
+      const parsed = ZoneControllerPresenceHashSchema.safeParse(await client.hgetall(key));
       // a hash that does not carry an instance_id is a half-written or foreign record; keeping it
       // would invent a bridge row, so drop it and say so rather than reporting a nameless bridge.
       if (!parsed.success) {

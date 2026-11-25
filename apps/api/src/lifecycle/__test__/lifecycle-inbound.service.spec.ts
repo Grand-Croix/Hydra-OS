@@ -10,7 +10,7 @@ import {
   ServerLifecycleStatus,
   ServerPowerStatus,
 } from '@repo/database';
-import type { JobResultEnvelope } from '@repo/hub-bridge-protocol';
+import type { JobResultEnvelope } from '@repo/hub-zctrl-protocol';
 import {
   DeviceTelemetrySync,
   LIFECYCLE_WATCHDOG_QUEUE,
@@ -18,7 +18,6 @@ import {
   PHONE_HOME_OPERATION,
 } from '@repo/lifecycle';
 import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
-import type { JobCompletedData } from 'src/brokkr-bridge/types/queue.types';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
 import {
@@ -29,10 +28,12 @@ import {
 import { RedisPubSubService } from 'src/events/redis-pubsub.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { ReservationRecord } from 'src/reservations/reservation.record';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DeviceRecordPublisher } from 'src/zctrl/device-record/device-record-publisher.service';
+import type { JobCompletedData } from 'src/zctrl/types/queue.types';
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { LifecycleInboundService } from '../inbound/lifecycle-inbound.service';
 import { LifecycleService } from '../lifecycle.service';
-import { JOB_BLOCKED_DETAIL, jobAt, jobBlockedResult, makeMockClient } from './test-helpers';
+import { EVENT_DEVICE_ROW, JOB_BLOCKED_DETAIL, jobAt, jobBlockedResult, makeMockClient } from './test-helpers';
 
 const stepResult = (over: Partial<JobResultEnvelope> = {}): JobResultEnvelope => ({
   plan_id: 'job-1',
@@ -86,11 +87,13 @@ describe('LifecycleInboundService', () => {
 
   let service: LifecycleInboundService;
   let appendEvent: ReturnType<typeof vi.spyOn>;
+  let writeForDevice: Mock;
 
   beforeEach(async () => {
     vi.restoreAllMocks();
     vi.clearAllMocks();
     prisma.server.findUnique.mockResolvedValue(null);
+    writeForDevice = vi.fn().mockResolvedValue({ written: true });
     ActiveRecordRegistry.configureForTest(makeMockClient(), null);
     appendEvent = vi.spyOn(LifecycleJobRecord, 'appendEvent').mockResolvedValue(undefined as never);
     vi.spyOn(LifecycleJobRecord, 'claimTransition').mockResolvedValue(true);
@@ -110,6 +113,10 @@ describe('LifecycleInboundService', () => {
         { provide: LifecycleService, useValue: lifecycleService },
         { provide: DeviceTokensService, useValue: deviceTokens },
         { provide: RedisPubSubService, useValue: redisPubSub },
+        {
+          provide: DeviceRecordPublisher,
+          useValue: Object.assign(Object.create(DeviceRecordPublisher.prototype), { writeForDevice }),
+        },
         { provide: 'LoggerServiceLifecycleInboundService', useValue: logger },
       ],
     }).compile();
@@ -153,7 +160,7 @@ describe('LifecycleInboundService', () => {
     expect(prisma.device.update).not.toHaveBeenCalled();
   });
 
-  it('job_blocked from a bridge that names no holder still records the wait', async () => {
+  it('job_blocked from a zone controller that names no holder still records the wait', async () => {
     const job = jobAt(LifecycleJobPhase.RUNNING, JobType.Reboot);
     vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
 
@@ -186,7 +193,7 @@ describe('LifecycleInboundService', () => {
     );
   });
 
-  it('records a null deadline and warning for a bridge that sends neither', async () => {
+  it('records a null deadline and warning for a zone controller that sends neither', async () => {
     const job = jobAt(LifecycleJobPhase.DISPATCHED);
     vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
 
@@ -195,7 +202,7 @@ describe('LifecycleInboundService', () => {
     expect(appendEvent).toHaveBeenCalledWith(expect.objectContaining({ deadlineAt: null, warning: null }));
   });
 
-  it('reads the bridge stamp as the seconds it sends, not as milliseconds', async () => {
+  it('reads the zone-controller stamp as the seconds it sends, not as milliseconds', async () => {
     const job = jobAt(LifecycleJobPhase.DISPATCHED);
     vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
     const sentAt = new Date('2026-08-11T18:45:12.000Z');
@@ -267,7 +274,7 @@ describe('LifecycleInboundService', () => {
     });
     expect(eventBus.emit).toHaveBeenCalledWith(
       'provision.failed',
-      expect.objectContaining({ jobId: 'job-1', error: 'boom' }),
+      expect.objectContaining({ jobId: 'job-1', reason: 'bridge_failed', error: 'boom' }),
     );
   });
 
@@ -423,6 +430,20 @@ describe('LifecycleInboundService', () => {
     expect(appendEvent).not.toHaveBeenCalledWith(
       expect.objectContaining({ eventType: 'phone_home', status: 'running' }),
     );
+  });
+
+  it('puts the device it reads once on every outcome event of a completed provision', async () => {
+    const findUnique = vi.fn().mockResolvedValue(EVENT_DEVICE_ROW);
+    ActiveRecordRegistry.configureForTest({ ...makeMockClient(), device: { findUnique } }, null);
+    prisma.server.findUnique.mockResolvedValueOnce({ lifecycleStatus: ServerLifecycleStatus.PROVISIONED });
+    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(jobAt(LifecycleJobPhase.RUNNING));
+
+    await service.applyJobCompleted(jobCompleted());
+
+    const device = expect.objectContaining({ serverId: 'server-1', gpuModel: 'NVIDIA H100 80GB HBM3' });
+    expect(eventBus.emit).toHaveBeenCalledWith('lifecycle.completed', expect.objectContaining({ device }));
+    expect(eventBus.emit).toHaveBeenCalledWith('provision.completed', expect.objectContaining({ device }));
+    expect(findUnique).toHaveBeenCalledTimes(1);
   });
 
   it('deprovision job.completed completes the job, sets device INVENTORY, emits deprovision.completed', async () => {
@@ -981,7 +1002,18 @@ describe('LifecycleInboundService', () => {
         },
       },
     });
-    expect(eventBus.emit).not.toHaveBeenCalled();
+    expect(eventBus.emit.mock.calls).toEqual([
+      [
+        'lifecycle.failed',
+        expect.objectContaining({
+          jobId: 'job-1',
+          jobType: JobType.PowerOff,
+          aborted: false,
+          error: 'power saga deadline exceeded',
+          reason: 'deadline_exceeded',
+        }),
+      ],
+    ]);
   });
 
   it('checkPowerSagaDeadline is a no-op once the power job has resolved', async () => {
@@ -1040,9 +1072,11 @@ describe('LifecycleInboundService', () => {
     expect(phoneHomeJob.data.phase).toBe(LifecycleJobPhase.COMPLETED);
     expect(watchdogJob.data.phase).toBe(LifecycleJobPhase.AWAITING_PHONE_HOME);
 
-    expect(eventBus.emit).toHaveBeenCalledTimes(1);
+    expect(eventBus.emit).toHaveBeenCalledTimes(2);
+    expect(eventBus.emit).toHaveBeenCalledWith('lifecycle.completed', expect.objectContaining({ jobId: 'job-1' }));
     expect(eventBus.emit).toHaveBeenCalledWith('provision.completed', expect.objectContaining({ jobId: 'job-1' }));
     expect(eventBus.emit).not.toHaveBeenCalledWith('provision.failed', expect.anything());
+    expect(eventBus.emit).not.toHaveBeenCalledWith('lifecycle.failed', expect.anything());
 
     expect(prisma.device.update).not.toHaveBeenCalled();
     expect(redisPubSub.publish).toHaveBeenCalledTimes(1);
@@ -1099,7 +1133,18 @@ describe('LifecycleInboundService', () => {
     expect(prisma.server.createMany).not.toHaveBeenCalled();
     expect(prisma.server.updateMany).not.toHaveBeenCalled();
     expect(prisma.device.update).not.toHaveBeenCalled();
-    expect(eventBus.emit).not.toHaveBeenCalled();
+    expect(eventBus.emit.mock.calls).toEqual([
+      [
+        'lifecycle.failed',
+        expect.objectContaining({
+          jobId: 'job-1',
+          jobType: JobType.InventoryCollection,
+          aborted: false,
+          error: 'bmc unreachable',
+          reason: 'bridge_failed',
+        }),
+      ],
+    ]);
   });
 
   it('benchmarks job.completed completes the job with no phone-home wait and no device write', async () => {
@@ -1111,7 +1156,9 @@ describe('LifecycleInboundService', () => {
     expect(job.data.phase).toBe(LifecycleJobPhase.COMPLETED);
     expect(watchdogQueue.add).not.toHaveBeenCalled();
     expect(prisma.device.update).not.toHaveBeenCalled();
-    expect(eventBus.emit).not.toHaveBeenCalled();
+    expect(eventBus.emit.mock.calls).toEqual([
+      ['lifecycle.completed', expect.objectContaining({ jobId: 'job-1', jobType: JobType.Benchmarks })],
+    ]);
   });
 
   it('benchmarks job_failed fails the job without touching the device', async () => {
@@ -1134,7 +1181,17 @@ describe('LifecycleInboundService', () => {
     expect(prisma.server.createMany).not.toHaveBeenCalled();
     expect(prisma.server.updateMany).not.toHaveBeenCalled();
     expect(prisma.device.update).not.toHaveBeenCalled();
-    expect(eventBus.emit).not.toHaveBeenCalled();
+    expect(eventBus.emit.mock.calls).toEqual([
+      [
+        'lifecycle.failed',
+        expect.objectContaining({
+          jobId: 'job-1',
+          jobType: JobType.Benchmarks,
+          aborted: false,
+          error: 'gpu stress run failed',
+        }),
+      ],
+    ]);
   });
 
   it('sweepStuckJobs fails a stuck InventoryCollection job without touching the device', async () => {
@@ -1145,13 +1202,80 @@ describe('LifecycleInboundService', () => {
     await expect(service.sweepStuckJobs()).resolves.toBe(1);
 
     expect(job.data.phase).toBe(LifecycleJobPhase.FAILED);
-    expect(job.data.error).toBe('no bridge response after dispatch');
+    expect(job.data.error).toBe('no zone controller response after dispatch');
     expect(appendEvent).toHaveBeenCalledWith(
-      expect.objectContaining({ eventType: 'stuck_sweep', error: 'no bridge response after dispatch' }),
+      expect.objectContaining({ eventType: 'stuck_sweep', error: 'no zone controller response after dispatch' }),
     );
     expect(prisma.server.createMany).not.toHaveBeenCalled();
     expect(prisma.server.updateMany).not.toHaveBeenCalled();
     expect(prisma.device.update).not.toHaveBeenCalled();
-    expect(eventBus.emit).not.toHaveBeenCalled();
+    expect(eventBus.emit.mock.calls).toEqual([
+      [
+        'lifecycle.failed',
+        expect.objectContaining({
+          jobId: 'job-1',
+          jobType: JobType.InventoryCollection,
+          aborted: false,
+          error: 'no zone controller response after dispatch',
+          reason: 'deadline_exceeded',
+        }),
+      ],
+    ]);
+  });
+
+  describe('device_record republish', () => {
+    const expectRepublishedAfterStatusWrite = () => {
+      expect(writeForDevice).toHaveBeenCalledExactlyOnceWith('device-1', { requestId: 'job-1' });
+      expect(writeForDevice.mock.invocationCallOrder[0]).toBeGreaterThan(
+        prisma.device.update.mock.invocationCallOrder[0],
+      );
+    };
+
+    it('republishes after a provision job_failed writes FAILED', async () => {
+      vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(jobAt(LifecycleJobPhase.DISPATCHED));
+
+      await service.applyStepResult(
+        stepResult({ event_type: 'job_failed', status: 'failed', step_name: '__plan__', error: { message: 'boom' } }),
+      );
+
+      expectRepublishedAfterStatusWrite();
+    });
+
+    it('republishes after a completed deprovision writes INVENTORY', async () => {
+      vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(
+        jobAt(LifecycleJobPhase.RUNNING, JobType.Deprovision),
+      );
+
+      await service.applyJobCompleted(jobCompleted({ saga_name: 'deprovision' }));
+
+      expectRepublishedAfterStatusWrite();
+    });
+
+    it('does not republish after a power-only write', async () => {
+      vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(
+        jobAt(LifecycleJobPhase.RUNNING, JobType.PowerOff),
+      );
+
+      await service.applyJobCompleted(jobCompleted({ saga_name: 'power_off' }));
+
+      expect(prisma.device.update).toHaveBeenCalled();
+      expect(writeForDevice).not.toHaveBeenCalled();
+    });
+
+    it('only warns when the republish fails, and still fails the job and emits provision.failed', async () => {
+      const job = jobAt(LifecycleJobPhase.DISPATCHED);
+      vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
+      writeForDevice.mockRejectedValue(new Error('redis down'));
+
+      await expect(
+        service.applyStepResult(
+          stepResult({ event_type: 'job_failed', status: 'failed', step_name: '__plan__', error: { message: 'boom' } }),
+        ),
+      ).resolves.toBeDefined();
+
+      expect(job.data.phase).toBe(LifecycleJobPhase.FAILED);
+      expect(eventBus.emit).toHaveBeenCalledWith('provision.failed', expect.objectContaining({ jobId: 'job-1' }));
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Failed to republish device_record'), 'job-1');
+    });
   });
 });

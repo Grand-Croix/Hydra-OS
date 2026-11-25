@@ -15,7 +15,13 @@ vi.mock('node:timers/promises', async () => {
 import { clearOperationsForTests, getHandler } from '../../../dispatch/registry';
 import { run } from '../../../exec';
 import { type BufferedEntry, setLogSink } from '../../../logger';
-import { HYDRA_ACS_DISABLE_SERVICE, HYDRA_ROCE_ECMP_SERVICE, HYDRA_ROCE_ECMP_SH } from '../../../render/roce';
+import {
+  HYDRA_ACS_DISABLE_SERVICE,
+  HYDRA_ROCE_ECMP_SERVICE,
+  HYDRA_ROCE_ECMP_SH,
+  HYDRA_ROCE_QOS_SERVICE,
+  HYDRA_ROCE_QOS_SH,
+} from '../../../render/roce';
 import { registerPowerCycleCleaner } from '.././cleanup';
 import { registerEfiFinalizer } from '.././efi';
 import { registerRoceChrootConfigurer } from '.././roce';
@@ -110,6 +116,9 @@ describe('deploy.applyRoceChrootConfig', () => {
   const ECMP_UNIT = 'etc/systemd/system/hydra-roce-ecmp.service';
   const ECMP_LINK = 'etc/systemd/system/multi-user.target.wants/hydra-roce-ecmp.service';
   const ECMP_SCRIPT = 'usr/local/sbin/hydra-roce-ecmp.sh';
+  const QOS_UNIT = 'etc/systemd/system/hydra-roce-qos.service';
+  const QOS_LINK = 'etc/systemd/system/multi-user.target.wants/hydra-roce-qos.service';
+  const QOS_SCRIPT = 'usr/local/sbin/hydra-roce-qos.sh';
 
   // Without the ECMP unit enabled, a fresh provision has no routes between nodes' RoCE rails and multi-node
   // NCCL fails outright; the fragment's runcmd that used to enable it never runs on the provisioning boot.
@@ -130,6 +139,21 @@ describe('deploy.applyRoceChrootConfig', () => {
     const keep = join(tmpRoot, 'etc/systemd/networkd.conf.d/10-hydra-roce-ecmp.conf');
     expect((await lstat(keep)).mode & 0o777).toBe(0o644);
     expect(await readFile(keep, 'utf8')).toBe('[Network]\nManageForeignRoutes=no\n');
+  }
+
+  async function expectQosInstalledAndEnabled(): Promise<void> {
+    const unit = await lstat(join(tmpRoot, QOS_UNIT));
+    expect(unit.isFile()).toBe(true);
+    expect(unit.mode & 0o777).toBe(0o644);
+    expect(await readFile(join(tmpRoot, QOS_UNIT), 'utf8')).toBe(HYDRA_ROCE_QOS_SERVICE);
+    const script = await lstat(join(tmpRoot, QOS_SCRIPT));
+    expect(script.isFile()).toBe(true);
+    expect(script.mode & 0o777).toBe(0o755);
+    expect(await readFile(join(tmpRoot, QOS_SCRIPT), 'utf8')).toBe(HYDRA_ROCE_QOS_SH);
+    expect(HYDRA_ROCE_QOS_SERVICE).toContain(`ExecStart=/${QOS_SCRIPT}`);
+    const link = await lstat(join(tmpRoot, QOS_LINK));
+    expect(link.isSymbolicLink()).toBe(true);
+    expect(await readlink(join(tmpRoot, QOS_LINK))).toBe('/etc/systemd/system/hydra-roce-qos.service');
   }
 
   async function writePersistencedUnit(content = ''): Promise<void> {
@@ -191,6 +215,26 @@ describe('deploy.applyRoceChrootConfig', () => {
     await expectEcmpInstalledAndEnabled();
   });
 
+  it('installs and enables the RoCE QoS unit and its script, since the fragment runcmd never enables it', async () => {
+    const handler = getHandler('deploy.applyRoceChrootConfig')!.handler;
+    const result = await handler({ target_path: tmpRoot }, ctx);
+    expect(result).toEqual({ success: true });
+    await expectQosInstalledAndEnabled();
+  });
+
+  it('still installs the ACS and ECMP units when the QoS step fails, and warns that RoCE runs lossy', async () => {
+    await mkdir(join(tmpRoot, 'usr/local/sbin'), { recursive: true });
+    await mkdir(join(tmpRoot, QOS_SCRIPT, 'blocker'), { recursive: true });
+
+    const handler = getHandler('deploy.applyRoceChrootConfig')!.handler;
+    const result = await handler({ target_path: tmpRoot }, ctx);
+    expect(result).toEqual({ success: false });
+    await expectAcsInstalledAndEnabled();
+    await expectEcmpInstalledAndEnabled();
+    const warning = logs.find((e) => e.log_level === 'warn' && e.message.includes('hydra-roce-qos.service'));
+    expect(warning?.message).toContain('RoCE runs lossy');
+  });
+
   it('replaces a pre-existing symlink at the ECMP script path instead of writing through it', async () => {
     const decoy = join(tmpRoot, 'decoy.sh');
     await writeFile(decoy, 'original');
@@ -248,14 +292,17 @@ describe('deploy.applyRoceChrootConfig', () => {
     expect(await handler({ target_path: tmpRoot }, ctx)).toEqual({ success: true });
     await expectAcsInstalledAndEnabled();
     await expectEcmpInstalledAndEnabled();
+    await expectQosInstalledAndEnabled();
     expect((await readdir(join(tmpRoot, 'etc/systemd/system'))).sort()).toEqual([
       'hydra-acs-disable.service',
       'hydra-roce-ecmp.service',
+      'hydra-roce-qos.service',
       'multi-user.target.wants',
     ]);
     expect((await readdir(join(tmpRoot, 'etc/systemd/system/multi-user.target.wants'))).sort()).toEqual([
       'hydra-acs-disable.service',
       'hydra-roce-ecmp.service',
+      'hydra-roce-qos.service',
     ]);
   });
 

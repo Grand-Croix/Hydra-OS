@@ -1,3 +1,4 @@
+import { SecretResponse } from '@hydrahost/plugin-sdk/nest';
 import { Controller, Header, UseGuards } from '@nestjs/common';
 import { contract } from '@repo/api-client';
 import { TsRestHandler, tsRestHandler } from '@ts-rest/nest';
@@ -50,7 +51,7 @@ export class DeviceSecretController {
   }
 
   @TsRestHandler(contract.getDeviceSecretRevealStatus)
-  @Header('Cache-Control', 'private, no-store, no-cache, must-revalidate')
+  @SecretResponse()
   @Header('Pragma', 'no-cache')
   @Header('Expires', '0')
   async getDeviceSecretRevealStatus() {

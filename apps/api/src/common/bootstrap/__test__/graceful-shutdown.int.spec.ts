@@ -1,3 +1,4 @@
+import { PLUGIN_EVENT_BUS } from '@hydrahost/plugin-sdk';
 import { getQueueToken } from '@nestjs/bullmq';
 import {
   Controller,
@@ -16,6 +17,7 @@ import http from 'node:http';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Pool } from 'pg';
 import { NEVER, type Observable } from 'rxjs';
+import { DesignationOperatorPolicy, OPERATOR_POLICY } from 'src/common/authz/operator-policy';
 import { DEVICE_STATUS_EFFECTS_QUEUE } from 'src/devices/device-status-effects/device-status-effects.types';
 import { RedisPubSubService } from 'src/events/redis-pubsub.service';
 import { LoggerService } from 'src/logger/logger.service';
@@ -117,8 +119,10 @@ class WorkerWithRunningJob implements OnApplicationShutdown {
   providers: [
     { provide: RedisPubSubService, useValue: {} },
     { provide: LoggerService, useValue: { setContext: () => undefined } },
+    { provide: PLUGIN_EVENT_BUS, useValue: { emit: () => undefined } },
+    { provide: OPERATOR_POLICY, useClass: DesignationOperatorPolicy },
   ],
-  exports: [RedisPubSubService, LoggerService],
+  exports: [RedisPubSubService, LoggerService, PLUGIN_EVENT_BUS, OPERATOR_POLICY],
 })
 class StubInfraModule {}
 

@@ -27,6 +27,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@repo/ui/components/dialog';
+import { FormInput } from '@repo/ui/form/form-input';
+import { FormTextarea } from '@repo/ui/form/form-textarea';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { unwrapErrorMessage } from '@repo/utils';
 import { BootScreen } from '~/components/boot-screen';
@@ -37,6 +39,8 @@ const searchSchema = z.object({
   action: z.enum(['archive']).optional(),
 });
 const editRoleFormSchema = z.object({
+  name: z.string().trim().min(1, 'Name is required').max(50),
+  description: z.string().max(200),
   permissions: z.array(z.string()).min(1, 'Select at least one permission'),
 });
 type EditRoleFormValues = z.infer<typeof editRoleFormSchema>;
@@ -60,7 +64,7 @@ function EditRoleDialog() {
   const [error, setError] = useState<string | undefined>(undefined);
   const form = useForm<EditRoleFormValues>({
     resolver: zodResolver(editRoleFormSchema),
-    defaultValues: { permissions: [] },
+    defaultValues: { name: '', description: '', permissions: [] },
   });
 
   const { data: roleResponse, isLoading: isRoleLoading } = tsr.getOrganizationRole.useQuery({
@@ -91,6 +95,8 @@ function EditRoleDialog() {
   useEffect(() => {
     if (role && isPermissionCatalogAuthoritative && !initialized) {
       form.reset({
+        name: role.name,
+        description: role.description ?? '',
         permissions: role.rolePermissions
           .map((rp) => `${rp.permission.resource}:${rp.permission.action}`)
           .filter((permission) => canManageOwners || permission !== 'organization:manage-owners'),
@@ -186,11 +192,15 @@ function EditRoleDialog() {
     try {
       const res = await updatePermissions({
         params: { roleId },
-        body: { permissions: values.permissions },
+        body: {
+          name: values.name,
+          description: values.description.trim() || null,
+          permissions: values.permissions,
+        },
       });
 
       if (res.status === 200) {
-        toast.success(`Role "${role.name}" updated`);
+        toast.success(`Role "${values.name}" updated`);
         await queryClient.invalidateQueries({ queryKey: ['organization-roles'] });
         await queryClient.invalidateQueries({ queryKey: ['organization-role', roleId] });
         navigate({ to: '/organizations/roles' });
@@ -208,15 +218,12 @@ function EditRoleDialog() {
       <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle>Edit Role: {role.name}</DialogTitle>
-          <DialogDescription>Update the permissions for this custom role.</DialogDescription>
+          <DialogDescription>Update the name, description and permissions of this custom role.</DialogDescription>
         </DialogHeader>
 
         <div className="min-h-0 flex-1 space-y-6 overflow-y-auto py-4">
           <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <p className="text-sm font-medium">Name</p>
-              <p className="text-muted-foreground text-sm">{role.name}</p>
-            </div>
+            <FormInput control={form.control} name="name" label="Name" disabled={!canManageRoles} />
             <div>
               <p className="text-sm font-medium">Slug</p>
               <Badge variant="outline" className="font-mono text-xs">
@@ -225,12 +232,13 @@ function EditRoleDialog() {
             </div>
           </div>
 
-          {role.description && (
-            <div>
-              <p className="text-sm font-medium">Description</p>
-              <p className="text-muted-foreground text-sm">{role.description}</p>
-            </div>
-          )}
+          <FormTextarea
+            control={form.control}
+            name="description"
+            label="Description"
+            placeholder="Brief description of this role"
+            disabled={!canManageRoles}
+          />
 
           <FormPermissionSelector
             control={form.control}

@@ -69,7 +69,7 @@ export const deviceSecretRoutes = c.router({
     },
     summary: 'Request decryption of a device-secret version (async)',
     description:
-      'Kicks off a reveal: the hub forwards the sealed blob to the device’s zone bridge to open and re-seal back. Returns a requestId immediately — the bridge round-trip is asynchronous (poll the reveal-status endpoint). The disclosure is audited. Gated to operator Owners/Admins, session auth only. Returns 409 if the secret is invalidated (re-keyed) and 404 if the device/version does not exist.',
+      'Kicks off a reveal: the hub forwards the sealed blob to the device’s zone controller to open and re-seal back. Returns a requestId immediately — the zone controller round-trip is asynchronous (poll the reveal-status endpoint). The disclosure is audited. Gated to operator Owners/Admins, session auth only. Returns 409 if the secret is invalidated (re-keyed) and 404 if the device/version does not exist.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 
@@ -85,7 +85,7 @@ export const deviceSecretRoutes = c.router({
     },
     summary: 'Poll an async reveal request for the decrypted secret',
     description:
-      'Returns pending while the bridge round trip is in flight, within 45 s of the request; ready with the plaintext, returned once and then discarded; or unavailable, which is terminal: the secret was already returned, the request expired with no reply (45 s), the reply could not be opened, or hub crypto is dormant. Request a new reveal to retry. Returns 404 unless the caller made the request. Gated to operator Owners/Admins, session auth only.',
+      'Returns pending while the zone controller round trip is in flight, within 45 s of the request; ready with the plaintext, returned once and then discarded; or unavailable, which is terminal: the secret was already returned, the request expired with no reply (45 s), the reply could not be opened, or hub crypto is dormant. Request a new reveal to retry. Returns 404 unless the caller made the request. Gated to operator Owners/Admins, session auth only.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 
@@ -121,7 +121,7 @@ export const deviceSecretRoutes = c.router({
     },
     summary: 'Set the zone default SNMP credentials for PDUs or switches',
     description:
-      'Saves the v3 or v2c credentials as the zone default for the given roles, sealed and audited as a zone secret. A PDU or switch with its own SNMP secret keeps it; one without uses the default. Gated to operator Owners/Admins, session auth only. Returns 404 if the zone does not exist, 409 if the zone has no enrolled bridge key.',
+      'Saves the v3 or v2c credentials as the zone default for the given roles, sealed and audited as a zone secret. A PDU or switch with its own SNMP secret keeps it; one without uses the default. Gated to operator Owners/Admins, session auth only. Returns 404 if the zone does not exist, 409 if the zone has no enrolled zone controller key.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 });

@@ -1,7 +1,13 @@
 import type { Provider, Type } from '@nestjs/common';
 
 import type { ClusterNetworkProvider } from './cluster-provider';
-import type { InstanceOperatorPolicy, OrgTypePolicy, SupplyTenancyPolicy, ZoneTelemetryPolicy } from './core-policies';
+import type {
+  InstanceOperatorPolicy,
+  OrgTypePolicy,
+  StaffPolicy,
+  SupplyTenancyPolicy,
+  ZoneTelemetryPolicy,
+} from './core-policies';
 import type { CrmProvider } from './crm';
 import type { EmailSender } from './email-transport';
 import type { GeocoderProvider } from './geocoder';
@@ -45,6 +51,7 @@ export interface ContractImplementationMap {
   'hydraos/org-type-policy/v1': OrgTypePolicy;
   'hydraos/supply-tenancy-policy/v1': SupplyTenancyPolicy;
   'hydraos/zone-telemetry-policy/v1': ZoneTelemetryPolicy;
+  'hydraos/staff-policy/v1': StaffPolicy;
   'hydraos/provision-approval/v1': never;
   'hydraos/billing/v1': never;
 }
@@ -125,6 +132,13 @@ export const CORE_CONTRACTS = {
     runsOn: 'hub',
     selection: 'explicit',
     fallback: 'core-hub-telemetry',
+  },
+  'hydraos/staff-policy/v1': {
+    id: 'hydraos/staff-policy/v1',
+    cardinality: 'one',
+    runsOn: 'hub',
+    selection: 'explicit',
+    fallback: 'core-no-staff',
   },
   'hydraos/provision-approval/v1': {
     id: 'hydraos/provision-approval/v1',

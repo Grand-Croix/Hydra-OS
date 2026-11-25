@@ -179,6 +179,12 @@ let
       editable = false;
       description = "Vite dev server for the docs site (the `docs` process), which the Get started page links to. Nothing listens on it while stack.docs.enable is false.";
     };
+    private0 = port slotPorts.private0 {
+      label = "Private app port";
+      group = "Hub";
+      editable = false;
+      description = "Reserved for a private app's process, registered through an apps/<name>/devenv.nix module. Nothing listens on it in a checkout without one.";
+    };
     hubWeb = port slotPorts.hubWeb {
       label = "Hub web SPA";
       group = "Hub";
@@ -900,7 +906,7 @@ let
         default = "00000000-0000-0000-0000-000000000000";
         label = "Operator org id";
         group = "Identity";
-        description = "Instance-operator org UUID — hub BROKKR_ADMIN_ORG_ID + sim SIM_HYDRAHOST_ORG_ID derive from this single value. A change needs a reseed to reach the seeded org.";
+        description = "Instance-operator org UUID — hub HYDRAOS_OPERATOR_ORG_ID + sim SIM_HYDRAHOST_ORG_ID derive from this single value. A change needs a reseed to reach the seeded org.";
       };
     };
 
@@ -961,6 +967,12 @@ let
       type = lib.types.attrsOf lib.types.port;
       default = lib.mapAttrs (_: p: p.option.default) editablePorts;
       description = "Pre-override value of every portGroups.editable key (modules/ports.nix defaults). The control center diffs config.ports against this to decide which ports its overlay must pin.";
+    };
+
+    hubExtraEnv = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      description = "Env other modules add to every hub process (private apps register theirs here). Layered under the stack overrides and the contract secrets, and shown in stackDefaults.hub.";
     };
 
     stackDefaults = {

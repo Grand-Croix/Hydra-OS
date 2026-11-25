@@ -1,9 +1,9 @@
 import { Module } from '@nestjs/common';
 import { consoleLogger, type Dispatcher, SimulatedDispatcher } from '@repo/stack-core';
 
-import { BrokkrBridgeModule } from '../brokkr-bridge/brokkr-bridge.module';
 import { DeploymentsModule } from '../deployments/deployments.module';
 import { LifecycleModule } from '../lifecycle/lifecycle.module';
+import { ZctrlModule } from '../zctrl/zctrl.module';
 import { OrgDeviceAllocator } from './org-device-allocator';
 import { PrismaStackStore } from './prisma-stack-store';
 import { ReconcileLoopService } from './reconcile-loop.service';
@@ -14,7 +14,7 @@ import { StackService } from './stack.service';
 import { STACK_DISPATCHER } from './stack.tokens';
 
 @Module({
-  imports: [BrokkrBridgeModule, DeploymentsModule, LifecycleModule],
+  imports: [ZctrlModule, DeploymentsModule, LifecycleModule],
   controllers: [StackController],
   providers: [
     StackProvisioningService,

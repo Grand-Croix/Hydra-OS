@@ -1,7 +1,7 @@
 import { MODULE_METADATA } from '@nestjs/common/constants';
 import { API_PREFIX } from '@repo/api-client';
 import { describe, expect, it } from 'vitest';
-import { controllerRoutePaths } from '../../__test__/controller-route-paths';
+import { controllerRoutePaths } from '../../common/controller-route-paths';
 import { IpamChangelogController } from '../changelog/changelog.controller';
 import { GatewayController } from '../gateway/gateway.controller';
 import { IpAddressController } from '../ip-address/ip-address.controller';

@@ -6,6 +6,7 @@ export default defineConfig({
     include: ['backend/**/__test__/**/*.int.spec.ts'],
     exclude: ['dist/**', 'node_modules/**'],
     globals: false,
+    fileParallelism: false,
   },
   plugins: [
     swc.vite({

@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { Check, ChevronDown, InfoIcon } from 'lucide-react';
+import { Check, ChevronDown, InfoIcon, Loader2, Plus } from 'lucide-react';
 import * as React from 'react';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from './command';
 import { Label } from './label';
@@ -42,6 +42,16 @@ const ComboboxWrapper: React.FC<ComboboxWrapperProps> = ({ children, label, tool
   );
 };
 
+export type ComboboxCreateOption = {
+  /** Whether the current search text is a valid candidate for creation */
+  canCreate: (search: string) => boolean;
+  /** Label for the create row, e.g. `Create IP ${search}` */
+  getLabel: (search: string) => string;
+  /** Resolve with the created option's value to auto-select it (resolve after the
+   * option refetch so the trigger renders the label), or null to keep the popover open */
+  onCreate: (search: string) => Promise<string | null>;
+};
+
 export type ComboboxProps = {
   options: {
     value: string;
@@ -67,6 +77,8 @@ export type ComboboxProps = {
   onSearchChange?: (value: string) => void;
   shouldFilter?: boolean;
   emptyMessage?: React.ReactNode;
+  /** Renders a "create from search text" row when the typed value is creatable */
+  createOption?: ComboboxCreateOption;
 };
 
 function Combobox({
@@ -88,8 +100,11 @@ function Combobox({
   onSearchChange,
   shouldFilter,
   emptyMessage,
+  createOption,
 }: ComboboxProps) {
   const [open, setOpen] = React.useState(false);
+  const [internalSearch, setInternalSearch] = React.useState('');
+  const [isCreating, setIsCreating] = React.useState(false);
   const listRef = React.useRef<HTMLDivElement>(null);
   const hasValue = value != null && value !== '';
   const selectedOption = hasValue
@@ -112,6 +127,7 @@ function Combobox({
   // cmdk bug (issues #389/#374): list scrolls to a stale item on search change — defer past cmdk's scrollSelectedIntoView, then snap to top.
   const handleSearchChange = React.useCallback(
     (next: string) => {
+      setInternalSearch(next);
       onSearchChange?.(next);
       setTimeout(() => {
         listRef.current?.scrollTo({ top: 0, behavior: 'instant' });
@@ -120,8 +136,38 @@ function Combobox({
     [onSearchChange],
   );
 
+  const search = (searchValue ?? internalSearch).trim();
+  const showCreate =
+    createOption !== undefined &&
+    search.length > 0 &&
+    createOption.canCreate(search) &&
+    !options.some((o) => o.value.toLowerCase() === search.toLowerCase() || o.label === search);
+
+  const handleCreate = async () => {
+    if (!createOption || isCreating) return;
+    setIsCreating(true);
+    try {
+      const createdValue = await createOption.onCreate(search);
+      if (createdValue) {
+        setValue(createdValue);
+        setOpen(false);
+        setInternalSearch('');
+      }
+    } finally {
+      setIsCreating(false);
+    }
+  };
+
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        // CommandInput remounts empty on reopen; a stale tracked search would
+        // resurrect the create row with no visible text behind it.
+        if (!next) setInternalSearch('');
+      }}
+    >
       <PopoverTrigger asChild>
         <button
           id={id}
@@ -205,6 +251,23 @@ function Combobox({
                   </CommandItem>
                 );
               })}
+              {showCreate && (
+                <CommandItem
+                  value={`__create__:${search}`}
+                  keywords={[search]}
+                  disabled={isCreating}
+                  onSelect={() => {
+                    void handleCreate();
+                  }}
+                >
+                  {isCreating ? (
+                    <Loader2 className="text-accent mr-2 h-4 w-4 animate-spin" />
+                  ) : (
+                    <Plus className="text-accent mr-2 h-4 w-4" />
+                  )}
+                  <span>{createOption.getLabel(search)}</span>
+                </CommandItem>
+              )}
             </CommandGroup>
           </CommandList>
         </Command>

@@ -86,7 +86,7 @@ Pricing lives in the `listing` object: `isActive`, `isInterruptibleOnly`, and th
 
 The listing also carries the fields a provision request needs:
 
-- `specs` (CPU, GPU, memory, storage) and `networking` (`ipv4`, `ipv6`, `networkType`, `vpcCapable`)
+- `specs` (CPU, GPU, memory, storage) and `networking` (`ipv4`, `ipv6`, `egressType`, `vpcCapable`). `egressType` is `Public`, `NAT`, `Private` (shared NAT, no public IP of its own) or null when unclassified
 - `isTeeCapable`: whether you can request a [trusted execution environment](/tee-environment)
 - `availableBaseLayers` and `availableComponentLayersByBase`: the OS base catalog (device-agnostic) and the per-base [customizations](/os-builds/customizations) this hardware can run. The per-base map is populated only on `GET /inventory/:id` and is empty in list responses.
 - `storageLayouts` and `defaultDiskLayouts`: the physical disk groups and a starting layout for your request. Add `wipe: true` to each copied group; the default omits it.
@@ -99,7 +99,7 @@ The listing also carries the fields a provision request needs:
 
 ```bash
 curl -X PATCH "https://<hub>/api/v1/inventory/<device-uuid>/provision" \
-  -H "x-api-key: $BROKKR_API_KEY" \
+  -H "x-api-key: $HYDRAOS_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "deploymentName": "train-01",
@@ -131,7 +131,7 @@ The request sets the contract type. The listing does not. The [marketplace guide
   true` succeeds. Any other request is rejected with `400`.
 </Note>
 
-A successful call returns `{ "success": true }`. This means the request was accepted. It does not mean the request was fulfilled. On an open-source hub, a standard request creates the deployment and dispatches it to the Bridge at once, because no plugin in the open-source tree registers on the `provision.authorize` gate. A build with an approval plugin, such as Operator Hub in internal builds, holds the deployment at that gate until an operator approves it (see [What the open-source tree withholds](/about/editions#what-the-open-source-tree-withholds)). By default, a takeover is held as a pending admin request and, once approved, also waits out the outgoing deployment's notice period. Track progress through the [deployments API](/brokkr-api-deployments) and the [deployment lifecycle](/deployments/lifecycle).
+A successful call returns `{ "success": true }`. This means the request was accepted. It does not mean the request was fulfilled. On an open-source hub, a standard request creates the deployment and dispatches it to the zone controller at once, because no plugin in the open-source tree registers on the `provision.authorize` gate. A build with an approval plugin, such as Operator Hub in internal builds, holds the deployment at that gate until an operator approves it (see [What the open-source tree withholds](/about/editions#what-the-open-source-tree-withholds)). By default, a takeover is held as a pending admin request and, once approved, also waits out the outgoing deployment's notice period. Track progress through the [deployments API](/brokkr-api-deployments) and the [deployment lifecycle](/deployments/lifecycle).
 
 ## Watching inventory change
 

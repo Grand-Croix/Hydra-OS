@@ -39,11 +39,15 @@ RUN pnpm --config.trustLockfile=true --filter telegraf-manager deploy --prod /de
     cp -R apps/telegraf-manager/dist /deploy/dist && \
     cp -R apps/telegraf-manager/assets /deploy/assets
 
+# The manager loads a zone addendum with `telegraf config check` before appending it to owned.conf.
+# Keep the tag on the deploy's telegraf_version (bridge-services.hcl), so both parse a config alike.
+FROM telegraf:1.40.3@sha256:2958e3cbdc22d702ebd4a1e2db004c564f52a866551a65817eea26011407ea66 AS telegraf
+
 FROM node:24-slim@sha256:03eae3ef7e88a9de535496fb488d67e02b9d96a063a8967bae657744ecd513f2 AS release
 ENV NODE_ENV=production
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends curl tini && rm -rf /var/lib/apt/lists/*
+    apt-get update && apt-get install -y --no-install-recommends curl ipmitool tini && rm -rf /var/lib/apt/lists/*
 
 # VERSION consumed late (read at runtime via process.env), so a bump re-keys only these layers.
 ARG VERSION
@@ -54,6 +58,7 @@ COPY --from=build /deploy/node_modules ./node_modules
 COPY --from=build /deploy/dist         ./dist
 # The renderer reads assets/telegraf/owned-devices.conf.njk relative to cwd (/app).
 COPY --from=build /deploy/assets       ./assets
+COPY --from=telegraf /usr/bin/telegraf /usr/local/bin/telegraf
 COPY LICENSE NOTICE THIRD-PARTY-LICENSES.md ./
 
 # tini forwards SIGTERM to Node so main.ts's shutdown handler runs.

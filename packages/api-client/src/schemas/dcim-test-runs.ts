@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DeviceTestRunResponseSchema, DeviceTestStatusSchema, DeviceTestTypeSchema } from './bridge';
+import { DeviceTestRunResponseSchema, DeviceTestStatusSchema, DeviceTestTypeSchema } from './device-tests';
 import { PaginationQuerySchema, createPaginatedResponseSchema } from './pagination';
 
 export const DcimDeviceTestRunWithDeviceSchema = DeviceTestRunResponseSchema.extend({

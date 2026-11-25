@@ -8,9 +8,8 @@ model Organization {
   updatedAt  DateTime?  @updatedAt
   deletedAt  DateTime?
 
-  auth0OrganizationId String?
-  email               String?
-  country             String?
+  email   String?
+  country String?
 
   // Free-form note shown beneath the supply org's contact directory (admin).
   contactNotes String?
@@ -24,43 +23,42 @@ model Organization {
   /// Not billing onboarding — invites do not need this flag.
   knownAccount Boolean @default(false)
 
-  organizationMembershipInvitations OrganizationMembershipInvitation[]
-  storefrontSettings                StorefrontSettings?
-  organizationApiKey                OrganizationApiKey[]
-  reservationInvites                ReservationInvite[]
-  inviteeReservationInvites         ReservationInvite[]                @relation("inviteeOrganization")
-  reservations                      Reservation[]
-  deployments                       Deployment[]
-  zoneRequests                      ZoneRequest[]
-  organizationSiteContacts          OrganizationSiteContact[]
-  contacts                          Contact[]
-  webhooks                          Webhook[]
-  deploymentProjects                DeploymentProject[]
-  clusters                          Cluster[]
-  interruptibleClaim                InterruptibleClaim[]
-  members                           Member[]
-  invitations                       Invitation[]
-  sessions                          Session[]
-  apiKeys                           ApiKey[]
-  vrfs                              Vrf[]
-  prefixes                          Prefix[]
-  ipAddresses                       IpAddress[]
-  vlans                             Vlan[]
-  ipRanges                          IpRange[]
-  zones                             Zone[]
-  stacks                            Stack[]
-  cloudInitTemplates                CloudInitTemplate[]
-  devicesAsSupplier                 Device[]                           @relation("DeviceSupplier")
-  tags                              Tag[]
-  racks                             Rack[]
-  asns                              Asn[]
-  bgpPeerGroups                     BgpPeerGroup[]
-  prefixLists                       PrefixList[]
-  bgpSessions                       BgpSession[]
-  circuits                          Circuit[]
-  orgRoles                          OrganizationMemberRole[]
-  notifications                     Notification[]
-  ssoProviders                      SsoProvider[]
+  storefrontSettings        StorefrontSettings?
+  organizationApiKey        OrganizationApiKey[]
+  reservationInvites        ReservationInvite[]
+  inviteeReservationInvites ReservationInvite[]       @relation("inviteeOrganization")
+  reservations              Reservation[]
+  deployments               Deployment[]
+  zoneRequests              ZoneRequest[]
+  organizationSiteContacts  OrganizationSiteContact[]
+  contacts                  Contact[]
+  webhooks                  Webhook[]
+  deploymentProjects        DeploymentProject[]
+  clusters                  Cluster[]
+  interruptibleClaim        InterruptibleClaim[]
+  members                   Member[]
+  invitations               Invitation[]
+  sessions                  Session[]
+  apiKeys                   ApiKey[]
+  vrfs                      Vrf[]
+  prefixes                  Prefix[]
+  ipAddresses               IpAddress[]
+  vlans                     Vlan[]
+  ipRanges                  IpRange[]
+  zones                     Zone[]
+  stacks                    Stack[]
+  cloudInitTemplates        CloudInitTemplate[]
+  devicesAsSupplier         Device[]                  @relation("DeviceSupplier")
+  tags                      Tag[]
+  racks                     Rack[]
+  asns                      Asn[]
+  bgpPeerGroups             BgpPeerGroup[]
+  prefixLists               PrefixList[]
+  bgpSessions               BgpSession[]
+  circuits                  Circuit[]
+  orgRoles                  OrganizationMemberRole[]
+  notifications             Notification[]
+  ssoProviders              SsoProvider[]
 }
 
 /// Canonical org-membership table (better-auth shaped). Single source of truth
@@ -113,20 +111,6 @@ enum OrganizationMembershipRole {
   Admin
   Member
   Owner
-}
-
-model OrganizationMembershipInvitation {
-  id          String   @id @default(uuid())
-  email       String
-  dateCreated DateTime @default(now())
-
-  organization   Organization @relation(fields: [organizationId], references: [id])
-  organizationId String
-
-  inviter   User   @relation(fields: [inviterId], references: [id])
-  inviterId String
-
-  @@unique([email, organizationId])
 }
 
 model OrganizationApiKey {

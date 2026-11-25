@@ -18,7 +18,7 @@ export function isRoleLockedByIdp(email: string, provider: SsoLockGateInfo | nul
   const emailDomain = email.trim().toLowerCase().split('@')[1];
   if (!emailDomain) return false;
 
-  return domainMatches(emailDomain, provider.domain);
+  return domainMatches(emailDomain, provider);
 }
 
 /** Shared fetch→check→throw gate for every endpoint that can change a member's role: throws the

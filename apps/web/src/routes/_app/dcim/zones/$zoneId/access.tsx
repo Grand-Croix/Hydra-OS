@@ -106,8 +106,8 @@ function RedisCredentialCard({ zoneId, canRotate }: { zoneId: string; canRotate:
           <AlertDialogHeader>
             <AlertDialogTitle>Rotate Redis credential?</AlertDialogTitle>
             <AlertDialogDescription>
-              A new password is generated for this zone&apos;s Redis ACL user and shown once. Bridges still using the
-              old password lose Redis access immediately until reconfigured.
+              A new password is generated for this zone&apos;s Redis ACL user and shown once. Zone controllers still
+              using the old password lose Redis access immediately until reconfigured.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -126,8 +126,8 @@ function RedisCredentialCard({ zoneId, canRotate }: { zoneId: string; canRotate:
             Redis Credential
           </CardTitle>
           <CardDescription>
-            Per-zone Redis ACL user for the zone&apos;s bridge. Passwords are shown once at zone creation or rotation
-            and are never retrievable. Requires Redis ACL management to be enabled on this hub.
+            Per-zone Redis ACL user for the zone&apos;s zone controller. Passwords are shown once at zone creation or
+            rotation and are never retrievable. Requires Redis ACL management to be enabled on this hub.
           </CardDescription>
         </div>
         {canRotate && (
@@ -260,8 +260,8 @@ function RegistrationTokensCard({ zoneId, zoneName }: { zoneId: string; zoneName
             Registration Tokens
           </CardTitle>
           <CardDescription>
-            Single-use bridge enrollment tokens for this data center. Each token is shown once at mint time and expires
-            after 24 hours if unused.
+            Single-use zone controller enrollment tokens for this data center. Each token is shown once at mint time and
+            expires after 24 hours if unused.
           </CardDescription>
         </div>
         <Button size="sm" disabled={isMinting} className="shrink-0 whitespace-nowrap" onClick={() => void handleMint()}>
@@ -297,7 +297,7 @@ function MintedTokenDialog({ token, onClose }: { token: string | null; onClose: 
         <DialogHeader>
           <DialogTitle>Registration token minted</DialogTitle>
           <DialogDescription>
-            Copy this token now and install it on the bridge as <code>BROKKR_REGISTRATION_TOKEN</code>.
+            Copy this token now and install it on the zone controller as <code>BROKKR_REGISTRATION_TOKEN</code>.
           </DialogDescription>
         </DialogHeader>
 
@@ -358,8 +358,8 @@ function InvalidateTokenDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Invalidate registration token?</AlertDialogTitle>
           <AlertDialogDescription>
-            This token will be expired immediately and can no longer be used to enroll a bridge. The audit record is
-            preserved. This cannot be undone.
+            This token will be expired immediately and can no longer be used to enroll a zone controller. The audit
+            record is preserved. This cannot be undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

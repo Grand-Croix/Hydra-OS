@@ -102,6 +102,18 @@ All `/plugins/nomad/*` routes require an **operator** identity via the shared
 always passes, and members of the org configured in `adminOrganizationId` also
 pass. Ordinary tenant users cannot call validate, plan, submit, status, or stop.
 
+Every route except `GET /plugins/nomad/health` also requires a permission, so
+passing the guard is not enough. A caller whose role lacks the key gets a 403:
+
+| Permission      | Routes                                           |
+| --------------- | ------------------------------------------------ |
+| `nomad:inspect` | validate, plan, status, logs, allocs, job, nodes |
+| `nomad:run`     | dispatch                                         |
+| `nomad:manage`  | submit, stop, var-upsert                         |
+
+Owner, Admin and the Operator system role hold all three. Member and custom
+roles do not unless they are granted the keys.
+
 `submit` accepts caller-supplied `jobHCL` / parsed `job` JSON as well as the
 shipped jobspec. Treat the Nomad ACL token as highly privileged: anyone who can
 call `submit` as an instance operator can schedule arbitrary Docker workloads on
@@ -175,7 +187,7 @@ may surface them; runtime auth remains instance-operator only either way.
 ## Managed job template
 
 Shipped under `jobspecs/`. The primary template is **`bridge-services.hcl`** —
-a public-safe, bridge-services–equivalent system job (dns / api / dhcp groups)
+a public-safe, bridge-services–equivalent system job (dns / zone / dhcp groups)
 using native Nomad `variable` blocks. Load it from backend code via
 `loadJobspec('bridge-services')`.
 
@@ -199,10 +211,11 @@ unchanged and keeps the parsed job ID.
 | `node_pool`        | string | no (default `default`) | Nomad node pool                                                           |
 | `priority`         | number | no (default `80`)      | Nomad job priority                                                        |
 
-The `api` group sets `HOST=0.0.0.0` and `PORT=${NOMAD_PORT_api}` so a Brokkr
-bridge image listens on the advertised static port (default 80). That exposes
-the bridge REST surface on the node IP — firewall accordingly. There is no
-nginx sidecar in v0.
+The `zone` group's `controller` task sets `HOST=0.0.0.0` and
+`PORT=${NOMAD_PORT_api}` so the zone controller API image (`bridge_api_image`)
+listens on the advertised static port (default 80). That exposes the zone
+controller REST surface on the node IP — firewall accordingly. There is no nginx
+sidecar in v0.
 
 ### Nomad cluster requirements
 

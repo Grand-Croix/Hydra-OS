@@ -1,8 +1,10 @@
 import { INestApplicationContext, Logger } from '@nestjs/common';
+import { API_KEY_PREFIX } from '@repo/auth';
 import { OrganizationMembershipRole, TenantType } from '@repo/database';
 import { isSandbox } from '@repo/utils';
-import { createHash } from 'node:crypto';
 import { PrismaClient } from '../../prisma/prisma.client';
+import { hashApiKey } from './api-key-hash';
+import { operatorOrgId as readOperatorOrgId } from './operator-env';
 import { seedAccount } from './seed-account';
 
 const DEFAULT_OPERATOR_ORG_ID = '00000000-0000-0000-0000-000000000000';
@@ -62,20 +64,15 @@ export function sandboxAccounts(operatorOrgId: string): SandboxAccount[] {
   ];
 }
 
-/** The stored form of an API key: the way the Better Auth api-key plugin hashes it. */
-export function hashApiKey(plaintext: string): string {
-  return createHash('sha256').update(plaintext, 'utf8').digest('base64url');
-}
-
 /** Seeds the sandbox organizations, their sign-in accounts, and the operator API key the admin panel uses; a no-op outside sandbox mode. */
 export async function seedSandbox(app: INestApplicationContext, env: NodeJS.ProcessEnv = process.env): Promise<void> {
   if (!isSandbox(env)) return;
   const logger = new Logger('SandboxSeed');
   const password = env.SEED_PASSWORD;
   if (!password) throw new Error('[bootstrap] sandbox seed requires SEED_PASSWORD');
-  const operatorApiKey = env.HUB_OPERATOR_API_KEY;
-  if (!operatorApiKey) throw new Error('[bootstrap] sandbox seed requires HUB_OPERATOR_API_KEY');
-  const operatorOrgId = env.BROKKR_ADMIN_ORG_ID || DEFAULT_OPERATOR_ORG_ID;
+  const operatorApiKey = env.ADMIN_HYDRAOS_API_KEY;
+  if (!operatorApiKey) throw new Error('[bootstrap] sandbox seed requires ADMIN_HYDRAOS_API_KEY');
+  const operatorOrgId = readOperatorOrgId(env) ?? DEFAULT_OPERATOR_ORG_ID;
   const prisma = app.get(PrismaClient);
 
   let operatorOwnerId = '';
@@ -115,7 +112,7 @@ export async function seedSandbox(app: INestApplicationContext, env: NodeJS.Proc
       data: {
         name: OPERATOR_API_KEY_NAME,
         start: operatorApiKey.slice(0, 6),
-        prefix: 'brk_',
+        prefix: API_KEY_PREFIX,
         key,
         userId: operatorOwnerId,
         organizationId: operatorOrgId,

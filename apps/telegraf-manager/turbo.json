@@ -3,7 +3,15 @@
   "extends": ["//"],
   "tasks": {
     "build": {
-      "env": ["HOST", "PORT", "BRIDGE_API_URL", "TELEGRAF_OWNED_CONF_PATH", "TELEGRAF_MANAGER_VERSION", "NODE_ENV"]
+      "env": [
+        "HOST",
+        "PORT",
+        "BRIDGE_API_URL",
+        "TELEGRAF_OWNED_CONF_PATH",
+        "TELEGRAF_MANAGER_VERSION",
+        "TELEGRAF_BIN",
+        "NODE_ENV"
+      ]
     }
   }
 }

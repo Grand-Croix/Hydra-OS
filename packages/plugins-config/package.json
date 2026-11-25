@@ -59,7 +59,9 @@
     "zod": "^3.25.0"
   },
   "optionalDependencies": {
+    "@hydrahost/plugin-hydra-connect": "workspace:*",
     "@hydrahost/plugin-netbird-zone-access": "workspace:*",
+    "@hydrahost/plugin-netris": "workspace:*",
     "@hydrahost/plugin-nomad": "workspace:*",
     "@hydrahost/plugin-radar-geocoding": "workspace:*",
     "@hydrahost/plugin-rediscloud-zone-acl": "workspace:*"

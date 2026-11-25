@@ -8,6 +8,7 @@ import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
 import { RedisPubSubService } from 'src/events/redis-pubsub.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { DeviceRecordPublisher } from 'src/zctrl/device-record/device-record-publisher.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LifecycleInboundService, STUCK_SWEEP_PAGE_SIZE } from '../inbound/lifecycle-inbound.service';
 import { LifecycleService } from '../lifecycle.service';
@@ -36,6 +37,7 @@ function jobAt(
     source: RequestSource.API,
     payload: {},
     scheduledAt: null,
+    dispatchedAt: null,
     phoneHomeDeadline: null,
     updatedAt: new Date(),
     ...over,
@@ -89,6 +91,12 @@ describe('LifecycleInboundService.sweepStuckJobs', () => {
         { provide: DeviceTokensService, useValue: { runWithDeploymentTokenRevocation: vi.fn() } },
         { provide: RedisPubSubService, useValue: { publish: vi.fn() } },
         {
+          provide: DeviceRecordPublisher,
+          useValue: Object.assign(Object.create(DeviceRecordPublisher.prototype), {
+            writeForDevice: vi.fn().mockResolvedValue({ written: true }),
+          }),
+        },
+        {
           provide: 'LoggerServiceLifecycleInboundService',
           useValue: { log: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
         },
@@ -119,7 +127,7 @@ describe('LifecycleInboundService.sweepStuckJobs', () => {
       'job-1',
       LifecycleJobPhase.DISPATCHED,
       LifecycleJobPhase.FAILED,
-      'no bridge response after dispatch',
+      'no zone controller response after dispatch',
     );
     expect(appendEvent).toHaveBeenCalledWith(
       expect.objectContaining({ jobId: 'job-1', eventType: 'stuck_sweep', status: 'failed' }),
@@ -138,7 +146,7 @@ describe('LifecycleInboundService.sweepStuckJobs', () => {
     );
     expect(eventBus.emit).toHaveBeenCalledWith(
       'provision.failed',
-      expect.objectContaining({ jobId: 'job-1', error: 'no bridge response after dispatch' }),
+      expect.objectContaining({ jobId: 'job-1', error: 'no zone controller response after dispatch' }),
     );
   });
 
@@ -160,7 +168,7 @@ describe('LifecycleInboundService.sweepStuckJobs', () => {
     );
   });
 
-  it('aborts a stuck AUTHORIZING reboot silently (no deployment, nothing to signal)', async () => {
+  it('aborts a stuck AUTHORIZING reboot with only the generic lifecycle.failed (no deployment to signal)', async () => {
     sweepCandidates(
       jobAt(LifecycleJobPhase.AUTHORIZING, {
         jobType: JobType.Reboot,
@@ -177,10 +185,20 @@ describe('LifecycleInboundService.sweepStuckJobs', () => {
       expect.any(String),
     );
     expect(prisma.device.update).not.toHaveBeenCalled();
-    expect(eventBus.emit).not.toHaveBeenCalled();
+    expect(eventBus.emit.mock.calls).toEqual([
+      [
+        'lifecycle.failed',
+        expect.objectContaining({
+          jobId: 'job-1',
+          jobType: JobType.Reboot,
+          aborted: true,
+          reason: 'deadline_exceeded',
+        }),
+      ],
+    ]);
   });
 
-  it('judges RUNNING by bridge activity, not just the phase write', async () => {
+  it('judges RUNNING by zone-controller activity, not just the phase write', async () => {
     sweepCandidates(jobAt(LifecycleJobPhase.RUNNING, { updatedAt: agoMs(3 * HOURS) }));
     prisma.lifecycleJobEvent.groupBy.mockResolvedValueOnce([
       { jobId: 'job-1', _max: { recordedAt: agoMs(10 * MINUTES) } },
@@ -196,7 +214,7 @@ describe('LifecycleInboundService.sweepStuckJobs', () => {
       'job-1',
       LifecycleJobPhase.RUNNING,
       LifecycleJobPhase.FAILED,
-      'no bridge activity while running',
+      'no zone controller activity while running',
     );
   });
 
@@ -286,7 +304,7 @@ describe('LifecycleInboundService.sweepStuckJobs', () => {
       'stuck-dispatched',
       LifecycleJobPhase.DISPATCHED,
       LifecycleJobPhase.FAILED,
-      'no bridge response after dispatch',
+      'no zone controller response after dispatch',
     );
   });
 });

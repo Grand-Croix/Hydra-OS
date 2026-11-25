@@ -1,59 +1,40 @@
 import { networkInterfaces } from 'node:os';
 
 import { Body, Controller, Delete, HttpCode, Param, Put } from '@nestjs/common';
-import { validateTelegrafAddendum, zoneTelegrafConfigSchema } from '@repo/monitoring-common';
+import {
+  targetUpsertBodySchema,
+  targetsSnapshotSchema,
+  validateTelegrafAddendum,
+  zoneTelegrafConfigSchema,
+} from '@repo/monitoring-common';
 
 import { logInfo, logWarning } from '../../logger';
 
 import { TargetRegistry } from './target-registry';
-import { targetUpsertBodySchema, targetsSnapshotSchema } from './targets.schema';
+import { TelegrafConfigCheck } from './telegraf-config-check';
 
 const APP_CLASS_NAME = 'targets-controller';
 
 @Controller()
 export class TargetsController {
-  constructor(private readonly registry: TargetRegistry) {}
+  constructor(
+    private readonly registry: TargetRegistry,
+    private readonly configCheck: TelegrafConfigCheck,
+  ) {}
 
   @Put('api/targets')
   @HttpCode(204)
-  snapshot(@Body() body: unknown): void {
+  async snapshot(@Body() body: unknown): Promise<void> {
     const { devices, zone_config } = targetsSnapshotSchema.parse(body);
-    if (zone_config !== undefined) this.applyZoneConfig(zone_config);
-    this.registry.replaceAll(
-      devices.map((d) => ({
-        device_id: d.device_id,
-        kind: d.kind,
-        pdu_profile: d.pdu_profile,
-        bmc_ip: d.bmc_ip,
-        address_families: d.address_families,
-        icmp_addresses: d.icmp_addresses,
-        monitoring_tier: d.monitoring_tier,
-        snmp_v3: d.snmp_v3,
-        snmp_community: d.snmp_community,
-        switch_nos: d.switch_nos,
-        internal_name: d.internal_name,
-      })),
-    );
+    if (zone_config !== undefined) await this.applyZoneConfig(zone_config);
+    this.registry.replaceAll(devices);
     logInfo(`targets snapshot: ${devices.length} devices`, { appClassName: APP_CLASS_NAME });
   }
 
   @Put('api/targets/:deviceId')
   @HttpCode(204)
   upsert(@Param('deviceId') deviceId: string, @Body() body: unknown): void {
-    const d = targetUpsertBodySchema.parse(body);
-    this.registry.upsert({
-      device_id: deviceId,
-      kind: d.kind,
-      pdu_profile: d.pdu_profile,
-      bmc_ip: d.bmc_ip,
-      address_families: d.address_families,
-      icmp_addresses: d.icmp_addresses,
-      monitoring_tier: d.monitoring_tier,
-      snmp_v3: d.snmp_v3,
-      snmp_community: d.snmp_community,
-      switch_nos: d.switch_nos,
-      internal_name: d.internal_name,
-    });
+    this.registry.upsert({ device_id: deviceId, ...targetUpsertBodySchema.parse(body) });
   }
 
   @Delete('api/targets/:deviceId')
@@ -62,9 +43,9 @@ export class TargetsController {
     this.registry.remove(deviceId);
   }
 
-  // re-validated here, with this host's addresses the hub can't know; a rejected addendum is dropped
-  // and the generated config keeps rendering.
-  private applyZoneConfig(raw: unknown): void {
+  // re-validated here, with this host's addresses the hub can't know, then loaded by telegraf itself; a
+  // rejected addendum is dropped and the generated config keeps rendering.
+  private async applyZoneConfig(raw: unknown): Promise<void> {
     const parsed = zoneTelegrafConfigSchema.safeParse(raw);
     if (!parsed.success) {
       logWarning(`ignoring malformed zone config: ${parsed.error.message}`, { appClassName: APP_CLASS_NAME });
@@ -73,8 +54,17 @@ export class TargetsController {
     const config = parsed.data;
     const result =
       config.addendum === null ? null : validateTelegrafAddendum(config.addendum, { localAddresses: localAddresses() });
-    const addendum = result !== null && 'toml' in result ? result.toml : null;
+    const validated = result !== null && 'toml' in result ? result.toml : null;
+    // the validator checks structure and safety; only telegraf knows its plugins' option names and types
+    const refusal = validated === null ? null : await this.configCheck.check(validated);
+    const addendum = refusal === null ? validated : null;
     if (!this.registry.setZoneConfig({ config, addendum })) return;
+
+    if (refusal !== null) {
+      logWarning(`zone addendum refused by telegraf, rendering without it: ${refusal}`, {
+        appClassName: APP_CLASS_NAME,
+      });
+    }
 
     if (result !== null && 'errors' in result) {
       logWarning(`zone addendum rejected, rendering without it: ${result.errors.join('; ')}`, {

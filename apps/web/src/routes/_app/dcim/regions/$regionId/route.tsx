@@ -1,14 +1,14 @@
 import type { DcimRegion } from '@repo/api-client';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
-import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { ColorSwatch } from '@repo/ui/components/color-swatch';
+import { HeaderFact, HeaderFactLink } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
-import { Pencil, Trash2 } from 'lucide-react';
+import { Code, ListOrdered, Pencil, Trash2, Warehouse } from 'lucide-react';
 import { useIsInstanceOperator } from '~/hooks/use-is-instance-operator';
 import { tsr } from '~/lib/api';
 import { REGION_TABS } from './-region-tabs';
@@ -57,18 +57,25 @@ function RegionLayout() {
   return (
     <div className="space-y-6">
       <PageHeader
+        variant="detail"
         title={
           <span className="flex items-center gap-3">
             {region.color && <ColorSwatch color={region.color} compact />}
             <TypewriterText text={region.name} />
           </span>
         }
-        description={region.description ?? undefined}
-        meta={
+        description={region.description}
+        facts={
           <>
-            <Badge variant="secondary">Zones {region.zoneCount}</Badge>
-            <span>Slug: {region.slug}</span>
-            <span>Priority: {region.priority}</span>
+            <HeaderFactLink to="/dcim/regions/$regionId/zones" params={{ regionId }} label="Zones" icon={Warehouse}>
+              {region.zoneCount}
+            </HeaderFactLink>
+            <HeaderFact label="Slug" icon={Code}>
+              {region.slug}
+            </HeaderFact>
+            <HeaderFact label="Priority" icon={ListOrdered}>
+              {region.priority}
+            </HeaderFact>
           </>
         }
         actions={

@@ -6,12 +6,16 @@ import { API_PREFIX } from '@repo/api-client';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppController } from '../app.controller';
+import { HubReadinessService } from '../common/hub-readiness.service';
 
 describe('AppController getHello (HTTP)', () => {
   let app: INestApplication;
 
   beforeAll(async () => {
-    const moduleRef = await Test.createTestingModule({ controllers: [AppController] }).compile();
+    const moduleRef = await Test.createTestingModule({
+      controllers: [AppController],
+      providers: [{ provide: HubReadinessService, useValue: {} }],
+    }).compile();
     app = moduleRef.createNestApplication();
     await app.init();
   });

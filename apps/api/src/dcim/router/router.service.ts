@@ -4,6 +4,7 @@ import type { Router, RouterListResponse, RoutersQuery, UpdateRouterRequest } fr
 import { loadDeviceCoreExtras } from '@repo/device-domain';
 import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { TagAssignmentRepository } from '@repo/tags';
+import { DeviceCoreUpdateEffects } from 'src/device-telemetry/device-core-update-effects.service';
 import { RouterPresenter } from './router.presenter';
 import { RouterRecord } from './router.record';
 
@@ -12,6 +13,7 @@ export class RouterService {
   constructor(
     private readonly tagAssignments: TagAssignmentRepository,
     private readonly deviceTelemetrySync: DeviceTelemetrySync,
+    private readonly deviceCoreEffects: DeviceCoreUpdateEffects,
   ) {}
 
   async list(query: RoutersQuery): Promise<RouterListResponse> {
@@ -25,7 +27,9 @@ export class RouterService {
   }
 
   async update(deviceId: string, body: UpdateRouterRequest): Promise<Router> {
-    return this.present(RouterRecord.updateByDeviceId(deviceId, body), deviceId);
+    const { record, change } = await RouterRecord.updateByDeviceId(deviceId, body);
+    this.deviceCoreEffects.applied(change);
+    return this.present(record, deviceId);
   }
 
   async decommission(deviceId: string): Promise<void> {
@@ -37,7 +41,7 @@ export class RouterService {
     return loadDeviceCoreExtras(ActiveRecordRegistry.client, this.tagAssignments, deviceIds);
   }
 
-  private async present(pending: Promise<RouterRecord>, deviceId: string): Promise<Router> {
+  private async present(pending: RouterRecord | Promise<RouterRecord>, deviceId: string): Promise<Router> {
     const [record, extras] = await Promise.all([pending, this.extras([deviceId])]);
     return RouterPresenter.toResponse(record.data, extras(deviceId));
   }

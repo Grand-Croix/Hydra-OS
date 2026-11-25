@@ -2,7 +2,7 @@ import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import type { WorkResponse } from '@repo/bridge-agent-protocol';
+import type { WorkResponse } from '@repo/zctrl-agent-protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createResultOutbox } from '../result-outbox';
 
@@ -42,7 +42,10 @@ describe('createResultOutbox', () => {
   it('keeps an entry parked when delivery fails and retries it on the next flush', async () => {
     const outbox = createResultOutbox(dir);
     await outbox.enqueue(response('w-1'));
-    const deliver = vi.fn().mockRejectedValueOnce(new Error('bridge unreachable')).mockResolvedValue(undefined);
+    const deliver = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('zone controller unreachable'))
+      .mockResolvedValue(undefined);
 
     expect(await outbox.flush(deliver)).toBe(0);
     expect(await outbox.list()).toHaveLength(1);

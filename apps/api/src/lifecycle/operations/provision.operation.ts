@@ -2,7 +2,6 @@ import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundEx
 import { OperatingSystemSlugSchema, provisionDiskLayoutSchema } from '@repo/api-client';
 import { DeploymentType, LayerKind, RequestSource } from '@repo/database';
 import { DEFAULT_INTERRUPTIBLE_NOTICE_MS } from '@repo/lifecycle';
-import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
@@ -14,6 +13,7 @@ import {
   ReservationProvisioningService,
   type BilledProvisionLine,
 } from 'src/reservations/reservation-provisioning.service';
+import { DeviceContextService } from 'src/zctrl/device-context.service';
 import { z } from 'zod';
 import { LifecycleRepository } from '../lifecycle.repository';
 import { ProvisionDispatcher } from './provision-dispatch';

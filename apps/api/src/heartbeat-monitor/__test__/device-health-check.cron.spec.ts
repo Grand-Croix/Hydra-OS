@@ -3,10 +3,10 @@ import { DeviceRole } from '@repo/database';
 import type { Job } from 'bullmq';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { DeviceContext, DeviceContextService } from '../../brokkr-bridge/device-context.service';
-import type { BridgeQueueService } from '../../brokkr-bridge/queue/bridge-queue.service';
 import type { LoggerService } from '../../logger/logger.service';
 import type { PrismaClient } from '../../prisma/prisma.client';
+import type { DeviceContext, DeviceContextService } from '../../zctrl/device-context.service';
+import type { ZctrlQueueService } from '../../zctrl/queue/zctrl-queue.service';
 import { DeviceHealthCheckCron } from '../device-health-check.cron';
 
 const JOB = {} as Job;
@@ -17,13 +17,13 @@ const CTX: DeviceContext = {
 } as unknown as DeviceContext;
 
 function buildCron(opts?: {
-  devices?: Array<{ id: string; zoneId: string | null; networkType: unknown; interfaces: unknown[] }>;
+  devices?: Array<{ id: string; zoneId: string | null; egressType: unknown; interfaces: unknown[] }>;
   enqueueRejectsFor?: string;
   resolveRejectsFor?: string;
   enabled?: string;
   unenrolledZones?: string[];
 }) {
-  const devices = opts?.devices ?? [{ id: 'dev-1', zoneId: 'zone-1', networkType: 'STANDARD', interfaces: [] }];
+  const devices = opts?.devices ?? [{ id: 'dev-1', zoneId: 'zone-1', egressType: 'STANDARD', interfaces: [] }];
 
   const findMany = vi.fn().mockResolvedValue(devices);
   const prisma = { device: { findMany } } as unknown as PrismaClient;
@@ -34,7 +34,7 @@ function buildCron(opts?: {
     },
   );
   const isZoneEnrolled = vi.fn(async (zoneId: string) => !opts?.unenrolledZones?.includes(zoneId));
-  const bridgeQueueService = { enqueueSagaJob, isZoneEnrolled } as unknown as BridgeQueueService;
+  const zctrlQueueService = { enqueueSagaJob, isZoneEnrolled } as unknown as ZctrlQueueService;
 
   const resolveFromDevice = vi.fn(async (device: { id: string }) => {
     if (opts?.resolveRejectsFor === device.id) throw new Error('no creds');
@@ -46,7 +46,7 @@ function buildCron(opts?: {
 
   const logger = { log: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() } as unknown as LoggerService;
 
-  const cron = new DeviceHealthCheckCron(prisma, bridgeQueueService, deviceContext, configService, logger);
+  const cron = new DeviceHealthCheckCron(prisma, zctrlQueueService, deviceContext, configService, logger);
 
   const pause = vi.fn(async () => {});
   (cron as unknown as { _worker: { pause: typeof pause } })._worker = { pause };
@@ -125,8 +125,8 @@ describe('DeviceHealthCheckCron.process', () => {
     const { cron, enqueueSagaJob } = buildCron({
       enabled: 'true',
       devices: [
-        { id: 'dev-1', zoneId: 'zone-1', networkType: 'STANDARD', interfaces: [] },
-        { id: 'dev-2', zoneId: 'zone-1', networkType: 'STANDARD', interfaces: [] },
+        { id: 'dev-1', zoneId: 'zone-1', egressType: 'STANDARD', interfaces: [] },
+        { id: 'dev-2', zoneId: 'zone-1', egressType: 'STANDARD', interfaces: [] },
       ],
       resolveRejectsFor: 'dev-1',
     });
@@ -150,9 +150,9 @@ describe('DeviceHealthCheckCron.process', () => {
     const { cron, enqueueSagaJob, logger } = buildCron({
       enabled: 'true',
       devices: [
-        { id: 'dev-1', zoneId: 'zone-1', networkType: 'STANDARD', interfaces: [] },
-        { id: 'dev-2', zoneId: 'zone-1', networkType: 'STANDARD', interfaces: [] },
-        { id: 'dev-3', zoneId: 'zone-2', networkType: 'STANDARD', interfaces: [] },
+        { id: 'dev-1', zoneId: 'zone-1', egressType: 'STANDARD', interfaces: [] },
+        { id: 'dev-2', zoneId: 'zone-1', egressType: 'STANDARD', interfaces: [] },
+        { id: 'dev-3', zoneId: 'zone-2', egressType: 'STANDARD', interfaces: [] },
       ],
       unenrolledZones: ['zone-1'],
     });

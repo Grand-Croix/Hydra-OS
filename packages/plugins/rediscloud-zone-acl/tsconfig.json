@@ -1,10 +1,7 @@
 {
-  "extends": "@repo/typescript-config/nestjs.json",
-  "compilerOptions": {
-    "outDir": "./dist",
-    "rootDir": ".",
-    "lib": ["ES2022"]
-  },
-  "include": ["plugin.ts", "contract.ts", "schemas.ts", "backend/**/*.ts"],
-  "exclude": ["node_modules", "dist", "database", "**/__test__/**"]
+  // Split build: backend (CJS, consumed by apps/api) and frontend (ESM +
+  // bundler resolution, consumed by apps/web's Vite — required so @repo/ui
+  // subpath exports type-check). Shared contract.ts/schemas.ts emit in both.
+  "files": [],
+  "references": [{ "path": "./tsconfig.backend.json" }, { "path": "./tsconfig.frontend.json" }]
 }

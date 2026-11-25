@@ -1,17 +1,18 @@
 import type { DcimRackDetail, RackSummary } from '@repo/api-client';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
-import { FacilityIdBadge, RackStatusBadge } from '@repo/domain-ui/components/rack-views';
+import { RackStatusBadge } from '@repo/domain-ui/components/rack-views';
 import { RACK_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { Button } from '@repo/ui/components/button';
 import { ButtonLink } from '@repo/ui/components/button-link';
+import { HeaderFactCopy } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
-import { ChevronLeft, ChevronRight, Pencil, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Hash, Pencil, Trash2 } from 'lucide-react';
+import { EntityFact } from '~/components/entity-chip';
 import { useRack, useRackActions } from '~/components/racks/use-rack';
-import { SummaryChip } from '~/components/summary-chips';
 import { TagsEditor } from '~/components/tags-editor';
 import { tsr } from '~/lib/api';
 import { loadDetailItem } from '~/lib/load-detail';
@@ -47,17 +48,15 @@ function RackLayout() {
       {!isPending && !rack && <p className="text-text-muted py-8 text-center">Rack not found.</p>}
       {!isPending && rack && (
         <PageHeader
+          variant="detail"
           title={<TypewriterText text={rack.name} />}
-          meta={
+          meta={<RackStatusBadge status={rack.status} />}
+          facts={
             <>
-              <FacilityIdBadge facilityId={rack.facilityId} />
-              <RackStatusBadge status={rack.status} />
-              <SummaryChip kind="rackRole" summary={rack.role} empty={null} />
-              <span className="flex items-center gap-1">
-                <SummaryChip kind="region" summary={rack.zone.region} empty={null} />
-                {rack.zone.region && <ChevronRight className="text-text-muted h-3.5 w-3.5" />}
-                <SummaryChip kind="zone" summary={rack.zone} />
-              </span>
+              <HeaderFactCopy label="Facility ID" icon={Hash} value={rack.facilityId} />
+              <EntityFact label="Role" kind="rackRole" target={rack.role} />
+              <EntityFact label="Region" kind="region" target={rack.zone.region} />
+              <EntityFact label="Zone" kind="zone" target={rack.zone} />
             </>
           }
           tags={<TagsEditor key={rack.id} objectType="RACK" objectId={rack.id} />}

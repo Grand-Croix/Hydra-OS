@@ -53,6 +53,15 @@ describe('permission audit classification', () => {
     expect(isMutatingPermission(MAIN_APP_PERMISSIONS, 'organization:configure-sso')).toBe(true);
   });
 
+  it('classifies identity provider management as mutating', () => {
+    expect(isMutatingPermission(MAIN_APP_PERMISSIONS, 'organization:manage-identity-provider')).toBe(true);
+  });
+
+  it('classifies service-user management as mutating and viewing as read-only', () => {
+    expect(isMutatingPermission(MAIN_APP_PERMISSIONS, 'service-user:manage')).toBe(true);
+    expect(isMutatingPermission(MAIN_APP_PERMISSIONS, 'service-user:read')).toBe(false);
+  });
+
   it('never exposes the audit field through listAllPermissions', () => {
     const service = new RbacService({} as never, { permissions: MAIN_APP_PERMISSIONS, systemRoles: [] });
 

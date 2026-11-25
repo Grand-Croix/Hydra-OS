@@ -255,8 +255,8 @@ describe('NetplanService', () => {
     expect(yaml.endsWith('\n')).toBe(false);
   });
 
-  // bridge-sans-vrf emits a ten-space indent; served netplan must still be uniformly two-space
-  it('normalizes a VPC bridge render to two-space indentation', async () => {
+  // the bridge-sans-vrf template emits a ten-space indent; served netplan must still be uniformly two-space
+  it('normalizes a VPC zone-controller render to two-space indentation', async () => {
     mockBuild.mockResolvedValue(
       buildContext({
         role: DeviceRole.Bridge,
@@ -475,10 +475,10 @@ describe('NetplanService', () => {
   });
 
   // -------------------------------------------------------------------------
-  // VLAN tagging: Bridge role
+  // VLAN tagging: the Bridge device role
   // -------------------------------------------------------------------------
 
-  it('tags VLAN sub-interfaces for the Bridge role when prefix has a VLAN', async () => {
+  it('tags VLAN sub-interfaces for the Bridge device role when prefix has a VLAN', async () => {
     mockBuild.mockResolvedValue(
       buildContext({
         role: DeviceRole.Bridge,

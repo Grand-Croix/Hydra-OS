@@ -60,9 +60,19 @@ export const CloneSystemRoleRequestSchema = z.object({
 });
 export type CloneSystemRoleRequest = z.infer<typeof CloneSystemRoleRequestSchema>;
 
-export const UpdateRolePermissionsRequestSchema = z.object({
-  permissions: z.array(z.string()).min(1).describe('New complete set of permission keys for the role'),
-});
+export const UpdateRolePermissionsRequestSchema = z
+  .object({
+    name: z.string().min(1).max(50).optional().describe('New display name for the role'),
+    description: z.string().max(200).nullable().optional().describe('New description for the role, null clears it'),
+    permissions: z
+      .array(z.string())
+      .min(1)
+      .optional()
+      .describe('New complete set of permission keys (resource:action) for the role, replacing the existing set'),
+  })
+  .refine((body) => Object.values(body).some((value) => value !== undefined), {
+    message: 'At least one updatable field must be provided',
+  });
 export type UpdateRolePermissionsRequest = z.infer<typeof UpdateRolePermissionsRequestSchema>;
 
 export const AssignRoleRequestSchema = z.object({

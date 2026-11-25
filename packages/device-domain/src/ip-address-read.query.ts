@@ -19,8 +19,6 @@ export const IP_ADDRESS_READ_SELECT = Prisma.sql`
     ip."dnsName",
     ip."organizationId",
     ip."vrfId",
-    ip."assignedObjectType",
-    ip."assignedObjectId",
     ip."interfaceId",
     ip."natInsideId",
     ip."createdAt",
@@ -80,8 +78,6 @@ export interface IpAddressReadRow {
   dnsName: string | null;
   organizationId: string;
   vrfId: string | null;
-  assignedObjectType: IpAddressRead['assignedObjectType'];
-  assignedObjectId: string | null;
   interfaceId: string | null;
   natInsideId: string | null;
   createdAt: Date;

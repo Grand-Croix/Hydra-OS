@@ -9,7 +9,7 @@ import { Plus } from 'lucide-react';
 import { entityIcon } from '~/components/entity-chip';
 import { PrefixTable } from '~/components/prefixes/prefix-table';
 import { PrefixTreeView } from '~/components/prefixes/prefix-tree-view';
-import { PREFIX_GROUP_TABS } from '~/lib/listing-tabs';
+import { ADDRESSING_GROUP_TABS } from '~/lib/listing-tabs';
 
 const PrefixIcon = entityIcon('prefix');
 
@@ -50,7 +50,7 @@ function PrefixesPage() {
           </>
         }
       >
-        <ListingTabs tabs={PREFIX_GROUP_TABS} />
+        <ListingTabs tabs={ADDRESSING_GROUP_TABS} />
       </PageHeader>
       {view === 'tree' ? (
         <PrefixTreeView />

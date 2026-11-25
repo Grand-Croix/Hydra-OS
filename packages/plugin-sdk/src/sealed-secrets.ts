@@ -65,7 +65,7 @@ export type PluginSecretRevealStatus =
 /** @experimental */
 export interface PluginWriteZoneSecretRequest {
   zoneId: string;
-  /** A `ZoneSecretPurpose` (SNMP_DEFAULT, NETRIS_CREDENTIALS, THANOS_CREDENTIALS). */
+  /** A `ZoneSecretPurpose` (SNMP_DEFAULT, NETRIS_CREDENTIALS, THANOS_CREDENTIALS, SNMP_PDU, SNMP_SWITCH, REDISCLOUD_ZONE_ACL). */
   purpose: string;
   /** A `DeviceSecretKind`. */
   kind: string;
@@ -85,12 +85,12 @@ export interface PluginSealedSecrets {
   /** Every stored version of the device's secrets, newest first per purpose; stale-key versions show as invalidated. */
   listDeviceSecretVersions(input: { deviceId: string }): Promise<PluginSecretVersion[]>;
 
-  /** Queue the version to the zone bridge to open; poll `getDeviceSecretRevealStatus` with the returned id. */
+  /** Queue the version to the zone's zone controller to open; poll `getDeviceSecretRevealStatus` with the returned id. */
   requestDeviceSecretReveal(
     input: PluginRequestDeviceSecretRevealRequest,
   ): Promise<{ requestId: string; status: 'pending' }>;
 
-  /** Read the bridge's reply. A ready reply is consumed by this call. */
+  /** Read the zone controller's reply. A ready reply is consumed by this call. */
   getDeviceSecretRevealStatus(input: PluginDeviceSecretRevealStatusRequest): Promise<PluginSecretRevealStatus>;
 
   /** Seal `secret` to the zone as the purpose's next version; `created` is false when `ifAbsent` reused one (404 unknown zone). */
@@ -99,7 +99,7 @@ export interface PluginSealedSecrets {
   /** Every stored version of the zone's secrets, newest first per purpose; stale-key versions show as invalidated. */
   listZoneSecretVersions(input: { zoneId: string }): Promise<PluginSecretVersion[]>;
 
-  /** Queue a zone-secret version to the zone bridge to open; poll `getZoneSecretRevealStatus` with the returned id. */
+  /** Queue a zone-secret version to the zone's zone controller to open; poll `getZoneSecretRevealStatus` with the returned id. */
   requestZoneSecretReveal(input: {
     zoneId: string;
     purpose: string;
@@ -107,7 +107,7 @@ export interface PluginSealedSecrets {
     actor: PluginSecretActor;
   }): Promise<{ requestId: string; status: 'pending' }>;
 
-  /** Read the bridge's reply for the requesting actor. A ready reply is consumed by this call. */
+  /** Read the zone controller's reply for the requesting actor. A ready reply is consumed by this call. */
   getZoneSecretRevealStatus(input: {
     zoneId: string;
     requestId: string;

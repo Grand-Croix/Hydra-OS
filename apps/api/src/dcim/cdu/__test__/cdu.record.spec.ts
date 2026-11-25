@@ -33,7 +33,7 @@ describe('CduRecord', () => {
     description: null,
     role: DeviceRole.CDU,
     status: DeviceStatus.ACTIVE,
-    networkType: null,
+    egressType: null,
     architecture: null,
     uefiBoot: null,
     secureBootEnabled: null,

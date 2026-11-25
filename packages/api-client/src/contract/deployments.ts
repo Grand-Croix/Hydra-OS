@@ -196,7 +196,7 @@ export const deploymentsRoutes = c.router({
     },
     summary: 'Get SOL logs for provision or reprovision job',
     description:
-      'Retrieves serial-over-LAN (SOL) logs streamed by the bridge during provisioning. Returns the log entries inline along with a flag indicating whether streaming is complete.',
+      'Retrieves serial-over-LAN (SOL) logs streamed by the zone controller during provisioning. Returns the log entries inline along with a flag indicating whether streaming is complete.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -221,7 +221,7 @@ export const deploymentsRoutes = c.router({
     path: '/deployments/:id/jobs/:jobId/events',
     pathParams: z.object({
       id: z.string(),
-      jobId: z.string().uuid().describe('Lifecycle job id; equals the plan_id the bridge reports on'),
+      jobId: z.string().uuid().describe('Lifecycle job id; equals the plan_id the zone controller reports on'),
     }),
     responses: {
       ...authedRoleGatedErrorResponses,
@@ -230,7 +230,7 @@ export const deploymentsRoutes = c.router({
     },
     summary: 'List the step events of one deployment lifecycle job',
     description:
-      'Saga step events of one lifecycle job on this deployment, oldest first and capped, as the renting customer may see them: step results and bridge error text are omitted.',
+      'Saga step events of one lifecycle job on this deployment, oldest first and capped, as the renting customer may see them: step results and zone controller error text are omitted.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 

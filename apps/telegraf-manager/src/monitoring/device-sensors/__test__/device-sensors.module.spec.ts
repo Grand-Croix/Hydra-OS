@@ -1,4 +1,5 @@
-// proves each zone setting the manager applies wins over its env fallback, and a null zone value keeps the env one.
+// proves each zone setting the manager applies wins over its env fallback, and a null zone value keeps the env one;
+// the redfish and ipmi trackers are built in that order and the reported tier is the most severe of both and the zone controller's
 import { zoneTelegrafConfigSchema, type HostConcurrencyLimits, type TierThresholds } from '@repo/monitoring-common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,15 +13,18 @@ const captured = vi.hoisted(() => ({
   deps: { probeTimeoutSeconds: (): unknown => null, tierOf: (_deviceId: string): unknown => null },
   trackerTierOf: vi.fn(),
   trackerHas: vi.fn(),
+  sourceTiers: [] as string[],
 }));
 
 vi.mock('@repo/monitoring-common', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@repo/monitoring-common')>()),
   MonitoringTierTracker: class {
+    private readonly index = captured.sourceTiers.length;
     constructor(thresholds: () => TierThresholds) {
       captured.thresholds = thresholds;
+      captured.sourceTiers.push('');
     }
-    tierOf = captured.trackerTierOf;
+    tierOf = (...args: unknown[]) => captured.sourceTiers[this.index] || captured.trackerTierOf(...args);
     has = captured.trackerHas;
   },
   HostConcurrencyGovernor: class {
@@ -79,19 +83,20 @@ function build(zone: boolean): DeviceSensorsService {
 }
 
 beforeEach(() => {
+  captured.sourceTiers.length = 0;
   captured.trackerTierOf.mockReset().mockReturnValue('full');
   captured.trackerHas.mockReset().mockReturnValue(true);
 });
 
 describe('buildDeviceSensorsService reported tier', () => {
-  it('reports no tier for a device neither the bridge nor a probe has an outcome for, so the hub shows it as unknown', () => {
+  it('reports no tier for a device neither the zone controller nor a probe has an outcome for, so the hub shows it as unknown', () => {
     captured.trackerHas.mockReturnValue(false);
     buildDeviceSensorsService(new TargetRegistry(), ENV);
 
     expect(captured.deps.tierOf('dev-1')).toBeNull();
   });
 
-  it("reports the bridge's tier alone until a probe has an outcome for the device", () => {
+  it("reports the zone controller's tier alone until a probe has an outcome for the device", () => {
     captured.trackerHas.mockReturnValue(false);
     const registry = new TargetRegistry();
     registry.upsert({ device_id: 'dev-1', monitoring_tier: 'unauthorized' });
@@ -99,10 +104,36 @@ describe('buildDeviceSensorsService reported tier', () => {
 
     expect(captured.deps.tierOf('dev-1')).toBe('unauthorized');
   });
+
+  it('reports the ipmi tier when ipmi is failing and redfish is healthy, so one source cannot hide the other', () => {
+    buildDeviceSensorsService(new TargetRegistry(), ENV);
+    captured.sourceTiers[0] = 'full';
+    captured.sourceTiers[1] = 'suspended';
+
+    expect(captured.deps.tierOf('dev-1')).toBe('suspended');
+  });
+
+  it('reports the redfish tier when redfish is failing and ipmi is healthy', () => {
+    buildDeviceSensorsService(new TargetRegistry(), ENV);
+    captured.sourceTiers[0] = 'unauthorized';
+    captured.sourceTiers[1] = 'full';
+
+    expect(captured.deps.tierOf('dev-1')).toBe('unauthorized');
+  });
+
+  it("keeps the zone controller's tier when it is more severe than both of the manager's own", () => {
+    const registry = new TargetRegistry();
+    registry.upsert({ device_id: 'dev-1', monitoring_tier: 'unauthorized' });
+    buildDeviceSensorsService(registry, ENV);
+    captured.sourceTiers[0] = 'full';
+    captured.sourceTiers[1] = 'degraded';
+
+    expect(captured.deps.tierOf('dev-1')).toBe('unauthorized');
+  });
 });
 
 describe('buildDeviceSensorsService zone overrides', () => {
-  it('uses the env fallbacks while the bridge has forwarded no zone config', () => {
+  it('uses the env fallbacks while the zone controller has forwarded no zone config', () => {
     build(false);
     captured.deps.tierOf('dev-1');
 

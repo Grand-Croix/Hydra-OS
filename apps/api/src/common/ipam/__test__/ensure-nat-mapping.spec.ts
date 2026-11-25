@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ensureNatMapping } from '../ensure-nat-mapping';
 
 type InsideRow = { id: string };
-type OutsideRow = { id: string; natInsideId: string | null };
+type OutsideRow = { id: string; natInsideId: string | null; reserved?: boolean };
 
 const makeTx = (inside: InsideRow[], outside: OutsideRow[]) => ({
   $queryRaw: vi.fn().mockResolvedValueOnce(inside).mockResolvedValueOnce(outside),
@@ -55,6 +55,19 @@ describe('ensureNatMapping', () => {
     });
   });
 
+  it('never re-points an outside row reserved as a prefix gateway', async () => {
+    const tx = makeTx([{ id: 'inside-1' }], [{ id: 'out-1', natInsideId: 'old-inside', reserved: true }]);
+    expect(await ensureNatMapping(tx, params)).toBe('outside-in-use');
+    expect(tx.ipAddress.update).not.toHaveBeenCalled();
+  });
+
+  it('resolves the reserved flag from the Gateway table', async () => {
+    const tx = makeTx([{ id: 'inside-1' }], []);
+    await ensureNatMapping(tx, params);
+    const outsideQuery = tx.$queryRaw.mock.calls[1]?.[0] as { strings: string[]; values: unknown[] };
+    expect(outsideQuery.strings.join('')).toContain('FROM "Gateway"');
+  });
+
   it('scopes the inside lookup to the device, not the whole organization', async () => {
     const tx = makeTx([{ id: 'inside-1' }], []);
     await ensureNatMapping(tx, params);
@@ -69,6 +82,5 @@ describe('ensureNatMapping', () => {
     const outsideQuery = tx.$queryRaw.mock.calls[1]?.[0] as { strings: string[]; values: unknown[] };
     const sql = outsideQuery.strings.join('');
     expect(sql).toContain('"interfaceId" IS NULL');
-    expect(sql).toContain('"assignedObjectId" IS NULL');
   });
 });

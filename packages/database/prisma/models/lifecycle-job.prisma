@@ -23,6 +23,8 @@ model LifecycleJob {
 
   // Grace deadline for interruptible ops (phase SCHEDULED).
   scheduledAt       DateTime?
+  // First entry into DISPATCHED; outcome events measure durationMs from here.
+  dispatchedAt      DateTime?
   // Watchdog deadline while AWAITING_PHONE_HOME; missing the callback fails the job.
   phoneHomeDeadline DateTime?
 

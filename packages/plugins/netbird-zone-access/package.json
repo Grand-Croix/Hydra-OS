@@ -1,5 +1,6 @@
 {
   "name": "@hydrahost/plugin-netbird-zone-access",
+  "private": true,
   "version": "0.1.0",
   "license": "Apache-2.0",
   "main": "./dist/cjs/plugin.js",
@@ -52,6 +53,7 @@
     "plugin-frontend.ts",
     "contract.ts",
     "schemas.ts",
+    "ledger-kinds.ts",
     "backend",
     "frontend"
   ],

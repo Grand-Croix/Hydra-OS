@@ -14,7 +14,7 @@ export const DeviceSecretPurposeSchema = zodEnumFromPrisma(DeviceSecretPurpose).
   'What the secret authenticates to (scales: SWITCH, PDU…).',
 );
 
-// The purposes the bridge consumes as atoms and the hub's own operator routes accept.
+// The purposes the zone controller consumes as atoms and the hub's own operator routes accept.
 export const PersistedDeviceSecretPurposeSchema = z
   .enum([DeviceSecretPurpose.BMC, DeviceSecretPurpose.CONSOLE, DeviceSecretPurpose.SNMP])
   .describe('Operator-managed secret purpose stored as versioned device secrets.');
@@ -35,7 +35,7 @@ export const StoredDeviceSecretPurposeSchema = z
 export type StoredDeviceSecretPurpose = z.infer<typeof StoredDeviceSecretPurposeSchema>;
 
 export const ZoneSecretPurposeSchema = zodEnumFromPrisma(ZoneSecretPurpose).describe(
-  'What the zone secret authenticates to: SNMP_DEFAULT {community}, NETRIS_CREDENTIALS {address, username, password}, THANOS_CREDENTIALS {url, username, password}, SNMP_PDU and SNMP_SWITCH the zone SNMP default in the shape of its kind (SNMP_V3 or SNMP_V2C).',
+  'What the zone secret authenticates to: SNMP_DEFAULT {community}, NETRIS_CREDENTIALS {address, username, password}, THANOS_CREDENTIALS {url, username, password}, SNMP_PDU and SNMP_SWITCH the zone SNMP default in the shape of its kind (SNMP_V3 or SNMP_V2C), REDISCLOUD_ZONE_ACL {redis_url, prefix, encryption_key}.',
 );
 export type ZoneSecretPurposeValue = z.infer<typeof ZoneSecretPurposeSchema>;
 
@@ -71,6 +71,17 @@ const ZONE_SECRET_SHAPES: Record<Exclude<ZoneSecretPurposeValue, 'SNMP_PDU' | 'S
     username: z.string().min(1).describe('Thanos username.'),
     password: z.string().min(1).describe('Thanos password.'),
   }),
+  REDISCLOUD_ZONE_ACL: z.object({
+    redis_url: z
+      .string()
+      .min(1)
+      .describe('Full redis[s]://user:pass@host:port URL the zone controller dials, ACL user embedded.'),
+    prefix: z.string().min(1).describe('Redis key prefix the zone controller scopes its keys under; the zone id.'),
+    encryption_key: z
+      .string()
+      .min(1)
+      .describe('Symmetric key the zone controller uses to encrypt values before writing them.'),
+  }),
 };
 
 /** Checks the zone-secret material carries the keys its purpose's consumer reads. */
@@ -84,7 +95,7 @@ export function refineZoneSecretMaterial(
   if (body.purpose !== ZoneSecretPurpose.SNMP_PDU && body.purpose !== ZoneSecretPurpose.SNMP_SWITCH) {
     shapeSchema = ZONE_SECRET_SHAPES[body.purpose];
   } else {
-    // the bridge serves snmp defaults by kind, so the material must match the kind it is stored as
+    // the zone controller serves snmp defaults by kind, so the material must match the kind it is stored as
     const snmpKind = SnmpDeviceSecretKindSchema.safeParse(body.kind);
     if (!snmpKind.success) {
       ctx.addIssue({
@@ -138,7 +149,7 @@ export const SecretVersionFieldsSchema = z.object({
     .describe('Set when the sealing zone-key generation was superseded — the secret is unopenable and needs re-entry.'),
 });
 
-// The bridge parses BMC/USER as exactly {user, pass}; anything looser breaks BMC operations at the bridge.
+// The zone controller parses BMC/USER as exactly {user, pass}; anything looser breaks BMC operations at the zone controller.
 const BmcUserSecretSchema = z
   .object({
     user: z.string().min(1).describe('BMC username.'),
@@ -210,7 +221,9 @@ export const ZoneSnmpCredentialsResponseSchema = z.object({
   written: z.number().int().describe('Devices without their own SNMP secret that now use the zone default.'),
   failed: z
     .array(z.string())
-    .describe('Ids of devices the default could not be pushed to; their bridge picks it up on its next lookup.'),
+    .describe(
+      'Always empty: the default is one zone atom the zone controllers read, so there is no per-device push to fail. Kept for response compatibility.',
+    ),
 });
 
 const SNMP_SECRET_SCHEMAS: Record<z.infer<typeof SnmpDeviceSecretKindSchema>, z.ZodTypeAny> = {
@@ -218,7 +231,7 @@ const SNMP_SECRET_SCHEMAS: Record<z.infer<typeof SnmpDeviceSecretKindSchema>, z.
   SNMP_V2C: SnmpV2cSecretSchema,
 };
 
-/** Pairs SNMP with the SNMP kinds and checks the material shape the bridge parses; other pairs stay free-form. */
+/** Pairs SNMP with the SNMP kinds and checks the material shape the zone controller parses; other pairs stay free-form. */
 export function refineDeviceSecretMaterial(
   // Optional fields so schemas compiled without strictNullChecks (plugins-config) can pass their inferred body.
   body: { purpose?: StoredDeviceSecretPurpose; kind?: DeviceSecretKindValue; secret?: Record<string, string> },
@@ -292,13 +305,15 @@ export const DeviceSecretWriteRequestSchema = deviceSecretWriteBodySchema(Persis
 
 export const DeviceSecretRevealRequestResponseSchema = z.object({
   requestId: z.string().uuid().describe('Poll the reveal-status endpoint with this id until status is ready.'),
-  status: z.literal('pending').describe('The reveal was queued to the zone bridge; poll for the result.'),
+  status: z.literal('pending').describe('The reveal was queued to the zone controller; poll for the result.'),
 });
 
 export const DeviceSecretRevealStatusResponseSchema = z
   .discriminatedUnion('status', [
     z.object({
-      status: z.literal('pending').describe('The bridge round trip is still in flight, within 45 s of the request.'),
+      status: z
+        .literal('pending')
+        .describe('The zone controller round trip is still in flight, within 45 s of the request.'),
       secret: z.null().describe('Always null while pending.'),
     }),
     z.object({
@@ -333,12 +348,12 @@ export const DeviceSecretAuditEventSchema = z.object({
   kind: DeviceSecretKindSchema.nullable().describe('Secret kind the event concerns, if applicable.'),
   version: z.number().int().nullable().describe('Secret version the event concerns, if applicable.'),
   actorType: DeviceSecretAuditActorTypeSchema,
-  actor: z.string().nullable().describe('User id / bridge id / null — not an FK. Kept raw for forensics.'),
+  actor: z.string().nullable().describe('User id / zone controller id / null — not an FK. Kept raw for forensics.'),
   actorDisplay: z
     .string()
     .nullable()
     .describe(
-      'Human-friendly actor label: user email for USER, data center name for BRIDGE when the actor id maps to a zone. Null when unresolved (e.g. deleted user) — fall back to the raw actor id.',
+      'Human-friendly actor label: user email for USER, data center name for the stored `BRIDGE` actor (a zone controller) when the actor id maps to a zone. Null when unresolved (e.g. deleted user) — fall back to the raw actor id.',
     ),
   requestId: z.string().nullable().describe('Reveal/dispatch correlation id, if applicable.'),
   createdAt: z.coerce.date().describe('When the event was recorded.'),

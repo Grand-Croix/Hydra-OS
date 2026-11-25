@@ -1,8 +1,3 @@
-/**
- * Credentials that reach a live third party. In sandbox mode every one must be unset or empty.
- * The list mirrors the credential keys of secretspec.toml [profiles.default] (sandbox-contract.test.ts
- * holds that contract), nomad/brokkr.env.tpl, and the admin env in nomad/instance.hcl.
- */
 export const SANDBOX_REFUSED_KEYS = [
   'OPENMETER_API_KEY',
   'VAULT_APP_ROLE_ID',
@@ -19,11 +14,15 @@ export const SANDBOX_REFUSED_KEYS = [
   'HUBSPOT_ACCESS_TOKEN',
   'SALESFORCE_CLIENT_SECRET',
   'NETBIRD_API_TOKEN',
+  'REDISCLOUD_API_KEY',
+  'REDISCLOUD_API_SECRET',
   'COMMERCE_API_KEY',
   'GRAVWELL_API_TOKEN',
+  'CONNECT_ADMIN_KEY',
   'GOOGLE_MAPS_API_KEY',
   'RADAR_SECRET_KEY',
   'NOMAD_TOKEN',
+  'NETRIS_PASSWORD',
   'STRIPE_API_SECRET',
   'PG_TOKEN',
 ] as const;
@@ -33,7 +32,7 @@ export const SANDBOX_REQUIRED_KEYS = ['DATABASE_URL', 'REDIS_URL'] as const;
 
 export type SandboxEnv = Readonly<Record<string, string | undefined>>;
 
-/** True when the process runs as a Valkyrie sandbox: no billing, no live third-party call. */
+/** True when the process runs as a sandbox instance: no billing, no live third-party call. */
 export function isSandbox(env: SandboxEnv): boolean {
   return env.BROKKR_SANDBOX === 'true';
 }

@@ -39,7 +39,7 @@ allowlist (notably GPL/AGPL/LGPL/SSPL or an unresolved "Unknown"), or drift of
 
 The allowlist applies to **npm production dependencies resolved from `pnpm-lock.yaml`** — that is
 the only thing `pnpm licenses:check` reads. It does not see the third-party **boot artifacts** the
-bridge ships (GNU GRUB, iPXE, static curl), which are built from upstream source or redistributed
+zone controller image ships (GNU GRUB, iPXE, static curl), which are built from upstream source or redistributed
 as upstream release binaries rather than installed by pnpm.
 
 Bundled boot artifacts are a separate category and GPL is **permitted** there — GRUB is

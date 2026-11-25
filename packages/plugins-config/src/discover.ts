@@ -18,6 +18,7 @@ export interface DiscoveredPackage {
   // from the package's own package.json, so a package without a backend manifest still has one
   version: string;
   installedIn: InstalledIn;
+  usesRecords: boolean;
   manifest: PluginManifest<z.ZodTypeAny | undefined> | undefined;
   // a statically disabled package that failed to load; its manifest holds only the id and version
   stub?: true;
@@ -38,6 +39,7 @@ export interface PackageKey {
   meta: HydraosPackageMeta;
   packageJson: string;
   installedIn: InstalledIn;
+  usesRecords: boolean;
 }
 
 export interface CandidateOptions {
@@ -60,6 +62,15 @@ export const HUB_SDK_VERSION = packageVersionSchema.parse(
 ).version;
 const sdkPeerSchema = z.object({ peerDependencies: z.record(z.string()).optional().catch(undefined) });
 const hydraosKeySchema = z.object({ hydraos: z.unknown() });
+
+export const RECORDS_PACKAGE = '@repo/active-record';
+const dependencyList = z.record(z.unknown()).optional().catch(undefined);
+// a listed name counts whatever its value; a dev dependency is absent from a production install, so it does not
+const productionDependenciesSchema = z.object({
+  dependencies: dependencyList,
+  peerDependencies: dependencyList,
+  optionalDependencies: dependencyList,
+});
 
 export function readPackageKeys(options: CandidateOptions): PackageKey[] {
   const { logger, root } = options;
@@ -85,7 +96,7 @@ export function readPackageKeys(options: CandidateOptions): PackageKey[] {
       if (layer !== undefined) throw new Error(`${name} is listed in ${layer} but has no hydraos key`);
       continue;
     }
-    keys.push({ name, meta, packageJson, installedIn });
+    keys.push({ name, meta, packageJson, installedIn, usesRecords: listsRecords(pkg) });
   }
   return keys;
 }
@@ -101,6 +112,7 @@ export function discoverPackages(options: DiscoverOptions): DiscoveredPackage[] 
     meta: key.meta,
     version: packageVersion(key) ?? '',
     installedIn: key.installedIn,
+    usesRecords: key.usesRecords,
     ...(key.meta.backend === undefined ? { manifest: undefined } : manifestOrStub(options, key, key.meta.backend)),
   }));
 }
@@ -155,6 +167,13 @@ function assertSdkRange(name: string, pkg: unknown): void {
   if (!semver.satisfies(HUB_SDK_VERSION, range, { includePrerelease: true })) {
     throw new Error(`${name} needs ${SDK_PACKAGE} ${range}, but ${hub}`);
   }
+}
+
+function listsRecords(pkg: unknown): boolean {
+  const lists = productionDependenciesSchema.parse(pkg);
+  return [lists.dependencies, lists.peerDependencies, lists.optionalDependencies].some(
+    (names) => names !== undefined && Object.hasOwn(names, RECORDS_PACKAGE),
+  );
 }
 
 function hasHydraosKey(pkg: unknown): boolean {

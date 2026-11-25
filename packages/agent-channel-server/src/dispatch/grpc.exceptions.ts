@@ -76,7 +76,7 @@ export class AgentVersionMismatch extends Error {
 
   constructor(device_id: string, actual: string, expected: string) {
     super(
-      `agent on device ${device_id} reports version ${JSON.stringify(actual)}; bridge expects ${JSON.stringify(expected)}`,
+      `agent on device ${device_id} reports version ${JSON.stringify(actual)}; the zone controller expects ${JSON.stringify(expected)}`,
     );
     this.name = 'AgentVersionMismatch';
     this.device_id = device_id;

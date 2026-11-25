@@ -3,8 +3,8 @@ import { createLoggerMock } from 'src/common/logger-test-utils';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { REDIS_CLIENT } from '../../common/redis';
-import { BridgeAlertingService } from '../bridge-alerting.service';
 import { HeartbeatMonitorService } from '../heartbeat-monitor.service';
+import { ZctrlAlertingService } from '../zctrl-alerting.service';
 import { ZoneAlertingService } from '../zone-alerting.service';
 import { ZoneFlapAlertingService } from '../zone-flap-alerting.service';
 import { ZoneFlapDetectionService } from '../zone-flap-detection.service';
@@ -81,7 +81,7 @@ describe('HeartbeatMonitorService — zone metrics', () => {
         { provide: REDIS_CLIENT, useValue: { scan, hgetall: vi.fn().mockResolvedValue({}) } },
         { provide: ZoneAlertingService, useValue: { sendZoneOfflineAlert } },
         { provide: ZoneFlapAlertingService, useValue: { checkAndAlertIfFlapping } },
-        { provide: BridgeAlertingService, useValue: { reconcileBridgePresence: vi.fn().mockResolvedValue(undefined) } },
+        { provide: ZctrlAlertingService, useValue: { reconcileZctrlPresence: vi.fn().mockResolvedValue(undefined) } },
         { provide: 'LoggerServiceHeartbeatMonitorService', useValue: createLoggerMock() },
       ],
     }).compile();
@@ -104,7 +104,7 @@ describe('HeartbeatMonitorService — zone metrics', () => {
       prior: [],
     });
 
-    await service.checkBridgePresence();
+    await service.checkZctrlPresence();
 
     expect(counterAdd).toHaveBeenCalledExactlyOnceWith('brokkr.zone.status_changes', 1, {
       to: 'online',
@@ -120,7 +120,7 @@ describe('HeartbeatMonitorService — zone metrics', () => {
       knownOnline: [{ zoneId: 'zone-a', zone: { name: 'A' } }],
     });
 
-    await service.checkBridgePresence();
+    await service.checkZctrlPresence();
 
     expect(counterAdd).not.toHaveBeenCalled();
   });
@@ -129,7 +129,7 @@ describe('HeartbeatMonitorService — zone metrics', () => {
     primeSweep({ knownOnline: [{ zoneId: 'zone-b', zone: { name: 'B' } }] });
     checkAndAlertIfFlapping.mockResolvedValue(false);
 
-    await service.checkBridgePresence();
+    await service.checkZctrlPresence();
 
     expect(counterAdd).toHaveBeenCalledExactlyOnceWith('brokkr.zone.status_changes', 1, {
       to: 'offline',
@@ -141,7 +141,7 @@ describe('HeartbeatMonitorService — zone metrics', () => {
     primeSweep({ knownOnline: [{ zoneId: 'zone-b', zone: { name: 'B' } }] });
     checkAndAlertIfFlapping.mockResolvedValue(true);
 
-    await service.checkBridgePresence();
+    await service.checkZctrlPresence();
 
     expect(counterAdd).toHaveBeenCalledExactlyOnceWith('brokkr.zone.status_changes', 1, {
       to: 'offline',
@@ -181,7 +181,7 @@ describe('HeartbeatMonitorService — zone metrics', () => {
         zones: [{ id: 'zone-a', name: 'A' }],
         knownOnline: [{ zoneId: 'zone-b', zone: { name: 'B' } }],
       });
-      await service.checkBridgePresence();
+      await service.checkZctrlPresence();
 
       const observe = vi.fn();
       gaugeCallbacks.get('brokkr.zones.online')?.({ observe });

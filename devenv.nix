@@ -86,6 +86,12 @@ let
   # profiles (remoteInfra.enable), where only hub-api + hub-web run against remote infra.
   localStack = !config.remoteInfra.enable;
 
+  privateAppModules = map (name: ./apps + "/${name}/devenv.nix") (
+    builtins.filter (name: builtins.pathExists (./apps + "/${name}/devenv.nix")) (
+      builtins.attrNames (builtins.readDir ./apps)
+    )
+  );
+
   # upstream's own supportsWantedBy (src/modules/tasks.nix): below 2.3.2 the CLI ignores the
   # wantedBy fix for cachix/devenv#3184, so the shell-entry task guards stay on for it.
   cliHonorsWantedBy =
@@ -118,7 +124,9 @@ in
   ]
   ++ lib.optionals (builtins.pathExists ./stack.local.nix) [ ./stack.local.nix ]
   ++ lib.optionals (builtins.pathExists ./env.local.nix) [ ./env.local.nix ]
-  ++ lib.optionals (builtins.pathExists ./stack.slot.nix) [ ./stack.slot.nix ];
+  ++ lib.optionals (builtins.pathExists ./stack.slot.nix) [ ./stack.slot.nix ]
+  # Private apps, absent from the public mirror, register their devenv wiring as apps/<name>/devenv.nix.
+  ++ privateAppModules;
 
   # upstream tagged v2.4.0 with src/modules/latest-version still reading 2.3.1, so the built-in
   # update check nags for a release that does not exist. Track the tag the lock actually pins.
@@ -246,7 +254,7 @@ in
     HUB_DATABASE_URL = lib.mkOptionDefault pgUrl;
     BRIDGE_REDIS_URL = lib.mkOptionDefault P.urls.redis;
 
-    # org UUID — single source (config.identity.orgId) the hub (BROKKR_ADMIN_ORG_ID) and the sim
+    # org UUID — single source (config.identity.orgId) the hub (HYDRAOS_OPERATOR_ORG_ID) and the sim
     # (SimSettings.hydrahost_org_id, env SIM_HYDRAHOST_ORG_ID) both derive from, so they can't diverge.
     SIM_HYDRAHOST_ORG_ID = lib.mkOptionDefault config.identity.orgId;
 
@@ -702,7 +710,7 @@ in
       ( export PYTHONPATH="${repoRoot}/apps/local-sim/scripts''${PYTHONPATH:+:$PYTHONPATH}"
         cd "${repoRoot}/apps/local-sim" && python -m local.fleet nuke ) || true
       # Sweep brokkr-owned stragglers: a leftover session virtqemud (fleet nuke's virsh auto-spawns a
-      # transient `virtqemud --timeout=120` that would hold the pidfile lock into the next `task up`),
+      # transient `virtqemud --timeout=120` that the next `task up` would adopt until it idles out),
       # plus any orphaned dist/main / BMC daemons. Same shared reaper `task down` runs. --post-down:
       # the daemon exit was awaited above, so drop the ancestry exemption. Reap BEFORE stack-wipe-data
       # so an orphaned postgres/redis outliving `processes down` is killed before its data dir is rm'd.
@@ -872,6 +880,9 @@ in
       if process-compose -U -u "$PC_SOCK" process list -o json >/dev/null 2>&1; then
         echo "→ stack already running — devenv up -d skipped (task down first to recreate)."
       else
+        # hub-api and spoke run this build inside their readiness window, and a first build
+        # outlasts it on every restart. here no probe is counting; the chain then finds it done.
+        ( cd "$DEVENV_ROOT" && devenv tasks run hub:init apps:init --show-output )
         ( cd "$DEVENV_ROOT" && devenv up -d )
       fi
       # `devenv up -d` returns before process-compose is listening; wait for the socket so

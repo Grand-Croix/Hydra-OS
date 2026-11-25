@@ -31,7 +31,7 @@ message AgentUpgradeInput {
   string sha256 = 2;
 
   // Semver (or commit-SHA) version the bundle should report after
-  // restart; used for post-upgrade verification by the bridge's
+  // restart; used for post-upgrade verification by the zone controller's
   // version gate on the next dispatch.
   string expected_version = 3;
 

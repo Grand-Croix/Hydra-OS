@@ -4,7 +4,18 @@ description: 'The reference plugin: a Postgres schema, a typed endpoint, a dashb
 order: 1
 ---
 
-The `hello-world` plugin is the reference for new plugins. It owns the `plugin_hello_world` schema, serves `GET /plugins/hello-world/greetings`, and adds a dashboard widget and two sidebar entries.
+The `hello-world` plugin is the reference for new plugins. It owns the `plugin_hello_world` schema, serves `GET /plugins/hello-world/greetings`, and adds a dashboard widget and three sidebar entries.
+
+## Pages
+
+The pages of the plugin are the entries of one route table, below `/plugins/hello-world`:
+
+| Path             | What it shows                                                       |
+| ---------------- | ------------------------------------------------------------------- |
+| `/`              | The overview. A route loader reads the greetings before it renders. |
+| `/about`         | A lazy page. Its code loads on the first visit.                     |
+| `/topics`        | A layout with a counter. It stays mounted between topics.           |
+| `/topics/$topic` | One topic, rendered inside the layout.                              |
 
 ## Settings
 

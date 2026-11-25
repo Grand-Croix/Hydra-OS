@@ -1,14 +1,14 @@
 import type { Provider } from '@repo/api-client';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { PROVIDER_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
-import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
+import { HeaderFact, HeaderFactLink } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
-import { Pencil, Trash2 } from 'lucide-react';
+import { Code, Pencil, Spline, Trash2, Waypoints } from 'lucide-react';
 import { OperatorOnly } from '~/components/operator-only';
 import { tsr } from '~/lib/api';
 
@@ -45,13 +45,30 @@ function ProviderLayout() {
       {!isPending && !provider && <p className="text-text-muted py-8 text-center">Provider not found.</p>}
       {provider && (
         <PageHeader
+          variant="detail"
           title={<TypewriterText text={provider.name} />}
-          description={provider.description ?? undefined}
-          meta={
+          description={provider.description}
+          facts={
             <>
-              <Badge variant="secondary">Circuits {provider.circuitCount}</Badge>
-              <Badge variant="secondary">Networks {provider.networkCount}</Badge>
-              <span>Slug: {provider.slug}</span>
+              <HeaderFactLink
+                to="/circuits/providers/$providerId/circuits"
+                params={{ providerId }}
+                label="Circuits"
+                icon={Spline}
+              >
+                {provider.circuitCount}
+              </HeaderFactLink>
+              <HeaderFactLink
+                to="/circuits/providers/$providerId/networks"
+                params={{ providerId }}
+                label="Networks"
+                icon={Waypoints}
+              >
+                {provider.networkCount}
+              </HeaderFactLink>
+              <HeaderFact label="Slug" icon={Code}>
+                {provider.slug}
+              </HeaderFact>
             </>
           }
           actions={

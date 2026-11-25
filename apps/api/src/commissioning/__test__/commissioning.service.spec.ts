@@ -13,10 +13,10 @@ import {
 } from '@repo/database';
 import { LifecycleJobRecord } from '@repo/lifecycle';
 import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
-import { SCAN_STEP_FAILED_MESSAGE } from 'src/brokkr-bridge/lifecycle/network-scan.messages';
+import { SCAN_STEP_FAILED_MESSAGE } from 'src/zctrl/lifecycle/network-scan.messages';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SecretStorageUnavailableError } from '../../device-secret/device-secret.service';
-import { CommissioningService } from '../commissioning.service';
+import { CommissioningService, OperatorCommissioningService } from '../commissioning.service';
 import { DiscoveryPendingReader } from '../discovery-pending.reader';
 
 const ZONE_ID = '550e8400-e29b-41d4-a716-446655440000';
@@ -88,7 +88,7 @@ function makeService(overrides: {
     pipeline: vi.fn(() => ({ hgetall: vi.fn(), exec: vi.fn(async () => []) })),
   };
 
-  const bridgeNetworkScanService = {
+  const zctrlNetworkScanService = {
     getScanResult: vi.fn(async (planId: string) => pollByPlan.get(planId)),
   };
 
@@ -107,7 +107,7 @@ function makeService(overrides: {
 
   const service = new CommissioningService(
     redis as never,
-    bridgeNetworkScanService as never,
+    zctrlNetworkScanService as never,
     {} as never,
     {} as never,
     {} as never,
@@ -241,7 +241,7 @@ describe('CommissioningService scan interpretation', () => {
     expect(result.result?.failedSubnets).toEqual([]);
   });
 
-  it('counts a subnet the bridge marked errored as failed and partial, with a complete status and no devices', async () => {
+  it('counts a subnet the zone controller marked errored as failed and partial, with a complete status and no devices', async () => {
     const { service } = makeService({
       scanResults: { results: { '10.0.0.0/24': { errored: true, results: {} } } },
     });
@@ -276,7 +276,7 @@ describe('CommissioningService scan interpretation', () => {
     });
   });
 
-  it('carries the bridge reason for an errored subnet when its output names one', async () => {
+  it('carries the zone-controller reason for an errored subnet when its output names one', async () => {
     const { service } = makeService({
       scanResults: { results: { '10.0.0.0/24': { errored: true, error: 'host discovery timed out', results: {} } } },
     });
@@ -290,7 +290,7 @@ describe('CommissioningService scan interpretation', () => {
     });
   });
 
-  it('passes the bridge reason code through ahead of the text', async () => {
+  it('passes the zone-controller reason code through ahead of the text', async () => {
     const { service } = makeService({
       scanResults: {
         results: {
@@ -497,6 +497,7 @@ function makeMutationService(
     managementSubnets?: string[];
     progressDevices?: unknown[];
     zoneStatuses?: Array<{ isOnline: boolean }>;
+    operator?: boolean;
   } = {},
 ) {
   const tx = {
@@ -545,7 +546,7 @@ function makeMutationService(
   const prisma = {
     $transaction: vi.fn(async (cb: (t: typeof tx) => unknown) => cb(tx)),
     $queryRaw: vi.fn(
-      async (): Promise<Array<Record<string, string>>> =>
+      async (): Promise<Array<Record<string, string | boolean>>> =>
         (overrides.managementSubnets ?? []).map((prefix) => ({ prefix })),
     ),
     zone: {
@@ -597,18 +598,18 @@ function makeMutationService(
   };
   const deviceRecordPublisher = { writeForDevice: vi.fn(async () => true) };
   const dhcpPublisher = { republishForDevice: vi.fn(async () => {}) };
-  const bridgeCommissioningService = { commissionDevice };
-  const bridgeEnrichmentService = {
+  const zctrlCommissioningService = { commissionDevice };
+  const zctrlEnrichmentService = {
     startEnrichment: vi.fn(async (_zoneId: string, _bmcIp: string, seal: (planId: string) => Promise<unknown>) => {
       await seal(ENRICH_JOB_ID);
       return { success: true, planId: ENRICH_JOB_ID };
     }),
   };
-  const bridgePowerControlService = {
+  const zctrlPowerControlService = {
     checkPowerStatus: vi.fn(async () => ({ id: 'bull-job-1' })),
     waitForJobCompletion: vi.fn(async () => 'completed' as string),
   };
-  const bridgeQueueService = {
+  const zctrlQueueService = {
     getLifecycleQueue: vi.fn(() => ({ getJobs: vi.fn(async () => overrides.queueJobs ?? []) })),
     getCollectionQueue: vi.fn(() => ({ getJobs: vi.fn(async () => overrides.collectionJobs ?? []) })),
   };
@@ -619,15 +620,17 @@ function makeMutationService(
     del: vi.fn(async (..._args: unknown[]) => 1),
     pipeline: vi.fn(() => ({ get: vi.fn(), exec: vi.fn(async () => [] as unknown[]) })),
   };
-  const bridgeNetworkScanService = { startScan: vi.fn(async () => ({ planId: 'scan-plan-1' })) };
+  const zctrlNetworkScanService = { startScan: vi.fn(async () => ({ planId: 'scan-plan-1' })) };
+  const eventBus = { emit: vi.fn(), on: vi.fn(), off: vi.fn() };
 
-  const service = new CommissioningService(
+  const Service = overrides.operator ? OperatorCommissioningService : CommissioningService;
+  const service = new Service(
     redis as never,
-    bridgeNetworkScanService as never,
-    bridgeEnrichmentService as never,
-    bridgeCommissioningService as never,
-    bridgePowerControlService as never,
-    bridgeQueueService as never,
+    zctrlNetworkScanService as never,
+    zctrlEnrichmentService as never,
+    zctrlCommissioningService as never,
+    zctrlPowerControlService as never,
+    zctrlQueueService as never,
     {
       resolve: vi.fn(async () => ({
         device: { id: DEVICE_ID, ipmiBootDeviceOverride: null },
@@ -645,10 +648,12 @@ function makeMutationService(
     logger as never,
     new DiscoveryPendingReader(redis as never, logger as never),
     createDeviceTelemetrySyncMock(),
+    eventBus as never,
   );
 
   return {
     service,
+    eventBus,
     prisma,
     tx,
     contextService,
@@ -656,16 +661,58 @@ function makeMutationService(
     deviceSecretService,
     deviceRecordPublisher,
     dhcpPublisher,
-    bridgeCommissioningService,
-    bridgeEnrichmentService,
-    bridgePowerControlService,
-    bridgeNetworkScanService,
-    bridgeQueueService,
+    zctrlCommissioningService,
+    zctrlEnrichmentService,
+    zctrlPowerControlService,
+    zctrlNetworkScanService,
+    zctrlQueueService,
     commissionDevice,
     logger,
     redis,
   };
 }
+
+describe('OperatorCommissioningService zone scope', () => {
+  beforeEach(() => vi.clearAllMocks());
+  const OTHER_ORG_ID = 'org-supplier-other';
+
+  it('cancels in a zone the caller org does not own, as the zone org', async () => {
+    const { service, prisma, contextService } = makeMutationService({
+      operator: true,
+      zone: { id: ZONE_ID, organizationId: OTHER_ORG_ID },
+      serverLifecycle: ServerLifecycleStatus.FAILED,
+    });
+    await service.cancelCommissioning(ZONE_ID, DEVICE_ID);
+    expect(contextService.requirePermission).not.toHaveBeenCalled();
+    expect(prisma.device.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ supplierId: OTHER_ORG_ID, zoneId: ZONE_ID }) }),
+    );
+  });
+
+  it('commissions into a zone the caller org does not own, with the zone org as supplier', async () => {
+    const { service, tx, contextService } = makeMutationService({
+      operator: true,
+      zone: { id: ZONE_ID, organizationId: OTHER_ORG_ID },
+    });
+    await service.commissionDevices(ZONE_ID, [
+      { bmcMac: 'AA:BB:CC:DD:EE:01', bmcUsername: 'admin', bmcPassword: 'secret' } as never,
+    ]);
+    expect(contextService.requirePermission).not.toHaveBeenCalled();
+    expect(tx.device.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ supplierId: OTHER_ORG_ID, zoneId: ZONE_ID }) }),
+    );
+  });
+
+  it('refuses the same zone on the tenant path', async () => {
+    const { service } = makeMutationService({ zone: { id: ZONE_ID, organizationId: OTHER_ORG_ID } });
+    await expect(service.cancelCommissioning(ZONE_ID, DEVICE_ID)).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('throws NotFoundException for a missing zone', async () => {
+    const { service } = makeMutationService({ operator: true, zone: null });
+    await expect(service.getCommissioningProgress(ZONE_ID)).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
 
 describe('CommissioningService authorization & tenant scoping', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -1104,7 +1151,7 @@ describe('CommissioningService commissionDevices (mutation/saga/secret)', () => 
     const commissionDevice = vi.fn(async () => {
       throw enqueueErr;
     });
-    const { service, deviceSecretService, tx } = makeMutationService({ commissionDevice });
+    const { service, deviceSecretService, tx, eventBus } = makeMutationService({ commissionDevice });
 
     const result = await service.commissionDevices(ZONE_ID, [deviceInput as never]);
 
@@ -1123,6 +1170,23 @@ describe('CommissioningService commissionDevices (mutation/saga/secret)', () => 
       },
       data: { status: JobStatus.Failed, error: 'queue down' },
     });
+    expect(eventBus.emit.mock.calls).toEqual([
+      [
+        'lifecycle.failed',
+        {
+          jobId: DEVICE_ID,
+          jobType: JobType.Commission,
+          deviceId: DEVICE_ID,
+          deploymentId: null,
+          organizationId: null,
+          device: null,
+          durationMs: null,
+          aborted: false,
+          reason: 'dispatch_failed',
+          error: 'queue down',
+        },
+      ],
+    ]);
     expect(result.success).toBe(false);
     expect(result.createdCount).toBe(0);
     expect(result.failedDevices).toEqual([{ bmcMac: 'AA:BB:CC:DD:EE:01', error: 'queue down' }]);
@@ -1401,7 +1465,7 @@ describe('CommissioningService retryCommissioningStep (in-place step retry)', ()
 
   it('resets the failed step to pending, clears FAILED lifecycle, and re-enqueues the saga', async () => {
     const planKey = `${ZONE_ID}:bridge:jobs:plan:${PLAN_ID}`;
-    const { service, redis, prisma, bridgeQueueService } = makeMutationService({
+    const { service, redis, prisma, zctrlQueueService } = makeMutationService({
       serverLifecycle: ServerLifecycleStatus.FAILED,
     });
     redis.scan.mockResolvedValueOnce(['0', [planKey]]);
@@ -1409,8 +1473,8 @@ describe('CommissioningService retryCommissioningStep (in-place step retry)', ()
     (redis as Record<string, unknown>).eval = vi.fn(async () => 1);
     const mockJob = { data: { payload: { device_id: DEVICE_ID, bmc_ip: '10.0.0.1' } } };
     const mockQueue = { getJob: vi.fn(async () => mockJob), getJobs: vi.fn(async () => []) };
-    bridgeQueueService.getLifecycleQueue.mockReturnValue(mockQueue);
-    (bridgeQueueService as Record<string, unknown>).enqueueSagaJob = vi.fn(async () => ({ id: 'bull-1' }));
+    zctrlQueueService.getLifecycleQueue.mockReturnValue(mockQueue);
+    (zctrlQueueService as Record<string, unknown>).enqueueSagaJob = vi.fn(async () => ({ id: 'bull-1' }));
 
     const result = await service.retryCommissioningStep(ZONE_ID, DEVICE_ID);
 
@@ -1421,7 +1485,7 @@ describe('CommissioningService retryCommissioningStep (in-place step retry)', ()
       planKey,
     );
     expect(prisma.server.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { deviceId: DEVICE_ID } }));
-    expect((bridgeQueueService as Record<string, ReturnType<typeof vi.fn>>).enqueueSagaJob).toHaveBeenCalledWith(
+    expect((zctrlQueueService as Record<string, ReturnType<typeof vi.fn>>).enqueueSagaJob).toHaveBeenCalledWith(
       ZONE_ID,
       'commission',
       PLAN_ID,
@@ -1452,7 +1516,7 @@ describe('CommissioningService retryCommissioningStep (in-place step retry)', ()
     const evalCmd = vi.fn(async (..._args: unknown[]) => 1);
     const enqueueSagaJob = vi.fn(async (..._args: unknown[]) => ({ id: 'bull-1' }));
     Object.assign(mutation.redis, { eval: evalCmd });
-    Object.assign(mutation.bridgeQueueService, { enqueueSagaJob });
+    Object.assign(mutation.zctrlQueueService, { enqueueSagaJob });
     return { ...mutation, evalCmd, enqueueSagaJob };
   }
 
@@ -1510,14 +1574,14 @@ describe('CommissioningService retryCommissioningStep (in-place step retry)', ()
 
   it('rejects when the plan has no failed step (already reset)', async () => {
     const planKey = `${ZONE_ID}:bridge:jobs:plan:${PLAN_ID}`;
-    const { service, redis, bridgeQueueService } = makeMutationService({
+    const { service, redis, zctrlQueueService } = makeMutationService({
       serverLifecycle: ServerLifecycleStatus.FAILED,
     });
     redis.scan.mockResolvedValueOnce(['0', [planKey]]);
     redis.get.mockResolvedValueOnce(makePlanJson());
     (redis as Record<string, unknown>).eval = vi.fn(async () => 0);
     const mockQueue = { getJob: vi.fn(async () => null), getJobs: vi.fn(async () => []) };
-    bridgeQueueService.getLifecycleQueue.mockReturnValue(mockQueue);
+    zctrlQueueService.getLifecycleQueue.mockReturnValue(mockQueue);
 
     await expect(service.retryCommissioningStep(ZONE_ID, DEVICE_ID)).rejects.toBeInstanceOf(ConflictException);
   });
@@ -1690,15 +1754,15 @@ describe('CommissioningService cancelEnrichment', () => {
       discard: vi.fn(async () => undefined),
       remove: vi.fn(async () => undefined),
     };
-    const { service, bridgeQueueService } = makeMutationService({
+    const { service, zctrlQueueService } = makeMutationService({
       queueJobs: [lifecycleJob],
       collectionJobs: [collectionJob],
     });
 
     const result = await service.cancelEnrichment(ZONE_ID, PLAN_ID);
 
-    expect(bridgeQueueService.getLifecycleQueue).toHaveBeenCalledWith(ZONE_ID);
-    expect(bridgeQueueService.getCollectionQueue).toHaveBeenCalledWith(ZONE_ID);
+    expect(zctrlQueueService.getLifecycleQueue).toHaveBeenCalledWith(ZONE_ID);
+    expect(zctrlQueueService.getCollectionQueue).toHaveBeenCalledWith(ZONE_ID);
     expect(lifecycleJob.remove).toHaveBeenCalledTimes(1);
     expect(collectionJob.remove).toHaveBeenCalledTimes(1);
     expect(result.success).toBe(true);
@@ -1737,7 +1801,7 @@ describe('CommissioningService cancelEnrichment', () => {
   });
 
   it('records the cancel as an aborted lifecycle job so the attempts list settles it', async () => {
-    const { service } = makeMutationService();
+    const { service, eventBus } = makeMutationService();
 
     await service.cancelEnrichment(ZONE_ID, PLAN_ID);
 
@@ -1747,17 +1811,29 @@ describe('CommissioningService cancelEnrichment', () => {
       LifecycleJobPhase.ABORTED,
       'Cancelled by operator',
     );
+    expect(eventBus.emit.mock.calls).toEqual([
+      [
+        'lifecycle.failed',
+        expect.objectContaining({
+          jobId: PLAN_ID,
+          jobType: JobType.Enrichment,
+          aborted: true,
+          error: 'Cancelled by operator',
+        }),
+      ],
+    ]);
   });
 
   it('leaves a settled lifecycle job alone on cancel', async () => {
     vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(
       enrichmentJob({ phase: LifecycleJobPhase.COMPLETED }),
     );
-    const { service } = makeMutationService();
+    const { service, eventBus } = makeMutationService();
 
     await service.cancelEnrichment(ZONE_ID, PLAN_ID);
 
     expect(LifecycleJobRecord.claimTransition).not.toHaveBeenCalled();
+    expect(eventBus.emit).not.toHaveBeenCalled();
   });
 
   it('marks a live Redis enrich plan cancelled with KEEPTTL', async () => {
@@ -1774,12 +1850,12 @@ describe('CommissioningService cancelEnrichment', () => {
 
   it('404s a plan id that is not an enrichment job of this zone without touching redis or the queues', async () => {
     vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(enrichmentJob({ zoneId: 'other-zone' }));
-    const { service, redis, bridgeQueueService } = makeMutationService();
+    const { service, redis, zctrlQueueService } = makeMutationService();
 
     await expect(service.cancelEnrichment(ZONE_ID, PLAN_ID)).rejects.toBeInstanceOf(NotFoundException);
     expect(redis.get).not.toHaveBeenCalled();
     expect(redis.set).not.toHaveBeenCalled();
-    expect(bridgeQueueService.getLifecycleQueue).not.toHaveBeenCalled();
+    expect(zctrlQueueService.getLifecycleQueue).not.toHaveBeenCalled();
   });
 
   it('404s a device id, so a real commissioning saga cannot be cancelled through the enrich endpoint', async () => {
@@ -1795,7 +1871,7 @@ describe('CommissioningService softDeleteCommissioningDevice (via cancelCommissi
   beforeEach(() => vi.clearAllMocks());
 
   it('invalidates secrets inside the tx and soft-deletes interfaces + IPs', async () => {
-    const { service, prisma, tx, deviceSecretService, eventEmitter } = makeMutationService({
+    const { service, prisma, tx, deviceSecretService, eventEmitter, eventBus } = makeMutationService({
       interfaceRows: [{ id: 'iface-1' }, { id: 'iface-2' }],
     });
 
@@ -1829,7 +1905,20 @@ describe('CommissioningService softDeleteCommissioningDevice (via cancelCommissi
       data: { status: JobStatus.Failed, error: 'Commissioning discarded' },
     });
     expect(eventEmitter.emitAsync).toHaveBeenCalled();
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      'lifecycle.failed',
+      expect.objectContaining({ jobId: DEVICE_ID, jobType: JobType.Commission, aborted: true }),
+    );
     expect(result.success).toBe(true);
+  });
+
+  it('emits no lifecycle.failed when the Commission Job had already settled', async () => {
+    const { service, tx, eventBus } = makeMutationService();
+    tx.job.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    await service.cancelCommissioning(ZONE_ID, DEVICE_ID);
+
+    expect(eventBus.emit).not.toHaveBeenCalled();
   });
 
   it("soft-deletes the discarded device's cables after the device stamp, in the same transaction, freeing its far ports", async () => {
@@ -1864,7 +1953,7 @@ describe('CommissioningService softDeleteCommissioningDevice (via cancelCommissi
     expect(eventEmitter.emitAsync).toHaveBeenCalled();
   });
 
-  it('removes a waiting bridge job but discards (cannot remove) an active one', async () => {
+  it('removes a waiting zone-controller job but discards (cannot remove) an active one', async () => {
     const waiting = {
       id: 'job-waiting',
       data: { device_id: DEVICE_ID },
@@ -1961,11 +2050,11 @@ describe('CommissioningService enrichDevice', () => {
   const req = { bmcIp: '10.0.0.5', bmcUsername: 'admin', bmcPassword: 'secret' };
 
   it('seals creds ephemerally under the lifecycle job id the dispatch mints and returns that id as the plan', async () => {
-    const { service, deviceSecretService, bridgeEnrichmentService } = makeMutationService();
+    const { service, deviceSecretService, zctrlEnrichmentService } = makeMutationService();
 
     const result = await service.enrichDevice(ZONE_ID, req);
 
-    expect(bridgeEnrichmentService.startEnrichment).toHaveBeenCalledWith(
+    expect(zctrlEnrichmentService.startEnrichment).toHaveBeenCalledWith(
       ZONE_ID,
       req.bmcIp,
       expect.any(Function),
@@ -1983,11 +2072,11 @@ describe('CommissioningService enrichDevice', () => {
   });
 
   it('forwards the chosen live OS to the enrich dispatch', async () => {
-    const { service, bridgeEnrichmentService } = makeMutationService();
+    const { service, zctrlEnrichmentService } = makeMutationService();
 
     await service.enrichDevice(ZONE_ID, { ...req, liveOs: 'brokkr-live-light' });
 
-    expect(bridgeEnrichmentService.startEnrichment).toHaveBeenCalledWith(
+    expect(zctrlEnrichmentService.startEnrichment).toHaveBeenCalledWith(
       ZONE_ID,
       req.bmcIp,
       expect.any(Function),
@@ -2002,9 +2091,9 @@ describe('CommissioningService enrichDevice', () => {
     await expect(service.enrichDevice(ZONE_ID, req)).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 
-  it('rethrows a non-secret error from the bridge enqueue', async () => {
-    const { service, bridgeEnrichmentService } = makeMutationService();
-    bridgeEnrichmentService.startEnrichment.mockRejectedValueOnce(new Error('queue down'));
+  it('rethrows a non-secret error from the zone-controller enqueue', async () => {
+    const { service, zctrlEnrichmentService } = makeMutationService();
+    zctrlEnrichmentService.startEnrichment.mockRejectedValueOnce(new Error('queue down'));
 
     await expect(service.enrichDevice(ZONE_ID, req)).rejects.toThrow('queue down');
   });
@@ -2021,31 +2110,31 @@ describe('CommissioningService validateCommissioning', () => {
   });
 
   it('reports missing credentials without sealing or dispatching', async () => {
-    const { service, deviceSecretService, bridgePowerControlService } = makeMutationService();
+    const { service, deviceSecretService, zctrlPowerControlService } = makeMutationService();
     const result = await service.validateCommissioning(ZONE_ID, [
       { bmcMac: 'AA:BB:CC:DD:EE:01', bmcIp: '10.0.0.5' } as never,
     ]);
     expect(result.ipmiTestResults[0].success).toBe(false);
     expect(result.ipmiTestResults[0].message).toContain('credentials missing');
     expect(deviceSecretService.sealEphemeral).not.toHaveBeenCalled();
-    expect(bridgePowerControlService.checkPowerStatus).not.toHaveBeenCalled();
+    expect(zctrlPowerControlService.checkPowerStatus).not.toHaveBeenCalled();
   });
 
   it('reports a missing BMC IP', async () => {
-    const { service, bridgePowerControlService } = makeMutationService();
+    const { service, zctrlPowerControlService } = makeMutationService();
     const result = await service.validateCommissioning(ZONE_ID, [
       { bmcMac: 'AA:BB:CC:DD:EE:01', bmcUsername: 'admin', bmcPassword: 'secret' } as never,
     ]);
     expect(result.ipmiTestResults[0].success).toBe(false);
     expect(result.ipmiTestResults[0].message).toContain('IP address is required');
-    expect(bridgePowerControlService.checkPowerStatus).not.toHaveBeenCalled();
+    expect(zctrlPowerControlService.checkPowerStatus).not.toHaveBeenCalled();
   });
 
   it('passes when the power_status job completes', async () => {
-    const { service, deviceSecretService, bridgePowerControlService } = makeMutationService();
+    const { service, deviceSecretService, zctrlPowerControlService } = makeMutationService();
     const result = await service.validateCommissioning(ZONE_ID, [validInput as never]);
     expect(deviceSecretService.sealEphemeral).toHaveBeenCalledOnce();
-    expect(bridgePowerControlService.checkPowerStatus).toHaveBeenCalledWith(
+    expect(zctrlPowerControlService.checkPowerStatus).toHaveBeenCalledWith(
       ZONE_ID,
       validInput.bmcIp,
       expect.anything(),
@@ -2056,20 +2145,20 @@ describe('CommissioningService validateCommissioning', () => {
   });
 
   it('fails when the power_status job does not complete', async () => {
-    const { service, bridgePowerControlService } = makeMutationService();
-    bridgePowerControlService.waitForJobCompletion.mockResolvedValueOnce('failed');
+    const { service, zctrlPowerControlService } = makeMutationService();
+    zctrlPowerControlService.waitForJobCompletion.mockResolvedValueOnce('failed');
     const result = await service.validateCommissioning(ZONE_ID, [validInput as never]);
     expect(result.ipmiTestResults[0].success).toBe(false);
     expect(result.ipmiTestResults[0].message).toContain('IPMI validation failed');
   });
 
   it('reports a seal failure (zone not enrolled) as a validation failure, not a throw', async () => {
-    const { service, deviceSecretService, bridgePowerControlService } = makeMutationService();
+    const { service, deviceSecretService, zctrlPowerControlService } = makeMutationService();
     deviceSecretService.sealEphemeral.mockRejectedValueOnce(new SecretStorageUnavailableError('not enrolled'));
     const result = await service.validateCommissioning(ZONE_ID, [validInput as never]);
     expect(result.ipmiTestResults[0].success).toBe(false);
     expect(result.ipmiTestResults[0].message).toContain('Cannot validate');
-    expect(bridgePowerControlService.checkPowerStatus).not.toHaveBeenCalled();
+    expect(zctrlPowerControlService.checkPowerStatus).not.toHaveBeenCalled();
   });
 });
 
@@ -2077,13 +2166,13 @@ describe('CommissioningService scanZoneManagementSubnets', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('fans out one scan per MANAGEMENT subnet and stores the scan session', async () => {
-    const { service, bridgeNetworkScanService, redis } = makeMutationService({
+    const { service, zctrlNetworkScanService, redis } = makeMutationService({
       managementSubnets: ['10.0.0.0/24', '10.0.1.0/24'],
     });
 
     const result = await service.scanZoneManagementSubnets(ZONE_ID);
 
-    expect(bridgeNetworkScanService.startScan).toHaveBeenCalledTimes(2);
+    expect(zctrlNetworkScanService.startScan).toHaveBeenCalledTimes(2);
     expect(redis.set).toHaveBeenCalledOnce();
     expect(result.subnets).toEqual(['10.0.0.0/24', '10.0.1.0/24']);
     expect(result.sessionId).toMatch(/^scan-session-/);
@@ -2101,20 +2190,35 @@ describe('CommissioningService scanZoneManagementSubnets', () => {
   });
 
   it('throws BadRequestException when the zone has no MANAGEMENT subnets', async () => {
-    const { service, bridgeNetworkScanService } = makeMutationService({ managementSubnets: [] });
+    const { service, zctrlNetworkScanService } = makeMutationService({ managementSubnets: [] });
     await expect(service.scanZoneManagementSubnets(ZONE_ID)).rejects.toBeInstanceOf(BadRequestException);
-    expect(bridgeNetworkScanService.startScan).not.toHaveBeenCalled();
+    expect(zctrlNetworkScanService.startScan).not.toHaveBeenCalled();
   });
 
-  it('normalizes the supplied subnet override and scans it without querying zone prefixes', async () => {
-    const { service, prisma, bridgeNetworkScanService } = makeMutationService();
-    prisma.$queryRaw.mockResolvedValueOnce([{ normalized: '192.168.1.0/24' }]);
+  it('scans a normalized subnet override that lies within a MANAGEMENT prefix of the zone', async () => {
+    const { service, prisma, zctrlNetworkScanService } = makeMutationService();
+    prisma.$queryRaw.mockResolvedValueOnce([{ normalized: '192.168.1.0/24', contained: true }]);
 
     const result = await service.scanZoneManagementSubnets(ZONE_ID, ['192.168.1.2/24']);
 
     expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
-    expect(bridgeNetworkScanService.startScan).toHaveBeenCalledWith(ZONE_ID, '192.168.1.0/24');
+    expect(zctrlNetworkScanService.startScan).toHaveBeenCalledExactlyOnceWith(ZONE_ID, '192.168.1.0/24');
     expect(result.subnets).toEqual(['192.168.1.0/24']);
+  });
+
+  it('rejects a subnet override outside the MANAGEMENT prefixes of the zone before any scan starts', async () => {
+    const { service, prisma, zctrlNetworkScanService, redis } = makeMutationService();
+    prisma.$queryRaw
+      .mockResolvedValueOnce([{ normalized: '10.66.0.0/24', contained: true }])
+      .mockResolvedValueOnce([{ normalized: '192.0.2.0/24', contained: false }]);
+
+    const scan = service.scanZoneManagementSubnets(ZONE_ID, ['10.66.0.0/24', '192.0.2.0/24']);
+
+    await expect(scan).rejects.toBeInstanceOf(BadRequestException);
+    await expect(scan).rejects.toThrow(/192\.0\.2\.0\/24/);
+
+    expect(zctrlNetworkScanService.startScan).not.toHaveBeenCalled();
+    expect(redis.set).not.toHaveBeenCalled();
   });
 });
 

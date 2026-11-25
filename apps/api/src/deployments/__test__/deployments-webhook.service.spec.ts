@@ -1,8 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { RequestSource, WebhookEventType } from '@repo/database';
-import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
-import { SolLogService } from 'src/brokkr-bridge/sol-logs/sol-log.service';
 import { CloudInitTemplatesService } from 'src/cloud-init-templates/cloud-init-templates.service';
 import { ContextService } from 'src/common/context/context.service';
 import { createLoggerProvidersForTest } from 'src/common/logger-test-utils';
@@ -12,6 +10,8 @@ import { PrismaClient } from 'src/prisma/prisma.client';
 import { CloudInitProcessor, ProvisionValidatorService } from 'src/provision/processors';
 import { WebhookDeliveryService } from 'src/webhook/webhook-delivery.service';
 import { WebhookRepository } from 'src/webhook/webhook.repository';
+import { DeviceContextService } from 'src/zctrl/device-context.service';
+import { SolLogService } from 'src/zctrl/sol-logs/sol-log.service';
 import { afterEach, beforeEach, describe, expect, it, type Mocked, vi } from 'vitest';
 import { DeploymentPresenter } from '../deployment.presenter';
 import { RescueModeService } from '../rescue-mode.service';

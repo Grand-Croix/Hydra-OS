@@ -67,28 +67,28 @@ describe('TransportPool', () => {
     expect(pool.listAddresses()).toEqual(['https://bridge-a.example:443', 'https://bridge-b.example:443']);
   });
 
-  it('removeBridge evicts the entry', () => {
+  it('removeZctrl evicts the entry', () => {
     const pool = createTransportPool(makeConfig(), credentials, factory);
     pool.getClient('https://bridge-a.example:443');
     expect(pool.listAddresses()).toHaveLength(1);
 
-    pool.removeBridge('https://bridge-a.example:443');
+    pool.removeZctrl('https://bridge-a.example:443');
 
     expect(pool.listAddresses()).toHaveLength(0);
   });
 
-  it('removeBridge is a no-op for unknown addresses', () => {
+  it('removeZctrl is a no-op for unknown addresses', () => {
     const pool = createTransportPool(makeConfig(), credentials, factory);
-    pool.removeBridge('https://nonexistent:443');
+    pool.removeZctrl('https://nonexistent:443');
     expect(pool.listAddresses()).toHaveLength(0);
   });
 
-  it('getClient creates a fresh client after removeBridge', () => {
+  it('getClient creates a fresh client after removeZctrl', () => {
     const pool = createTransportPool(makeConfig(), credentials, factory);
     const addr = 'https://bridge-a.example:443';
 
     const c1 = pool.getClient(addr);
-    pool.removeBridge(addr);
+    pool.removeZctrl(addr);
     const c2 = pool.getClient(addr);
 
     expect(c1).not.toBe(c2);
@@ -174,7 +174,7 @@ describe('createSiblingTransportPool', () => {
     const primary = createTransportPool(config, credentials, factory);
     const sibling = createSiblingTransportPool(primary, config, credentials, factory);
 
-    // Telemetry must ship to bridges the session loops know about even before it
+    // Telemetry must ship to zone controllers the session loops know about even before it
     // has opened a transport of its own to any of them.
     primary.getClient('https://bridge-a.example:443');
     expect(sibling.listAddresses()).toEqual(['https://bridge-a.example:443']);
@@ -183,7 +183,7 @@ describe('createSiblingTransportPool', () => {
     expect(sibling.listAddresses()).toEqual(['https://bridge-a.example:443']);
   });
 
-  it('removeBridge drops only its own transport', () => {
+  it('removeZctrl drops only its own transport', () => {
     const config = makeConfig();
     const primary = createTransportPool(config, credentials, factory);
     const sibling = createSiblingTransportPool(primary, config, credentials, factory);
@@ -191,7 +191,7 @@ describe('createSiblingTransportPool', () => {
 
     const primaryClient = primary.getClient(addr);
     sibling.getClient(addr);
-    sibling.removeBridge(addr);
+    sibling.removeZctrl(addr);
 
     expect(primary.getClient(addr)).toBe(primaryClient);
     expect(primary.listAddresses()).toEqual([addr]);

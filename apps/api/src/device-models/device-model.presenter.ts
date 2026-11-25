@@ -15,6 +15,7 @@ export class DeviceModelPresenter {
       isFullDepth: data.isFullDepth,
       heightU: data.heightU,
       maxPowerW: data.maxPowerW,
+      airflow: data.airflow,
       deviceCount: data._count.devices,
       createdAt: data.createdAt,
       updatedAt: data.updatedAt,

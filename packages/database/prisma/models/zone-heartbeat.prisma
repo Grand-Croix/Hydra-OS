@@ -13,7 +13,6 @@ model BridgeHeartbeat {
   // Bridge instance data (from Redis registration hash)
   instanceId          String // Hostname of the bridge instance
   isLeader            Boolean // Whether this instance held the leader lock
-  netbirdIp           String // VPN IP address
   brokkrWorkerVersion String // bridge-api version
   brokkrLiveVersion   String // brokkr-live OS version
   osImageVersion      String // OS image version

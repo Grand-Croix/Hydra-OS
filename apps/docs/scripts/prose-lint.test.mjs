@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { analyze, BANNED, LIMITS, prose } from './prose-lint.mjs';
 
 test('a single em-dash is within the per-page budget', () => {
-  const r = analyze('The bridge runs in each zone — one per site.');
+  const r = analyze('The zone controller runs in each zone — one per site.');
   assert.equal(r.emDashes, 1);
   assert.equal(r.errors.length, 0);
 });

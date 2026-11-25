@@ -5,12 +5,6 @@ import type { OperatingSystemSlug, ReprovisionDiskLayout } from '@repo/api-clien
 import { DeploymentType, InterruptibleClaimStatus, JobType, RequestSource, TeeCapability } from '@repo/database';
 import { LifecycleJobRecord } from '@repo/lifecycle';
 import { randomUUID } from 'crypto';
-import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
-import { DeviceRecordPublisher } from 'src/brokkr-bridge/device-record/device-record-publisher.service';
-import { LiveOsReader } from 'src/brokkr-bridge/device-record/live-os.reader';
-import { BridgePowerControlService } from 'src/brokkr-bridge/lifecycle/power-control.service';
-import { ServerTokenService } from 'src/brokkr-bridge/server-token/server-token.service';
-import { SolLogService } from 'src/brokkr-bridge/sol-logs/sol-log.service';
 import { CloudInitTemplatesService } from 'src/cloud-init-templates/cloud-init-templates.service';
 import { ContextService } from 'src/common/context/context.service';
 import { createLoggerMock, createLoggerProvidersForTest } from 'src/common/logger-test-utils';
@@ -33,6 +27,12 @@ import { PrismaClient } from 'src/prisma/prisma.client';
 import { CloudInitProcessor, ProvisionValidatorService } from 'src/provision/processors';
 import { WebhookDeliveryService } from 'src/webhook/webhook-delivery.service';
 import { WebhookRepository } from 'src/webhook/webhook.repository';
+import { DeviceContextService } from 'src/zctrl/device-context.service';
+import { DeviceRecordPublisher } from 'src/zctrl/device-record/device-record-publisher.service';
+import { LiveOsReader } from 'src/zctrl/device-record/live-os.reader';
+import { ZctrlPowerControlService } from 'src/zctrl/lifecycle/power-control.service';
+import { ServerTokenService } from 'src/zctrl/server-token/server-token.service';
+import { SolLogService } from 'src/zctrl/sol-logs/sol-log.service';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { DeploymentProjectRecord } from '../deployment-project.record';
 import { DeploymentPresenter } from '../deployment.presenter';
@@ -198,7 +198,7 @@ describe('DeploymentsService', () => {
         { provide: SolLogService, useValue: mockSolLogService },
         { provide: WebhookDeliveryService, useValue: mockWebhookDeliveryService },
         { provide: WebhookRepository, useValue: mockWebhookRepository },
-        { provide: BridgePowerControlService, useValue: { rebootDevice: mockRebootDevice } },
+        { provide: ZctrlPowerControlService, useValue: { rebootDevice: mockRebootDevice } },
         { provide: ServerTokenService, useValue: { writeForDeviceBestEffort: mockServerTokenWrite } },
         { provide: DeviceRecordPublisher, useValue: { writeForDevice: mockDeviceRecordWrite } },
         {
@@ -580,7 +580,7 @@ describe('DeploymentsService', () => {
       });
     });
 
-    it('reports streaming complete when the bridge sentinel has landed', async () => {
+    it('reports streaming complete when the zone-controller sentinel has landed', async () => {
       findOneUnscoped.mockResolvedValue({ data: { id: randomUUID() } });
       mockSolLogService.getLogsForPlan.mockResolvedValue({
         entries: [

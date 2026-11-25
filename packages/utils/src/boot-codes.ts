@@ -61,7 +61,7 @@ const CODES = {
     stage: 'bridge-config',
     title: 'BRIDGE_URL is unusable as a chain address',
     remedy:
-      'Set BRIDGE_URL to the bridge provisioning-NIC address, for example http://10.0.1.2:8000. A loopback address or a public name cannot be reached by a booting machine.',
+      'Set BRIDGE_URL to the zone controller provisioning-NIC address, for example http://10.0.1.2:8000. A loopback address or a public name cannot be reached by a booting machine.',
   },
   [BOOT_CODE.proxyWithoutAuthority]: {
     code: BOOT_CODE.proxyWithoutAuthority,
@@ -93,7 +93,7 @@ const CODES = {
     stage: 'dhcp',
     title: 'Client requested legacy BIOS network boot',
     remedy:
-      'Set the machine firmware to UEFI and disable CSM. The bridge serves UEFI iPXE only and ships no legacy build.',
+      'Set the machine firmware to UEFI and disable CSM. The zone controller serves UEFI iPXE only and ships no legacy build.',
   },
   [BOOT_CODE.noDhcpSubnet]: {
     code: BOOT_CODE.noDhcpSubnet,
@@ -101,7 +101,7 @@ const CODES = {
     stage: 'dhcp',
     title: 'No DHCP subnet is built for this segment',
     remedy:
-      'Set a DHCP mode on the prefix that contains the bridge address, in the hub prefix DHCP settings. An unset mode serves nothing.',
+      'Set a DHCP mode on the prefix that contains the zone controller address, in the hub prefix DHCP settings. An unset mode serves nothing.',
   },
   [BOOT_CODE.noBootFile]: {
     code: BOOT_CODE.noBootFile,
@@ -109,7 +109,7 @@ const CODES = {
     stage: 'dhcp',
     title: 'The prefix offers no boot file',
     remedy:
-      'Select an iPXE build target on the prefix DHCP settings. Without one the bridge assigns addresses and offers no boot file.',
+      'Select an iPXE build target on the prefix DHCP settings. Without one the zone controller assigns addresses and offers no boot file.',
   },
   [BOOT_CODE.allowlistExcludes]: {
     code: BOOT_CODE.allowlistExcludes,
@@ -123,9 +123,9 @@ const CODES = {
     code: BOOT_CODE.bridgeNotAnswering,
     severity: 'error',
     stage: 'dhcp',
-    title: 'The bridge is not answering DHCP',
+    title: 'The zone controller is not answering DHCP',
     remedy:
-      'Check that this bridge holds leadership and finished lease hydration. A follower or an unhydrated bridge drops every packet.',
+      'Check that this zone controller holds leadership and finished lease hydration. A follower or an unhydrated zone controller drops every packet.',
   },
   [BOOT_CODE.identityMismatch]: {
     code: BOOT_CODE.identityMismatch,
@@ -140,7 +140,7 @@ const CODES = {
     stage: 'meta',
     title: 'A readiness check could not be evaluated',
     remedy:
-      'The subject of the check was unreachable, so its result is unknown rather than passing. Retry once the bridge and hub are both reachable. When a PXE wait ends with this code, Redfish listed no host NIC MAC and no boot since power-on carried the system UUID: check the BMC network inventory, or let the machine boot once so its discovery record names the BMC.',
+      'The subject of the check was unreachable, so its result is unknown rather than passing. Retry once the zone controller and hub are both reachable. When a PXE wait ends with this code, Redfish listed no host NIC MAC and no boot since power-on carried the system UUID: check the BMC network inventory, or let the machine boot once so its discovery record names the BMC.',
   },
   [BOOT_CODE.ipxeUnstamped]: {
     code: BOOT_CODE.ipxeUnstamped,
@@ -148,7 +148,7 @@ const CODES = {
     stage: 'bridge-config',
     title: 'The iPXE binaries carry no bake stamp',
     remedy:
-      'Rebuild and redeploy the bridge image. Its iPXE build writes .chain-stamp.json beside the binaries. If you supply your own iPXE binaries, write that file with the chain_base_url they were built for. Unstamped binaries may chain anywhere.',
+      'Rebuild and redeploy the zone controller image. Its iPXE build writes .chain-stamp.json beside the binaries. If you supply your own iPXE binaries, write that file with the chain_base_url they were built for. Unstamped binaries may chain anywhere.',
   },
   [BOOT_CODE.ipxeBakedElsewhere]: {
     code: BOOT_CODE.ipxeBakedElsewhere,
@@ -156,13 +156,13 @@ const CODES = {
     stage: 'bridge-config',
     title: 'The iPXE binaries are baked for another chain host',
     remedy:
-      'Rebuild the bridge image with the CHAIN_BASE_URL build argument on the BRIDGE_URL host, or set BRIDGE_URL to the host the binaries chain to, so the chainloader reaches this bridge.',
+      'Rebuild the zone controller image with the CHAIN_BASE_URL build argument on the BRIDGE_URL host, or set BRIDGE_URL to the host the binaries chain to, so the chainloader reaches this zone controller.',
   },
   [BOOT_CODE.refused]: {
     code: BOOT_CODE.refused,
     severity: 'error',
     stage: 'dhcp',
-    title: 'The bridge heard this machine and refused it',
+    title: 'The zone controller heard this machine and refused it',
     remedy:
       'The machine sent a PXE request that the proxy allowlist refused, so cabling and firmware are fine. Add its PXE MAC to the prefix proxy allowlist in the hub prefix DHCP settings.',
   },
@@ -170,9 +170,9 @@ const CODES = {
     code: BOOT_CODE.silent,
     severity: 'warn',
     stage: 'dhcp',
-    title: 'No PXE request from this machine has reached the bridge',
+    title: 'No PXE request from this machine has reached the zone controller',
     remedy:
-      'Power the machine on with a network boot. If it stays silent, check the cable, the firmware boot order, and that the machine shares a segment with the bridge uplink.',
+      'Power the machine on with a network boot. If it stays silent, check the cable, the firmware boot order, and that the machine shares a segment with the zone controller uplink.',
   },
   [BOOT_CODE.authoritativeBesideDhcp]: {
     code: BOOT_CODE.authoritativeBesideDhcp,
@@ -180,7 +180,7 @@ const CODES = {
     stage: 'dhcp',
     title: 'The uplink prefix is AUTHORITATIVE on a LAN that already has a DHCP server',
     remedy:
-      'Open the prefix that contains the bridge uplink address in the hub prefix DHCP settings, set the DHCP mode to PROXY and tick the external authoritative DHCP server box. In AUTHORITATIVE mode the bridge would lease addresses against your router.',
+      'Open the prefix that contains the zone controller uplink address in the hub prefix DHCP settings, set the DHCP mode to PROXY and tick the external authoritative DHCP server box. In AUTHORITATIVE mode the zone controller would lease addresses against your router.',
   },
   [BOOT_CODE.noFullImage]: {
     code: BOOT_CODE.noFullImage,
@@ -188,7 +188,7 @@ const CODES = {
     stage: 'bridge-config',
     title: "No full-flavor discovery image is synced for this machine's architecture",
     remedy:
-      'A physical machine boots the full brokkr-live image unless its live OS is set to brokkr-live-light, as virtual machines usually are. Add full to DISCOVERY_FLAVORS on the bridge so it syncs the full image for this architecture.',
+      'A physical machine boots the full brokkr-live image unless its live OS is set to brokkr-live-light, as virtual machines usually are. Add full to DISCOVERY_FLAVORS on the zone controller so it syncs the full image for this architecture.',
   },
   [BOOT_CODE.poolExhausted]: {
     code: BOOT_CODE.poolExhausted,
@@ -196,15 +196,15 @@ const CODES = {
     stage: 'dhcp',
     title: 'The pool has no free address',
     remedy:
-      'The bridge heard the PXE request but every address in the prefix DHCP ranges is leased or reserved. Widen the IP range on that prefix, or add one, on the hub IPAM IP ranges page; the bridge leases only addresses inside an active range.',
+      'The zone controller heard the PXE request but every address in the prefix DHCP ranges is leased or reserved. Widen the IP range on that prefix, or add one, on the hub IPAM IP ranges page; the zone controller leases only addresses inside an active range.',
   },
   [BOOT_CODE.nak]: {
     code: BOOT_CODE.nak,
     severity: 'error',
     stage: 'dhcp',
-    title: 'The bridge refused the address request',
+    title: 'The zone controller refused the address request',
     remedy:
-      'The machine asked for an address the bridge will not grant: one outside the prefix, one held by another machine, or one excluded from the pool. A machine that kept a stale lease retries on its own; if the refusal repeats, check the prefix IP ranges and reservations on the hub IPAM pages.',
+      'The machine asked for an address the zone controller will not grant: one outside the prefix, one held by another machine, or one excluded from the pool. A machine that kept a stale lease retries on its own; if the refusal repeats, check the prefix IP ranges and reservations on the hub IPAM pages.',
   },
   [BOOT_CODE.imageDownloadFailed]: {
     code: BOOT_CODE.imageDownloadFailed,
@@ -212,7 +212,7 @@ const CODES = {
     stage: 'chain',
     title: 'Fetched the boot script but could not download the boot image',
     remedy:
-      'iPXE ran the chain script, so DHCP and the chainloader are fine; the kernel, initrd or ISO download failed. Read the machine console for the failed download, then check that the bridge has synced the discovery images for this architecture and that the machine can reach the bridge HTTP address the chain script names.',
+      'iPXE ran the chain script, so DHCP and the chainloader are fine; the kernel, initrd or ISO download failed. Read the machine console for the failed download, then check that the zone controller has synced the discovery images for this architecture and that the machine can reach the zone controller HTTP address the chain script names.',
   },
   [BOOT_CODE.liveOsNoNetwork]: {
     code: BOOT_CODE.liveOsNoNetwork,
@@ -220,15 +220,15 @@ const CODES = {
     stage: 'live-os',
     title: 'The live OS booted without a usable network',
     remedy:
-      'The netplan the bridge rendered fell back to DHCP on a prefix that serves none, or the prefix has no gateway. Assign the device an address on the prefix through a cabled NIC, set a DHCP mode on the prefix DHCP settings, or add a gateway to the prefix on the hub IPAM prefix page.',
+      'The netplan the zone controller rendered fell back to DHCP on a prefix that serves none, or the prefix has no gateway. Assign the device an address on the prefix through a cabled NIC, set a DHCP mode on the prefix DHCP settings, or add a gateway to the prefix on the hub IPAM prefix page.',
   },
   [BOOT_CODE.liveOsNeverReachedBridge]: {
     code: BOOT_CODE.liveOsNeverReachedBridge,
     severity: 'error',
     stage: 'chain',
-    title: 'The discovery image was served but the OS never reached the bridge',
+    title: 'The discovery image was served but the OS never reached the zone controller',
     remedy:
-      'Open the machine console for the boot error. A virtual machine needs its live OS set to brokkr-live-light so the bridge serves the light image it can boot. A physical machine needs the full brokkr-live image: add full to DISCOVERY_FLAVORS on the bridge.',
+      'Open the machine console for the boot error. A virtual machine needs its live OS set to brokkr-live-light so the zone controller serves the light image it can boot. A physical machine needs the full brokkr-live image: add full to DISCOVERY_FLAVORS on the zone controller.',
   },
   [BOOT_CODE.identityClaimed]: {
     code: BOOT_CODE.identityClaimed,
@@ -236,15 +236,15 @@ const CODES = {
     stage: 'identity',
     title: 'This machine is already recorded as a device',
     remedy:
-      'The hub still records an identity this machine reports (its system UUID or a MAC) as another device, so the bridge booted it as that device instead of discovering it. If that device was deleted, the hub has not withdrawn its bridge record yet: wait a minute for the reconciler, or delete the device again from the hub. If the device is live, it does not need enrichment; open it on the hub instead.',
+      'The hub still records an identity this machine reports (its system UUID or a MAC) as another device, so the zone controller booted it as that device instead of discovering it. If that device was deleted, the hub has not withdrawn its zone controller record yet: wait a minute for the reconciler, or delete the device again from the hub. If the device is live, it does not need enrichment; open it on the hub instead.',
   },
   [BOOT_CODE.imageNeverFetched]: {
     code: BOOT_CODE.imageNeverFetched,
     severity: 'error',
     stage: 'chain',
-    title: 'The live OS reached the bridge but never downloaded the discovery image',
+    title: 'The live OS reached the zone controller but never downloaded the discovery image',
     remedy:
-      "Read the machine's serial console for the initramfs download attempts and their curl exit codes. Confirm the bridge serves the image from the bridge host, and check that the machine has memory for the image plus the initrds and that large transfers pass between the machine and the bridge.",
+      "Read the machine's serial console for the initramfs download attempts and their curl exit codes. Confirm the zone controller serves the image from the zone controller host, and check that the machine has memory for the image plus the initrds and that large transfers pass between the machine and the zone controller.",
   },
   [BOOT_CODE.addressNotOnNic]: {
     code: BOOT_CODE.addressNotOnNic,
@@ -260,7 +260,7 @@ const CODES = {
     stage: 'onboarding',
     title: 'The installed OS never phoned home',
     remedy:
-      'Check the netplan the deploy payload carried and the device address rows (ONB-01), the phone-home endpoint the bridge handed out, and the machine console from the hub server page.',
+      'Check the netplan the deploy payload carried and the device address rows (ONB-01), the phone-home endpoint the zone controller handed out, and the machine console from the hub server page.',
   },
 } satisfies Record<BootCode, BootCodeSpec>;
 

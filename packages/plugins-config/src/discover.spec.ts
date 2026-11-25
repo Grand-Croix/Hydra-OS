@@ -7,7 +7,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { staticallyDisabled } from './assemble.js';
-import { type DiscoveredPackage, discoverPackages, type PluginLoadLogger, readPackageKeys } from './discover.js';
+import {
+  type DiscoveredPackage,
+  discoverPackages,
+  type PluginLoadLogger,
+  readPackageKeys,
+  RECORDS_PACKAGE,
+} from './discover.js';
 import { loadHydraosConfig } from './hydraos-config.js';
 import { type OperatorRoot, readOperatorRoot } from './operator-root.js';
 
@@ -157,6 +163,7 @@ describe('discoverPackages', () => {
         meta: { id: 'sealed', backend: '.', enable: true },
         version: '1.0.0',
         installedIn: 'plugins-config',
+        usesRecords: false,
         manifest: { id: 'sealed', version: '1.0.0' },
       },
     ]);
@@ -200,6 +207,7 @@ describe('discoverPackages', () => {
         meta: expect.objectContaining({ id: 'throws' }),
         version: '2.3.4',
         installedIn: 'plugins-config',
+        usesRecords: false,
         manifest: { id: 'throws', version: '2.3.4' },
         stub: true,
       },
@@ -319,7 +327,7 @@ describe('discoverPackages', () => {
     );
   });
 
-  it('returns no manifest for a bridge-only package', () => {
+  it('returns no manifest for a package with only a zone controller entry', () => {
     const root = workspace(
       fixturePackage(
         '@example/bridge-plugin-foo',
@@ -333,6 +341,7 @@ describe('discoverPackages', () => {
         meta: { id: 'bridge-foo', bridge: '.', agent: './agent', enable: true },
         version: '1.0.0',
         installedIn: 'plugins-config',
+        usesRecords: false,
         manifest: undefined,
       },
     ]);
@@ -413,6 +422,54 @@ describe('operator root candidates', () => {
     ).toThrow(
       `@example/plugin-missing is listed in ${OPERATOR_FILE} but is not installed; install a community plugin in the operator root: pnpm --dir /srv/plugins add --save-exact @example/plugin-missing@<version>`,
     );
+  });
+});
+
+describe('usesRecords', () => {
+  const records = { [RECORDS_PACKAGE]: 'workspace:*' };
+
+  function listing(id: string, fields: Record<string, unknown>): Record<string, string> {
+    return fixturePackage(`@example/plugin-${id}`, { hydraos: { id, backend: '.' }, ...fields }, manifestEntry(id));
+  }
+
+  it('is true for a dependency, a peer dependency and an optional dependency, and false for a dev dependency', () => {
+    const root = workspace(
+      listing('dependency', { dependencies: records }),
+      listing('peer', { peerDependencies: records }),
+      listing('optional', { optionalDependencies: records }),
+      listing('dev', { devDependencies: records }),
+    );
+    const found = discover(root, [
+      '@example/plugin-dependency',
+      '@example/plugin-peer',
+      '@example/plugin-optional',
+      '@example/plugin-dev',
+    ]);
+    expect(found.map((pkg) => [pkg.meta.id, pkg.usesRecords])).toEqual([
+      ['dependency', true],
+      ['peer', true],
+      ['optional', true],
+      ['dev', false],
+    ]);
+  });
+
+  it('is read the same way for a package of the operator root', () => {
+    const options = {
+      requireFn: createRequire(join(workspace(), 'index.js')),
+      dependencyNames: [],
+      listedPackages: [],
+      logger: recorder().logger,
+      root: operatorRoot(
+        ['@example/plugin-peer', '@example/plugin-dev'],
+        listing('peer', { peerDependencies: records }),
+        listing('dev', { devDependencies: records }),
+      ),
+    };
+    expect(readPackageKeys(options).map((key) => [key.installedIn, key.meta.id, key.usesRecords])).toEqual([
+      ['operator-root', 'peer', true],
+      ['operator-root', 'dev', false],
+    ]);
+    expect(discoverPackages(options).map((pkg) => pkg.usesRecords)).toEqual([true, false]);
   });
 });
 

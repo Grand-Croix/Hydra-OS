@@ -58,6 +58,7 @@ apps/admin-api/openapi/admin.json
 
 # Prisma
 packages/database/generated
+apps/connect/src/generated
 
 # IDEs and editors
 /.idea
@@ -91,6 +92,8 @@ packages/agent-channel-client/src/gen/
 # Pre-extraction codegen path; keep ignored for a release or two so stale checkouts stay quiet
 apps/live-agent/src/gen/
 
+apps/zctrl/ca/*.crt
+# Old CA directory; kept for one release so a stray certificate in an old checkout is not committed.
 apps/bridge/ca/*.crt
 
 # Misc
@@ -105,12 +108,10 @@ env.sh
 # would otherwise swallow it; git takes the LAST match, so this must stay below it.
 !apps/local-sim/.env.example
 
-# Local agent/planning files
+# Local tool settings
 .claude/settings.json
 .claude/settings.local.json
 .mcp.json
-PLAN.md
-docs/superpowers/
 
 # Reference templates pulled from NetBox during the rendering rewrite.
 # Kept locally for analysis but not tracked — production templates have
@@ -160,9 +161,7 @@ certs/
 .claude/worktrees/
 .worktrees/
 
-# --- legacy admin sources awaiting the port into apps/admin-api + apps/admin-web ---
-# Present only on machines that copied them here. Untracked by design, but nothing enforced it,
-# so strays kept getting swept in by broad `git add`s and carried along by renames.
+# legacy admin sources, never tracked
 /admin/
 /web-admin/
 

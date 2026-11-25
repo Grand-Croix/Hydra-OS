@@ -33,7 +33,7 @@ brokkr whoami                    # verify: shows user, org, environment
 
 ```bash
 brokkr env use <name>            # switch environment
-BROKKR_API_KEY=brk_... brokkr login   # preferred for scripting: key via env, no argv leak
+HYDRAOS_API_KEY=brk_... brokkr login   # preferred for scripting: key via env, no argv leak
 brokkr login -k                  # interactive: prompts for the key (masked)
 brokkr login --api-key brk_...   # one-shot, but leaks the key to shell history / ps (warns)
 brokkr whoami                    # verify: shows API Key auth + org
@@ -57,13 +57,13 @@ For persistent auth that survives `brokkr logout`, add `apiKey` to the environme
 }
 ```
 
-For scripting, use the `BROKKR_API_KEY` environment variable (no login needed):
+For scripting, use the `HYDRAOS_API_KEY` environment variable (no login needed):
 
 ```bash
-BROKKR_API_KEY=brk_... brokkr deployments --json
+HYDRAOS_API_KEY=brk_... brokkr deployments --json
 ```
 
-**Auth resolution order:** `BROKKR_API_KEY` env var > session file API key > session file cookie > config file API key.
+**Auth resolution order:** `HYDRAOS_API_KEY` env var > session file API key > session file cookie > config file API key.
 
 ## JSON Output Convention
 
@@ -177,15 +177,15 @@ Switch active environment. Argument: environment name (e.g., `local`, `brokkr`).
 
 Authenticate with your Brokkr account.
 
-| Flag                  | Type              | Description                                                                                                                                                                                                                                                                     |
-| --------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `-k, --api-key [key]` | string (optional) | Log in with an API key instead of email/password. If `key` is omitted, reads `BROKKR_API_KEY` or prompts interactively. For scripting, prefer `BROKKR_API_KEY` over an inline key — an inline key leaks into shell history and process listings (`ps`), and triggers a warning. |
+| Flag                  | Type              | Description                                                                                                                                                                                                                                                                       |
+| --------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-k, --api-key [key]` | string (optional) | Log in with an API key instead of email/password. If `key` is omitted, reads `HYDRAOS_API_KEY` or prompts interactively. For scripting, prefer `HYDRAOS_API_KEY` over an inline key — an inline key leaks into shell history and process listings (`ps`), and triggers a warning. |
 
 **Examples:**
 
 ```bash
 brokkr login                             # email/password + optional 2FA
-BROKKR_API_KEY=brk_abc123 brokkr login   # preferred for scripting: key via env (no argv leak)
+HYDRAOS_API_KEY=brk_abc123 brokkr login   # preferred for scripting: key via env (no argv leak)
 brokkr login -k                          # interactive API key prompt (masked)
 brokkr login --api-key brk_abc123        # one-shot, but leaks the key to shell history / ps (warns)
 ```
@@ -268,7 +268,7 @@ Show the active organization (name, tenant type, and role).
 }
 ```
 
-Under API key auth (`BROKKR_API_KEY`, `login --api-key`, or a config `apiKey`), the organization is resolved live from the key and `role` is `null`. An invalid or revoked key exits 1.
+Under API key auth (`HYDRAOS_API_KEY`, `login --api-key`, or a config `apiKey`), the organization is resolved live from the key and `role` is `null`. An invalid or revoked key exits 1.
 
 Note: In bridge mode, the output shape is `{ "id": "string", "mode": "bridge" }` (no `name`, `tenantType`, or `role` fields).
 
@@ -278,7 +278,7 @@ Note: In bridge mode, the output shape is `{ "id": "string", "mode": "bridge" }`
 
 ### `brokkr plugins doctor [--json]`
 
-Show the plugin status of the hub: the hub SDK version, the config layers in merge order, one row per discovered plugin package with the reason it is on or off, and the source of each setting. The output never holds a setting value. Only the instance operator can read it. It needs `@hydrahost/brokkr-cli` 0.2.0 or later. From a checkout, run `pnpm brokkr plugins doctor`.
+Show the plugin status of the hub: the hub SDK version, the config layers in merge order, one row per discovered plugin package with the reason it is on or off, and the source of each setting. After the contract table it prints a GRANTS table with one row per enabled plugin that declares or is granted capability items: the granted items and the config layer each one comes from. A hub before 1.7.0 serves no grants, so the table is absent. The output never holds a setting value. Only the instance operator can read it. It needs `@hydrahost/brokkr-cli` 0.2.0 or later. From a checkout, run `pnpm brokkr plugins doctor`.
 
 | Flag     | Description                                           |
 | -------- | ----------------------------------------------------- |
@@ -316,6 +316,18 @@ Exit codes: `0` when the hub answers. `1` for a missing session (401), a caller 
       "layer": "/etc/hydraos/hydraos.config.json",
       "definedBy": "hydraos",
       "slots": []
+    }
+  ],
+  "grants": [
+    {
+      "pluginId": "mapbox-geocoding",
+      "declared": ["gate:mapbox", "csp:https://api.mapbox.com"],
+      "granted": ["gate:mapbox", "csp:https://api.mapbox.com"],
+      "missing": [],
+      "sources": {
+        "gate:mapbox": "@hydrahost/preset-recommended",
+        "csp:https://api.mapbox.com": "/etc/hydraos/hydraos.config.json"
+      }
     }
   ],
   "notices": [
@@ -986,7 +998,7 @@ List data centers (backed by the `zones` entity server-side).
 
 ### `brokkr dcim datacenters <id> [--json]`
 
-Show detail for a single data center (includes contacts and bridges).
+Show detail for a single data center (includes contacts and zone controllers). The `bridges` field in the JSON is the API field name and is unchanged.
 
 **JSON output shape** (`--json`):
 
@@ -1026,9 +1038,13 @@ Note: `primaryAddress` and `shippingAddress` can be `null`.
 
 ---
 
-### `brokkr dcim bridges [--page N] [--page-size N] [--sort <expr>] [--search <query>] [--filters <expr>] [--json]`
+### `brokkr dcim zctrls [--page N] [--page-size N] [--sort <expr>] [--search <query>] [--filters <expr>] [--json]`
 
-List bridges.
+List zone controllers.
+
+Alias: `brokkr dcim bridges` — deprecated. It runs the same request and prints one deprecation line on stderr. Stdout, including `--json`, is byte-identical.
+
+Hub version: the list calls `GET /api/v1/zctrls`, also through the alias and the MCP tools `list_zctrls` and `list_bridges`. A hub older than this release serves only `/api/v1/bridges` and answers `404` on the new path. Upgrade the hub first, then the CLI.
 
 **Filterable fields** (pass via `--filters "field:op:value|..."`):
 
@@ -1046,7 +1062,7 @@ List bridges.
 Example:
 
 ```bash
-brokkr dcim bridges --filters "type:eq:managed|status:contains:online" --json
+brokkr dcim zctrls --filters "type:eq:managed|status:contains:online" --json
 ```
 
 **JSON output shape** (`--json`):
@@ -1068,9 +1084,13 @@ brokkr dcim bridges --filters "type:eq:managed|status:contains:online" --json
 }
 ```
 
-### `brokkr dcim bridges <id> [--json]`
+### `brokkr dcim zctrls <id> [--json]`
 
-Show detail for a single bridge (includes interfaces).
+Show detail for a single zone controller (includes interfaces). `brokkr dcim bridges <id>` is the deprecated alias.
+
+Hub version: the detail command calls `GET /api/v1/zctrls/:zctrlId`. A hub older than this release serves only `/api/v1/bridges/:bridgeId` and answers `404` on the new path. Upgrade the hub first, then the CLI.
+
+The JSON field names come from the API and are unchanged: `datacenter`, `zone`, and `interfaces`.
 
 **JSON output shape** (`--json`):
 
@@ -1945,7 +1965,7 @@ brokkr inventory <id> --json                                         # Full devi
     "hddSizeGb": null,
     "totalGb": 1600
   },
-  "networking": { "ipv4": "", "ipv6": "...", "networkType": "Public", "vpcCapable": false },
+  "networking": { "ipv4": "", "ipv6": "...", "egressType": "Public", "vpcCapable": false },
   "pricing": {
     "onDemandPerHourCents": 10500,
     "onDemandPerWeekCents": 1764000,
@@ -2116,7 +2136,7 @@ brokkr account profile --json       # JSON output
 {
   "id": "user-uuid",
   "email": "you@example.com",
-  "name": "Augusto Bardini",
+  "name": "Alex Example",
   "createdAt": "2024-01-01T00:00:00.000Z",
   "updatedAt": "2024-06-01T00:00:00.000Z"
 }
@@ -2130,7 +2150,7 @@ Update your profile. Only the fields you provide are changed. Omitted flags are 
 
 ```bash
 brokkr account profile update                                                # interactive: prompts for all three fields
-brokkr account profile update --first-name Augusto                          # prompts for last name + email
+brokkr account profile update --first-name Alex                             # prompts for last name + email
 brokkr account profile update --first-name A --last-name B --email a@b.com  # one-shot, no prompts
 brokkr account profile update --first-name A --last-name B --email a@b.com --json
 ```
@@ -2243,7 +2263,7 @@ Get the current authenticated user's profile. No parameters.
 {
   "id": "user-uuid",
   "email": "you@example.com",
-  "name": "Augusto Bardini",
+  "name": "Alex Example",
   "createdAt": "2024-01-01T00:00:00.000Z",
   "updatedAt": "2024-06-01T00:00:00.000Z"
 }
@@ -2256,7 +2276,7 @@ Update profile fields. All parameters are optional — only provided fields are 
 **Parameters:**
 
 ```json
-{ "firstName": "Augusto", "lastName": "Bardini" }
+{ "firstName": "Alex", "lastName": "Example" }
 ```
 
 **Response:** same shape as `get_profile`.

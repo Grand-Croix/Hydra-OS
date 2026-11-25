@@ -1,22 +1,39 @@
-import type { GrpcTransportOptions } from '@connectrpc/connect-node';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { Http2SessionManager, type GrpcTransportOptions } from '@connectrpc/connect-node';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentConfig } from '../../config';
 import { bearerTokenInterceptor } from '../auth-interceptor';
 import { CredentialHolder } from '../credential';
 import { createTransportPool } from '../pool';
+import { closeServerEndedStreams } from '../server-ended-streams';
 
-const { createGrpcTransportMock } = vi.hoisted(() => ({
+const { createGrpcTransportMock, sessionManagerCtor } = vi.hoisted(() => ({
   createGrpcTransportMock: vi.fn((_opts: unknown) => ({}) as never),
+  sessionManagerCtor: vi.fn(),
 }));
 
 vi.mock('@connectrpc/connect-node', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@connectrpc/connect-node')>();
-  return { ...actual, createGrpcTransport: createGrpcTransportMock };
+  class SpiedHttp2SessionManager extends actual.Http2SessionManager {
+    constructor(...args: ConstructorParameters<typeof actual.Http2SessionManager>) {
+      super(...args);
+      sessionManagerCtor(this, ...args);
+    }
+  }
+  return { ...actual, createGrpcTransport: createGrpcTransportMock, Http2SessionManager: SpiedHttp2SessionManager };
 });
 
 vi.mock('../auth-interceptor', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../auth-interceptor')>();
   return { ...actual, bearerTokenInterceptor: vi.fn(actual.bearerTokenInterceptor) };
+});
+
+vi.mock('../server-ended-streams', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../server-ended-streams')>();
+  return { ...actual, closeServerEndedStreams: vi.fn(actual.closeServerEndedStreams) };
 });
 
 function makeConfig(): AgentConfig {
@@ -46,6 +63,10 @@ function makeConfig(): AgentConfig {
   };
 }
 
+function transportOpts(call = 0): GrpcTransportOptions {
+  return createGrpcTransportMock.mock.calls[call]?.[0] as unknown as GrpcTransportOptions;
+}
+
 // Guards the integration wiring: deleting the bearerTokenInterceptor line in
 // pool.ts must fail here, not only in the interceptor's own unit tests.
 describe('TransportPool auth wiring', () => {
@@ -62,31 +83,9 @@ describe('TransportPool auth wiring', () => {
     expect(bearerTokenInterceptor).toHaveBeenCalledWith(credentials);
     const builtInterceptor = vi.mocked(bearerTokenInterceptor).mock.results[0]?.value;
     expect(createGrpcTransportMock).toHaveBeenCalledTimes(1);
-    const opts = createGrpcTransportMock.mock.calls[0]?.[0] as unknown as GrpcTransportOptions;
+    const opts = transportOpts();
     expect(opts.baseUrl).toBe('https://bridge-a.example:443');
     expect(opts.interceptors?.[0]).toBe(builtInterceptor);
-  });
-
-  it('puts HTTP/2 keepalive on every transport from the agent config (gRPC keepalive_* equivalents)', () => {
-    const pool = createTransportPool(makeConfig(), new CredentialHolder('test-token'));
-    pool.getClient('https://bridge-a.example:443');
-
-    const opts = createGrpcTransportMock.mock.calls[0]?.[0] as unknown as GrpcTransportOptions;
-    expect(opts).toEqual(
-      expect.objectContaining({ pingIntervalMs: 15_000, pingTimeoutMs: 5_000, pingIdleConnection: true }),
-    );
-  });
-
-  it('lets a transport factory override the pool keepalive policy', () => {
-    const pool = createTransportPool(makeConfig(), new CredentialHolder('test-token'), (baseUrl) => ({
-      baseUrl,
-      pingIntervalMs: 60_000,
-    }));
-    pool.getClient('https://bridge-a.example:443');
-
-    const opts = createGrpcTransportMock.mock.calls[0]?.[0] as unknown as GrpcTransportOptions;
-    expect(opts.pingIntervalMs).toBe(60_000);
-    expect(opts.pingTimeoutMs).toBe(5_000);
   });
 
   it('keeps the bearer-token interceptor first when the factory supplies its own interceptors', () => {
@@ -99,7 +98,99 @@ describe('TransportPool auth wiring', () => {
     pool.getClient('https://bridge-b.example:443');
 
     const builtInterceptor = vi.mocked(bearerTokenInterceptor).mock.results[0]?.value;
-    const opts = createGrpcTransportMock.mock.calls[0]?.[0] as unknown as GrpcTransportOptions;
-    expect(opts.interceptors).toEqual([builtInterceptor, extraInterceptor]);
+    expect(transportOpts().interceptors).toEqual([builtInterceptor, extraInterceptor]);
+  });
+});
+
+// connect-node ignores the transport's ping knobs and nodeOptions once a sessionManager is supplied,
+// so keepalive and TLS only take effect through the Http2SessionManager the pool builds.
+describe('TransportPool HTTP/2 session manager', () => {
+  let tlsDir: string | undefined;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    if (tlsDir !== undefined) rmSync(tlsDir, { recursive: true, force: true });
+    tlsDir = undefined;
+  });
+
+  it('builds one session manager per transport from the keepalive policy and the factory TLS options', () => {
+    tlsDir = mkdtempSync(join(tmpdir(), 'pool-wiring-'));
+    const caPath = join(tlsDir, 'ca.pem');
+    writeFileSync(caPath, 'test-ca');
+    const config = makeConfig();
+    config.tls.ca_bundle_path = caPath;
+    const pool = createTransportPool(config, new CredentialHolder('test-token'));
+
+    pool.getClient('https://bridge-a.example:443');
+    pool.getClient('https://bridge-a.example:443');
+    pool.getClient('https://bridge-b.example:443');
+
+    expect(sessionManagerCtor).toHaveBeenCalledTimes(2);
+    const keepalive = { pingIntervalMs: 15_000, pingTimeoutMs: 5_000, pingIdleConnection: true };
+    const nodeOptions = { ca: Buffer.from('test-ca'), rejectUnauthorized: true };
+    expect(sessionManagerCtor).toHaveBeenNthCalledWith(
+      1,
+      expect.any(Http2SessionManager),
+      'https://bridge-a.example:443',
+      keepalive,
+      nodeOptions,
+    );
+    expect(sessionManagerCtor).toHaveBeenNthCalledWith(
+      2,
+      expect.any(Http2SessionManager),
+      'https://bridge-b.example:443',
+      keepalive,
+      nodeOptions,
+    );
+  });
+
+  it('hands the transport the server-ended-streams wrapper over the manager it built', () => {
+    const pool = createTransportPool(makeConfig(), new CredentialHolder('test-token'));
+
+    pool.getClient('https://bridge-a.example:443');
+
+    const built = sessionManagerCtor.mock.calls[0]?.[0];
+    expect(built).toBeInstanceOf(Http2SessionManager);
+    expect(closeServerEndedStreams).toHaveBeenCalledTimes(1);
+    expect(closeServerEndedStreams).toHaveBeenCalledWith(built);
+    const wrapper = vi.mocked(closeServerEndedStreams).mock.results[0]?.value;
+    expect(wrapper).toBeDefined();
+    expect(transportOpts().sessionManager).toBe(wrapper);
+  });
+
+  it('lets a transport factory override the pool keepalive policy on the session manager', () => {
+    const pool = createTransportPool(makeConfig(), new CredentialHolder('test-token'), (baseUrl) => ({
+      baseUrl,
+      pingIntervalMs: 60_000,
+    }));
+
+    pool.getClient('https://bridge-a.example:443');
+
+    expect(sessionManagerCtor).toHaveBeenCalledWith(
+      expect.any(Http2SessionManager),
+      'https://bridge-a.example:443',
+      { pingIntervalMs: 60_000, pingTimeoutMs: 5_000, pingIdleConnection: true },
+      undefined,
+    );
+  });
+
+  it('wraps a factory-supplied session manager instead of replacing it', () => {
+    const own = new Http2SessionManager('https://bridge-c.example:443');
+    sessionManagerCtor.mockClear();
+    const pool = createTransportPool(makeConfig(), new CredentialHolder('test-token'), (baseUrl) => ({
+      baseUrl,
+      sessionManager: own,
+    }));
+
+    pool.getClient('https://bridge-c.example:443');
+
+    expect(sessionManagerCtor).not.toHaveBeenCalled();
+    expect(closeServerEndedStreams).toHaveBeenCalledWith(own);
+    const opts = transportOpts();
+    expect(opts.sessionManager).toBe(vi.mocked(closeServerEndedStreams).mock.results[0]?.value);
+    expect(opts.sessionManager).not.toBe(own);
   });
 });

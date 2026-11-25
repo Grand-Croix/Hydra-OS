@@ -15,6 +15,7 @@ const jobRow = (over: Record<string, unknown> = {}) => ({
   performedBy: null,
   error: null,
   scheduledAt: null,
+  dispatchedAt: null,
   phoneHomeDeadline: NOW,
   linkedJobId: null,
   createdAt: NOW,

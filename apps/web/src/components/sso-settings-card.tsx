@@ -25,6 +25,7 @@ import {
   UpsertSsoRoleMappingRequestSchema,
   type SsoRoleMapping,
   type TestSsoConnectionResponse,
+  type UpsertOrganizationSsoProviderRequest,
   type UpsertSsoRoleMappingRequest,
 } from '@repo/api-client';
 import { isNotFoundError } from '@repo/domain-ui/hooks/api-errors';
@@ -50,6 +51,8 @@ import { FormSelect } from '@repo/ui/form/form-select';
 import { FormSubmitButton } from '@repo/ui/form/form-submit-button';
 import { useCopyToClipboard } from '@repo/ui/hooks/use-copy-to-clipboard';
 import { formatShortDateTime } from '@repo/utils';
+import { SsoStrictModeFields, strictModeForm, type StrictModeSource } from '~/components/sso-strict-mode-fields';
+import { ORGANIZATIONS_QUERY } from '~/hooks/organizations-query';
 import { tsr } from '~/lib/api';
 
 export const ssoSettingsFormSchema = z
@@ -69,8 +72,13 @@ export const ssoSettingsFormSchema = z
     required: z.boolean(),
     hasStoredSecret: z.boolean(),
     rolesClaimName: z.string().trim().max(256, 'Roles claim name must be at most 256 characters'),
+    exactDomain: z.boolean(),
+    // blank means the system Member role
+    defaultRoleId: z.string(),
+    ...strictModeForm.shape,
   })
   .superRefine((data, ctx) => {
+    strictModeForm.refine(data, ctx);
     if (!data.hasStoredSecret && data.clientSecret.trim() === '') {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['clientSecret'], message: 'Client secret is required' });
     }
@@ -94,6 +102,9 @@ const EMPTY_FORM_VALUES: SsoSettingsFormValues = {
   required: false,
   hasStoredSecret: false,
   rolesClaimName: '',
+  exactDomain: false,
+  defaultRoleId: '',
+  ...strictModeForm.empty,
 };
 
 type ProviderFormSource = {
@@ -103,7 +114,9 @@ type ProviderFormSource = {
   enabled: boolean;
   required: boolean;
   rolesClaimName: string | null;
-};
+  exactDomain: boolean;
+  defaultRoleId: string | null;
+} & StrictModeSource;
 
 export function formValuesFromProvider(provider: ProviderFormSource): SsoSettingsFormValues {
   return {
@@ -115,20 +128,13 @@ export function formValuesFromProvider(provider: ProviderFormSource): SsoSetting
     required: provider.required,
     hasStoredSecret: true,
     rolesClaimName: provider.rolesClaimName ?? '',
+    exactDomain: provider.exactDomain,
+    defaultRoleId: provider.defaultRoleId ?? '',
+    ...strictModeForm.fromProvider(provider),
   };
 }
 
-type UpsertSsoProviderBody = {
-  issuer: string;
-  domain: string;
-  clientId: string;
-  clientSecret?: string;
-  enabled: boolean;
-  required: boolean;
-  rolesClaimName: string | null;
-};
-
-export function toUpsertBody(values: SsoSettingsFormValues): UpsertSsoProviderBody {
+export function toUpsertBody(values: SsoSettingsFormValues): UpsertOrganizationSsoProviderRequest {
   const clientSecret = values.clientSecret.trim();
   const rolesClaimName = values.rolesClaimName.trim();
   return {
@@ -139,6 +145,9 @@ export function toUpsertBody(values: SsoSettingsFormValues): UpsertSsoProviderBo
     enabled: values.enabled,
     required: values.required,
     rolesClaimName: rolesClaimName === '' ? null : rolesClaimName,
+    exactDomain: values.exactDomain,
+    defaultRoleId: values.defaultRoleId === '' ? null : values.defaultRoleId,
+    ...strictModeForm.toBody(values),
   };
 }
 
@@ -197,7 +206,18 @@ function RecordRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function SsoSettingsCard({ organizationId, canConfigure }: { organizationId: string; canConfigure: boolean }) {
+const STRICT_PROVIDER_OWNER_HINT =
+  'While strict mode is on, only an owner can change the identity provider, the email domain and its match mode, the roles claim name, Enable SSO sign-in or Require SSO, or remove the SSO provider.';
+
+export function SsoSettingsCard({
+  organizationId,
+  canConfigure,
+  canManageIdentityProvider,
+}: {
+  organizationId: string;
+  canConfigure: boolean;
+  canManageIdentityProvider: boolean;
+}) {
   const queryClient = useQueryClient();
   const { copy, copied } = useCopyToClipboard();
   const [verifyResult, setVerifyResult] = useState<VerifyResult | null>(null);
@@ -232,16 +252,53 @@ export function SsoSettingsCard({ organizationId, canConfigure }: { organization
 
   useEffect(() => {
     form.reset(provider ? formValuesFromProvider(provider) : EMPTY_FORM_VALUES);
-  }, [provider, form]);
+  }, [provider, form, canManageIdentityProvider]);
 
   const upsertMutation = tsr.upsertOrganizationSsoProvider.useMutation();
   const deleteMutation = tsr.deleteOrganizationSsoProvider.useMutation();
   const verifyMutation = tsr.verifyOrganizationSsoDomain.useMutation();
 
+  const rolesQuery = tsr.listOrganizationRoles.useQuery({
+    queryKey: organizationRolesQueryKey(organizationId),
+    enabled: canConfigure,
+  });
+  const roles = rolesQuery.data?.status === 200 ? rolesQuery.data.body : [];
+  const assignableRoleOptions = roles
+    .filter((role) => !role.isOwnerCapable)
+    .map((role) => ({ label: role.name, value: role.id }));
+  const selectedDefaultRoleId = form.watch('defaultRoleId');
+  // FormSelect prints the raw value of a selection that has no option
+  const defaultRoleOptions =
+    selectedDefaultRoleId === '' || assignableRoleOptions.some((option) => option.value === selectedDefaultRoleId)
+      ? assignableRoleOptions
+      : [
+          ...assignableRoleOptions,
+          {
+            label: rolesQuery.isLoading
+              ? 'Loading roles...'
+              : (roles.find((role) => role.id === selectedDefaultRoleId)?.name ?? 'Role not available'),
+            value: selectedDefaultRoleId,
+            disabled: true,
+          },
+        ];
+
+  // same request as usePermissions: the catalog role of the caller, null for a managed role
+  const organizationsQuery = tsr.listOrganizations.useQuery(ORGANIZATIONS_QUERY);
+  const callerRoleId =
+    organizationsQuery.data?.status === 200
+      ? organizationsQuery.data.body.data.find((organization) => organization.id === organizationId)?.assignedRoleId
+      : undefined;
+  // the hub sets the role flag with its own rule, so only a known role that is not owner-capable locks a control
+  const callerIsKnownNonOwner = roles.find((role) => role.id === callerRoleId)?.isOwnerCapable === false;
+  // the stored value decides: the hub refuses these changes of a strict provider by a caller who is not an owner
+  const strictProviderLocked = callerIsKnownNonOwner && provider?.strict === true;
+
   const domainValue = form.watch('domain');
   const domainVerified =
     provider?.domainVerification.status === 'verified' && domainValue.trim().toLowerCase() === provider.domain;
   const domainEdited = provider !== null && domainValue.trim().toLowerCase() !== provider.domain;
+  // the stored state decides: without the permission the api keeps sign-in on or turns it off, never on
+  const canTurnSsoOn = canManageIdentityProvider || provider?.enabled === true;
   const callbackUrl = ssoCallbackUrl(window.location.origin);
 
   if (!canConfigure) {
@@ -251,9 +308,23 @@ export function SsoSettingsCard({ organizationId, canConfigure }: { organization
   const onSubmit = async (values: SsoSettingsFormValues) => {
     setSaveSuccess(false);
     setSaveError(null);
+    // the api refuses an identity change without the permission, so a locked save sends the stored values
+    const submitted =
+      provider && !canManageIdentityProvider
+        ? {
+            ...formValuesFromProvider(provider),
+            enabled: values.enabled,
+            required: values.required,
+            strict: values.strict,
+            breakGlassUserId: values.breakGlassUserId,
+            demoteOnMissingClaim: values.demoteOnMissingClaim,
+          }
+        : values;
     try {
       const res = await upsertMutation.mutateAsync({
-        body: toUpsertBody(domainVerified ? values : { ...values, enabled: false, required: false }),
+        body: toUpsertBody(
+          domainVerified ? submitted : { ...submitted, enabled: false, required: false, strict: false },
+        ),
       });
       if (res.status === 200) {
         setSaveSuccess(true);
@@ -272,9 +343,7 @@ export function SsoSettingsCard({ organizationId, canConfigure }: { organization
     try {
       const res = await verifyMutation.mutateAsync({ body: {} });
       if (res.status !== 200) {
-        const message = extractErrorMessage(res, 'Failed to verify the domain');
-        setVerifyResult({ status: 'failed', reason: message });
-        toast.error(message);
+        setVerifyResult({ status: 'failed', reason: extractErrorMessage(res, 'Failed to verify the domain') });
         return;
       }
       setVerifyResult({ status: res.body.status, reason: res.body.reason });
@@ -287,9 +356,7 @@ export function SsoSettingsCard({ organizationId, canConfigure }: { organization
         toast.error('DNS lookup failed');
       }
     } catch (error) {
-      const message = extractErrorMessage(error, 'Failed to verify the domain');
-      setVerifyResult({ status: 'failed', reason: message });
-      toast.error(message);
+      setVerifyResult({ status: 'failed', reason: extractErrorMessage(error, 'Failed to verify the domain') });
     }
   };
 
@@ -341,26 +408,28 @@ export function SsoSettingsCard({ organizationId, canConfigure }: { organization
               {status === 'superseded'
                 ? 'Another organization verified this domain, so SSO here is off. Publish this record and verify to take it back. '
                 : ''}
-              Publish this TXT record in the DNS zone of {provider.domain}, then select Verify. DNS changes can take a
-              few minutes.
+              Publish this TXT record in the DNS zone of {provider.domain}
+              {canManageIdentityProvider ? ', then select Verify' : ''}. DNS changes can take a few minutes.
             </p>
             <RecordRow label="Record name" value={recordName} />
             <RecordRow label="Record value" value={recordValue} />
-            <div className="flex items-center gap-3">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => void onVerify()}
-                disabled={verifyMutation.isPending}
-              >
-                {verifyMutation.isPending ? 'Verifying...' : 'Verify domain'}
-              </Button>
-              {verifyResult && verifyResult.status !== 'verified' && (
-                <span role="status" className="text-sm">
-                  {verifyResult.reason}
-                </span>
-              )}
-            </div>
+            {canManageIdentityProvider && (
+              <div className="flex items-center gap-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => void onVerify()}
+                  disabled={verifyMutation.isPending}
+                >
+                  {verifyMutation.isPending ? 'Verifying...' : 'Verify domain'}
+                </Button>
+                {verifyResult && verifyResult.status !== 'verified' && (
+                  <span role="status" className="text-sm">
+                    {verifyResult.reason}
+                  </span>
+                )}
+              </div>
+            )}
           </>
         )}
       </div>
@@ -388,13 +457,26 @@ export function SsoSettingsCard({ organizationId, canConfigure }: { organization
               Retry
             </Button>
           </div>
+        ) : !provider && !canManageIdentityProvider ? (
+          <p className="text-muted-foreground text-sm">
+            Single sign-on is not set up. An Owner, or a member with the identity provider permission, can set it up.
+          </p>
         ) : (
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
+            {!canManageIdentityProvider && (
+              <p className="text-muted-foreground text-sm">
+                Only an Owner, or a member with the identity provider permission, can change the issuer, email domain
+                and its match mode, client ID, client secret, roles claim and default role, verify the domain, turn SSO
+                sign-in on, or remove the provider.
+              </p>
+            )}
+            {strictProviderLocked && <p className="text-muted-foreground text-sm">{STRICT_PROVIDER_OWNER_HINT}</p>}
             <FormInput
               control={form.control}
               name="issuer"
               label="Issuer URL"
               placeholder="https://idp.example.com"
+              disabled={!canManageIdentityProvider || strictProviderLocked}
               description="OIDC issuer URL of your identity provider, used for endpoint discovery."
             />
             <div className="text-muted-foreground border-border space-y-1 border p-3 text-xs">
@@ -414,13 +496,22 @@ export function SsoSettingsCard({ organizationId, canConfigure }: { organization
               name="domain"
               label="Email Domain"
               placeholder="example.com"
+              disabled={!canManageIdentityProvider || strictProviderLocked}
               description="Members whose email matches this domain sign in through this provider. You must prove control of it with a DNS record before SSO can be enabled."
+            />
+            <FormCheckbox
+              control={form.control}
+              name="exactDomain"
+              label="Match this domain only"
+              disabled={!canManageIdentityProvider || strictProviderLocked}
+              description="Subdomains do not match. With this on, a provider for acme.com does not cover eu.acme.com."
             />
             <FormInput
               control={form.control}
               name="clientId"
               label="Client ID"
               placeholder="brokkr-sso"
+              disabled={!canManageIdentityProvider || strictProviderLocked}
               description="OAuth client ID from your identity provider's app registration."
             />
             <FormPasswordInput
@@ -428,6 +519,7 @@ export function SsoSettingsCard({ organizationId, canConfigure }: { organization
               name="clientSecret"
               label="Client Secret"
               autoComplete="new-password"
+              disabled={!canManageIdentityProvider || strictProviderLocked}
               description={
                 provider
                   ? 'Leave blank to keep the stored secret.'
@@ -439,32 +531,52 @@ export function SsoSettingsCard({ organizationId, canConfigure }: { organization
               name="rolesClaimName"
               label="Roles claim name"
               placeholder="roles"
+              disabled={!canManageIdentityProvider || strictProviderLocked}
               description="Name of the ID-token claim carrying IdP role values; re-synced into a mapped role below on every SSO sign-in. Leave blank to disable role sync. Entra's default App Roles claim name is “roles”."
+            />
+            <FormSelect
+              control={form.control}
+              name="defaultRoleId"
+              label="Default role"
+              options={defaultRoleOptions}
+              clearable
+              placeholder={rolesQuery.isLoading ? 'Loading roles...' : 'Member'}
+              description="Role of a member who joins through SSO with no invitation and no mapped role. Clear the field to use Member. You can select only a role whose permissions you hold."
+              disabled={rolesQuery.isLoading || !canManageIdentityProvider}
             />
             {renderVerificationPanel()}
             <FormCheckbox
               control={form.control}
               name="enabled"
               label="Enable SSO sign-in"
-              disabled={!domainVerified}
+              disabled={!domainVerified || !canTurnSsoOn || strictProviderLocked}
               description={
-                domainVerified
-                  ? 'Show this provider on the login page for matching members.'
-                  : 'Available once the email domain is verified.'
+                domainVerified && canTurnSsoOn && !canManageIdentityProvider
+                  ? 'If you turn SSO sign-in off and save, you cannot turn it on again.'
+                  : domainVerified || !canTurnSsoOn
+                    ? 'Show this provider on the login page for matching members.'
+                    : 'Available once the email domain is verified.'
               }
             />
             <FormCheckbox
               control={form.control}
               name="required"
               label="Require SSO"
-              disabled={!domainVerified}
-              description="Block password sign-in for members whose email domain matches the SSO domain. Owners are always exempt."
+              disabled={!domainVerified || strictProviderLocked}
+              description="Block password sign-in for members whose email domain matches the SSO domain. Owners are exempt unless strict mode is on."
               onCheckedChange={(checked) => {
                 if (checked) {
                   form.setValue('required', false, { shouldDirty: true });
                   setConfirmRequiredOpen(true);
                 }
               }}
+            />
+            <SsoStrictModeFields
+              control={form.control}
+              setValue={form.setValue}
+              organizationId={organizationId}
+              domainVerified={domainVerified}
+              ownerOnlyLocked={callerIsKnownNonOwner}
             />
 
             {saveError && (
@@ -479,12 +591,12 @@ export function SsoSettingsCard({ organizationId, canConfigure }: { organization
                 <Save className="mr-2 h-4 w-4" />
                 {upsertMutation.isPending ? 'Saving...' : 'Save SSO Settings'}
               </Button>
-              {provider && (
+              {provider && canManageIdentityProvider && (
                 <Button
                   type="button"
                   variant="destructive"
                   onClick={() => setConfirmDeleteOpen(true)}
-                  disabled={deleteMutation.isPending}
+                  disabled={deleteMutation.isPending || strictProviderLocked}
                 >
                   <Trash2 className="mr-2 h-4 w-4" />
                   {deleteMutation.isPending ? 'Removing...' : 'Remove SSO provider'}
@@ -658,6 +770,10 @@ function mappingsQueryKey(organizationId: string) {
   return ['sso-role-mappings', organizationId];
 }
 
+function organizationRolesQueryKey(organizationId: string) {
+  return ['organization-roles', organizationId];
+}
+
 function SsoRoleMappingsSection({ organizationId }: { organizationId: string }) {
   const queryClient = useQueryClient();
   const [formOpen, setFormOpen] = useState(false);
@@ -665,7 +781,7 @@ function SsoRoleMappingsSection({ organizationId }: { organizationId: string }) 
   const [formError, setFormError] = useState<string | null>(null);
 
   const rolesQuery = tsr.listOrganizationRoles.useQuery({
-    queryKey: ['organization-roles', organizationId],
+    queryKey: organizationRolesQueryKey(organizationId),
   });
   const roles = rolesQuery.data?.status === 200 ? rolesQuery.data.body : [];
   const roleOptions = roles.map((role) => ({ label: role.name, value: role.id }));
@@ -721,14 +837,10 @@ function SsoRoleMappingsSection({ organizationId }: { organizationId: string }) 
 
   const onDeleteMapping = async (mappingId: string) => {
     try {
-      const res = await deleteMappingMutation.mutateAsync({ params: { mappingId }, body: {} });
-      if (res.status === 200) {
-        await queryClient.invalidateQueries({ queryKey: mappingsQueryKey(organizationId) });
-      } else {
-        toast.error(extractErrorMessage(res, 'Failed to remove the role mapping'));
-      }
-    } catch (error) {
-      toast.error(extractErrorMessage(error, 'Failed to remove the role mapping'));
+      await deleteMappingMutation.mutateAsync({ params: { mappingId }, body: {} });
+      await queryClient.invalidateQueries({ queryKey: mappingsQueryKey(organizationId) });
+    } catch {
+      // Surfaced by the global mutation error toast (see main.tsx).
     }
   };
 
@@ -748,8 +860,8 @@ function SsoRoleMappingsSection({ organizationId }: { organizationId: string }) 
       </div>
       <p className="text-muted-foreground text-sm">
         Map a role-claim value asserted by your identity provider to one of this organization&apos;s roles. A
-        member&apos;s role is re-synced from the claim on every SSO sign-in. Only an owner can map a value to an
-        owner-capable role.
+        member&apos;s role is re-synced from the claim on every SSO sign-in. You can map a value only to a role whose
+        permissions you hold, and only an owner can map a value to an owner-capable role.
       </p>
 
       {mappingsFailed ? (

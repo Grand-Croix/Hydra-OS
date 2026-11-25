@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 
-import { operations, type OperationName, type OperationOutput } from '@repo/bridge-agent-protocol';
+import { operations, type OperationName, type OperationOutput } from '@repo/zctrl-agent-protocol';
 
 import { DispatchFailed } from './grpc.exceptions';
 import { WorkResponseStatus, decodeWorkResponse, type WorkResponseFields } from './protobuf-codec';

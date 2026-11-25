@@ -21,7 +21,7 @@ function OrganizationLayout() {
     <div className="space-y-6">
       <PageHeader
         title="Organization Settings"
-        description="Members, roles, API keys, webhooks, event log and settings of the active organization."
+        description="Members, roles, API keys, service users, webhooks, event log and settings of the active organization."
       >
         <ListingTabs tabs={tabs} />
       </PageHeader>

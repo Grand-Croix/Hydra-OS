@@ -4,8 +4,8 @@ import { NOT_CABLED } from '@repo/device-domain';
 import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { TagAssignmentRepository } from '@repo/tags';
-import { NetplanLiveInvalidatorService } from 'src/brokkr-bridge/netplan/netplan-live-invalidator.service';
 import { ContextService } from 'src/common/context/context.service';
+import { NetplanLiveInvalidatorService } from 'src/zctrl/netplan/netplan-live-invalidator.service';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PortCascadeService } from '../../cable/port-cascade.service';
 import { ConnectedEndpointService } from '../../connected-endpoint/connected-endpoint.service';
@@ -36,6 +36,7 @@ function interfaceRow(overrides: Partial<InterfaceRow> = {}): InterfaceRow {
     portState: null,
     maxSpeedGbps: null,
     pciDeviceId: null,
+    deviceComponentId: null,
     lldpNeighborName: null,
     lldpNeighborPort: null,
     lldpNeighborDescr: null,

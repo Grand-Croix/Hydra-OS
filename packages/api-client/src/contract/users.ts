@@ -22,10 +22,11 @@ export const usersRoutes = c.router({
     responses: {
       ...authedErrorResponses,
       200: UserProfileSchema,
+      403: ErrorResponseSchema,
     },
     summary: "Update the current user's profile",
     description:
-      "Updates the authenticated user's name. The login email cannot be changed here. Only provided fields are changed.",
+      "Updates the authenticated user's name. The login email cannot be changed here. Only provided fields are changed. A service user's name cannot be changed, so its API keys get 403.",
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 

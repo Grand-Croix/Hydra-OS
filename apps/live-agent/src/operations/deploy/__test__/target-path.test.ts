@@ -1,7 +1,7 @@
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { getOperation } from '@repo/bridge-agent-protocol';
+import { getOperation } from '@repo/zctrl-agent-protocol';
 
 import { _addAllowedRootForTesting, _resetAllowedRootsForTesting, assertTargetPathSafe } from '../target-path';
 

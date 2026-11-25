@@ -4,7 +4,11 @@ import 'dotenv/config';
 // Must init after dotenv (OTEL_* env) and before plugins-config/@nestjs/core — require-patch instrumentation only covers modules loaded after it; guarded by telemetry-import-order.spec.ts.
 import './telemetry/init';
 
-import pluginsConfig, { ContractBindingError } from '@hydrahost/plugins-config';
+import pluginsConfig, {
+  CapabilityGrantError,
+  ContractBindingError,
+  pluginCapabilities,
+} from '@hydrahost/plugins-config';
 import { NestFactory } from '@nestjs/core';
 import { assertSsoVerificationLabel } from '@repo/sso';
 import { assertSandboxEnvSafe, describeSandbox } from '@repo/utils';
@@ -16,12 +20,8 @@ import express from 'express';
 import helmet from 'helmet';
 import { blockUnsupportedMethods } from './common/block-unsupported-methods.middleware';
 import { bodyParserErrorHandler } from './common/body-parser-error-handler.middleware';
+import { runBootSeeds } from './common/bootstrap/boot-seeds';
 import { enableGracefulShutdown } from './common/bootstrap/graceful-shutdown';
-import { bootstrapInstanceOperator } from './common/bootstrap/operator-bootstrap';
-import { seedBypassUser } from './common/bootstrap/seed-bypass-user';
-import { seedRbac } from './common/bootstrap/seed-rbac';
-import { seedSandbox } from './common/bootstrap/seed-sandbox';
-import { seedSsoProviders } from './common/bootstrap/seed-sso-provider';
 import { applyContentSecurityPolicy } from './common/content-security-policy';
 import { registerApiDocs } from './common/docs-setup';
 import { GateUnavailableErrorFilter } from './common/errors/gate-unavailable-error.filter';
@@ -35,19 +35,26 @@ import { assertAuthBypassEnvSafe, describeAuthBypass, resolveAuthBypassPolicy } 
 import { applyPluginDocuments, collectPluginDocuments } from './common/plugin-documents';
 import { useExtendedQueryParser } from './common/query-parser';
 import { createRedisTransportConnectionConfig } from './common/redis/redis.config';
+import { resolveStaffHost } from './common/staff-host';
+import { hubCorsDelegate, staffHostOriginGuard } from './common/staff-host-isolation';
 import { composeHubModule } from './hub-module';
 import { getLogLevels } from './logger/log-levels';
+import { hubPathAliasTable } from './plugin-host/path-alias-table';
+import { applyPathAliases } from './plugin-host/path-alias.middleware';
 import { WEB_DIST_DIR } from './web-dist-dir';
 
 async function bootstrap() {
   try {
     const documents = collectPluginDocuments(pluginsConfig, {
       webDistDir: process.env.NODE_ENV === 'production' ? WEB_DIST_DIR : undefined,
+      capabilities: pluginCapabilities,
     });
     assertAuthBypassEnvSafe();
     describeAuthBypass(resolveAuthBypassPolicy()).forEach((line) => console.warn(line));
     assertSandboxEnvSafe(process.env);
     assertSsoVerificationLabel(process.env);
+    const staffHost = resolveStaffHost(process.env);
+    if (staffHost !== null) console.info(`Staff hostname: ${staffHost.host}`);
     describeSandbox(process.env).forEach((line) => console.warn(line));
     const hubModule = await composeHubModule({ applyPluginMigrations: true });
     const app = await NestFactory.create<NestExpressApplication>(hubModule, {
@@ -76,7 +83,10 @@ async function bootstrap() {
       next();
     });
 
+    app.use(staffHostOriginGuard(staffHost));
+
     applyPluginDocuments(app, documents);
+    applyPathAliases(app, hubPathAliasTable);
 
     // Block TRACE/TRACK before body parsing so no body memory is allocated.
     app.use(blockUnsupportedMethods);
@@ -101,7 +111,14 @@ async function bootstrap() {
 
     // A plain-http origin (the hub on the mesh with no public route) must not upgrade its own assets to https.
     const upgradeInsecureRequests = !process.env.BASE_URL?.trim().startsWith('http://');
-    applyContentSecurityPolicy(app, { entries: pluginsConfig, documents, upgradeInsecureRequests });
+    applyContentSecurityPolicy(app, {
+      entries: pluginsConfig,
+      capabilities: pluginCapabilities,
+      documents,
+      upgradeInsecureRequests,
+      staffCapabilities: pluginCapabilities,
+      staffHost,
+    });
 
     await registerApiDocs(app);
 
@@ -130,28 +147,19 @@ async function bootstrap() {
       throw new Error('BASE_URL must be set in production (it is the CORS origin).');
     }
 
-    app.enableCors({
-      origin: baseUrl || 'http://localhost:5173',
-      credentials: true,
-      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'x-api-key'],
-      // Without this the SPA cannot read the event-log export's truncation signal cross-origin.
-      exposedHeaders: ['Content-Disposition', 'X-Event-Log-Truncated'],
-    });
+    app.enableCors(hubCorsDelegate({ staffHost, customerOrigin: baseUrl || 'http://localhost:5173' }));
     enableGracefulShutdown(app);
 
-    await seedRbac(app);
-    await bootstrapInstanceOperator(app);
-    await seedSandbox(app);
-    await seedBypassUser(app, { authClientToken: 'AUTH_CLIENT', rehashCredential: true });
-    await seedSsoProviders(app);
+    await runBootSeeds(app);
 
     const port = Number(process.env.HUB_PORT) || 3000;
     await app.listen(port);
     console.log(`Server is running on port ${port}`);
   } catch (error) {
     // a binding error is operator input whose message holds every fix, and a stack hides it
-    console.error(error instanceof ContractBindingError ? error.message : error);
+    console.error(
+      error instanceof ContractBindingError || error instanceof CapabilityGrantError ? error.message : error,
+    );
     process.exit(1);
   }
 }

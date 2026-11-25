@@ -1,8 +1,10 @@
-import type { SidebarNavContribution } from '@hydrahost/plugin-sdk';
+import type { NavView, SidebarNavContribution } from '@hydrahost/plugin-sdk';
 import { isRecord } from '@repo/utils';
 import { Puzzle } from 'lucide-react';
 
 import type { NavSection } from '@repo/ui/lib/nav';
+
+import { DEFAULT_NAV_VIEW } from '~/lib/nav-view';
 
 import { contributionAllowed } from './contribution-permission';
 import { wrapPluginIcon } from './safe-plugin-icon';
@@ -15,11 +17,13 @@ export function buildPluginSections(
   entries: ReadonlyArray<{ pluginId: string; contribution: unknown }>,
   can: (resource: string, action: string) => boolean,
   isLoadingPermissions: boolean,
+  view: NavView,
 ): NavSection[] {
   const bySection = new Map<string, NavSection>();
   for (const entry of entries) {
     if (!isSidebarNavContribution(entry.contribution)) continue;
     const c = entry.contribution;
+    if ((c.view ?? DEFAULT_NAV_VIEW) !== view) continue;
     if (!contributionAllowed(c.requiredPermission, can, isLoadingPermissions)) continue;
     const title = c.section ?? 'Plugins';
     const key = title.toLowerCase();
@@ -42,4 +46,15 @@ export function buildPluginSections(
     });
   }
   return [...bySection.values()];
+}
+
+/** Reports the operator view unavailable while permissions load, because gated items stay hidden until then. */
+export function resolvePluginNav(
+  entries: ReadonlyArray<{ pluginId: string; contribution: unknown }>,
+  can: (resource: string, action: string) => boolean,
+  isLoadingPermissions: boolean,
+  isInstanceOperator: boolean,
+): { available: boolean; operatorSections: NavSection[] } {
+  const operatorSections = buildPluginSections(entries, can, isLoadingPermissions, 'operator');
+  return { available: isInstanceOperator && operatorSections.length > 0, operatorSections };
 }

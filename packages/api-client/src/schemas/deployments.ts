@@ -244,7 +244,7 @@ export const RescueModeActionResponseSchema = z.object({
     .string()
     .uuid()
     .describe(
-      'Bridge power-plan identifier for the rescue reboot; correlate it with bridge logs. This is not a lifecycle job and will never appear in the job history endpoint',
+      'Zone controller power-plan identifier for the rescue reboot; correlate it with zone controller logs. This is not a lifecycle job and will never appear in the job history endpoint',
     ),
 });
 
@@ -263,7 +263,7 @@ export const GetLogsRequestSchema = z.object({
 export type GetLogsRequest = z.infer<typeof GetLogsRequestSchema>;
 
 export const SolLogEntrySchema = z.object({
-  timestamp: z.string().describe('ISO 8601 timestamp recorded by the bridge when this line was captured'),
+  timestamp: z.string().describe('ISO 8601 timestamp recorded by the zone controller when this line was captured'),
   message: z
     .string()
     .describe(
@@ -279,7 +279,9 @@ export const SolLogsResponseSchema = z.object({
   entries: z.array(SolLogEntrySchema).describe('SOL log entries in chronological order'),
   complete: z
     .boolean()
-    .describe('True if the END LOG COLLECTION sentinel is present, indicating the bridge has finished streaming'),
+    .describe(
+      'True if the END LOG COLLECTION sentinel is present, indicating the zone controller has finished streaming',
+    ),
 });
 
 export type SolLogsResponse = z.infer<typeof SolLogsResponseSchema>;

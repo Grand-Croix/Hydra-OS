@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { logWarning } from '../../../logger';
+import { PDU_PROFILES, pduProfileMetricNames } from '../pdu-snmp-profiles';
+import { CORRECTED_LABELS } from '../resolved-labels';
 import { SnmpSecretStore, snmpSecretKey } from '../snmp-secret-store';
 import { STATIC_LABELS } from '../static-labels';
 import { SWITCH_METRIC_NAMES, SWITCH_SNMP_GROUPS } from '../switch-snmp-profile';
@@ -9,11 +11,12 @@ import {
   type RenderConfig,
   renderOwnedDevicesConf,
   resetTelegrafRendererForTests,
+  staticLabelMap,
 } from '../telegraf-config-renderer.service';
 
 vi.mock('../../../logger', () => ({ logWarning: vi.fn() }));
 
-const CONFIG: RenderConfig = { bridge_api_url: 'http://bridge:8080', sensors_base_url: 'http://127.0.0.1:18090' };
+const CONFIG: RenderConfig = { zctrl_api_url: 'http://zctrl:8080', sensors_base_url: 'http://127.0.0.1:18090' };
 const V2_PDU: OwnedDevice = {
   device_id: 'pdu-v2',
   internal_name: 'pdu-v2',
@@ -58,7 +61,8 @@ describe('renderOwnedDevicesConf SNMP v3', () => {
     expect(block).toContain('priv_password = "@{brokkr:snmp_pdu_v3_priv}"');
     expect(block).not.toContain('community');
     expect(conf).toContain(
-      '[[secretstores.http]]\n  id = "brokkr"\n  url = "http://127.0.0.1:18090/api/telegraf/secrets"',
+      '[[secretstores.http]]\n  id = "brokkr"\n  url = "http://127.0.0.1:18090/api/telegraf/secrets"\n' +
+        '  headers = { "x-bridge-credentials-token" = "${BRIDGE_CREDENTIALS_TOKEN}" }',
     );
     expect(conf).toContain('# snmp secrets revision: r1');
   });
@@ -188,17 +192,44 @@ describe('renderOwnedDevicesConf switches', () => {
     expect(snmpBlockFor(conf, '10.0.0.8')).toContain('community = "pdu-comm"');
     expect(conf).not.toContain('PDU_SNMP_COMMUNITY');
   });
+
+  it('polls a BayTech PDU from its own tree and keeps its vendor tag where the catalog names another vendor for the metric', () => {
+    const baytech: OwnedDevice = { ...V2_PDU, pdu_profile: 'baytech', snmp_community: 'pdu-comm' };
+    const conf = renderOwnedDevicesConf([baytech], CONFIG);
+    const input = conf.slice(conf.indexOf('agents = ["udp://10.0.0.8:161"]'));
+
+    expect(input).toContain('vendor = "baytech"');
+    expect(input).toContain('oid = "1.3.6.1.4.1.4779.1.3.5.9.1.6"');
+    expect(conf).toContain('Unit ${1} Breaker ${2}');
+    const labels = staticLabelMap([baytech]);
+    expect(labels['pdu_branch_voltage_volts']).toEqual({ component: 'pdu', metric_type: 'voltage' });
+    expect(labels['pdu_temperature_celsius']).toEqual({ component: 'pdu', metric_type: 'temperature' });
+    expect(labels['pdu_branch_power_watts']).toEqual({ component: 'pdu', metric_type: 'power', power_type: 'real' });
+  });
+
+  it('has a label entry for every metric a PDU profile emits, bar the geist and apc names that already ship unlabelled', () => {
+    const names = Object.values(PDU_PROFILES).flatMap(pduProfileMetricNames);
+
+    expect(names.filter((name) => STATIC_LABELS[name] === undefined && CORRECTED_LABELS[name] === undefined)).toEqual([
+      'pdu_outlet_switch_state',
+      'pdu_outlet_switch_relay_failure',
+      'pdu_temp_temperature_celsius',
+      'pdu_thd_temperature_celsius',
+      'pdu_thd_humidity_percent',
+      'pdu_thd_dew_point_celsius',
+      'pdu_outlet_count',
+      'pdu_phase_count',
+    ]);
+  });
 });
 
 describe('SnmpSecretStore', () => {
   const snmpCredentials = vi.fn();
-  let now = 0;
-  const make = () => new SnmpSecretStore({ snmpCredentials }, () => now);
+  const make = () => new SnmpSecretStore({ snmpCredentials });
 
   beforeEach(() => {
     snmpCredentials.mockReset();
     vi.mocked(logWarning).mockClear();
-    now = 1_000_000;
   });
 
   it('fetches passphrases for v3 PDUs only and serves them under the keys owned.conf references', async () => {
@@ -214,12 +245,11 @@ describe('SnmpSecretStore', () => {
     });
   });
 
-  it('keeps the last good passphrases when a refetch fails so a bridge hiccup does not drop the PDU', async () => {
+  it('keeps the last good passphrases when a refetch fails so a zone controller hiccup does not drop the PDU', async () => {
     snmpCredentials.mockResolvedValueOnce({ authPass: 'ap', privPass: 'pp' }).mockResolvedValueOnce(null);
     const store = make();
     await store.refresh([V3_PDU]);
-    now += 5 * 60 * 1000;
-    await store.refresh([V3_PDU]);
+    await store.refresh([{ ...V3_PDU, secrets_rev: 1 }]);
 
     expect(snmpCredentials).toHaveBeenCalledTimes(2);
     expect(store.readyDeviceIds()).toEqual(['pdu-v3']);
@@ -260,11 +290,21 @@ describe('SnmpSecretStore', () => {
     expect(store.revision()).toBe(before);
 
     snmpCredentials.mockResolvedValueOnce({ authPass: 'new-pass', privPass: null });
-    now += 5 * 60 * 1000;
-    await store.refresh([V3_PDU]);
+    await store.refresh([{ ...V3_PDU, secrets_rev: 1 }]);
 
     expect(store.revision()).not.toBe(before);
     expect(before).not.toContain('old-pass');
+  });
+
+  it('fetches again only when the zone controller reports a change to the device, not on every render', async () => {
+    snmpCredentials.mockResolvedValue({ authPass: 'ap', privPass: null });
+    const store = make();
+    await store.refresh([{ ...V3_PDU, secrets_rev: 1 }]);
+    await store.refresh([{ ...V3_PDU, secrets_rev: 1 }]);
+    expect(snmpCredentials).toHaveBeenCalledTimes(1);
+
+    await store.refresh([{ ...V3_PDU, secrets_rev: 2 }]);
+    expect(snmpCredentials).toHaveBeenCalledTimes(2);
   });
 
   it('forgets a PDU that leaves the monitored set', async () => {

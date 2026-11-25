@@ -8,6 +8,7 @@ import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
 import { RedisPubSubService } from 'src/events/redis-pubsub.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { DeviceRecordPublisher } from 'src/zctrl/device-record/device-record-publisher.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LifecycleInboundService } from '../inbound/lifecycle-inbound.service';
 import { LifecycleService } from '../lifecycle.service';
@@ -67,6 +68,12 @@ describe('LifecycleInboundService — brokkr.device_lifecycle.transitions (engin
         { provide: LifecycleService, useValue: lifecycleService },
         { provide: DeviceTokensService, useValue: { runWithDeploymentTokenRevocation: vi.fn() } },
         { provide: RedisPubSubService, useValue: { publish: vi.fn() } },
+        {
+          provide: DeviceRecordPublisher,
+          useValue: Object.assign(Object.create(DeviceRecordPublisher.prototype), {
+            writeForDevice: vi.fn().mockResolvedValue({ written: true }),
+          }),
+        },
         {
           provide: 'LoggerServiceLifecycleInboundService',
           useValue: { log: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },

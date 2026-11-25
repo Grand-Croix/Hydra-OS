@@ -14,18 +14,18 @@ Every {BRAND_NAME} page uses one name per concept. This page defines those names
 
 Read [Components](/brokkr-components) and [High availability](/zones/high-availability).
 
-| Term                  | Meaning                                                                                                                                                                 |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Hub**               | The architectural role of Brokkr, the central control plane. Brokkr owns the database of record and issues every command. It never touches hardware directly.           |
-| **Bridge**            | The per-zone product that executes physical operations (PXE, IPMI/Redfish, DHCP/DNS/TFTP) for Brokkr. Architecturally, the spoke of the hub-and-spoke model.            |
-| **Zone**              | A failure domain, usually one data center, served by one or more Bridges. The entity name is zone (not data center).                                                    |
-| **Brokkr Live Agent** | The device-side executor (architecturally, the agent). It runs inside `brokkr-live` and holds outbound gRPC sessions to every Bridge in its zone.                       |
-| **`brokkr-live`**     | The ephemeral RAM-booted OS used for discovery, provisioning, and deprovision. It leaves nothing on disk. Rescue mode boots a separate rescue OS.                       |
-| **Config atom**       | A JSON value Brokkr writes at a zone-prefixed Redis key. Bridges poll these keys for configuration. The per-device **device record** atom decides what a machine boots. |
-| **Saga**              | A resumable multi-step workflow. Brokkr dispatches it and a Bridge executes it. Its plan state survives Bridge failover.                                                |
-| **Leader election**   | Redis TTL-key election among a zone's Bridges. The leader answers DHCP and holds the VRRP VIP.                                                                          |
-| **VRRP VIP**          | The floating IP the leader Bridge binds. It gives boot clients one stable address across failover.                                                                      |
-| **Out-of-band (OOB)** | Hardware control through the BMC (IPMI, Redfish, SOL, power), independent of any installed OS.                                                                          |
+| Term                  | Meaning                                                                                                                                                                          |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Hub**               | The architectural role of Brokkr, the central control plane. Brokkr owns the database of record and issues every command. It never touches hardware directly.                    |
+| **Zone controller**   | The per-zone product that executes physical operations (PXE, IPMI/Redfish, DHCP/DNS/TFTP) for Brokkr. Architecturally, the spoke of the hub-and-spoke model.                     |
+| **Zone**              | A failure domain, usually one data center, served by one or more zone controllers. The entity name is zone (not data center).                                                    |
+| **Brokkr Live Agent** | The device-side executor (architecturally, the agent). It runs inside `brokkr-live` and holds outbound gRPC sessions to every zone controller in its zone.                       |
+| **`brokkr-live`**     | The ephemeral RAM-booted OS used for discovery, provisioning, and deprovision. It leaves nothing on disk. Rescue mode boots a separate rescue OS.                                |
+| **Config atom**       | A JSON value Brokkr writes at a zone-prefixed Redis key. Zone controllers poll these keys for configuration. The per-device **device record** atom decides what a machine boots. |
+| **Saga**              | A resumable multi-step workflow. Brokkr dispatches it and a zone controller executes it. Its plan state survives zone controller failover.                                       |
+| **Leader election**   | Redis TTL-key election among a zone's zone controllers. The leader answers DHCP and holds the VRRP VIP.                                                                          |
+| **VRRP VIP**          | The floating IP the leader zone controller binds. It gives boot clients one stable address across failover.                                                                      |
+| **Out-of-band (OOB)** | Hardware control through the BMC (IPMI, Redfish, SOL, power), independent of any installed OS.                                                                                   |
 
 ## Provisioning and boot
 
@@ -33,12 +33,12 @@ Read [Network boot](/network/network-boot) and [Inventory and discovery](/infras
 
 | Term              | Meaning                                                                                                                     |
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| **Chain**         | The iPXE hop to the Bridge's `/api/chain` endpoint, which renders the boot decision server-side.                            |
-| **ProxyDHCP**     | The DHCP mode where the Bridge supplies only PXE boot options alongside your existing DHCP server.                          |
+| **Chain**         | The iPXE hop to the zone controller's `/api/chain` endpoint, which renders the boot decision server-side.                   |
+| **ProxyDHCP**     | The DHCP mode where the zone controller supplies only PXE boot options alongside your existing DHCP server.                 |
 | **Commissioning** | The scan → enrich → validate → commission pipeline that discovers BMCs on a subnet and drives devices into inventory.       |
 | **Phone-home**    | The authenticated callback a booted OS makes to Brokkr. Only the call from the deployed OS moves a device to `provisioned`. |
 | **Operation**     | A named unit of device work (for example `storage.wipeDisks`) with a schema-validated input/output contract.                |
-| **Dial-back**     | The agent's outbound, long-lived gRPC stream to a Bridge. Devices never accept inbound connections.                         |
+| **Dial-back**     | The agent's outbound, long-lived gRPC stream to a zone controller. Devices never accept inbound connections.                |
 
 ## Lifecycle
 
@@ -90,10 +90,10 @@ Read [IPAM](/network/ipam) and [DHCP and PXE](/network/dhcp-and-pxe).
 
 | Term                        | Meaning                                                                                                                                            |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **IPAM**                    | The built-in source of truth for prefixes, IPs, VLANs, VRFs, and gateways. The record you edit is the configuration Bridges converge on.           |
+| **IPAM**                    | The built-in source of truth for prefixes, IPs, VLANs, VRFs, and gateways. The record you edit is the configuration zone controllers converge on.  |
 | **Prefix**                  | A CIDR subnet carrying status, role, VRF, zone, DHCP policy (its **DHCP mode**: `AUTHORITATIVE`, `PROXY`, or `OFF`), gateway, and VRRP references. |
 | **VRF**                     | A routing namespace that lets address ranges overlap per tenant.                                                                                   |
-| **IPAM role**               | Prefix classification. `MANAGEMENT` scopes commissioning scans. `PRIMARY` marks the Bridge data plane and is the only VRRP-eligible role.          |
+| **IPAM role**               | Prefix classification. `MANAGEMENT` scopes commissioning scans. `PRIMARY` marks the zone controller data plane and is the only VRRP-eligible role. |
 | **BGP registry / circuits** | Record-keeping registries for peering and WAN circuits. No router configuration is pushed.                                                         |
 
 ## Security and crypto
@@ -102,12 +102,12 @@ Read [Security](/brokkr-security) and [Secrets and device tokens](/security/secr
 
 | Term                   | Meaning                                                                                                                             |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| **Sealed envelope**    | The authenticated-encryption wire format (X25519 → HKDF-SHA256 → AES-256-GCM) for hub↔bridge payloads and device secrets.          |
-| **Hub key**            | Brokkr's single X25519 private key (`BROKKR_HUB_PRIVATE_KEY`). It roots all zone crypto.                                            |
+| **Sealed envelope**    | The authenticated-encryption wire format (X25519 → HKDF-SHA256 → AES-256-GCM) for hub↔zone controller payloads and device secrets. |
+| **Hub key**            | Brokkr's single X25519 private key (`HYDRAOS_HUB_PRIVATE_KEY`). It roots all zone crypto.                                           |
 | **Zone enrollment**    | The one-time handshake that registers a zone's public key. Re-enrollment increments the key generation and invalidates old secrets. |
 | **Registration token** | A single-use, 24-hour enrollment credential, shown exactly once and hashed at rest.                                                 |
 | **Device secret**      | A per-device BMC or console credential sealed to the zone's key. The hub stores ciphertext only.                                    |
-| **Secret reveal**      | The audited round-trip by which an operator views a device secret through the zone's Bridge.                                        |
+| **Secret reveal**      | The audited round-trip by which an operator views a device secret through the zone's zone controller.                               |
 | **Device token**       | The per-device phone-home bearer token, hashed under a server-side pepper.                                                          |
 | **Fail closed**        | The default when keys or context are missing: deny rather than widen scope or downgrade to plaintext.                               |
 
@@ -131,5 +131,5 @@ Read [CLI](/api/cli), [AI agents and MCP](/api/ai-agents-and-mcp), and [Plugins]
 | **`brokkr`**     | The CLI binary. With no arguments it opens a TUI; otherwise it runs one-shot commands. Every command supports `--json`.                |
 | **`brokkr-mcp`** | The bundled MCP stdio server that exposes platform tools to AI agents.                                                                 |
 | **Contract**     | The single typed definition of every [hub API](/brokkr-api-overview) route, from which the server, clients, and OpenAPI docs derive.   |
-| **Plugin**       | One npm package that extends any combination of the hub, the Bridge, and the host agent.                                               |
+| **Plugin**       | One npm package that extends any combination of the hub, the zone controller, and the host agent.                                      |
 | **Sim lab**      | The [zero-hardware evaluation environment](/get-started/sim-lab): simulated servers with emulated BMCs speaking real IPMI and Redfish. |

@@ -1,6 +1,7 @@
 import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@repo/database';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { captureSql, type CapturedSql } from '../../__test__/sql-capture';
 import { GatewayRepository } from '../gateway.repository';
 
 const expectedInclude = {
@@ -18,7 +19,7 @@ describe('GatewayRepository', () => {
       update: ReturnType<typeof vi.fn>;
       delete: ReturnType<typeof vi.fn>;
     };
-    prefix: { findUnique: ReturnType<typeof vi.fn> };
+    prefix: { findUnique: ReturnType<typeof vi.fn>; findFirst: ReturnType<typeof vi.fn> };
     ipAddress: { findUnique: ReturnType<typeof vi.fn> };
     vrf: { findUnique: ReturnType<typeof vi.fn> };
     $queryRaw: ReturnType<typeof vi.fn>;
@@ -35,7 +36,7 @@ describe('GatewayRepository', () => {
         update: vi.fn(),
         delete: vi.fn(),
       },
-      prefix: { findUnique: vi.fn() },
+      prefix: { findUnique: vi.fn(), findFirst: vi.fn() },
       ipAddress: { findUnique: vi.fn() },
       vrf: { findUnique: vi.fn() },
       $queryRaw: vi.fn().mockResolvedValue([]),
@@ -245,5 +246,125 @@ describe('GatewayRepository', () => {
       meta: { page: 1, pageSize: 50, totalItems: 0, totalPages: 0 },
     });
     expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
+  });
+
+  // Set, clear and the reads (DHCP option 3, LATERAL joins) must agree on the "primary" row.
+  describe('upsertForPrefix primary-row selection', () => {
+    let captured: CapturedSql[];
+    let primaryRows: Array<{ id: string }>;
+
+    beforeEach(() => {
+      captured = [];
+      primaryRows = [{ id: 'gw-1' }];
+      mockPrisma.$queryRaw.mockImplementation((first: TemplateStringsArray, ...rest: unknown[]) => {
+        const query = captureSql(first, rest);
+        captured.push(query);
+        // The summary query selects the cidr text; the primary-row query orders the candidates.
+        return Promise.resolve(
+          query.sql.includes('AS prefix') ? [{ id: 'pfx-1', prefix: '10.0.1.0/24' }] : primaryRows,
+        );
+      });
+    });
+
+    const primeUpdate = () => {
+      mockPrisma.prefix.findFirst.mockResolvedValue({ id: 'pfx-1', vrfId: null });
+      mockPrisma.gateway.findUnique.mockResolvedValue({ id: 'gw-1', prefixId: 'pfx-1' });
+      mockPrisma.ipAddress.findUnique.mockResolvedValue({ id: 'ip-2' });
+      mockPrisma.gateway.update.mockResolvedValue({
+        id: 'gw-1',
+        gatewayIpId: 'ip-2',
+        prefixId: 'pfx-1',
+        gatewayIp: { id: 'ip-2', address: '10.0.1.3/24' },
+        vrf: null,
+      });
+    };
+
+    it('upserts onto the existing primary row instead of creating a new one', async () => {
+      primeUpdate();
+
+      const result = await repo.upsertForPrefix('pfx-1', 'ip-2', 'caller-org');
+
+      expect(result).toEqual({
+        id: 'gw-1',
+        gatewayIpId: 'ip-2',
+        prefixId: 'pfx-1',
+        gatewayIp: { id: 'ip-2', address: '10.0.1.3/24' },
+        vrf: null,
+        prefix: { id: 'pfx-1', prefix: '10.0.1.0/24' },
+      });
+      expect(mockPrisma.gateway.update).toHaveBeenCalledWith({
+        where: { id: 'gw-1' },
+        data: { gatewayIpId: 'ip-2', vrfId: null },
+        include: expectedInclude,
+      });
+      expect(mockPrisma.gateway.create).not.toHaveBeenCalled();
+    });
+
+    it('creates a new row when the prefix has no primary gateway yet', async () => {
+      primaryRows = [];
+      mockPrisma.prefix.findFirst.mockResolvedValue({ id: 'pfx-1', vrfId: 'vrf-1' });
+      mockPrisma.prefix.findUnique.mockResolvedValue({ id: 'pfx-1' });
+      mockPrisma.ipAddress.findUnique.mockResolvedValue({ id: 'ip-2' });
+      mockPrisma.vrf.findUnique.mockResolvedValue({ id: 'vrf-1' });
+      const created = {
+        id: 'gw-new',
+        gatewayIpId: 'ip-2',
+        prefixId: 'pfx-1',
+        vrfId: 'vrf-1',
+        gatewayIp: { id: 'ip-2', address: '10.0.1.3/24' },
+        vrf: { id: 'vrf-1', name: 'vrf-blue' },
+      };
+      mockPrisma.gateway.create.mockResolvedValue(created);
+
+      const result = await repo.upsertForPrefix('pfx-1', 'ip-2', 'caller-org');
+
+      expect(result).toEqual({ ...created, prefix: { id: 'pfx-1', prefix: '10.0.1.0/24' } });
+      expect(mockPrisma.gateway.create).toHaveBeenCalledWith({
+        data: { gatewayIpId: 'ip-2', prefixId: 'pfx-1', vrfId: 'vrf-1', routingPriority: undefined },
+        include: expectedInclude,
+      });
+      expect(mockPrisma.gateway.update).not.toHaveBeenCalled();
+    });
+
+    it('404s when the prefix is not found in scope', async () => {
+      mockPrisma.prefix.findFirst.mockResolvedValue(null);
+
+      await expect(repo.upsertForPrefix('pfx-missing', 'ip-2', 'caller-org')).rejects.toThrow(NotFoundException);
+      expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it('clear removes only the primary row and no-ops when none exists', async () => {
+      mockPrisma.gateway.findUnique.mockResolvedValue({ id: 'gw-1' });
+      await repo.deletePrimaryForPrefix('pfx-1', 'caller-org');
+      expect(mockPrisma.gateway.delete).toHaveBeenCalledWith({ where: { id: 'gw-1' } });
+
+      mockPrisma.gateway.delete.mockClear();
+      primaryRows = [];
+      await repo.deletePrimaryForPrefix('pfx-1', 'caller-org');
+      expect(mockPrisma.gateway.delete).not.toHaveBeenCalled();
+    });
+
+    it('picks the primary row with the reads raw-SQL order', async () => {
+      primeUpdate();
+
+      await repo.upsertForPrefix('pfx-1', 'ip-2', 'caller-org');
+
+      const primary = captured.find((query) => query.sql.includes('ORDER BY'));
+      expect(primary?.sql).toContain('ORDER BY g."routingPriority" ASC NULLS LAST, ip.address ASC, g."createdAt" ASC');
+      expect(primary?.sql).toContain('ip."deletedAt" IS NULL');
+    });
+
+    it('fences the primary selection on the caller organization only when scoped', async () => {
+      primeUpdate();
+      await repo.upsertForPrefix('pfx-1', 'ip-2', 'caller-org');
+      const scoped = captured.find((query) => query.sql.includes('ORDER BY'));
+      expect(scoped?.sql).toContain('p."organizationId"');
+      expect(scoped?.values).toContain('caller-org');
+
+      captured = [];
+      await repo.upsertForPrefix('pfx-1', 'ip-2', null);
+      const admin = captured.find((query) => query.sql.includes('ORDER BY'));
+      expect(admin?.sql).not.toContain('p."organizationId"');
+    });
   });
 });

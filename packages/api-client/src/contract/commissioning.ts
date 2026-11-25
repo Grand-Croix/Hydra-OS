@@ -57,7 +57,7 @@ export const commissioningRoutes = c.router({
     },
     summary: "Scan a zone's management subnets for new devices",
     description:
-      'Fans out a network_scan saga to the bridge for every MANAGEMENT prefix of the zone (or the supplied CIDR override) and returns a scan-session id to poll for aggregated results.',
+      'Fans out a network_scan saga to the zone controller for every MANAGEMENT prefix of the zone (or the supplied CIDR override) and returns a scan-session id to poll for aggregated results.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -108,7 +108,7 @@ export const commissioningRoutes = c.router({
     },
     summary: 'Enrich a scanned device via PXE',
     description:
-      'Enqueues the enrich_via_pxe saga so the bridge reboots the device into the discovery initrd, which writes NIC MAC/serials back to the discovery pending store.',
+      'Enqueues the enrich_via_pxe saga so the zone controller reboots the device into the discovery initrd, which writes NIC MAC/serials back to the discovery pending store.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -147,7 +147,7 @@ export const commissioningRoutes = c.router({
     },
     summary: 'Cancel an in-flight enrich_via_pxe saga',
     description:
-      'Cancels an enrich attempt by its Enrichment lifecycle job id: marks the bridge saga plan cancelled and ' +
+      'Cancels an enrich attempt by its Enrichment lifecycle job id: marks the zone controller saga plan cancelled and ' +
       'best-effort removes queued jobs from both the lifecycle and collection queues so a device that never booted ' +
       'brokkr-live stops being retried.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
@@ -182,7 +182,7 @@ export const commissioningRoutes = c.router({
     },
     summary: 'Validate IPMI credentials before commissioning',
     description:
-      'Runs a power_status check per device against the bridge to confirm the IPMI credentials work. Stateless — the per-device pass/fail result is tracked client-side until the operator commissions.',
+      'Runs a power_status check per device against the zone controller to confirm the IPMI credentials work. Stateless — the per-device pass/fail result is tracked client-side until the operator commissions.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -199,7 +199,7 @@ export const commissioningRoutes = c.router({
     },
     summary: 'Commission discovered devices',
     description:
-      'Creates a role=null Brokkr Device per device (the commissioning record — promoted to Server at Acknowledge) with IPMI/NIC interfaces and IPs, and enqueues the commission saga to the bridge.',
+      'Creates a role=null Brokkr Device per device (the commissioning record — promoted to Server at Acknowledge) with IPMI/NIC interfaces and IPs, and enqueues the commission saga to the zone controller.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -248,7 +248,7 @@ export const commissioningRoutes = c.router({
     },
     summary: 'Retry a failed commissioning',
     description:
-      'Soft-deletes the failed commissioning device (tearing down its bridge job + saga plans) and commissions a fresh one from the supplied device input — a Cancel followed by an Commission. BMC credentials must be re-supplied.',
+      'Soft-deletes the failed commissioning device (tearing down its zone controller job + saga plans) and commissions a fresh one from the supplied device input — a Cancel followed by an Commission. BMC credentials must be re-supplied.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -266,7 +266,7 @@ export const commissioningRoutes = c.router({
     },
     summary: 'Retry the failed saga step in-place',
     description:
-      'Resets the single failed saga step to pending (clearing its error) and re-enqueues the saga so the bridge resumes from that step. ' +
+      'Resets the single failed saga step to pending (clearing its error) and re-enqueues the saga so the zone controller resumes from that step. ' +
       'Unlike the full Retry (which soft-deletes and re-commissions), this preserves the device record and all prior completed steps.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
@@ -295,7 +295,7 @@ export const commissioningRoutes = c.router({
     responses: { ...authedRoleGatedErrorResponses, 200: ZoneBootReadinessSchema, 404: ErrorResponseSchema },
     summary: 'Evaluate whether a zone can network-boot a machine',
     description:
-      'Reads the DHCP standby health of every bridge in the zone and checks every prefix a network boot can land on, so the zone findings, PXE-105 and PXE-117 among them, are known before any machine is enriched. Requires device:create and ownership of the zone.',
+      'Reads the DHCP standby health of every zone controller in the zone and checks every prefix a network boot can land on, so the zone findings, PXE-105 and PXE-117 among them, are known before any machine is enriched. Requires device:create and ownership of the zone.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -311,7 +311,7 @@ export const commissioningRoutes = c.router({
     },
     summary: 'Read the PXE and iPXE trail for a machine with no Device row',
     description:
-      'Resolves the PXE MAC from the query candidates and the iPXE pending record the BMC address names, then reads the bridge markers for it, including what the bridge recorded after the chain fetch. Requires device:create and ownership of the zone.',
+      'Resolves the PXE MAC from the query candidates and the iPXE pending record the BMC address names, then reads the zone controller markers for it, including what the zone controller recorded after the chain fetch. Requires device:create and ownership of the zone.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -338,7 +338,7 @@ export const commissioningRoutes = c.router({
     responses: { ...authedRoleGatedErrorResponses, 200: LifecycleJobEventsResponseSchema, 404: ErrorResponseSchema },
     summary: 'List the step events recorded for one enrich attempt',
     description:
-      'Returns the saga step events the bridge reported for one enrichment job of the zone, oldest first, capped at 500 with a truncated flag. Requires device:create and ownership of the zone; a job of another zone is not found.',
+      'Returns the saga step events the zone controller reported for one enrichment job of the zone, oldest first, capped at 500 with a truncated flag. Requires device:create and ownership of the zone; a job of another zone is not found.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -350,7 +350,7 @@ export const commissioningRoutes = c.router({
     responses: { ...authedRoleGatedErrorResponses, 200: JobLogsResponseSchema, 404: ErrorResponseSchema },
     summary: 'Get the log entries streamed for one enrich attempt',
     description:
-      'Returns the log entries the bridge and hub streamed for one enrichment job of the zone, in stream order with stream-ID cursor pagination. Requires device:create and ownership of the zone; a job of another zone is not found.',
+      'Returns the log entries the zone controller and hub streamed for one enrichment job of the zone, in stream order with stream-ID cursor pagination. Requires device:create and ownership of the zone; a job of another zone is not found.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 });

@@ -4,7 +4,6 @@ import { HEARTBEAT_OBSERVATION_GAP_MS } from './heartbeat-monitor.types';
 const OBSERVATION_STATE_FIELDS = [
   'zoneId',
   'isLeader',
-  'netbirdIp',
   'brokkrWorkerVersion',
   'brokkrLiveVersion',
   'osImageVersion',

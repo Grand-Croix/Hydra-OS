@@ -21,13 +21,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@repo/ui/components/dialog';
+import { FactGrid } from '@repo/ui/components/fact-grid';
+import { HeaderFact } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { cableLabel, cableLengthLabel, cableTypeLabel } from '@repo/utils';
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeftToLine, ArrowRightToLine, Info, Pencil, Plug, Unplug } from 'lucide-react';
+import { ArrowLeftToLine, ArrowRightToLine, Info, Palette, Pencil, Plug, Ruler, Unplug } from 'lucide-react';
 import { useCallback, useState, type ReactNode } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -182,15 +184,24 @@ export function CableDetailLayout({ cableId, children }: { cableId: string; chil
   return (
     <div className="space-y-6">
       <PageHeader
+        variant="detail"
         title={<TypewriterText text={cableLabel(cable)} />}
-        description={cable.description ?? undefined}
+        description={cable.description}
         meta={
           <>
             <CableStatusBadge status={cable.status} />
             {type ? <Badge variant="outline">{type}</Badge> : null}
             {cableFlags(cable)}
-            {length ? <span>Length: {length}</span> : null}
-            {cable.color ? <ColorSwatch color={cable.color} /> : null}
+          </>
+        }
+        facts={
+          <>
+            <HeaderFact label="Length" icon={Ruler}>
+              {length}
+            </HeaderFact>
+            <HeaderFact label="Color" icon={Palette}>
+              {cable.color && <ColorSwatch color={cable.color} />}
+            </HeaderFact>
           </>
         }
         tags={<TagsEditor key={cable.id} objectType="CABLE" objectId={cable.id} />}
@@ -238,10 +249,10 @@ export function CableDetailOverview({ cableId }: { cableId: string }) {
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 lg:grid-cols-2">
+      <FactGrid>
         <CableEndCard cable={cable} side="A" />
         <CableEndCard cable={cable} side="B" />
-      </div>
+      </FactGrid>
       <FactCard icon={Info} title="Details">
         <SummaryRow label="Label">{cable.label}</SummaryRow>
         <SummaryRow label="Type">{cableTypeLabel(cable.type)}</SummaryRow>

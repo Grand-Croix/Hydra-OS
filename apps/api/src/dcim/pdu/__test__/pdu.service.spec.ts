@@ -4,6 +4,7 @@ import { DeviceRole, DeviceStatus, PduPowerStatus, Prisma } from '@repo/database
 import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { TagAssignmentRepository } from '@repo/tags';
+import { DeviceCoreUpdateEffects } from 'src/device-telemetry/device-core-update-effects.service';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@repo/device-domain', async (importOriginal) => ({
@@ -32,7 +33,7 @@ describe('PduService.powerUtilization', () => {
     description: null,
     role: DeviceRole.PDU,
     status: DeviceStatus.ACTIVE,
-    networkType: null,
+    egressType: null,
     architecture: null,
     uefiBoot: null,
     secureBootEnabled: null,
@@ -77,6 +78,7 @@ describe('PduService.powerUtilization', () => {
           provide: DeviceTelemetrySync,
           useValue: createDeviceTelemetrySyncMock(),
         },
+        { provide: DeviceCoreUpdateEffects, useValue: { applied: vi.fn() } },
       ],
     }).compile();
     service = module.get(PduService);

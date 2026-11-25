@@ -45,7 +45,7 @@ export interface PluginDeactivateRescueModeRequest {
 }
 
 export interface PluginRequestDeviceHealthCheckRequest {
-  /** Device the bridge probes now instead of at the next scheduled check. */
+  /** Device the zone controller probes now instead of at the next scheduled check. */
   deviceId: string;
 }
 

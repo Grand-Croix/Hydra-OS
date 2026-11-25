@@ -14,7 +14,7 @@ import os
 import shutil
 import sys
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import redis
 import yaml
@@ -91,7 +91,7 @@ from local.process_utils import (
     sudo_priv,
     virsh,
 )
-from local.progress import Step
+from local.progress import Phase, Step
 from local.pxe import build_ipxe_dhcp_image, build_ipxe_for_node
 from local.render_all import render_fleet_to_dir
 from local.schema import Fleet, Node, load_fleet
@@ -248,7 +248,9 @@ def _require_libvirt_for_teardown() -> None:
     reachable, err = _libvirt_probe()
     if not reachable and host_os() == "macos":
         log.info("libvirt is down; start a short-lived session daemon for the teardown")
-        run(get_settings().paths.virsh_bin, "--connect", "qemu:///session", "list", check=False, capture=True)
+        # the stack environment sets LIBVIRT_AUTOSTART=0; this start is the deliberate exception
+        env = {**os.environ, "LIBVIRT_AUTOSTART": "1"}
+        run(get_settings().paths.virsh_bin, "--connect", "qemu:///session", "list", check=False, capture=True, env=env)
         reachable, err = _libvirt_probe()
     if not reachable:
         raise VirshUnusable(err)
@@ -430,7 +432,7 @@ def _build_node_ipxe(fleet: Fleet, node: Node) -> None:
 
 def _log_guest_path_addrs() -> None:
     """The guests reach the spoke through this interface, so its addresses at power-on are the evidence
-    a boot that never reached the bridge leaves behind."""
+    a boot that never reached the zone controller leaves behind."""
     iface = "bridge100" if host_os() == "macos" else get_settings().paths.data_bridge
     addrs = [line.strip() for line in iface_addrs(iface).splitlines() if line.strip().startswith("inet")]
     log.info(f"{iface} before power-on: {'; '.join(addrs) or 'absent or no address'}")
@@ -715,6 +717,15 @@ def _ops_for(fleet: Fleet | None) -> ModeOps:
 # ===== cmd_init =====
 
 
+def _init_step(step: Step, **fields: Any) -> None:
+    """Report an init step unless a fleet `up` owns the record: a hub restart runs the init task again
+    under the supervised fleet, whose readiness probe reads the record."""
+    current = progress.read()
+    if current is not None and current.get("phase") == Phase.UP:
+        return
+    progress.set(step, **fields)
+
+
 @_records_failure("fleet init failed")
 def cmd_init(args: argparse.Namespace) -> int:
     """One-time-per-artifact-version preparation (slow, idempotent; split from cmd_up).
@@ -732,17 +743,17 @@ def cmd_init(args: argparse.Namespace) -> int:
     wait_for_spoke_on_host(fleet)
     assert_discovery_images_served(fleet)
 
-    progress.set(Step.BUILD_LIVE_IMG, started=True, accel=detect_accel(), accel_forced=accel_forced())
+    _init_step(Step.BUILD_LIVE_IMG, started=True, accel=detect_accel(), accel_forced=accel_forced())
     log.info("build brokkr-live.img")
     live, rebuilt = build_live_initrd()
     log.info(f"  → {'built' if rebuilt else 'up-to-date'} {live} ({live.stat().st_size} bytes)")
 
-    progress.set(Step.BUILD_AGENT_IMG)
+    _init_step(Step.BUILD_AGENT_IMG)
     log.info("build bridge-agent.img")
     agent_img, agent_rebuilt = build_bridge_agent_initrd()
     log.info(f"  → {'built' if agent_rebuilt else 'up-to-date'} {agent_img} ({agent_img.stat().st_size} bytes)")
 
-    progress.set(Step.BUILD_GRUB)
+    _init_step(Step.BUILD_GRUB)
     log.info("build grub boot-from-disk binaries (served at /api/chain → /api/grub)")
     build_grub_binaries()
 
@@ -754,8 +765,8 @@ def cmd_init(args: argparse.Namespace) -> int:
     for i, (name, zone) in enumerate(targets):
         device_id = node_device_ids.get(name)
         ordinal = fleet.zone_port_ordinal(zone)
-        progress.set(Step.PREFETCH, label=f"warming discovery image for {name}", node=name, index=i + 1, total=total)
-        progress.set(Step.BUILD_IPXE, label=f"per-node init for {name}", node=name, index=i + 1, total=total)
+        _init_step(Step.PREFETCH, label=f"warming discovery image for {name}", node=name, index=i + 1, total=total)
+        _init_step(Step.BUILD_IPXE, label=f"per-node init for {name}", node=name, index=i + 1, total=total)
         ops.init_node(fleet, name, zone, device_id, ordinal)
 
     log.info("fleet init complete")

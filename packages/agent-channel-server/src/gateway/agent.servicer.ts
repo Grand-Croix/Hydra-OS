@@ -3,11 +3,11 @@ import { createHash } from 'node:crypto';
 import { getErrorMessage } from '@repo/utils';
 import { normalizeAgentLogEntry } from '../agent-log/agent-log-normalize';
 import { REPORTLOGS_MAX_FIELDS_JSON_BYTES, type AgentLogEmitter } from '../agent-log/logging-constants';
-import type { BootstrapSubject, BridgeSubject, DeviceSubject, DiscoverySubject } from '../auth-subject';
+import type { BootstrapSubject, DeviceSubject, DiscoverySubject, ZctrlSubject } from '../auth-subject';
 import { NIL_DEVICE_ID } from '../constants';
 import { encodePartialResult, encodeWorkResponse } from '../dispatch/protobuf-codec';
 import { createSessionHandle, QUEUE_GET_CANCELLED, type SessionHandle } from '../registry/connection-registry.types';
-import type { BridgeSnapshot } from '../topology/topology-types';
+import type { ZctrlSnapshot } from '../topology/topology-types';
 import { coerceEnvelopeId, hasEnvelopeId, pythonTruthy } from '../wire-coerce';
 import { parsePeerIp } from './peer-parse';
 
@@ -132,15 +132,15 @@ function isSubjectDiscovery(subject: unknown): subject is DiscoverySubject {
   return typeof subject === 'object' && subject !== null && (subject as { kind?: unknown }).kind === 'discovery';
 }
 
-function isSubjectBridge(subject: unknown): subject is BridgeSubject {
+function isSubjectZctrl(subject: unknown): subject is ZctrlSubject {
   return typeof subject === 'object' && subject !== null && (subject as { kind?: unknown }).kind === 'bridge';
 }
 
-// The registry/dispatch identity of a work-capable caller: device UUID or bridge UUID.
+// The registry/dispatch identity of a work-capable caller: device UUID or zone controller UUID.
 // Discovery subjects return null — they may register but never own dispatched work.
 function channelPeerOf(subject: unknown): { id: string; kind: 'device' | 'bridge' } | null {
   if (isSubjectDevice(subject)) return { id: subject.deviceId, kind: 'device' };
-  if (isSubjectBridge(subject)) return { id: subject.bridgeId, kind: 'bridge' };
+  if (isSubjectZctrl(subject)) return { id: subject.bridgeId, kind: 'bridge' };
   return null;
 }
 
@@ -156,7 +156,7 @@ function isEnoent(error: unknown): boolean {
 export class AgentServicer {
   constructor(private readonly deps: AgentServicerDeps) {}
 
-  private resolveBridgeId(): string {
+  private resolveZctrlId(): string {
     return this.deps.leaderConfig.instanceId;
   }
 
@@ -183,7 +183,7 @@ export class AgentServicer {
     if (request.protocolVersion !== SUPPORTED_PROTOCOL_VERSION) {
       await context.abort(
         GrpcStatusCode.FAILED_PRECONDITION,
-        `unsupported protocol_version ${request.protocolVersion}; bridge speaks ${SUPPORTED_PROTOCOL_VERSION}`,
+        `unsupported protocol_version ${request.protocolVersion}; the zone controller speaks ${SUPPORTED_PROTOCOL_VERSION}`,
       );
       return;
     }
@@ -199,7 +199,7 @@ export class AgentServicer {
         return;
       }
       effectiveDeviceId = subject.deviceId;
-    } else if (isSubjectBridge(subject)) {
+    } else if (isSubjectZctrl(subject)) {
       if (request.deviceId !== subject.bridgeId) {
         await context.abort(
           GrpcStatusCode.PERMISSION_DENIED,
@@ -264,8 +264,8 @@ export class AgentServicer {
       });
     }
 
-    // Hardware collection is a device-agent concern; a bridge-host agent has no collectors.
-    if (!isSubjectBridge(subject)) {
+    // Hardware collection is a device-agent concern; a zone controller host agent has no collectors.
+    if (!isSubjectZctrl(subject)) {
       this.deps.maybeEnqueueCollectionOnRegister(effectiveDeviceId).catch((exc: unknown) => {
         void this.deps.logger.warning(
           `auto-collection enqueue failed for device ${effectiveDeviceId}: ${getErrorMessage(exc)}`,
@@ -274,7 +274,7 @@ export class AgentServicer {
     }
 
     // Dispatch-on-connect seam. Fire-and-forget: the consumer (e.g. setup-job delivery for a
-    // bridge's zone) must never block or kill the stream that its dispatches ride on.
+    // zone controller's zone) must never block or kill the stream that its dispatches ride on.
     const onSessionLive = this.deps.onSessionLive;
     if (onSessionLive !== undefined) {
       onSessionLive({
@@ -283,6 +283,7 @@ export class AgentServicer {
         agentVersion: request.agentVersion,
         // Only a real boolean is a fact; anything else (older agent, odd decode) stays unknown.
         ...(typeof request.nomadCertsPresent === 'boolean' ? { nomadCertsPresent: request.nomadCertsPresent } : {}),
+        ...(typeof request.netbirdConnected === 'boolean' ? { netbirdConnected: request.netbirdConnected } : {}),
       }).catch((exc: unknown) => {
         void this.deps.logger.warning(
           `on-session-live hook failed for ${subject.kind} ${effectiveDeviceId}: ${getErrorMessage(exc)}`,
@@ -301,29 +302,31 @@ export class AgentServicer {
       }
     }
 
-    let registrySnapshot: BridgeSnapshot;
+    let registrySnapshot: ZctrlSnapshot;
     try {
-      registrySnapshot = await this.deps.bridgeRegistryReader.getBridgeRegistrySnapshot();
+      registrySnapshot = await this.deps.zctrlRegistryReader.getZctrlRegistrySnapshot();
     } catch (exc) {
-      await this.deps.logger.warning(`SessionAccepted: failed to fetch bridge topology: ${getErrorMessage(exc)}`);
+      await this.deps.logger.warning(
+        `SessionAccepted: failed to fetch zone controller topology: ${getErrorMessage(exc)}`,
+      );
       registrySnapshot = [];
     }
     const hostnames = [...new Set(registrySnapshot.map(([hostname]) => hostname))].sort();
     const topology = this.deps.buildEndpoints(hostnames, this.deps.grpcConfig.externalPort);
-    const { hostsEntries, missingBridges } = await this.deps.hostsEntriesForPeer(
+    const { hostsEntries, missingZctrls } = await this.deps.hostsEntriesForPeer(
       peerIp,
       registrySnapshot,
       this.deps.peerAnchorResolver,
     );
-    if (missingBridges.length > 0) {
+    if (missingZctrls.length > 0) {
       await this.deps.logger.warning(
-        `SessionAccepted: partial hostsEntries device_id=${effectiveDeviceId} peer=${peerIp} unresolved bridges=[${missingBridges.join(', ')}]`,
+        `SessionAccepted: partial hostsEntries device_id=${effectiveDeviceId} peer=${peerIp} unresolved zone controllers=[${missingZctrls.join(', ')}]`,
       );
     }
 
     try {
       yield this.deps.buildSessionAcceptedMessage({
-        bridgeId: this.resolveBridgeId(),
+        bridgeId: this.resolveZctrlId(),
         topology,
         agentVersion: this.deps.agentVersionConfig.expectedAgentVersion,
       });
@@ -505,7 +508,7 @@ export class AgentServicer {
   async RenewToken(_request: RenewTokenRequestMsg, context: ServicerContextLike): Promise<RenewTokenAck> {
     const subject = this.deps.authContext.currentSubject();
     if (subject?.kind === 'bootstrap') return this._exchange_bootstrap(subject, context);
-    // Bridge tokens renew too; the host's TokenServicePort owns the sliding semantics per kind.
+    // Zone controller tokens renew too; the host's TokenServicePort owns the sliding per kind.
     const peer = channelPeerOf(subject);
     if (peer === null) {
       await context.abort(GrpcStatusCode.PERMISSION_DENIED, 'device- or bridge-kind token required');
@@ -669,7 +672,7 @@ export class AgentServicer {
 
     if (!this.deps.traceRelay.isEnabled()) {
       await this.deps.logger.debug(
-        `ReportTraces dropped batch device_id=${subject.deviceId}: bridge telemetry disabled`,
+        `ReportTraces dropped batch device_id=${subject.deviceId}: zone controller telemetry disabled`,
       );
       return {};
     }
@@ -820,7 +823,8 @@ export class AgentServicer {
       }
       pinnedBytes = Buffer.from(cached, 'utf-8');
     } else {
-      // Read-then-hash-then-stream the same buffer to close the TOCTOU window during a bridge redeploy file swap.
+      // Read-then-hash-then-stream the same buffer to close the TOCTOU window during a zone
+      // controller redeploy file swap.
       try {
         pinnedBytes = await this.deps.readFile(artifactPath);
       } catch (exc) {
@@ -850,13 +854,13 @@ export class AgentServicer {
     }
   }
 
-  /** Bridge-host shells only: the console relay is a hub concern, so the duplex is handed to the injected port. */
+  /** Zone controller host shells only: the console relay is a hub concern, so the duplex goes to the port. */
   async *ConsoleStream(
     requests: AsyncIterable<ConsoleFrameEnvelopeMsg>,
     context: ServicerContextLike,
   ): AsyncIterable<ConsoleFrameEnvelopeMsg> {
     const subject = this.deps.authContext.currentSubject();
-    if (!isSubjectBridge(subject)) {
+    if (!isSubjectZctrl(subject)) {
       await context.abort(GrpcStatusCode.PERMISSION_DENIED, 'bridge-kind token required');
       return;
     }

@@ -1,11 +1,19 @@
-import type { PluginLiveOsSettings, PluginPlatformLiveOs, PluginSetPlatformLiveOsRequest } from '@hydrahost/plugin-sdk';
-import { BadRequestException, Injectable } from '@nestjs/common';
+import type {
+  PluginLiveOsSettings,
+  PluginPlatformLiveOs,
+  PluginSetPlatformLiveOsRequest,
+  PluginSetZoneLiveOsRequest,
+  PluginZoneLiveOs,
+  PluginZoneLiveOsRequest,
+} from '@hydrahost/plugin-sdk';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { isLiveOsSlug } from '@repo/utils';
-import { LiveOsRepublisher } from 'src/brokkr-bridge/device-record/live-os-republisher.service';
-import { LiveOsReader, PLATFORM_SETTINGS_ID, requireLiveLayerId } from 'src/brokkr-bridge/device-record/live-os.reader';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { LiveOsRepublisher } from 'src/zctrl/device-record/live-os-republisher.service';
+import { LiveOsReader, PLATFORM_SETTINGS_ID, requireLiveLayerId } from 'src/zctrl/device-record/live-os.reader';
+import { ZoneLiveOsStore } from 'src/zctrl/device-record/zone-live-os.store';
 
 // No authz here by design: plugins gate their own callers (operator-only) — the
 // trust boundary is documented on the `PLUGIN_LIVE_OS_SETTINGS` SDK token.
@@ -15,6 +23,7 @@ export class HostPluginLiveOsSettings implements PluginLiveOsSettings {
     private readonly prisma: PrismaClient,
     private readonly liveOsReader: LiveOsReader,
     private readonly republisher: LiveOsRepublisher,
+    private readonly zoneLiveOs: ZoneLiveOsStore,
     @Logger(HostPluginLiveOsSettings.name) private readonly logger: LoggerService,
   ) {}
 
@@ -45,5 +54,18 @@ export class HostPluginLiveOsSettings implements PluginLiveOsSettings {
     this.logger.log(`Platform live OS set to ${liveOs ?? 'the built-in default'} | actor=${input.triggeredByEmail}`);
     await this.republisher.enqueue({ level: 'platform' });
     return this.getPlatformLiveOs();
+  }
+
+  async getZoneLiveOs({ zoneId }: PluginZoneLiveOsRequest): Promise<PluginZoneLiveOs> {
+    const liveOs = await this.zoneLiveOs.get(zoneId);
+    if (!liveOs) throw new NotFoundException('Zone not found');
+    return liveOs;
+  }
+
+  async setZoneLiveOs({ zoneId, liveOs, triggeredByEmail }: PluginSetZoneLiveOsRequest): Promise<PluginZoneLiveOs> {
+    const result = await this.zoneLiveOs.set(zoneId, liveOs);
+    if (!result) throw new NotFoundException('Zone not found');
+    this.logger.log(`Live OS for zone ${zoneId} set to ${liveOs ?? 'platform default'} | actor=${triggeredByEmail}`);
+    return result;
   }
 }

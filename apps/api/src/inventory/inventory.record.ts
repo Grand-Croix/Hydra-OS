@@ -9,7 +9,12 @@ import {
   ServerLifecycleStatus,
   TeeCapability,
 } from '@repo/database';
-import { attachLatestHealthRuns, DeviceSpecColumnsSchema, hardwareSummaryInclude } from '@repo/device-domain';
+import {
+  attachLatestHealthRuns,
+  DeviceSpecColumnsSchema,
+  deviceZoneSelect,
+  hardwareSummaryInclude,
+} from '@repo/device-domain';
 import { z } from 'zod';
 
 export const inventoryAggregateInclude = {
@@ -48,7 +53,7 @@ export const inventoryAggregateInclude = {
       },
     },
   },
-  zone: { select: { name: true, region: { select: { name: true } } } },
+  zone: { select: { ...deviceZoneSelect, region: { select: { name: true } } } },
   ...hardwareSummaryInclude,
 } satisfies Prisma.DeviceInclude;
 
@@ -354,7 +359,7 @@ export class InventoryRecord extends createActiveRecord(InventoryPersistenceSche
     return Prisma.sql`AND (bd."supplierId" IS NULL OR bd."supplierId" NOT IN (${Prisma.join(excludedSupplierIds)}))`;
   }
 
-  // A supplier-less server can't be rented: the bridge refuses to provision it
+  // A supplier-less server can't be rented: the zone controller refuses to provision it
   // (DeviceContextService) and it has no marketplace seller.
   private static hasSupplierWhere(): Prisma.DeviceWhereInput {
     return { supplierId: { not: null } };

@@ -1,10 +1,12 @@
 import { Logger } from '@nestjs/common';
 import Database from 'better-sqlite3';
 import { mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 
 import { type LenientRead, readRows } from '../common/lenient-rows';
+import { underTemp } from '../common/under-temp';
 
 import { labStateDir } from '../common/lab-state';
 import { parseBoundary } from '../common/pc-schemas';
@@ -243,9 +245,16 @@ function migrate(db: Database.Database): void {
 
 let _db: Database.Database | null = null;
 
+// a test that outlives its env stub would otherwise open the ledger of a running stack.
+function refuseRealDbUnderTest(file: string): void {
+  if (!process.env.VITEST || underTemp(file)) return;
+  throw new Error(`refusing to open ${file} under test: it is outside the temp dir ${tmpdir()}`);
+}
+
 export function getDb(): Database.Database {
   if (_db) return _db;
   const { dir, file } = dbLocation();
+  refuseRealDbUnderTest(file);
   mkdirSync(dir, { recursive: true });
   _db = new Database(file);
   _db.pragma('journal_mode = WAL');

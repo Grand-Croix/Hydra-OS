@@ -8,6 +8,7 @@ import {
   DcimCableStatusSchema,
   DcimCableTypeSchema,
 } from '@repo/api-client';
+import { enumOptions } from '@repo/domain-ui/enum-options';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Skeleton } from '@repo/ui/components/skeleton';
@@ -21,7 +22,6 @@ import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { tsr } from '~/lib/api';
-import { enumOptions } from '~/lib/enum-options';
 
 export const editSchema = z.object({
   type: DcimCableTypeSchema.or(z.literal('')),
@@ -36,17 +36,16 @@ export const editSchema = z.object({
 
 type EditFormData = z.infer<typeof editSchema>;
 
-// An emptied swatch has to clear the stored color, and only null does that; the other fields keep
-// their omit-to-leave-alone mapping.
+// An emptied field must clear the stored value, and only null does that; status cannot be cleared.
 export const toUpdateCableBody = (formData: EditFormData): UpdateDcimCableRequest => ({
-  type: formData.type || undefined,
+  type: formData.type || null,
   status: formData.status || undefined,
-  label: formData.label || undefined,
+  label: formData.label || null,
   color: formData.color || null,
-  length: formData.length ? parseFloat(formData.length) : undefined,
-  lengthUnit: formData.lengthUnit || undefined,
-  description: formData.description || undefined,
-  cableDetails: formData.cableDetails || undefined,
+  length: formData.length ? parseFloat(formData.length) : null,
+  lengthUnit: formData.lengthUnit || null,
+  description: formData.description || null,
+  cableDetails: formData.cableDetails || null,
 });
 
 export const Route = createFileRoute('/_app/dcim/cables/$cableId/edit')({

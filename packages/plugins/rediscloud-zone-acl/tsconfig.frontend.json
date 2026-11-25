@@ -1,0 +1,28 @@
+{
+  "extends": "@repo/typescript-config/nestjs.json",
+  "compilerOptions": {
+    "outDir": "./dist/esm",
+    "rootDir": ".",
+    "composite": true,
+    "jsx": "react-jsx",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "tsBuildInfoFile": "./dist/esm/tsconfig.frontend.tsbuildinfo",
+    // ESM emit + bundler resolution so @repo/ui subpath exports type-check and
+    // Vite consumes the emitted .js natively.
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    // Re-enable over nestjs.json's relaxation: zod inference collapses every
+    // object property to optional without it, which breaks the contract types
+    // consumed by required-prop component APIs (e.g. FormSelect options).
+    "strictNullChecks": true
+  },
+  "include": [
+    "manifest.ts",
+    "plugin-frontend.ts",
+    "contract.ts",
+    "schemas.ts",
+    "frontend/**/*.ts",
+    "frontend/**/*.tsx"
+  ],
+  "exclude": ["node_modules", "dist", "database", "**/__test__/**"]
+}

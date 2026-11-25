@@ -95,7 +95,7 @@ export class ZoneCryptoService {
   private requireConfigured(): Buffer {
     if (!this.config.isAvailable || !this.config.publicKey) {
       throw new ServiceUnavailableException(
-        'Zone enrollment is not configured on this hub (BROKKR_HUB_PRIVATE_KEY unset)',
+        'Zone enrollment is not configured on this hub (HYDRAOS_HUB_PRIVATE_KEY unset)',
       );
     }
     return this.config.publicKey;

@@ -1,7 +1,7 @@
 import { deviceSecretAad, seal, type DeviceSecretAadFields } from '@repo/crypto';
 import { Buffer } from 'node:buffer';
 
-// Hub SEALS to zone_pub and cannot open (only the bridge holds zone_priv); AAD is derived from the row via the shared `deviceSecretAad`, never stored, so both sides reconstruct byte-identical AAD.
+// Hub SEALS to zone_pub and cannot open (only the zone controller holds zone_priv); AAD is derived from the row via the shared `deviceSecretAad`, never stored, so both sides reconstruct byte-identical AAD.
 
 export type { DeviceSecretAadFields };
 

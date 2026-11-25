@@ -6,6 +6,11 @@ All notable changes to `@hydrahost/plugin-nomad` are documented in this file.
 
 ### Added
 
+- The plugin declares `nomad:inspect`, `nomad:run` and `nomad:manage`, granted to the Operator
+  system role. Every route except `GET /plugins/nomad/health` now requires one of them on top of
+  the operator-organization guard: `inspect` for validate, plan, status, logs, allocs, job and
+  nodes, `run` for dispatch, and `manage` for submit, stop and variable upsert. Custom roles need
+  the new keys to keep using these routes.
 - `POST /plugins/nomad/submit` now registers the job with a Nomad `Submission`
   (`Source` = the HCL that was parsed, `Format: hcl2`, `Variables` = the JSON
   variables string sent to parse) so Nomad persists the spec: the UI "Job
@@ -19,6 +24,28 @@ All notable changes to `@hydrahost/plugin-nomad` are documented in this file.
 
 ### Changed
 
+- The shipped `bridge-services` jobspec names the zone controller surface it runs:
+  the `api` group is now the `zone` group, its `bridge-api` task is now the
+  `controller` task, and the task's Nomad service registers as `controller` with
+  the health check `controller-health` (tags `["controller", "api", <datacenter>]`).
+  The `bridge-services` jobspec id, the `bridge_api_image` variable and the `api`
+  port label are unchanged, so a redeploy keeps the same `Job.ID`; the group, task,
+  service and check names change in Nomad.
+  **Upgrade from the earlier example jobspec:** Nomad sees group `api` as removed
+  and group `zone` as new. The job is a `system` job. One evaluation stops the
+  old allocation on every node that runs it and places the new allocation on every
+  eligible node.
+  `max_parallel = 1` in the `update` block limits updates of an existing group.
+  It does not stagger this remove-and-add change. The new allocation is not
+  chained to the old one, so Nomad does not wait for the old allocation to stop
+  before it starts the new one. Both use host networking and static port 80.
+  Plan a maintenance window for the whole zone. Run `nomad job plan` against your
+  Nomad version first. Do not rely on `max_parallel` or `auto_revert` to avoid
+  the interruption. The `dns` and `dhcp` groups do not change. The job id does
+  not change. The Nomad service `bridge-api` is now `controller`.
+  The tag `bridge-api` is now `controller`.
+  The check `bridge-api-health` is now `controller-health`.
+  Anything that looks the service up by name or by tag must change.
 - Replaced the plugin-local `InstanceOperatorGuard` with the shared
   `PluginOperatorGuard` from `@hydrahost/plugin-sdk/nest`, wired to
   `adminOrganizationId` via the `PLUGIN_OPERATOR_ADMIN_ORG` provider — same
@@ -26,7 +53,7 @@ All notable changes to `@hydrahost/plugin-nomad` are documented in this file.
 
 ### Added
 
-- `adminOrganizationId` plugin setting (host env `BROKKR_ADMIN_ORG_ID`): the
+- `adminOrganizationId` plugin setting (host env `HYDRAOS_OPERATOR_ORG_ID`): the
   operator guard now grants access to members of the configured admin
   organization in addition to the instance-operator designation, matching the
   other operator-facing plugins. Empty string (the default) disables the
@@ -74,7 +101,7 @@ All notable changes to `@hydrahost/plugin-nomad` are documented in this file.
   broken nginx sidecar; inject bridge `HOST`/`PORT`.
 - `job_name` strip / ID override apply only on the shipped-jobspec path; inline
   `jobHCL` keeps variables and parsed IDs intact.
-- Startup timeout message uses "job startup timed out" (not bridge-specific).
+- Startup timeout message uses "job startup timed out" (not zone controller-specific).
 - Host fail-closed regression: disabled Nomad routes omitted from merged contract
   (`apps/api` `nomad-fail-closed.spec.ts`); disabled requests are Nest 404.
 - Mocked validate → plan → submit → status → stop integration path; expanded unit

@@ -68,7 +68,7 @@ const NetworkSchema = z
 
 type Network = z.infer<typeof NetworkSchema>;
 
-// denylist: a DEPRECATED address is unassigned, matching bridge DHCP reservations and DNS; RESERVED and DHCP still render
+// denylist: a DEPRECATED address is unassigned, matching zone controller DHCP reservations and DNS; RESERVED and DHCP still render
 export function withoutDeprecatedIps(ctx: DeviceContext): DeviceContext {
   return {
     ...ctx,

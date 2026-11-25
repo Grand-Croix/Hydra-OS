@@ -33,7 +33,7 @@ injectWorkspacePackages: true
 # change choice; the two `false` entries are the ones worth refusing. Anything absent fails the
 # install via strictDepBuilds above, so a new script-bearing dependency is a conscious decision.
 allowBuilds:
-  '@bufbuild/buf': true # fetches/links the buf binary; apps/bridge runs `pnpm exec buf generate`
+  '@bufbuild/buf': true # fetches/links the buf binary; apps/zctrl runs `pnpm exec buf generate`
   '@prisma/engines': true # downloads the query/schema engines — without it every prisma call fails
   prisma: true # CLI postinstall / engine placement
   '@swc/core': true # native binding for the vitest transform path
@@ -51,7 +51,7 @@ allowBuilds:
 # per-package range is silently defeated by any transitive that wants a newer one.
 overrides:
   # Compatibility pin, not security. 5.77.0 drops zrangebyscore from the client interface (which
-  # apps/bridge's delayed-job sweep uses) and 5.76.x retypes ConnectionOptions, breaking
+  # apps/zctrl's delayed-job sweep uses) and 5.76.x retypes ConnectionOptions, breaking
   # admin-api's queue monitor — hence the previous resolution, not the newest that builds.
   bullmq: '>=5.67.3 <5.68.0'
   react: 19.2.3

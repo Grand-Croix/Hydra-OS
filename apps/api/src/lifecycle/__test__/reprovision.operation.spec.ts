@@ -1,9 +1,9 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { LayerKind, RequestSource, StorageDriveType } from '@repo/database';
-import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { ProvisionValidatorService } from 'src/provision/processors';
+import { DeviceContextService } from 'src/zctrl/device-context.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LifecycleRepository } from '../lifecycle.repository';
 import { ProvisionDispatcher } from '../operations/provision-dispatch';
@@ -175,7 +175,7 @@ describe('ReprovisionOperation', () => {
       });
     });
 
-    it('rejects a device whose bridge dispatch context does not resolve, before the deployment is rewritten', async () => {
+    it('rejects a device whose zone-controller dispatch context does not resolve, before the deployment is rewritten', async () => {
       const findOne = vi.spyOn(DeploymentRecord, 'findOneUnscoped');
       repo.fetchReprovisionableDevice.mockResolvedValue({
         device: { server: { deployments: [{ id: 'dep-1', customer: { id: 'org-1' } }] }, storageDrives: [] },

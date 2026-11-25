@@ -10,9 +10,9 @@ import { invalidateVlan, useVlan } from '~/components/vlans/use-vlan';
 import {
   VlanFormFields,
   emptyVlanForm,
-  vlanFormSchema,
+  vlanEditRequestBody,
+  vlanFormSchemaFor,
   vlanFormValues,
-  vlanRequestBody,
   type VlanFormData,
 } from '~/components/vlans/vlan-form';
 import { tsr } from '~/lib/api';
@@ -27,13 +27,14 @@ function EditVlanPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { item: vlan, isPending: isLoading } = useVlan(vlanId);
+  const storedDescription = vlan?.description ?? null;
 
   const updateMutation = tsr.updateVlan.useMutation({
     meta: { successMessage: 'VLAN updated' },
   });
 
   const { control, handleSubmit, reset } = useForm<VlanFormData>({
-    resolver: zodResolver(vlanFormSchema),
+    resolver: zodResolver(vlanFormSchemaFor(storedDescription)),
     defaultValues: emptyVlanForm,
   });
 
@@ -47,7 +48,7 @@ function EditVlanPage() {
   const onSubmit = async (formData: VlanFormData) => {
     await updateMutation.mutateAsync({
       params: { id: vlanId },
-      body: { ...vlanRequestBody(formData), description: formData.description || null },
+      body: vlanEditRequestBody(formData, storedDescription),
     });
     await queryClient.invalidateQueries({ queryKey: ['vlans'] });
     await invalidateVlan(queryClient, vlanId);

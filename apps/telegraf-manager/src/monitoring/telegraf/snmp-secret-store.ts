@@ -1,13 +1,11 @@
 import { createHash, randomBytes } from 'node:crypto';
 
-import type { BridgeProxyClient, SnmpPassphrases } from '../../bridge/bridge-proxy.client';
 import { logWarning } from '../../logger';
+import type { SnmpPassphrases, ZctrlProxyClient } from '../../zctrl/zctrl-proxy.client';
 
 import type { OwnedDevice } from './telegraf-config-renderer.service';
 
 export const SNMP_SECRET_STORE_ID = 'brokkr';
-// matches the bridge's target refresh, so a rotated secret reaches telegraf within about five minutes
-const PASSPHRASE_TTL_MS = 5 * 60 * 1000;
 
 // telegraf secret keys allow only [A-Za-z0-9_]
 export function snmpSecretKey(deviceId: string, which: 'auth' | 'priv'): string {
@@ -17,16 +15,14 @@ export function snmpSecretKey(deviceId: string, which: 'auth' | 'priv'): string 
 // passphrases for the v3 devices owned.conf references, served to telegraf's http secret store so they
 // never land on disk
 export class SnmpSecretStore {
-  private readonly entries = new Map<string, { passphrases: SnmpPassphrases; fetchedAt: number }>();
+  // held until the zone controller moves the device's secrets_rev, which it does when the hub announces a change
+  private readonly entries = new Map<string, { passphrases: SnmpPassphrases; rev: number | undefined }>();
   // the params and the passphrases refresh on separate clocks, so a rotation can leave authPriv params with no priv
   private needsPriv = new Set<string>();
   // per-process, so the revision changes on rotation without the rendered file revealing anything
   private readonly salt = randomBytes(16);
 
-  constructor(
-    private readonly proxy: Pick<BridgeProxyClient, 'snmpCredentials'>,
-    private readonly now: () => number = () => Date.now(),
-  ) {}
+  constructor(private readonly proxy: Pick<ZctrlProxyClient, 'snmpCredentials'>) {}
 
   async refresh(devices: readonly OwnedDevice[]): Promise<void> {
     const wanted = new Set(devices.filter((d) => d.snmp_v3 != null).map((d) => d.device_id));
@@ -35,11 +31,12 @@ export class SnmpSecretStore {
     await Promise.all(
       [...wanted].map(async (deviceId) => {
         const entry = this.entries.get(deviceId);
-        if (entry !== undefined && this.now() - entry.fetchedAt < PASSPHRASE_TTL_MS) return;
+        const rev = devices.find((d) => d.device_id === deviceId)?.secrets_rev;
+        if (entry !== undefined && entry.rev === rev) return;
         const passphrases = await this.proxy.snmpCredentials(deviceId);
         // a failed lookup keeps the last good passphrases rather than dropping the device from owned.conf
         if (passphrases !== null) {
-          this.entries.set(deviceId, { passphrases, fetchedAt: this.now() });
+          this.entries.set(deviceId, { passphrases, rev });
           return;
         }
         logWarning(

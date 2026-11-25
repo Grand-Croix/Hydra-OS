@@ -78,6 +78,15 @@ run_verify() {
   [ "$status" -eq 0 ]
 }
 
+@test "a stopped process with a negative exit code is reported" {
+  pc_state '[{"name":"hub-api","status":"Running","is_ready":"Ready","exit_code":1,"restarts":5},
+             {"name":"fleet","status":"Completed","is_ready":"Not Ready","exit_code":-1,"restarts":5}]'
+  run_verify
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"fleet (status=Completed exit=-1 restarts=5)"* ]]
+  [[ "$output" != *"hub-api (status"* ]]
+}
+
 @test "an unreachable process-compose socket warns without failing the run" {
   pc_state '[]'
   rm -f "$PC_SOCKET_PATH"

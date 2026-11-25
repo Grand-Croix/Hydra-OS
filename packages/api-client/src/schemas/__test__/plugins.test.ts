@@ -42,6 +42,15 @@ const STATUS = {
         'plugin acme-scorer provides "acme-crm/lead-scorer/v1", and no enabled plugin or core contract defines it. The provision is inert',
     },
   ],
+  grants: [
+    {
+      pluginId: 'analytics',
+      declared: ['gate:provision.authorize', 'db:full'],
+      granted: ['gate:provision.authorize'],
+      missing: ['db:full'],
+      sources: { 'gate:provision.authorize': '/etc/hydraos/hydraos.config.json' },
+    },
+  ],
 };
 
 describe('PluginStatusSchema', () => {
@@ -65,11 +74,13 @@ describe('PluginStatusSchema', () => {
     expect(PluginStatusSchema.safeParse({ ...STATUS, bindings, notices }).success).toBe(true);
   });
 
-  it('rejects a status document without bindings or notices', () => {
+  it('rejects a status document without bindings, notices or grants', () => {
     const { bindings: _bindings, ...withoutBindings } = STATUS;
     const { notices: _notices, ...withoutNotices } = STATUS;
+    const { grants: _grants, ...withoutGrants } = STATUS;
     expect(PluginStatusSchema.safeParse(withoutBindings).success).toBe(false);
     expect(PluginStatusSchema.safeParse(withoutNotices).success).toBe(false);
+    expect(PluginStatusSchema.safeParse(withoutGrants).success).toBe(false);
   });
 
   it('rejects a fail-level notice', () => {

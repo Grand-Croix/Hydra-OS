@@ -6,7 +6,7 @@ import type {
   DeviceRoleCount,
   UpdateDeviceModelRequest,
 } from '@repo/api-client';
-import { Prisma } from '@repo/database';
+import { Airflow, Prisma } from '@repo/database';
 import type { PaginatedResult } from '@repo/database/pagination';
 import { paginateQuery } from '@repo/database/pagination';
 import { deviceCountsByRole, deviceModelSlug } from '@repo/device-domain';
@@ -29,6 +29,7 @@ const DeviceModelPersistenceSchema = z.object({
   isFullDepth: z.boolean(),
   heightU: z.number().nullable(),
   maxPowerW: z.number().nullable(),
+  airflow: z.nativeEnum(Airflow).nullable(),
   _count: z.object({ devices: z.number() }),
   createdAt: z.date(),
   updatedAt: z.date(),
@@ -47,7 +48,7 @@ function deviceModelInclude() {
   };
 }
 
-// The slug is the bridge's device_type key, so it follows manufacturer + model like the admin catalog.
+// The slug is the zone controller's device_type key, so it follows manufacturer + model like the admin catalog.
 function deriveSlug(manufacturer: string, model: string): string {
   const slug = deviceModelSlug(manufacturer, model);
   if (!slug) throw new BadRequestException(`Manufacturer "${manufacturer}" and model "${model}" produce an empty slug`);
@@ -86,6 +87,7 @@ export class DeviceModelRecord extends createActiveRecord(DeviceModelPersistence
             isFullDepth: input.isFullDepth ?? undefined,
             heightU: input.heightU ?? undefined,
             maxPowerW: input.maxPowerW ?? undefined,
+            airflow: input.airflow ?? undefined,
           },
           include: deviceModelInclude(),
         }),

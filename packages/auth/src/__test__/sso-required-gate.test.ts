@@ -26,6 +26,11 @@ const providerFixture = (overrides: Partial<SsoProvider> = {}): SsoProvider => (
   organizationId: 'org-1',
   enabled: true,
   required: true,
+  exactDomain: false,
+  defaultRoleId: null,
+  strict: false,
+  breakGlassUserId: null,
+  demoteOnMissingClaim: false,
   createdAt: new Date(),
   updatedAt: new Date(),
   ...overrides,
@@ -73,7 +78,7 @@ const buildPrisma = ({
       Promise.resolve(
         members
           .filter((member) => where.organizationId.in.includes(member.organizationId) && member.deletedAt === null)
-          .map(({ assignedRole }) => ({ assignedRole })),
+          .map(({ organizationId, assignedRole }) => ({ organizationId, assignedRole })),
       ),
     );
   Object.defineProperty(prismaClient, 'ssoProvider', { value: { findMany } });
@@ -86,6 +91,11 @@ const buildPrisma = ({
 // real function's hashing/secondaryStorage lookup is transparent to callers, so no need to reproduce it here.
 const fakeFindVerificationValue = (entries: { identifier: string; value: string }[] = []) =>
   vi.fn(async (identifier: string) => entries.find((entry) => entry.identifier === identifier) ?? null);
+
+const strictAndRequiredProviders = (breakGlassUserId: string) => [
+  providerFixture({ strict: true, breakGlassUserId }),
+  providerFixture({ id: 'sso-2', providerId: 'org-2', organizationId: 'org-2' }),
+];
 
 const blockedSetup = () =>
   buildPrisma({
@@ -115,6 +125,21 @@ describe('rejectSsoRequiredPasswordAuth', () => {
     ).rejects.toMatchObject({
       status: 'FORBIDDEN',
     });
+  });
+
+  it('allows password sign-in for a subdomain email when the required provider is exact', async () => {
+    const { prismaClient, userFindUnique } = buildPrisma({
+      providers: [providerFixture({ exactDomain: true })],
+      user: { id: 'user-1' },
+      members: [memberFixture(memberRolePermissions)],
+    });
+    await expect(
+      rejectSsoRequiredPasswordAuth(prismaClient, { email: 'alice@corp.example.com' }, isMainAppOwnerCapableRole),
+    ).resolves.toBeUndefined();
+    expect(userFindUnique).not.toHaveBeenCalled();
+    await expect(
+      rejectSsoRequiredPasswordAuth(prismaClient, { email: 'alice@example.com' }, isMainAppOwnerCapableRole),
+    ).rejects.toMatchObject({ status: 'FORBIDDEN' });
   });
 
   it('blocks a non-owner member of a nested-domain org when a parent-domain org matches first', async () => {
@@ -291,11 +316,66 @@ describe('rejectSsoRequiredPasswordAuth', () => {
     ).resolves.toBeUndefined();
     expect(findMany).not.toHaveBeenCalled();
   });
+
+  it('blocks an owner-capable member of a strict organization', async () => {
+    const { prismaClient } = buildPrisma({
+      providers: [providerFixture({ strict: true, breakGlassUserId: 'user-9' })],
+      user: { id: 'user-1' },
+      members: [memberFixture(ownerRolePermissions)],
+    });
+    await expect(
+      rejectSsoRequiredPasswordAuth(prismaClient, { email: 'alice@example.com' }, isMainAppOwnerCapableRole),
+    ).rejects.toMatchObject({ status: 'FORBIDDEN', body: { message: SSO_REQUIRED_MESSAGE } });
+  });
+
+  it('allows the break-glass account of a strict organization', async () => {
+    const { prismaClient } = buildPrisma({
+      providers: [providerFixture({ strict: true, breakGlassUserId: 'user-1' })],
+      user: { id: 'user-1' },
+      members: [memberFixture(memberRolePermissions)],
+    });
+    await expect(
+      rejectSsoRequiredPasswordAuth(prismaClient, { email: 'alice@example.com' }, isMainAppOwnerCapableRole),
+    ).resolves.toBeUndefined();
+  });
+
+  it('blocks every member of a strict organization that names no break-glass account', async () => {
+    const { prismaClient } = buildPrisma({
+      providers: [providerFixture({ strict: true, breakGlassUserId: null })],
+      user: { id: 'user-1' },
+      members: [memberFixture(ownerRolePermissions)],
+    });
+    await expect(
+      rejectSsoRequiredPasswordAuth(prismaClient, { email: 'alice@example.com' }, isMainAppOwnerCapableRole),
+    ).rejects.toMatchObject({ status: 'FORBIDDEN' });
+  });
+
+  it('blocks a plain member of a strict organization who is owner-capable in a required organization on a matching domain', async () => {
+    const { prismaClient } = buildPrisma({
+      providers: strictAndRequiredProviders('user-9'),
+      user: { id: 'user-1' },
+      members: [memberFixture(memberRolePermissions, 'org-1'), memberFixture(ownerRolePermissions, 'org-2')],
+    });
+    await expect(
+      rejectSsoRequiredPasswordAuth(prismaClient, { email: 'alice@example.com' }, isMainAppOwnerCapableRole),
+    ).rejects.toMatchObject({ status: 'FORBIDDEN' });
+  });
+
+  it('allows the break-glass account of a strict organization who is a plain member of a required organization on a matching domain', async () => {
+    const { prismaClient } = buildPrisma({
+      providers: strictAndRequiredProviders('user-1'),
+      user: { id: 'user-1' },
+      members: [memberFixture(memberRolePermissions, 'org-1'), memberFixture(memberRolePermissions, 'org-2')],
+    });
+    await expect(
+      rejectSsoRequiredPasswordAuth(prismaClient, { email: 'alice@example.com' }, isMainAppOwnerCapableRole),
+    ).resolves.toBeUndefined();
+  });
 });
 
-const resetSetup = (members = [memberFixture(memberRolePermissions)]) =>
+const resetSetup = (members = [memberFixture(memberRolePermissions)], providers = [providerFixture()]) =>
   buildPrisma({
-    providers: [providerFixture()],
+    providers,
     user: { id: 'user-1', email: 'alice@example.com' },
     members,
   });
@@ -336,6 +416,38 @@ describe('rejectSsoRequiredPasswordReset', () => {
 
   it('allows an owner-capable member to redeem their token', async () => {
     const { prismaClient } = resetSetup([memberFixture(ownerRolePermissions)]);
+    await expect(
+      rejectSsoRequiredPasswordReset(
+        prismaClient,
+        { token: 'tok-1' },
+        undefined,
+        isMainAppOwnerCapableRole,
+        fakeFindVerificationValue(resetTokenEntries),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it('blocks a token of an owner-capable member of a strict organization', async () => {
+    const { prismaClient } = resetSetup(
+      [memberFixture(ownerRolePermissions)],
+      [providerFixture({ strict: true, breakGlassUserId: 'user-9' })],
+    );
+    await expect(
+      rejectSsoRequiredPasswordReset(
+        prismaClient,
+        { token: 'tok-1' },
+        undefined,
+        isMainAppOwnerCapableRole,
+        fakeFindVerificationValue(resetTokenEntries),
+      ),
+    ).rejects.toMatchObject({ status: 'FORBIDDEN', body: { message: SSO_REQUIRED_MESSAGE } });
+  });
+
+  it('allows a token of the break-glass account', async () => {
+    const { prismaClient } = resetSetup(
+      [memberFixture(memberRolePermissions)],
+      [providerFixture({ strict: true, breakGlassUserId: 'user-1' })],
+    );
     await expect(
       rejectSsoRequiredPasswordReset(
         prismaClient,
@@ -436,6 +548,18 @@ describe('createAuthClient sso required-mode wiring', () => {
     await expect(
       auth.options.hooks?.before?.({ path: '/sign-in/email', body: { email: 'owner@example.com' } }),
     ).resolves.toBeUndefined();
+  });
+
+  it('blocks /sign-in/email for an owner-capable member of a strict organization through the before hook', async () => {
+    const { prismaClient } = buildPrisma({
+      providers: [providerFixture({ strict: true, breakGlassUserId: 'user-9' })],
+      user: { id: 'user-1' },
+      members: [memberFixture(ownerRolePermissions)],
+    });
+    const auth = createAuthClient({ prismaClient });
+    await expect(
+      auth.options.hooks?.before?.({ path: '/sign-in/email', body: { email: 'owner@example.com' } }),
+    ).rejects.toMatchObject({ status: 'FORBIDDEN', body: { message: SSO_REQUIRED_MESSAGE } });
   });
 
   it('blocks /reset-password for a blocked member token through the before hook', async () => {

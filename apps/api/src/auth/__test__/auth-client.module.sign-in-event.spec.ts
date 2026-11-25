@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { RequestSource } from '@repo/database';
 import { describe, expect, it, vi } from 'vitest';
 import { buildOnSignIn } from '../auth-client.module';
@@ -13,8 +14,40 @@ function build() {
     }),
     requestId: 'req-1',
   };
-  return { eventLog, contextService, onSignIn: buildOnSignIn(eventLog as never, contextService as never) };
+  const ssoProviders = { findStrictByBreakGlassUser: vi.fn().mockResolvedValue([]) };
+  return {
+    eventLog,
+    contextService,
+    ssoProviders,
+    onSignIn: buildOnSignIn(eventLog as never, contextService as never, ssoProviders),
+  };
 }
+
+const BREAK_GLASS_PROVIDER = { providerId: 'org-acme', organizationId: 'org-acme-id' };
+
+const breakGlassSignIn = (organizationId: string | null) => ({
+  userId: 'user-9',
+  email: 'break-glass@example.com',
+  mechanism: 'password' as const,
+  twoFactorVerified: true,
+  organizationId,
+});
+
+const breakGlassRow = {
+  organizationId: 'org-acme-id',
+  tier: 'EVIDENCE',
+  durability: 'BEST_EFFORT',
+  resource: 'sso-provider',
+  action: 'break-glass-signed-in',
+  actionKey: 'sso-provider.break-glass-signed-in',
+  actorType: RequestSource.UI,
+  actorId: 'user-9',
+  actorLabel: 'break-glass@example.com',
+  targetId: 'org-acme',
+  targetLabel: 'break-glass@example.com',
+  outcome: 'SUCCEEDED',
+  metadata: { mechanism: 'password', twoFactorVerified: true },
+};
 
 describe('buildOnSignIn', () => {
   it('writes a durable EVIDENCE/BEST_EFFORT session.signed-in event tagged with the mechanism', async () => {
@@ -82,5 +115,97 @@ describe('buildOnSignIn', () => {
     });
 
     expect(eventLog.recordBestEffort).not.toHaveBeenCalled();
+  });
+
+  it('writes one break-glass row in the organization of the strict provider', async () => {
+    const { eventLog, ssoProviders, onSignIn } = build();
+    ssoProviders.findStrictByBreakGlassUser.mockResolvedValue([BREAK_GLASS_PROVIDER]);
+
+    await onSignIn(breakGlassSignIn('org-acme-id'));
+
+    expect(ssoProviders.findStrictByBreakGlassUser).toHaveBeenCalledExactlyOnceWith('user-9');
+    expect(eventLog.recordBestEffort).toHaveBeenCalledTimes(2);
+    expect(eventLog.recordBestEffort).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ actionKey: 'session.signed-in' }),
+    );
+    expect(eventLog.recordBestEffort).toHaveBeenNthCalledWith(2, expect.objectContaining(breakGlassRow));
+  });
+
+  it('writes the break-glass row when the session starts in another organization', async () => {
+    const { eventLog, ssoProviders, onSignIn } = build();
+    ssoProviders.findStrictByBreakGlassUser.mockResolvedValue([BREAK_GLASS_PROVIDER]);
+
+    await onSignIn(breakGlassSignIn('org-other'));
+
+    expect(eventLog.recordBestEffort).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ actionKey: 'session.signed-in', organizationId: 'org-other' }),
+    );
+    expect(eventLog.recordBestEffort).toHaveBeenNthCalledWith(2, expect.objectContaining(breakGlassRow));
+  });
+
+  it('writes the break-glass row for a user with no active organization', async () => {
+    const { eventLog, ssoProviders, onSignIn } = build();
+    ssoProviders.findStrictByBreakGlassUser.mockResolvedValue([BREAK_GLASS_PROVIDER]);
+
+    await onSignIn(breakGlassSignIn(null));
+
+    expect(eventLog.recordBestEffort).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(breakGlassRow));
+  });
+
+  it('writes one break-glass row and one warning for each strict provider that names the user', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { eventLog, ssoProviders, onSignIn } = build();
+    const second = { providerId: 'org-globex', organizationId: 'org-globex-id' };
+    ssoProviders.findStrictByBreakGlassUser.mockResolvedValue([BREAK_GLASS_PROVIDER, second]);
+
+    await onSignIn(breakGlassSignIn('org-acme-id'));
+
+    expect(eventLog.recordBestEffort).toHaveBeenCalledTimes(3);
+    expect(eventLog.recordBestEffort).toHaveBeenNthCalledWith(2, expect.objectContaining(breakGlassRow));
+    expect(eventLog.recordBestEffort).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({ ...breakGlassRow, organizationId: 'org-globex-id', targetId: 'org-globex' }),
+    );
+    expect(warn.mock.calls).toEqual([
+      ['Break-glass sign-in user=user-9 provider=org-acme org=org-acme-id requestId=req-1'],
+      ['Break-glass sign-in user=user-9 provider=org-globex org=org-globex-id requestId=req-1'],
+    ]);
+    warn.mockRestore();
+  });
+
+  it('writes no break-glass row for another user', async () => {
+    const { eventLog, onSignIn } = build();
+
+    await onSignIn(breakGlassSignIn('org-acme-id'));
+
+    expect(eventLog.recordBestEffort).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ actionKey: 'session.signed-in' }),
+    );
+  });
+
+  it('does not fail the sign-in when the break-glass read fails', async () => {
+    const { eventLog, ssoProviders, onSignIn } = build();
+    ssoProviders.findStrictByBreakGlassUser.mockRejectedValue(new Error('connection lost'));
+
+    await expect(onSignIn(breakGlassSignIn('org-acme-id'))).resolves.toBeUndefined();
+
+    expect(eventLog.recordBestEffort).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ actionKey: 'session.signed-in' }),
+    );
+  });
+
+  it('names the user in the error line when the break-glass read fails', async () => {
+    const error = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { ssoProviders, onSignIn } = build();
+    ssoProviders.findStrictByBreakGlassUser.mockRejectedValue(new Error('connection lost'));
+
+    await onSignIn(breakGlassSignIn('org-acme-id'));
+
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      'Failed to record a break-glass sign-in user=user-9 requestId=req-1: connection lost',
+    );
+    error.mockRestore();
   });
 });

@@ -19,7 +19,9 @@ import { CDU_TIER_GROUPS, buildCduScrapePlan, cduMeasurements } from '../common/
 import {
   FRU_PRINT_COMMAND,
   IPMI_CHASSIS_MEASUREMENTS,
+  IPMI_GAP_FILL_MEASUREMENTS,
   IPMI_INVENTORY_MEASUREMENTS,
+  REDFISH_OWNED,
   SENSOR_LIST_COMMAND,
   chassisExtraPoints,
   fruPoints,
@@ -44,6 +46,8 @@ const MAX_COLLECTION_PAGES = 10;
 
 interface IpmiTask {
   readonly command: readonly string[];
+  // set when parse reads ipmitool's csv output
+  readonly csv?: boolean;
   readonly parse: (stdout: string) => MeasurementPoints;
 }
 
@@ -51,7 +55,7 @@ const CHASSIS_STATUS_TASK: IpmiTask = {
   command: ['chassis', 'status'],
   parse: (out) => ({ ...chassisStatusPoints(out), ...chassisExtraPoints(out) }),
 };
-const SENSOR_LIST_TASK: IpmiTask = { command: SENSOR_LIST_COMMAND, parse: ipmiSensorPoints };
+const REDFISH_MISSES_BEFORE_IPMI_FILL = 3;
 const INVENTORY_IPMI_TASKS: readonly IpmiTask[] = [{ command: FRU_PRINT_COMMAND, parse: fruPoints }];
 const CHASSIS_IPMI_NAMES = [...CHASSIS_STATUS_MEASUREMENTS, ...IPMI_CHASSIS_MEASUREMENTS.map((m) => m.name)];
 const INVENTORY_IPMI_NAMES = IPMI_INVENTORY_MEASUREMENTS.map((m) => m.name);
@@ -63,7 +67,7 @@ export interface DeviceSensorsServiceOptions {
   governor?: HostConcurrencyGovernor;
   /** Absent in the CDU path and in tests that only exercise Redfish probes. */
   ipmi?: IpmiReader;
-  // Live tier per device (bridge push via TargetRegistry). Enforcing it here instead of in the
+  // Live tier per device (zone controller push via TargetRegistry). Enforcing it here instead of in the
   // rendered config is what stops a tier flap from rewriting owned.conf. null: no outcome yet, collected as `full`.
   tierOf?: (deviceId: string) => MonitoringTier | null;
   // Base scrape seconds per group; a `degraded` device is throttled to 3x these (matches the old
@@ -96,6 +100,10 @@ export class DeviceSensorsService {
   private readonly clock: () => number;
   private readonly sourceDisabled: (source: 'ipmi' | 'redfish') => boolean;
   private readonly lastCollectAt = new Map<string, number>();
+  // consecutive sensors scrapes in which redfish left out a reading it owns, per device
+  private readonly redfishMisses = new Map<string, Map<string, number>>();
+  // the readings ipmi filled on each device's last scrape, to log when that set changes
+  private readonly lastFill = new Map<string, ReadonlySet<string>>();
 
   constructor(
     vendorHints: DeviceVendorHints,
@@ -166,6 +174,34 @@ export class DeviceSensorsService {
         : selection.ipmiTasks.map((task) => this.governor.run(deviceId, 'ipmi', this.runIpmi(ipmi, task, deviceId)));
     const [redfishResults, ipmiResults] = await Promise.all([Promise.all(redfishRuns), Promise.all(ipmiRuns)]);
     const results = [...redfishResults, ...ipmiResults];
+
+    // a count of scrapes redfish left a reading out of means nothing while redfish is off, and kept, it would
+    // fill alongside redfish on the first scrape after redfish is switched back on
+    if (kind === KIND_SERVER && this.sourceDisabled('redfish')) this.redfishMisses.delete(deviceId);
+    // only a scrape that ran the sensors plan says whether redfish supplies a reading it owns
+    if (kind === KIND_SERVER && (group === 'all' || group === 'sensors') && !this.sourceDisabled('redfish')) {
+      const misses = this.redfishMisses.get(deviceId) ?? new Map<string, number>();
+      for (const name of REDFISH_OWNED) {
+        const supplied = redfishResults.some((result) => nonEmpty(result[name]));
+        misses.set(name, supplied ? 0 : (misses.get(name) ?? 0) + 1);
+      }
+      this.redfishMisses.set(deviceId, misses);
+    }
+    // the fill changes a series' sensor names, so the scrape on which it starts or stops is worth a line;
+    // compared across scrapes, so a zone switching redfish off or back on is seen too
+    if (kind === KIND_SERVER) {
+      const before = this.lastFill.get(deviceId) ?? new Set<string>();
+      const after = this.ipmiFill(deviceId);
+      this.lastFill.set(deviceId, after);
+      const engaged = [...after].filter((name) => !before.has(name));
+      const released = [...before].filter((name) => !after.has(name));
+      if (engaged.length > 0 || released.length > 0) {
+        logDebug(`ipmi fill engaged=[${engaged.join(', ')}] released=[${released.join(', ')}]`, {
+          appClassName: APP_CLASS_NAME,
+          jobId: deviceId,
+        });
+      }
+    }
 
     // redfish-first per metric: an ipmi point is dropped when redfish supplied the same metric, which for fru
     // is one field of one fru rather than the whole measurement
@@ -280,11 +316,21 @@ export class DeviceSensorsService {
         : [...(chassis ? chassisStatusTasks(hints) : []), ...(inventory ? inventoryTasks(hints) : [])];
     // ipmi runs whenever the zone allows it, so a metric only ipmi has is never lost; the merge in collect
     // drops whatever redfish also supplied
+    const fill = this.ipmiFill(deviceId);
     const ipmiTasks = [
-      ...(chassis ? [CHASSIS_STATUS_TASK, SENSOR_LIST_TASK] : []),
+      ...(chassis
+        ? [
+            CHASSIS_STATUS_TASK,
+            { command: SENSOR_LIST_COMMAND, csv: true, parse: (out: string) => ipmiSensorPoints(out, fill) },
+          ]
+        : []),
       ...(inventory ? INVENTORY_IPMI_TASKS : []),
     ];
-    const ipmiNames = [...(chassis ? CHASSIS_IPMI_NAMES : []), ...(inventory ? INVENTORY_IPMI_NAMES : [])];
+    const ipmiNames = [
+      ...(chassis ? CHASSIS_IPMI_NAMES : []),
+      ...(chassis ? IPMI_GAP_FILL_MEASUREMENTS.map((m) => m.name) : []),
+      ...(inventory ? INVENTORY_IPMI_NAMES : []),
+    ];
     const measurementNames = [
       ...new Set([
         ...(group === 'all' ? this.scrapePlan.allMeasurements : measurementNamesOf(probes)),
@@ -301,12 +347,21 @@ export class DeviceSensorsService {
     };
   }
 
+  // the readings redfish owns that ipmi supplies for this device: all of them with redfish off for the zone,
+  // otherwise the ones redfish left out of several sensors scrapes in a row, so one slow scrape does not
+  // flip a series between the two sources' sensor names
+  private ipmiFill(deviceId: string): ReadonlySet<string> {
+    if (this.sourceDisabled('redfish')) return REDFISH_OWNED;
+    const misses = this.redfishMisses.get(deviceId);
+    return new Set([...REDFISH_OWNED].filter((name) => (misses?.get(name) ?? 0) >= REDFISH_MISSES_BEFORE_IPMI_FILL));
+  }
+
   /** Queued alongside the Redfish probes so the IPMI round trip overlaps them. */
   private runIpmi(reader: IpmiReader, task: IpmiTask, deviceId: string): () => Promise<MeasurementPoints> {
     return async () => {
       let stdout: string | null;
       try {
-        stdout = await reader.read(deviceId, task.command);
+        stdout = await reader.read(deviceId, task.command, task.csv ?? false);
       } catch (error) {
         logDebug(`ipmi ${task.command.join(' ')} failed (${errorTypeName(error)})`, {
           appClassName: APP_CLASS_NAME,

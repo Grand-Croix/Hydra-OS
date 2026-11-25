@@ -14,7 +14,7 @@ Preserve is a per-group flag (`wipe: false`) on the [disk layout](/deployments/d
 
 | Stage            | Protection                                                                                                                                       |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Installer config | The Bridge excludes the preserved group from the curtin storage config, so curtin never partitions, formats, or mounts its disks.                |
+| Installer config | The zone controller excludes the preserved group from the curtin storage config, so curtin never partitions, formats, or mounts its disks.       |
 | Holder teardown  | The Brokkr Live Agent skips preserved disks and leaves up any RAID array or LVM volume group with a member on a preserved disk.                  |
 | Selective wipe   | Only `wipe: true` groups are sanitized. A wipe target that shares a RAID or LVM stack with a preserved disk is excluded and recorded as skipped. |
 | Re-wiring        | After the install, the Brokkr Live Agent probes each preserved group by UUID and appends `nofail` entries to the new OS's fstab (and crypttab).  |
@@ -39,7 +39,7 @@ Checking Preserve hides the layout and format selectors. The group keeps its exi
 ## What cannot be preserved
 
 - **The root group.** The Preserve checkbox never appears on the group mounted at `/`, and curtin config generation forces `wipe: true` there. A reprovision always reinstalls the OS disk.
-- **Preserve plus new encryption.** Checking Preserve clears the Encrypt checkbox, and the Bridge rejects a group with both flags because encrypting a group formats it. A group that is already encrypted keeps its encryption. See [Preserved encrypted volumes](#preserved-encrypted-volumes).
+- **Preserve plus new encryption.** Checking Preserve clears the Encrypt checkbox, and the zone controller rejects a group with both flags because encrypting a group formats it. A group that is already encrypted keeps its encryption. See [Preserved encrypted volumes](#preserved-encrypted-volumes).
 
 ## How the wipe avoids preserved data
 

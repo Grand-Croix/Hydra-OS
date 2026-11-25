@@ -23,10 +23,14 @@ The subpaths have different jobs. Only the root builds the registry when it is i
 | `./docs`     | `resolvePluginDocs`      | The docs folder of each enabled package with a `hydraos.docs` key, by plugin id. It throws naming the package when the folder is missing. It loads no Nest code                                                                   |
 
 The full BOSS edition needs two variables. `HYDRAOS_PLUGIN_MANAGED_EDITION_ENABLED=false` turns the
-managed edition off, and `HYDRAOS_BASE_PRESET=` (empty) removes the base preset. The first alone
-fails boot: the managed base preset binds the four policy contracts to `managed-edition`, and `bind`
-refuses a disabled plugin. `HH_FORCE_BOSS=true` sets both through the launch release, and logs a
-deprecation warning.
+managed edition off, and `HYDRAOS_BASE_PRESET=@hydrahost/preset-recommended` replaces the managed
+base preset with the public one. The first alone fails boot: the managed base preset binds the four
+policy contracts to `managed-edition`, and `bind` refuses a disabled plugin.
+The recommended preset grants only the public plugins, so a private plugin that stays enabled still
+needs its items through `HYDRAOS_PLUGIN_<ID>_GRANTS`, or `HYDRAOS_PLUGIN_<ID>_ENABLED=false`, or a
+base preset of the install that grants them. `HH_FORCE_BOSS=true` sets the two variables through the
+launch release and logs a deprecation warning; it names such a preset when the install holds one,
+and the recommended preset when it does not.
 
 ## How discovery works
 
@@ -90,21 +94,24 @@ is the subpath that the generated barrel imports, and `frontend.kind` goes to `f
 `src/hydraos-config.ts` merges the base preset, the `extends` presets and the operator file.
 `src/assemble.ts` adds the overlay. The four layers merge by package name, and a higher layer wins.
 
-| Order       | Layer                                                            | Applies                                                                                           |
-| ----------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| 1 (lowest)  | The base preset, the package that `HYDRAOS_BASE_PRESET` names    | When the variable is not blank, also when no operator file exists                                 |
-| 2           | The presets in the operator file's `extends`                     | In listed order. A later preset wins over an earlier one                                          |
-| 3           | The operator file's `plugins`                                    | Always                                                                                            |
-| 4 (highest) | `HYDRAOS_PLUGIN_<ID>_ENABLED` and `HYDRAOS_PLUGIN_<ID>_SETTINGS` | When the variable is set and not blank. `<ID>` is the plugin id in upper case, `-` changed to `_` |
+| Order       | Layer                                                            | Applies                                                                                                |
+| ----------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| 1 (lowest)  | The base preset, the package that `HYDRAOS_BASE_PRESET` names    | When the variable is not blank, also when no operator file exists                                      |
+| 2           | The presets in the operator file's `extends`                     | In listed order. A later preset wins over an earlier one                                               |
+| 3           | The operator file's `plugins`                                    | Always                                                                                                 |
+| 4 (highest) | `HYDRAOS_PLUGIN_<ID>_ENABLED` and `HYDRAOS_PLUGIN_<ID>_SETTINGS` | When the variable is set and not blank. `<ID>` is the plugin id in upper case, `-` changed to `_`      |
+| 4 (union)   | `HYDRAOS_PLUGIN_<ID>_GRANTS`                                     | When set and not blank: a comma-separated list of `<kind>:<value>` items that joins the `grants` union |
 
 A layer that sets `enabled` replaces it. `settings` objects merge key by key, and arrays and scalars
 are replaced. For each contract, the `prefer` list of the highest layer replaces the lists below it.
-`bind` merges by contract and key, as [Contract bindings](#contract-bindings) shows.
+`bind` merges by contract and key, as [Contract bindings](#contract-bindings) shows. `grants` is a
+union per plugin id: no layer removes an item, and the lowest layer that names an item is its source.
 
-- The base preset applies whatever the state of managed-edition. The managed images name
-  `@hydrahost/managed-edition/preset` at build time, and the open-source image leaves the variable
-  blank. The managed preset extends `@hydrahost/preset-recommended`, the public preset that this
-  package lists as a dependency. That preset is empty, so it changes no plugin state.
+- The base preset is the lowest layer and applies whatever the state of managed-edition. The images
+  name `@hydrahost/preset-recommended` at build time, the public preset that this package lists as a
+  dependency, and the managed images replace it with `@hydrahost/managed-edition/preset`. The
+  recommended preset grants the public plugins their capabilities, and the managed preset extends
+  it with the grants of the private ones.
 
 ## Enable rule
 
@@ -180,6 +187,72 @@ no candidate, its reason is `no-candidate`.
   fails boot. `prefer` is lenient: an entry that is not a candidate logs an info line, and the next
   entry is tried.
 - No message prints a setting value. The environment overlay sets no `bind` and no `prefer`.
+
+## Grants
+
+`src/resolve-grants.ts` checks, for each enabled plugin, that every item of
+`declaredCapabilities(manifest)` has a grant. `assemblePluginsConfig` runs it after the contract
+bindings. An item is `<kind>:<value>` with the kind `gate`, `csp`, `db`, `route` or `csp-staff`, and `isCapabilityItem`
+from the SDK is the one grammar: a kind, a colon, then one token with no space, `;` or `,`.
+
+| Key      | Shape                                        | Merge                                                                                                  |
+| -------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `grants` | `{ "<plugin id>": ["<kind>:<value>", ...] }` | A union per plugin id in layer order, each item once. The first layer that names an item is its source |
+
+One check runs per kind, in a table keyed on `CapabilityKind`, so a new kind fails to compile until
+it has a check. `gate` and `csp` need the item in the granted set. `db` needs `db:full` in the set.
+`route` needs a `route:public:` item in the set. `csp-staff` needs the item in the set, and a `csp` item
+does not cover it.
+The check records one row per enabled plugin: `{ pluginId, declared, granted, missing, sources }`,
+where `sources` maps each granted item to its layer label. The rows are the `grants` array of
+`pluginStatus`.
+
+| Code | Level | Case                                                                                                 |
+| ---- | ----- | ---------------------------------------------------------------------------------------------------- |
+| `G1` | fail  | A declared item has no grant                                                                         |
+| `G2` | warn  | A granted item that the plugin does not declare; ignored                                             |
+| `G3` | info  | A grant for a plugin id that no installed package has                                                |
+| `G4` | fail  | A grant variable holds an item that is not `<kind>:<value>`                                          |
+| `G5` | fail  | A declared item holds a space, `;` or `,`                                                            |
+| `G6` | fail  | The package depends on `@repo/active-record`, and the manifest does not declare `dataAccess: 'full'` |
+
+`G6` reads the `package.json` of the plugin and not its imports. `dependencies`, `peerDependencies`
+and `optionalDependencies` count. `devDependencies` do not, because a production install has none.
+A record reads through the full host client, so the plugin declares `dataAccess: 'full'` and a
+layer grants `db:full`. With the declaration and no grant, the plugin gets a `G1`.
+
+`assertCapabilityGrants` throws `CapabilityGrantError` on a `G1`, a `G4`, a `G5` or a `G6` and logs the
+rest. The hub preflight and the admin-api boot call it beside `assertContractBindings`. A script
+that imports the registry still runs. The error has the layout of the binding error: a header line,
+then one bullet per problem with the continuation lines indented. One problem lists every missing
+item of a plugin, so its fix block is complete:
+
+```text
+capability grants failed (1 problem):
+  • Plugin "acme-billing" declares gate:provision.authorize, and no layer grants it.
+    Fix: add this to /etc/hydraos/hydraos.config.json:
+      "grants": { "acme-billing": ["gate:provision.authorize"] }
+    Or set HYDRAOS_PLUGIN_ACME_BILLING_GRANTS=gate:provision.authorize
+    Or disable it: HYDRAOS_PLUGIN_ACME_BILLING_ENABLED=false
+```
+
+With no operator file, the fix line says to create `hydraos.config.json` and point `HYDRAOS_CONFIG`
+at it. A `.ts` or `.js` file gets a `grants: { ... },` line instead of the JSON.
+
+`capabilitiesOf(manifest, granted)` builds the `PluginCapabilities` of a plugin, `{ gates, csp,
+dataAccess, publicRoutes, staffCsp }`, as declared ∩ granted, where `publicRoutes` holds each id of
+`routePolicy.public` that has a `route:public:<id>` grant, and `staffCsp` holds each source of the manifest
+field `staffCsp` that has a `csp-staff:<source>` grant. `AssembledRegistry` carries them in
+`capabilities`, a map keyed by plugin id, and not on `PluginConfigEntry`, which is a stable SDK
+type. The hub seeds the gate allowlist, the app Content-Security-Policy and each document policy
+from that map. After a passing check the intersection equals the declaration of every enabled
+plugin. A grant is not a sandbox: a plugin runs in the hub process, and the map records what the
+operator accepted.
+
+`@hydrahost/preset-recommended` grants the public in-tree plugins their declared items, and the
+managed preset adds the private ones. The registry goldens of both editions pin each
+preset's grant set to the declared set of every plugin it names, so a new declaration fails a
+golden before it fails a boot.
 
 ## The generator
 
@@ -265,6 +338,7 @@ loader accepts and ignores `$schema`.
 | Overlay variable names and values                                                                                                                                                                                                             | `src/overlay.spec.ts`                                                        |
 | Operator file lookup, the base preset with and without an operator file, `extends`, the merge rules, the source layer of `enabled` and of each settings key, and the turbo inputs                                                             | `src/hydraos-config.spec.ts`                                                 |
 | The exports, the boot log lines, the dropped legacy variables, the two-variable edition switch, `HH_FORCE_BOSS` with a managed edition that fails to load, and strict mode                                                                    | `src/index.spec.ts`                                                          |
+| Capability grants: one check per kind, the G1 fix block, the G2 warning and G3 note, the declared ∩ granted capabilities, and the boot error layout                                                                                           | `src/resolve-grants.spec.ts`                                                 |
 | The registry for each environment of a generated matrix, public plugins only                                                                                                                                                                  | `src/registry-golden.spec.ts` and `src/__test__/registry-golden.public.json` |
 | The built `dist` loads through `require()`                                                                                                                                                                                                    | `src/dist-loads.spec.ts`                                                     |
 | The barrel order, the types file and the JSON schema: types, unknown keys, no defaults and pipes                                                                                                                                              | `src/generate.spec.ts`                                                       |

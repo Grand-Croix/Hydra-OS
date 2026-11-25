@@ -9,7 +9,7 @@ const ENV_NAMES = [
   'NOMAD_REGION',
   'NOMAD_HTTP_TIMEOUT_MS',
   'NOMAD_SKIP_VERIFY',
-  'BROKKR_ADMIN_ORG_ID',
+  'HYDRAOS_OPERATOR_ORG_ID',
 ];
 
 const REQUIRED = { address: 'http://127.0.0.1:4646', token: 'nomad-secret' };
@@ -30,7 +30,7 @@ describe('NomadConfigSchema environment defaults', () => {
     vi.stubEnv('NOMAD_REGION', 'global');
     vi.stubEnv('NOMAD_HTTP_TIMEOUT_MS', '5000');
     vi.stubEnv('NOMAD_SKIP_VERIFY', 'TRUE');
-    vi.stubEnv('BROKKR_ADMIN_ORG_ID', 'org-admin');
+    vi.stubEnv('HYDRAOS_OPERATOR_ORG_ID', 'org-admin');
 
     expect(NomadConfigSchema.parse({})).toEqual({
       ...REQUIRED,

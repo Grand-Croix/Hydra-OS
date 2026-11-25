@@ -42,7 +42,7 @@ const ROW: DhcpConfigRow = {
 
 describe('toDhcpConfig', () => {
   it('maps a row and treats a non-array options column as empty', () => {
-    expect(toDhcpConfig({ ...ROW, dhcpOptions: null })).toEqual({ ...ROW, dhcpOptions: [] });
+    expect(toDhcpConfig({ ...ROW, dhcpOptions: null })).toEqual({ ...ROW, dhcpOptions: [], gatewayIp: null });
   });
 
   it('fails closed on options the schema rejects', () => {
@@ -59,7 +59,7 @@ describe('readDhcpConfig', () => {
 
   it('maps the row and binds the prefix id', async () => {
     const { client, queries } = fakeClient([[ROW]]);
-    await expect(readDhcpConfig(client, { prefixId: PREFIX })).resolves.toEqual(ROW);
+    await expect(readDhcpConfig(client, { prefixId: PREFIX })).resolves.toEqual({ ...ROW, gatewayIp: null });
     expect(queries[0].values).toContain(PREFIX);
     expect(queries[0].sql).not.toContain('organizationId');
   });
@@ -202,8 +202,8 @@ describe('listZoneServingPrefixes', () => {
     ]);
     const out = await listZoneServingPrefixes(client, { zoneId: ZONE });
     expect(out).toEqual([
-      { id: PREFIX, cidr: '10.0.1.0/24', role: 'PRIMARY', config: { ...ROW, dhcpMode: null } },
-      { id: 'p-2', cidr: '10.0.2.0/24', role: null, config: ROW },
+      { id: PREFIX, cidr: '10.0.1.0/24', role: 'PRIMARY', config: { ...ROW, dhcpMode: null, gatewayIp: null } },
+      { id: 'p-2', cidr: '10.0.2.0/24', role: null, config: { ...ROW, gatewayIp: null } },
     ]);
     expect(queries[0].sql).toContain(
       `p.role = 'PRIMARY'::"IpamRole" OR (p."dhcpMode" IS NOT NULL AND p."dhcpMode" <> 'OFF'::"DhcpMode")`,

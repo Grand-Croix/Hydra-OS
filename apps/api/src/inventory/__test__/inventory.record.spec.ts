@@ -1,5 +1,5 @@
 import { ActiveRecordRegistry } from '@repo/active-record';
-import { DeviceNetworkType, DeviceRole, DeviceStatus, ServerLifecycleStatus, TeeCapability } from '@repo/database';
+import { DeviceRole, DeviceStatus, EgressType, ServerLifecycleStatus, TeeCapability } from '@repo/database';
 import { deviceSpecColumnsFixture } from '@repo/device-domain/testing';
 import { isRecord } from '@repo/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -32,7 +32,7 @@ describe('InventoryRecord', () => {
     status: DeviceStatus.ACTIVE,
     role: DeviceRole.Server,
     supplierId: 'supplier-1',
-    networkType: DeviceNetworkType.Public,
+    egressType: EgressType.Public,
     zone: { name: 'us-east-1a', region: { name: 'us-east' } },
     server: {
       id: 'server-1',
@@ -219,7 +219,7 @@ describe('InventoryRecord', () => {
 
       expect(aggregate).not.toBeNull();
       expect(aggregate).toMatchObject({
-        networkType: DeviceNetworkType.Public,
+        egressType: EgressType.Public,
         zone: { name: 'us-east-1a', region: { name: 'us-east' } },
       });
       expect(aggregate?.server).toMatchObject({

@@ -5,6 +5,7 @@ import {
   type DeviceModel,
   DeviceRole,
   DeviceStatus,
+  EgressType,
   Prisma,
   type PrismaClient,
   RackFace,
@@ -26,9 +27,24 @@ import {
   nameSelect,
 } from './device-primary-ips';
 
+// every zone select feeding DeviceSpecHelper spreads this so the effective egress fallback is never missing
+export const deviceZoneSelect = {
+  id: true,
+  name: true,
+  uuidSuffix: true,
+  defaultEgressType: true,
+} satisfies Prisma.ZoneSelect;
+
+export const DeviceZoneRowSchema = NameRowSchema.extend({
+  uuidSuffix: z.string().nullable(),
+  region: NameRowSchema.nullable(),
+  // optional: reads that don't select it treat the device as unclassified
+  defaultEgressType: z.nativeEnum(EgressType).optional(),
+});
+
 export const deviceCoreInclude = {
   ...devicePrimaryIpsInclude,
-  zone: { select: { id: true, name: true, uuidSuffix: true, region: nameSelect } },
+  zone: { select: { ...deviceZoneSelect, region: nameSelect } },
   supplier: nameSelect,
   deviceModel: { select: { id: true, manufacturer: nameSelect, model: true, heightU: true } },
   rackAssignment: { select: { position: true, face: true, heightU: true, rack: nameSelect } },
@@ -48,10 +64,11 @@ export const deviceCoreInclude = {
 export const DeviceCoreRowSchema = DevicePrimaryIpsRowSchema.extend({
   status: z.nativeEnum(DeviceStatus),
   systemSerial: z.string().nullable(),
+  chassisSerial: z.string().nullable(),
   serial: z.string().nullable(),
   assetTag: z.string().nullable(),
   description: z.string().nullable(),
-  zone: NameRowSchema.extend({ uuidSuffix: z.string().nullable(), region: NameRowSchema.nullable() }).nullable(),
+  zone: DeviceZoneRowSchema.nullable(),
   supplier: NameRowSchema.nullable(),
   deviceModel: z
     .object({ id: z.string(), manufacturer: NameRowSchema, model: z.string(), heightU: z.number().nullable() })
@@ -104,6 +121,8 @@ export function presentDeviceCore(row: DeviceCoreRow, tags: TagSummary[], cables
   return {
     status: row.status,
     serial: row.systemSerial || row.serial || null,
+    systemSerial: row.systemSerial,
+    chassisSerial: row.chassisSerial,
     assetTag: row.assetTag,
     description: row.description,
     zone: zone && {
@@ -166,7 +185,7 @@ export const switchListPaginationConfig = createPaginationConfig<DeviceListField
   },
 });
 
-// The bridge list documents its zone filter under the response's `zoneName` and `datacenterName`
+// The zone controller list documents its zone filter under the response's `zoneName` and `datacenterName`
 // names; unknown filter fields are dropped silently, so without these the filter is a no-op.
 export const bridgeListPaginationConfig = createPaginationConfig<DeviceListField>({
   ...deviceListPaginationFields,

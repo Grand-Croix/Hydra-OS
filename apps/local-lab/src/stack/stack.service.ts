@@ -876,7 +876,7 @@ export class StackService implements OnApplicationBootstrap {
       const info = await this.pc.processInfo(HUB_PROC);
       return (
         parseEnvEntries(info.environment ?? [])
-          .get('BROKKR_HUB_PRIVATE_KEY')
+          .get('HYDRAOS_HUB_PRIVATE_KEY')
           ?.trim() || null
       );
     } catch (e) {
@@ -900,11 +900,11 @@ export class StackService implements OnApplicationBootstrap {
     this.journalPhase(run, 'seal');
     // Seal-only: without it DeviceSecretService is dormant and every node is skipped, but no other
     // child needs the zone private key.
-    const zoneKey = process.env.BROKKR_HUB_PRIVATE_KEY?.trim() || (await this.liveHubZoneKey());
+    const zoneKey = process.env.HYDRAOS_HUB_PRIVATE_KEY?.trim() || (await this.liveHubZoneKey());
     if (!zoneKey) {
       this.runner.emit(run, '[planes] no hub zone key resolved — the BMC seal will skip every node\n');
     }
-    const sealEnv = zoneKey ? { ...env, BROKKR_HUB_PRIVATE_KEY: zoneKey } : env;
+    const sealEnv = zoneKey ? { ...env, HYDRAOS_HUB_PRIVATE_KEY: zoneKey } : env;
     this.runner.emit(run, '[planes] sealing bare-metal BMC creds\n');
     const seal = await this.runner.spawn(run, 'pnpm', ['--filter', 'api', 'seed:baremetal-bmc'], sealEnv);
     if (seal !== 0) {

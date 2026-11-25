@@ -10,7 +10,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { PrefixRoleCombobox, ZoneCombobox } from '~/components/fk-comboboxes';
+import { PrefixRoleCombobox, VrfCombobox, ZoneCombobox, seedOption } from '~/components/fk-comboboxes';
 import { tsr } from '~/lib/api';
 
 const statusOptions = [
@@ -26,6 +26,7 @@ const editIpRangeSchema = z.object({
   purpose: z.string(),
   zoneId: z.string(),
   roleId: z.string(),
+  vrfId: z.string(),
 });
 
 type EditIpRangeFormData = z.infer<typeof editIpRangeSchema>;
@@ -53,7 +54,7 @@ function EditIpRangePage() {
 
   const { control, handleSubmit, reset } = useForm<EditIpRangeFormData>({
     resolver: zodResolver(editIpRangeSchema),
-    defaultValues: { start: '', end: '', status: 'ACTIVE', purpose: '', zoneId: '', roleId: '' },
+    defaultValues: { start: '', end: '', status: 'ACTIVE', purpose: '', zoneId: '', roleId: '', vrfId: '' },
   });
 
   useEffect(() => {
@@ -65,6 +66,7 @@ function EditIpRangePage() {
         purpose: ipRange.purpose ?? '',
         zoneId: ipRange.zoneId ?? '',
         roleId: ipRange.roleId ?? '',
+        vrfId: ipRange.vrfId ?? '',
       });
     }
   }, [ipRange, reset]);
@@ -82,6 +84,7 @@ function EditIpRangePage() {
         purpose: formData.purpose || null,
         zoneId: formData.zoneId || null,
         roleId: formData.roleId || null,
+        vrfId: formData.vrfId || null,
       },
     });
     queryClient.setQueryData(['ip-range', ipRangeId], response);
@@ -108,18 +111,20 @@ function EditIpRangePage() {
             options={statusOptions}
             placeholder="Select status"
           />
-          <ZoneCombobox
-            control={control}
-            name="zoneId"
-            noneLabel="No zone"
-            seedOption={ipRange.zone ? { value: ipRange.zone.id, label: ipRange.zone.name } : undefined}
-          />
+          <ZoneCombobox control={control} name="zoneId" noneLabel="No zone" seedOption={seedOption(ipRange.zone)} />
           <PrefixRoleCombobox
             control={control}
             name="roleId"
             label="Role"
             noneLabel="No role"
-            seedOption={ipRange.role ? { value: ipRange.role.id, label: ipRange.role.name } : undefined}
+            seedOption={seedOption(ipRange.role)}
+          />
+          <VrfCombobox
+            control={control}
+            name="vrfId"
+            noneLabel="Global table"
+            description="Must match the VRF of the prefix the range sits in."
+            seedOption={seedOption(ipRange.vrf)}
           />
           <FormTextarea control={control} name="purpose" label="Purpose" />
           <div className="flex gap-2 pt-2">

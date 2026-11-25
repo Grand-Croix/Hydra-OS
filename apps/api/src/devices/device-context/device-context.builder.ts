@@ -22,8 +22,8 @@ export class DeviceContextBuilder {
   constructor(private readonly prisma: PrismaClient) {}
 
   /** @param opts.orgAgnosticPrefixes firewall renderer: resolve prefixes and l3 routes by zone-scoped CIDR containment
-   * instead of the supplier org, and reject a zoneless device. Leaves gateways, vlans, vrfs, vrfPrefixes,
-   * bridgeDeviceIps and cabledInterfaceIds empty, so netplan renderers must not use this mode. */
+   * instead of the supplier org, and reject a zoneless device. Leaves gateways, vlans, vrfs, vrfPrefixes
+   * and cabledInterfaceIds empty, so netplan renderers must not use this mode. */
   async build(deviceId: string, opts: { orgAgnosticPrefixes?: boolean } = {}): Promise<DeviceContext> {
     const device = await this.prisma.device.findUnique({
       where: { id: deviceId },
@@ -112,7 +112,7 @@ export class DeviceContextBuilder {
   /** Firewall path: each IP's most-specific containing prefix plus the L3-routed prefixes behind them, scoped by
    * zone since private CIDRs repeat across an org's zones. Non-prefix IPAM stays empty. */
   private async loadContainmentIpam(device: RawDevice) {
-    // a zoneless device would resolve no prefixes and render a firewall with no bridge subnets
+    // a zoneless device would resolve no prefixes and render a firewall with no zone controller subnets
     if (!device.zoneId) {
       throw new BadRequestException(
         'Device has no zone; a device must belong to a zone to render its firewall ruleset.',
@@ -305,7 +305,7 @@ export class DeviceContextBuilder {
           { objectType: 'DEVICE', objectId: device.id },
           ...(interfaceIds.length > 0 ? [{ objectType: 'INTERFACE' as const, objectId: { in: interfaceIds } }] : []),
           ...(ipIds.length > 0 ? [{ objectType: 'IP_ADDRESS' as const, objectId: { in: ipIds } }] : []),
-          // PREFIX scope: `oob-upstream`, read by the sans-VRF bridge renderer.
+          // PREFIX scope: `oob-upstream`, read by the sans-VRF zone controller renderer.
           ...(prefixIds.length > 0 ? [{ objectType: 'PREFIX' as const, objectId: { in: prefixIds } }] : []),
         ],
       },

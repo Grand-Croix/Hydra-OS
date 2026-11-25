@@ -32,7 +32,7 @@ redistributed as upstream release binaries, and are attributed here instead.
 1. GNU GRUB, GPL-3.0-or-later
 
    Bootloader images the bridge serves to devices booting from local disk:
-   apps/bridge/assets/download/grub/bootx64.efi, bootaa64.efi and core.img.
+   apps/zctrl/assets/download/grub/bootx64.efi, bootaa64.efi and core.img.
    Upstream: https://www.gnu.org/software/grub/
 
    Built from the Ubuntu 24.04 (noble) grub-common, grub-efi-amd64-bin,
@@ -40,7 +40,7 @@ redistributed as upstream release binaries, and are attributed here instead.
    2.12-1ubuntu7.3. GRUB's own source is not modified. grub-mkstandalone packs
    the distribution's stock modules and embeds one of our configuration files
    as boot/grub/grub.cfg. Those configuration files are in
-   apps/bridge/boot/grub/ and the build recipe is
+   apps/zctrl/boot/grub/ and the build recipe is
    apps/local-sim/scripts/local/grub-build.sh.
 
 2. iPXE, GPL-2.0-or-later
@@ -57,7 +57,7 @@ redistributed as upstream release binaries, and are attributed here instead.
    so the UBDL is not available for these binaries and they are conveyed under
    the GPL.
 
-   iPXE is modified. apps/bridge/boot/ipxe/ is copied over the upstream tree
+   iPXE is modified. apps/zctrl/boot/ipxe/ is copied over the upstream tree
    before the build: overlay/ carries our source changes and additions (IPMI
    transports and settings, EFI device paths, DNS, the root certificate
    store), config/general.h and config/branding.h override feature selection
@@ -66,10 +66,10 @@ redistributed as upstream release binaries, and are attributed here instead.
 3. curl, curl license (an MIT/X derivative)
 
    Static curl binaries packed into the brokkr-live initrd (brokkr-live.img):
-   apps/bridge/boot/initrd-live/usr/bin/curl-amd64 and curl-arm64.
+   apps/zctrl/boot/initrd-live/usr/bin/curl-amd64 and curl-arm64.
    Redistributed unmodified from release v8.11.0 of
    https://github.com/moparisthebest/static-curl; the exact download URLs are
-   recorded in apps/bridge/boot/initrd-live/usr/bin/README. Upstream curl:
+   recorded in apps/zctrl/boot/initrd-live/usr/bin/README. Upstream curl:
    https://curl.se/
 
    Both are curl 8.11.0 linked statically against musl libc, OpenSSL, zlib,
@@ -86,7 +86,7 @@ distribution, the complete corresponding machine-readable source, including
 the scripts used to control compilation and installation, on request to
 opensource@hydrahost.com.
 
-Our own modifications are published in this repository: apps/bridge/boot/ipxe/
-for iPXE and apps/bridge/boot/grub/ for GRUB. Unmodified upstream source is
+Our own modifications are published in this repository: apps/zctrl/boot/ipxe/
+for iPXE and apps/zctrl/boot/grub/ for GRUB. Unmodified upstream source is
 available from the pinned iPXE commit above and from Ubuntu's grub2 source
 package at the version above.

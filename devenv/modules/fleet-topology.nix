@@ -136,7 +136,7 @@ let
             ]
           );
           default = null;
-          description = "Hub Device.networkType the seed stamps on this machine; null → the seed's default.";
+          description = "Hub Device.egressType the seed stamps on this machine; null → the seed's default.";
         };
       };
     }

@@ -81,6 +81,7 @@ export {
   type TraceRelayPort,
   type WorkProgressRequest,
   type WorkResponseRequest,
+  type ZctrlRegistryReaderPort,
 } from './gateway/agent.servicer.types';
 // The interceptor's local GrpcStatusCode subset is intentionally not exported; use the canonical enum above.
 export {

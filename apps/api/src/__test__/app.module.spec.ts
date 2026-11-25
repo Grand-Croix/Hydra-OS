@@ -9,7 +9,7 @@ describe('AppModule (DI graph compiles)', () => {
     const urlKeys = ['DATABASE_URL', 'REDIS_URL', 'BASE_URL', 'S3_ENDPOINT_URL'];
     const plainKeys = [
       'HH_ENV',
-      'BROKKR_HUB_PRIVATE_KEY',
+      'HYDRAOS_HUB_PRIVATE_KEY',
       'S3_ACCESS_KEY_ID',
       'S3_BUCKET',
       'S3_SECRET_ACCESS_KEY',

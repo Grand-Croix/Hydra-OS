@@ -1,5 +1,6 @@
 import type { Device, DeviceTestRun } from '@repo/database';
 import { createPaginationConfig, type ModelFieldPaths } from '@repo/database/pagination';
+import { deviceTestRunPills } from '@repo/device-domain';
 
 type DeviceTestRunField = ModelFieldPaths<DeviceTestRun, { device: Device }>;
 
@@ -10,6 +11,7 @@ export const deviceTestRunsPaginationConfig = createPaginationConfig<DeviceTestR
     type: 'type',
     status: 'status',
   },
+  advancedFilterFields: deviceTestRunPills,
   sortableFields: {
     deviceId: 'deviceId',
     type: 'type',

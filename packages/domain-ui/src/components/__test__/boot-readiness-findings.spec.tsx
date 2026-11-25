@@ -12,7 +12,7 @@ vi.mock('@tanstack/react-router', () => ({
 
 const DEVICE = '22222222-2222-2222-2222-222222222222';
 const PREFIX = '33333333-3333-3333-3333-333333333333';
-const NOTE = "This machine reached iPXE without the bridge's DHCP; these did not block its last boot.";
+const NOTE = "This machine reached iPXE without the zone controller's DHCP; these did not block its last boot.";
 const NEXT_BOOT = /These findings would block the next network boot/;
 const EMPTY = 'No hub-side finding.';
 
@@ -43,7 +43,7 @@ const silent: BootReadinessFinding = {
 const notAnswering: BootReadinessFinding = {
   code: 'PXE-105',
   severity: 'error',
-  message: 'No online bridge answers DHCP.',
+  message: 'No online zone controller answers DHCP.',
   source: 'bridge-health',
   prefixId: null,
 };
@@ -83,21 +83,21 @@ function renderFindings(bootExpected: boolean | null, bootedWithoutDhcp: boolean
 afterEach(cleanup);
 
 describe('partitionReadinessFindings', () => {
-  it('keeps every finding blocking while the last boot went through the bridge', () => {
+  it('keeps every finding blocking while the last boot went through the zone controller', () => {
     expect(partitionReadinessFindings([excluded, unevaluated, silent], false)).toEqual({
       blocking: [excluded, unevaluated, silent],
       notBlocking: [],
     });
   });
 
-  it('moves the hub prefix findings out of the blocking set after a boot without bridge dhcp', () => {
+  it('moves the hub prefix findings out of the blocking set after a boot without zone controller dhcp', () => {
     expect(partitionReadinessFindings([excluded, unevaluated, silent], true)).toEqual({
       blocking: [silent],
       notBlocking: [excluded, unevaluated],
     });
   });
 
-  it('keeps a bridge health finding blocking after a boot without bridge dhcp', () => {
+  it('keeps a zone controller health finding blocking after a boot without zone controller dhcp', () => {
     expect(partitionReadinessFindings([excluded, notAnswering], true)).toEqual({
       blocking: [notAnswering],
       notBlocking: [excluded],
@@ -110,7 +110,7 @@ describe('partitionReadinessFindings', () => {
 });
 
 describe('BootReadinessFindings', () => {
-  it('groups the prefix findings as not blocking after a boot without bridge dhcp while a boot is expected', () => {
+  it('groups the prefix findings as not blocking after a boot without zone controller dhcp while a boot is expected', () => {
     renderFindings(true, true, [excluded, silent]);
 
     expect(screen.getByText(NOTE)).toBeInTheDocument();
@@ -120,7 +120,7 @@ describe('BootReadinessFindings', () => {
     expect(screen.queryByText(NEXT_BOOT)).not.toBeInTheDocument();
   });
 
-  it('keeps the prefix findings blocking while the last boot went through the bridge', () => {
+  it('keeps the prefix findings blocking while the last boot went through the zone controller', () => {
     renderFindings(true, false, [excluded, silent]);
 
     expect(screen.queryByText(NOTE)).not.toBeInTheDocument();

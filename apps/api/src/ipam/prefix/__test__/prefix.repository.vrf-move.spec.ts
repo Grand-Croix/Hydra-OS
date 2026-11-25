@@ -18,7 +18,6 @@ function movedPrefix(parentId: string | null): PrefixEntity {
     vrfId: 'vrf-a',
     parentId: null,
     vlanId: null,
-    gatewayIpId: null,
     vrrpVipId: null,
     prefixRoleId: null,
     description: null,

@@ -147,7 +147,7 @@ export class BrokkrInventoryClient implements InventoryClient {
 /**
  * A device as surfaced by the fleet inventory, used for mesh seeding and
  * allocation. `zone` is an opaque zone/data-center tag. (Relocated here from
- * the deleted bridge-Redis client — the shape is inventory-source-agnostic.)
+ * the deleted zone-controller-Redis client — the shape is inventory-source-agnostic.)
  */
 export interface FleetDevice {
   id: string;

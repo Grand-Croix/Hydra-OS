@@ -22,7 +22,8 @@ export function DeploymentSerialLogCard({ deploymentId }: { deploymentId: string
             Serial console log
           </CardTitle>
           <CardDescription>
-            Console output the bridge captured during the job. The bridge keeps a log for 24 hours after capture.
+            Console output the zone controller captured during the job. The zone controller keeps a log for 24 hours
+            after capture.
           </CardDescription>
         </div>
         <Select value={jobType} onValueChange={(value) => setJobType(ExportLogsJobTypeSchema.parse(value))}>

@@ -1,7 +1,7 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 import { FEED_SIDE_PATTERN } from '@repo/utils/feed-side';
 import { isRecord } from '@repo/utils/type-guards';
-import { Prisma, PrismaClient, type IpamRole, type PrefixStatus } from '../generated/js/client.js';
+import { Prisma, PrismaClient, UserKind, type IpamRole, type PrefixStatus } from '../generated/js/client.js';
 import type { AdvancedFilterFieldConfig } from './pagination/paginate';
 
 export * from '../generated/js/client.js';
@@ -19,6 +19,8 @@ export const createPrismaClientOptions = ({ connectionString, log }: CreatePrism
 
 export const createPrismaClient = (options: CreatePrismaClientOptions): PrismaClient =>
   new PrismaClient(createPrismaClientOptions(options));
+
+export const humanUserWhere = { kind: UserKind.Human } satisfies Prisma.UserWhereInput;
 
 const SERIALIZATION_PG_CODES = new Set(['40001', '40P01']);
 

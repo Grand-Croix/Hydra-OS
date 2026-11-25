@@ -70,8 +70,8 @@ run_orphan_gate() { # <post-down>
 
 watch_orphan_rows() {
   cat >> "$TMP/proctable" <<EOF
-999301|$NODE|1|$NODE --watch apps/bridge/dist/main.js|$OWN|999301
-999302|$NODE|999301|$NODE apps/bridge/dist/main.js|$OWN|999301
+999301|$NODE|1|$NODE --watch apps/zctrl/dist/main.js|$OWN|999301
+999302|$NODE|999301|$NODE apps/zctrl/dist/main.js|$OWN|999301
 EOF
 }
 
@@ -195,10 +195,19 @@ EOF
   [ "$(cat "$REAPLOG")" = 999201 ]
 }
 
+@test "the absolute-form fast path claims the moved spoke build in apps/zctrl" {
+  cat >> "$TMP/proctable" <<EOF
+999208|node|1|node $OWN/apps/zctrl/dist/main|$OWN/apps/zctrl
+EOF
+  proc_table "$TMP/proctable"
+  reaper hub_spoke_build 999208 "$OWN"
+  [ "$status" -eq 0 ]
+}
+
 @test "reaps an orphan whose comm is a full nix store node path" {
   make_nested_worktree
-  mkdir -p "$OWN/apps/bridge"
-  printf '%s\n' "999204|$NODE|1|$NODE $OWN/apps/bridge/dist/main.js|$OWN/apps/bridge" >>"$TMP/proctable"
+  mkdir -p "$OWN/apps/zctrl"
+  printf '%s\n' "999204|$NODE|1|$NODE $OWN/apps/zctrl/dist/main.js|$OWN/apps/zctrl" >>"$TMP/proctable"
   run_orphan_gate 0
   [ "$status" -eq 0 ]
   [ "$(cat "$REAPLOG")" = "$(printf '999201\n999204')" ]
@@ -249,8 +258,8 @@ EOF
 
 @test "the bridge-orphan matcher spares a supervised bridge" {
   cat >> "$TMP/proctable" <<EOF
-999311|$NODE|999900|$NODE --watch apps/bridge/dist/main.js|$OWN|999311
-999312|$NODE|999311|$NODE apps/bridge/dist/main.js|$OWN|999311
+999311|$NODE|999900|$NODE --watch apps/zctrl/dist/main.js|$OWN|999311
+999312|$NODE|999311|$NODE apps/zctrl/dist/main.js|$OWN|999311
 EOF
   reaper bridge_orphan 999311 "$OWN"
   [ "$status" -eq 1 ]
@@ -260,8 +269,8 @@ EOF
 
 @test "the bridge-orphan matcher spares a sibling checkout's orphan" {
   cat >> "$TMP/proctable" <<EOF
-999321|$NODE|1|$NODE --watch apps/bridge/dist/main.js|$SIB|999321
-999322|$NODE|999321|$NODE apps/bridge/dist/main.js|$SIB|999321
+999321|$NODE|1|$NODE --watch apps/zctrl/dist/main.js|$SIB|999321
+999322|$NODE|999321|$NODE apps/zctrl/dist/main.js|$SIB|999321
 EOF
   reaper bridge_orphan 999322 "$OWN"
   [ "$status" -eq 1 ]

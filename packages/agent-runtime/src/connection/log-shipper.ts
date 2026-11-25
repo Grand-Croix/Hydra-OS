@@ -11,7 +11,7 @@ const CHUNK_SIZE = 900;
 function buildDropWarningMessage(overflowDrops: number, reDrops: number, maxBuffer: number): string {
   const reasons: string[] = [];
   if (overflowDrops > 0) reasons.push(`${overflowDrops} from buffer overflow (cap=${maxBuffer}, raise maxBufferSize)`);
-  if (reDrops > 0) reasons.push(`${reDrops} from ReportLogs RESOURCE_EXHAUSTED (bridge-side cap)`);
+  if (reDrops > 0) reasons.push(`${reDrops} from ReportLogs RESOURCE_EXHAUSTED (zone controller cap)`);
   return `log-shipper dropped ${overflowDrops + reDrops} entries since last delivered drop-warning: ${reasons.join('; ')}`;
 }
 
@@ -185,8 +185,8 @@ export class LogShipper {
 
       for (let i = 0; i < addresses.length && chunkIdx < chunks.length; i++) {
         const address = addresses[(startIdx + i) % addresses.length]!;
-        let bridgeAlive = true;
-        while (bridgeAlive && chunkIdx < chunks.length) {
+        let zctrlAlive = true;
+        while (zctrlAlive && chunkIdx < chunks.length) {
           const chunk = chunks[chunkIdx]!;
           const chunkPayloadEntries = chunk.buffered.map((e) =>
             create(LogEntrySchema, {
@@ -222,7 +222,7 @@ export class LogShipper {
               chunkIdx++;
               continue;
             }
-            bridgeAlive = false;
+            zctrlAlive = false;
           }
         }
       }
@@ -235,7 +235,7 @@ export class LogShipper {
 
       const postSnapshotDrops = Math.max(0, this.evictionsDuringFlush - shipped.length);
       this.evictionsDuringFlush = 0;
-      // Warning-only chunk RE'd means bridge cap=0; clear counters to avoid livelock.
+      // Warning-only chunk RE'd means zone-controller cap=0; clear counters to avoid livelock.
       const warningOnlyDroppedByRE =
         chunks.length === 1 &&
         chunks[0]!.buffered.length === 0 &&
@@ -255,14 +255,14 @@ export class LogShipper {
       if (allChunksHandled) {
         if (unrecoverableDrops > 0) {
           process.stderr.write(
-            `[log-shipper] dropped ${unrecoverableDrops} entries due to bridge RESOURCE_EXHAUSTED\n`,
+            `[log-shipper] dropped ${unrecoverableDrops} entries due to zone controller RESOURCE_EXHAUSTED\n`,
           );
         }
         return;
       }
       process.stderr.write(
         `[log-shipper] partial ReportLogs flush: shipped ${chunkIdx}/${chunks.length} chunks ` +
-          `(retained ${chunks.length - chunkIdx} for next attempt; tried ${addresses.length} bridges)\n`,
+          `(retained ${chunks.length - chunkIdx} for next attempt; tried ${addresses.length} zone controllers)\n`,
       );
     } finally {
       this.flushing = false;

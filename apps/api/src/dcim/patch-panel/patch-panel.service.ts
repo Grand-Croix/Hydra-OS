@@ -3,12 +3,16 @@ import { ActiveRecordRegistry } from '@repo/active-record';
 import type { PatchPanel, PatchPanelListResponse, PatchPanelsQuery, UpdatePatchPanelRequest } from '@repo/api-client';
 import { loadDeviceCoreExtras } from '@repo/device-domain';
 import { TagAssignmentRepository } from '@repo/tags';
+import { DeviceCoreUpdateEffects } from 'src/device-telemetry/device-core-update-effects.service';
 import { PatchPanelPresenter } from './patch-panel.presenter';
 import { PatchPanelRecord } from './patch-panel.record';
 
 @Injectable()
 export class PatchPanelService {
-  constructor(private readonly tagAssignments: TagAssignmentRepository) {}
+  constructor(
+    private readonly tagAssignments: TagAssignmentRepository,
+    private readonly deviceCoreEffects: DeviceCoreUpdateEffects,
+  ) {}
 
   async list(query: PatchPanelsQuery): Promise<PatchPanelListResponse> {
     const result = await PatchPanelRecord.listPaginated(query);
@@ -21,7 +25,9 @@ export class PatchPanelService {
   }
 
   async update(deviceId: string, body: UpdatePatchPanelRequest): Promise<PatchPanel> {
-    return this.present(PatchPanelRecord.updateByDeviceId(deviceId, body), deviceId);
+    const { record, change } = await PatchPanelRecord.updateByDeviceId(deviceId, body);
+    this.deviceCoreEffects.applied(change);
+    return this.present(record, deviceId);
   }
 
   async decommission(deviceId: string): Promise<void> {
@@ -32,7 +38,7 @@ export class PatchPanelService {
     return loadDeviceCoreExtras(ActiveRecordRegistry.client, this.tagAssignments, deviceIds);
   }
 
-  private async present(pending: Promise<PatchPanelRecord>, deviceId: string): Promise<PatchPanel> {
+  private async present(pending: PatchPanelRecord | Promise<PatchPanelRecord>, deviceId: string): Promise<PatchPanel> {
     const [record, extras] = await Promise.all([pending, this.extras([deviceId])]);
     return PatchPanelPresenter.toResponse(record.data, extras(deviceId));
   }

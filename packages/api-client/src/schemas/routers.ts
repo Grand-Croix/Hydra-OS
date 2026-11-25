@@ -2,12 +2,7 @@ import { RouterPowerStatus } from '@repo/database/enums';
 import { z } from 'zod';
 import { ASN_MAX, ASN_MIN, ASN_RANGE_MESSAGE } from './asn';
 import { BooleanQueryParamSchema } from './common';
-import {
-  DeviceCoreSchema,
-  DeviceDescriptionUpdateSchema,
-  DeviceListFiltersSchema,
-  roleDescriptorSchema,
-} from './device-core';
+import { DeviceCoreSchema, DeviceCoreUpdateSchema, DeviceListFiltersSchema, roleDescriptorSchema } from './device-core';
 import { PaginationQuerySchema, createPaginatedResponseSchema } from './pagination';
 import { zodEnumFromPrisma } from './prisma-enum';
 
@@ -37,9 +32,7 @@ export const RouterSchema = z.object({
 });
 export type Router = z.infer<typeof RouterSchema>;
 
-export const UpdateRouterRequestSchema = z.object({
-  nickname: z.string().trim().min(1).nullable().optional().describe('Operator-supplied display nickname.'),
-  description: DeviceDescriptionUpdateSchema,
+export const UpdateRouterRequestSchema = DeviceCoreUpdateSchema.extend({
   routerType: RouterTypeSchema.nullable().optional(),
   bgpAsn: z
     .number()

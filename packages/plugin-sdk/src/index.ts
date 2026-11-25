@@ -1,4 +1,4 @@
-import './bridge-events';
+import './zctrl-events';
 
 export { defineAgentPlugin, defineAgentPluginsConfig } from './agent-plugin';
 export type {
@@ -10,34 +10,8 @@ export type {
 } from './agent-plugin';
 export { defineBrand } from './brand';
 export type { BrandModule } from './brand';
-export { BRIDGE_AGENT_DISPATCH } from './bridge-dispatch';
-export type { BridgeAgentDispatch, BridgeAgentDispatchOptions } from './bridge-dispatch';
-export { BRIDGE_PLUGIN_KV } from './bridge-kv';
-export type { BridgePluginKv } from './bridge-kv';
-export {
-  BRIDGE_PLUGIN_SAGAS,
-  BridgePluginSagaStepError,
-  PLUGIN_BRIDGE_RESULTS,
-  PLUGIN_BRIDGE_SAGAS,
-  isPluginSagaName,
-  parsePluginSagaName,
-  pluginSagaName,
-} from './bridge-sagas';
-export type {
-  BridgePluginSagaContext,
-  BridgePluginSagaDef,
-  BridgePluginSagaStep,
-  BridgePluginSagas,
-  PluginBridgeResultHandler,
-  PluginBridgeResults,
-  PluginBridgeSagaCompletedResult,
-  PluginBridgeSagaEnqueueRequest,
-  PluginBridgeSagaEnqueueResult,
-  PluginBridgeSagaResult,
-  PluginBridgeSagaStepResult,
-  PluginBridgeSagas,
-  PluginSagaName,
-} from './bridge-sagas';
+export { CAPABILITY_ITEM_PATTERN, CAPABILITY_KINDS, declaredCapabilities, isCapabilityItem } from './capabilities';
+export type { CapabilityItem, CapabilityKind, CapabilitySource } from './capabilities';
 export type {
   ClusterAttachRequest,
   ClusterAttachResult,
@@ -57,10 +31,13 @@ export type {
   PluginContractImplementations,
   ProvidedContract,
 } from './contracts';
+export { organizationSsoProviderId } from './core-policies';
 export type {
   InstanceOperatorCandidate,
   InstanceOperatorPolicy,
   OrgTypePolicy,
+  StaffCandidate,
+  StaffPolicy,
   SupplyTenancyPolicy,
   ZoneTelemetryPolicy,
 } from './core-policies';
@@ -69,7 +46,63 @@ export type { CoreSlotId } from './core-slots';
 export type { CrmDemandRequest, CrmProvider, CrmVisitorContext } from './crm';
 export { InventoryVisibilityFilterRegistry } from './inventory-visibility-filter';
 export type { InventoryVisibilityFilter } from './inventory-visibility-filter';
+export { BRIDGE_AGENT_DISPATCH, ZONE_CONTROLLER_AGENT_DISPATCH } from './zctrl-dispatch';
+export type {
+  BridgeAgentDispatch,
+  BridgeAgentDispatchOptions,
+  ZoneControllerAgentDispatch,
+  ZoneControllerAgentDispatchOptions,
+} from './zctrl-dispatch';
+export { BRIDGE_PLUGIN_KV, ZONE_CONTROLLER_PLUGIN_KV } from './zctrl-kv';
+export type { BridgePluginKv, ZoneControllerPluginKv } from './zctrl-kv';
+export {
+  BRIDGE_PLUGIN_SAGAS,
+  BridgePluginSagaStepError,
+  PLUGIN_BRIDGE_RESULTS,
+  PLUGIN_BRIDGE_SAGAS,
+  PLUGIN_ZONE_CONTROLLER_RESULTS,
+  PLUGIN_ZONE_CONTROLLER_SAGAS,
+  ZONE_CONTROLLER_PLUGIN_SAGAS,
+  ZoneControllerPluginSagaStepError,
+  isPluginSagaName,
+  parsePluginSagaName,
+  pluginSagaName,
+} from './zctrl-sagas';
+export type {
+  BridgePluginSagaContext,
+  BridgePluginSagaDef,
+  BridgePluginSagaStep,
+  BridgePluginSagas,
+  PluginBridgeResultHandler,
+  PluginBridgeResults,
+  PluginBridgeSagaCompletedResult,
+  PluginBridgeSagaEnqueueRequest,
+  PluginBridgeSagaEnqueueResult,
+  PluginBridgeSagaResult,
+  PluginBridgeSagaStepResult,
+  PluginBridgeSagas,
+  PluginSagaName,
+  PluginZoneControllerResultHandler,
+  PluginZoneControllerResults,
+  PluginZoneControllerSagaCompletedResult,
+  PluginZoneControllerSagaEnqueueRequest,
+  PluginZoneControllerSagaEnqueueResult,
+  PluginZoneControllerSagaResult,
+  PluginZoneControllerSagaStepResult,
+  PluginZoneControllerSagas,
+  ZoneControllerPluginSagaContext,
+  ZoneControllerPluginSagaDef,
+  ZoneControllerPluginSagaStep,
+  ZoneControllerPluginSagas,
+} from './zctrl-sagas';
 
+export {
+  PLUGIN_COMMISSIONING_OPERATIONS,
+  PLUGIN_COMMISSIONING_REQUESTS,
+  type PluginCommissioningOperation,
+  type PluginCommissioningRequest,
+  type PluginCommissioningRequests,
+} from './commissioning-requests';
 export { defineFrontendPlugin } from './define-frontend-plugin';
 export { defineManifest } from './define-manifest';
 export { definePlugin } from './define-plugin';
@@ -87,11 +120,21 @@ export type {
   PluginRunGpuValidationRequest,
   PluginRunGpuValidationResult,
 } from './device-ops-requests';
+export { PLUGIN_DHCP_REQUESTS } from './dhcp-requests';
+export type {
+  PluginDhcpRepublishResult,
+  PluginDhcpRequests,
+  PluginListPrefixDhcpReservationsRequest,
+  PluginRepublishPrefixDhcpRequest,
+  PluginRepublishZoneDhcpOpsRequest,
+} from './dhcp-requests';
+export { PLUGIN_DNS_REQUESTS } from './dns-requests';
+export type { PluginDnsRepublishResult, PluginDnsRequests, PluginRepublishZoneDnsRequest } from './dns-requests';
 export type { EmailMessage, EmailSender } from './email-transport';
 export { collectEnvNames, collectEnvSources, envDefault, envParsed } from './env-default';
 export type { EnvDefault } from './env-default';
 export { HOST_PLUGIN_ID, PLUGIN_EVENT_BUS } from './events';
-export type { BrokkrEventHandler, BrokkrEventMap, BrokkrEventName, PluginEventBus } from './events';
+export type { BrokkrEventHandler, BrokkrEventMap, BrokkrEventName, EventDevice, PluginEventBus } from './events';
 export { PLUGIN_FIREWALL_RENDERER } from './firewall-renderer';
 export type {
   PluginFirewallBlock,
@@ -115,6 +158,7 @@ export type {
 export type { GeocoderProvider, GeocoderResolveRequest, GeocoderSearchRequest, GeocoderSuggestion } from './geocoder';
 export { PLUGIN_IPAM_PROVISIONING } from './ipam-provisioning';
 export type {
+  PluginClearPrefixVrrpVipInput,
   PluginCreateIpAddressInput,
   PluginCreateIpRangeInput,
   PluginCreatePrefixInput,
@@ -125,6 +169,8 @@ export type {
   PluginIpamRole,
   PluginIpamRollbackInput,
   PluginSetPrefixGatewayInput,
+  PluginSetPrefixVrrpVipInput,
+  PluginVrrpBinding,
 } from './ipam-provisioning';
 export { PLUGIN_LIFECYCLE } from './lifecycle-control';
 export type { AbortDeferredOptions, PluginLifecycleControl } from './lifecycle-control';
@@ -150,6 +196,9 @@ export type {
   PluginLiveOsSettings,
   PluginPlatformLiveOs,
   PluginSetPlatformLiveOsRequest,
+  PluginSetZoneLiveOsRequest,
+  PluginZoneLiveOs,
+  PluginZoneLiveOsRequest,
 } from './live-os-settings';
 export { PLUGIN_NETPLAN_PUBLISHER } from './netplan-publisher';
 export type { PluginNetplanAtomWrite, PluginNetplanPublisher, PluginNetplanRefreshResult } from './netplan-publisher';
@@ -160,12 +209,17 @@ export type {
   PluginRenderNetplanRequest,
   PluginRenderNetplanResult,
 } from './netplan-renderer';
+export { operatorOrgIdDefault, operatorOrgIdFrom } from './operator-org-env';
 export { OverlayNetworkRangeRegistry } from './overlay-network-range';
 export type { OverlayNetworkRangeProvider } from './overlay-network-range';
 export { hydraosFrontendSlotsSchema, hydraosPackageMetaSchema, readHydraosPackageMeta } from './package-meta';
 export type { HydraosBrandMeta, HydraosFrontendSlots, HydraosPackageMeta } from './package-meta';
+export { PATH_ALIAS_METHODS } from './path-alias';
+export type { PathAliasMethod, PluginPathAlias } from './path-alias';
 export { PLUGIN_PHONE_HOME_PROCESSING } from './phone-home-processing';
 export type { PluginPhoneHomeProcessing } from './phone-home-processing';
+export { PLUGIN_AUDIT } from './plugin-audit';
+export type { PluginAudit, PluginAuditEntry, PluginAuditJsonValue } from './plugin-audit';
 export { PLUGIN_AUTH_CLIENT } from './plugin-auth-client';
 export type { PluginAuthClient, PluginVerifiedApiKey, PluginVerifyApiKeyResult } from './plugin-auth-client';
 export { getPluginConfigToken } from './plugin-config-token';
@@ -191,8 +245,13 @@ export type {
   PluginNotifications,
 } from './plugin-notifications';
 export { pluginPath } from './plugin-path';
-export { mergePluginPermissions } from './plugin-permissions';
-export type { PluginPermissionDefinition, PluginPermissionSource } from './plugin-permissions';
+export { collectPluginRoleGrants, mergePluginPermissions } from './plugin-permissions';
+export type {
+  PluginPermissionDefinition,
+  PluginPermissionScope,
+  PluginPermissionSource,
+  PluginRoleGrants,
+} from './plugin-permissions';
 export { PLUGIN_RATE_LIMITER } from './plugin-rate-limiter';
 export type {
   PluginRateLimitPolicy,
@@ -202,12 +261,37 @@ export type {
 } from './plugin-rate-limiter';
 export { PLUGIN_REDIS_CLIENT } from './plugin-redis';
 export type { PluginRedisClient } from './plugin-redis';
+export { defineRoutes } from './plugin-route';
+export type {
+  PluginBreadcrumbItem,
+  PluginHrefPath,
+  PluginLazyRoute,
+  PluginLinkPath,
+  PluginLinkProps,
+  PluginLinkTarget,
+  PluginNavigateTarget,
+  PluginPathParams,
+  PluginRedirectTarget,
+  PluginRouteContext,
+  PluginRouteDef,
+  PluginRouteEntry,
+  PluginRouteErrorProps,
+  PluginRouteHandle,
+  PluginRouteLoadArgs,
+  PluginRouteLocation,
+  PluginRouteOptions,
+  PluginRouteStaticData,
+  PluginRouteTable,
+} from './plugin-route';
+export { PLUGIN_SCHEMA_DB } from './plugin-schema-db';
+export type { PluginSchemaDb, PluginSchemaTransactionalDb, PluginTransactionOptions } from './plugin-schema-db';
 export { definePluginsConfig } from './plugins-config';
 export type { PluginConfigEntry } from './plugins-config';
 export { IS_PUBLIC_KEY } from './public-route';
 export { PLUGIN_REQUEST_CONTEXT } from './request-context';
-export type { PluginAuthType, PluginOperatorPolicy, PluginRequestContext } from './request-context';
+export type { PluginAuditPayload, PluginAuthType, PluginOperatorPolicy, PluginRequestContext } from './request-context';
 export type { RouteMetadata, RouteVisibility } from './route-metadata';
+export type { GatedRouteAudience, PluginRoutePolicy, RouteAudience } from './route-policy';
 export { PLUGIN_SEALED_SECRETS } from './sealed-secrets';
 export type {
   PluginDeviceSecretRevealStatusRequest,
@@ -220,17 +304,24 @@ export type {
   PluginWriteZoneSecretRequest,
 } from './sealed-secrets';
 export type { OrganizationMembershipRole, TenantType } from './shared-types';
-export { defineFrontendModule, defineRoutes, defineSlot } from './slots';
+export { defineFrontendModule, defineSlot } from './slots';
 export type {
   ActionSlotContribution,
   AppBannerSlotContribution,
   AppBannerSlotProps,
+  AppHeaderActionsContribution,
+  AppHeaderActionsSlotProps,
+  AppSearchContribution,
+  AppSearchResult,
   BannerSlotContribution,
   BlockSlotContribution,
   DashboardWidgetContribution,
   DeploymentHeaderActionsContribution,
   DeploymentOverviewCardsContribution,
   DeploymentSlotProps,
+  DetailTabEntity,
+  EntityDetailTabSlotProps,
+  EntityDetailTabsContribution,
   ExtensionSlot,
   InventoryDeviceProvisionContribution,
   InventoryDeviceProvisionSlotProps,
@@ -240,19 +331,17 @@ export type {
   InventoryPageExtrasContribution,
   InventoryPageExtrasSlotProps,
   NavItemSlotContribution,
+  NavView,
   OrganizationSettingsExtrasContribution,
   OrganizationSettingsExtrasSlotProps,
   PageSlotContribution,
-  PluginDeclaredRouteProps,
   PluginFrontendModule,
   PluginPublicRoute,
   PluginPublicRouteLayout,
   PluginRawSearch,
   PluginRequiredPermission,
   PluginRoute,
-  PluginRouteDef,
   PluginRouteProps,
-  PluginRouteTable,
   PluginSlotContributions,
   ProviderSlotContribution,
   PublicNavbarContribution,
@@ -267,5 +356,6 @@ export type {
   SlotId,
   SlotKind,
   SlotRegionProps,
+  SourceSlotContribution,
 } from './slots';
 export { API_PREFIX } from './version';

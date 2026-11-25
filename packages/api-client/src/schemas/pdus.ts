@@ -2,7 +2,7 @@ import { PduPowerStatus } from '@repo/database/enums';
 import { z } from 'zod';
 import { BooleanQueryParamSchema, INT4_MAX } from './common';
 import { DcimFeedSideSchema } from './dcim';
-import { DeviceCoreSchema, DeviceDescriptionUpdateSchema, DeviceListFiltersSchema } from './device-core';
+import { DeviceCoreSchema, DeviceCoreUpdateSchema, DeviceListFiltersSchema } from './device-core';
 import { PaginationQuerySchema, createPaginatedResponseSchema } from './pagination';
 import { zodEnumFromPrisma } from './prisma-enum';
 import { PowerPortSummarySchema } from './summaries';
@@ -36,9 +36,7 @@ export const PduSchema = z.object({
 });
 export type Pdu = z.infer<typeof PduSchema>;
 
-export const UpdatePduRequestSchema = z.object({
-  nickname: z.string().trim().min(1).nullable().optional().describe('Operator-supplied display nickname.'),
-  description: DeviceDescriptionUpdateSchema,
+export const UpdatePduRequestSchema = DeviceCoreUpdateSchema.extend({
   outletCount: z
     .number()
     .int()

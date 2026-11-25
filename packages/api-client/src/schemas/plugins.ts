@@ -72,10 +72,27 @@ export const PluginNoticeSchema = z.object({
   message: z.string().describe('The boot log text of the notice. It holds no setting value.'),
 });
 
+export const PluginGrantRowSchema = z.object({
+  pluginId: z.string().describe('Id of an enabled plugin.'),
+  declared: z
+    .array(z.string())
+    .describe('Capability items the plugin manifest declares, as <kind>:<value>: gates, CSP sources and db:full.'),
+  granted: z.array(z.string()).describe('Capability items the config layers grant to the plugin, as <kind>:<value>.'),
+  missing: z
+    .array(z.string())
+    .describe('Declared items that no layer grants. A running hub has none, since one stops the boot.'),
+  sources: z
+    .record(z.string())
+    .describe(
+      'Layer label of each granted item: a preset spec, the operator file path or the GRANTS variable name. Never a value.',
+    ),
+});
+
 export const PluginStatusSchema = z.object({
   sdkVersion: z.string().describe('Version of @hydrahost/plugin-sdk that the hub runs.'),
   configLayers: z.array(PluginConfigLayerSchema).describe('Config layers in merge order, lowest first.'),
   plugins: z.array(PluginStatusRowSchema).describe('One row per discovered plugin package, in plugin-id order.'),
+  grants: z.array(PluginGrantRowSchema).describe('One capability grant row per enabled plugin, in package order.'),
   bindings: z.array(PluginContractBindingSchema).describe('Every contract binding row that the hub resolved at boot.'),
   notices: z.array(PluginNoticeSchema).describe('Binding warnings and notes from boot (codes I2 to I5 and W1).'),
 });
@@ -84,5 +101,6 @@ export type PluginStatusReason = z.infer<typeof PluginStatusReasonSchema>;
 export type PluginStatusRow = z.infer<typeof PluginStatusRowSchema>;
 export type PluginConfigLayer = z.infer<typeof PluginConfigLayerSchema>;
 export type PluginContractBinding = z.infer<typeof PluginContractBindingSchema>;
+export type PluginGrantRow = z.infer<typeof PluginGrantRowSchema>;
 export type PluginNotice = z.infer<typeof PluginNoticeSchema>;
 export type PluginStatus = z.infer<typeof PluginStatusSchema>;

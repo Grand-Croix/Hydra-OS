@@ -11,8 +11,8 @@ import {
   buildPaginatedResponse,
   defaultSortTerms,
   isNoneSelector,
-  parseFiltersString,
   resolvePageSize,
+  resolveQueryFilters,
   resolveSortTerms,
   yesNoWanted,
 } from '@repo/database/pagination';
@@ -123,13 +123,13 @@ function advancedCondition(
 function rawAdvancedConditions(
   alias: string,
   filters: string,
-  fields: Record<string, AdvancedFilterFieldConfig>,
+  pagination: PaginationConfig,
   relationAliases: Record<string, string>,
 ): Prisma.Sql[] {
   const conditions: Prisma.Sql[] = [];
   const eqByField = new Map<string, Prisma.Sql[]>();
-  for (const { field, operator, value } of parseFiltersString(filters)) {
-    const config = fields[field];
+  for (const { field, operator, value } of resolveQueryFilters(filters, pagination)) {
+    const config = pagination.advancedFilterFields?.[field];
     if (!config) continue;
     const condition = advancedCondition(rawPath(alias, config.prismaField, relationAliases), operator, value, config);
     if (!condition) continue;
@@ -170,18 +170,18 @@ export function rawConditions(
     if (matches.length > 0) conditions.push(Prisma.sql`(${Prisma.join(matches, ' OR ')})`);
   }
 
-  if (typeof query.filters === 'string' && config.advancedFilterFields) {
-    conditions.push(...rawAdvancedConditions(alias, query.filters, config.advancedFilterFields, relationAliases));
+  if (typeof query.filters === 'string') {
+    conditions.push(...rawAdvancedConditions(alias, query.filters, config, relationAliases));
   }
 
   return conditions;
 }
 
-function orderTerm(alias: string, term: SortTerm): Prisma.Sql {
+function orderTerm(alias: string, term: SortTerm, relationAliases: Record<string, string>): Prisma.Sql {
   const direction = Prisma.raw(term.direction === 'desc' ? 'DESC' : 'ASC');
   return term.nullsLast
-    ? Prisma.sql`${rawColumn(alias, term.field)} ${direction} NULLS LAST`
-    : Prisma.sql`${rawColumn(alias, term.field)} ${direction}`;
+    ? Prisma.sql`${rawPath(alias, term.field, relationAliases)} ${direction} NULLS LAST`
+    : Prisma.sql`${rawPath(alias, term.field, relationAliases)} ${direction}`;
 }
 
 /** `defaultLeadingTerms` sort ahead of the config's default sort, and only when the query asks for none. */
@@ -190,12 +190,13 @@ export function rawOrderBy(
   query: PaginationQuery,
   config: PaginationConfig,
   defaultLeadingTerms: Prisma.Sql[] = [],
+  relationAliases: Record<string, string> = {},
 ): Prisma.Sql {
   const requested = resolveSortTerms(query.sort ?? '', config.sortableFields ?? {});
   const terms =
     requested.length > 0
-      ? requested.map((term) => orderTerm(alias, term))
-      : [...defaultLeadingTerms, ...defaultSortTerms(config).map((term) => orderTerm(alias, term))];
+      ? requested.map((term) => orderTerm(alias, term, relationAliases))
+      : [...defaultLeadingTerms, ...defaultSortTerms(config).map((term) => orderTerm(alias, term, relationAliases))];
   // Trailing id keeps LIMIT/OFFSET pages stable when the sort key ties.
   terms.push(Prisma.sql`${rawColumn(alias, 'id')} ASC`);
   return Prisma.sql`ORDER BY ${Prisma.join(terms, ', ')}`;
@@ -225,7 +226,7 @@ export async function rawPage<TRow, T>(
   const where = conditions.length > 0 ? Prisma.sql`WHERE ${Prisma.join(conditions, ' AND ')}` : Prisma.empty;
   const [rows, counts] = await Promise.all([
     client.$queryRaw<TRow[]>(
-      Prisma.sql`${parts.select} ${parts.from} ${where} ${rawOrderBy(parts.alias, query, config)} ${rawPageBounds(query, config)}`,
+      Prisma.sql`${parts.select} ${parts.from} ${where} ${rawOrderBy(parts.alias, query, config, [], parts.relationAliases ?? {})} ${rawPageBounds(query, config)}`,
     ),
     client.$queryRaw<Array<{ count: number }>>(Prisma.sql`SELECT count(*)::int AS "count" ${parts.from} ${where}`),
   ]);

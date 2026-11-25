@@ -1,6 +1,6 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '@repo/database';
-import { IPXE_CUSTOM_SLUG } from '@repo/utils';
+import { BASE_OS_LAYER_GROUP, IPXE_CUSTOM_LAYER } from '@repo/utils';
 import { Client } from 'pg';
 import {
   keepSlugsFor,
@@ -43,18 +43,8 @@ const SYSTEM_LAYERS: ReadonlyArray<{
   family: string;
 }> = [
   { slug: 'brokkr-discovery', name: 'Brokkr Live (discovery)', kind: 'LIVE', group: 'liveOS', family: 'live' },
-  { slug: IPXE_CUSTOM_SLUG, name: 'iPXE Custom', kind: 'BASE', group: 'baseOS', family: 'base' },
+  IPXE_CUSTOM_LAYER,
 ];
-
-async function ensureLayerGroup(slug: string, name: string): Promise<string> {
-  return (
-    await prisma.layerGroup.upsert({
-      where: { slug },
-      update: { name },
-      create: { slug, name, selectionType: 'SINGLE_SELECT' },
-    })
-  ).id;
-}
 
 function compressionForFilename(filename: string): 'zstd' | 'gzip' {
   if (filename.endsWith('.tar.zst') || filename.endsWith('.zst')) return 'zstd';
@@ -193,8 +183,14 @@ async function main() {
     });
     groupIdBySlug.set(LIVE_OS_GROUP.slug, liveGroup.id);
   }
-  if (!groupIdBySlug.has('baseOS')) {
-    groupIdBySlug.set('baseOS', await ensureLayerGroup('baseOS', 'Base OS Images'));
+  if (!groupIdBySlug.has(BASE_OS_LAYER_GROUP.slug)) {
+    const { slug, name, selectionType } = BASE_OS_LAYER_GROUP;
+    const baseGroup = await prisma.layerGroup.upsert({
+      where: { slug },
+      update: { name, selectionType },
+      create: { slug, name, selectionType },
+    });
+    groupIdBySlug.set(slug, baseGroup.id);
   }
 
   const totalGroups = manifest.groups.length + 1;
@@ -265,7 +261,7 @@ async function main() {
 
   console.log('[Step 4b/8] Reconciling system (live + custom-iPXE) layers...');
   const liveGroupId = groupIdBySlug.get('liveOS')!;
-  const systemBaseGroupId = groupIdBySlug.get('baseOS')!;
+  const systemBaseGroupId = groupIdBySlug.get(BASE_OS_LAYER_GROUP.slug)!;
   let systemCreated = 0;
   let systemChanged = 0;
   for (const sys of SYSTEM_LAYERS) {

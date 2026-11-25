@@ -169,6 +169,7 @@ export {
   InvitationSchema,
   InvitationStatusSchema,
   InvitationWithOrganizationSchema,
+  OrganizationCountrySchema,
   OrganizationMetadataSchema,
   OrganizationNameSchema,
   OrganizationSchema,
@@ -225,6 +226,25 @@ export {
 } from './organization-sso';
 
 export {
+  CreateServiceUserRequestSchema,
+  MintServiceUserApiKeyRequestSchema,
+  MintedServiceUserApiKeySchema,
+  SERVICE_USER_EMPTY_PERMISSIONS_MESSAGE,
+  ServiceUserApiKeyParamsSchema,
+  ServiceUserApiKeySchema,
+  ServiceUserIdParamsSchema,
+  ServiceUserNameSchema,
+  ServiceUserSchema,
+  ServiceUsersQuerySchema,
+  type CreateServiceUserRequest,
+  type MintServiceUserApiKeyRequest,
+  type MintedServiceUserApiKey,
+  type ServiceUser,
+  type ServiceUserApiKey,
+  type ServiceUsersQuery,
+} from './service-users';
+
+export {
   CreateSshKeyRequestSchema,
   SSH_KEY_MAX_LENGTH,
   SshKeySchema,
@@ -237,10 +257,12 @@ export {
 } from './sshkeys';
 
 export {
+  DEFAULT_NOTIFICATION_PREFERENCES,
   ListNotificationsQuerySchema,
   MarkAllNotificationsReadQuerySchema,
   MarkAllNotificationsReadResponseSchema,
   NotificationIdParamsSchema,
+  NotificationPreferencesSchema,
   NotificationSchema,
   NotificationUnreadCountQuerySchema,
   NotificationUnreadCountSchema,
@@ -249,6 +271,7 @@ export {
   type MarkAllNotificationsReadResponse,
   type Notification,
   type NotificationIdParams,
+  type NotificationPreferences,
   type NotificationUnreadCount,
   type NotificationUnreadCountQuery,
 } from './notifications';
@@ -343,6 +366,7 @@ export {
   ContactInputSchema as ZoneContactInputSchema,
   ZoneContactSchema,
   ZoneContactTypeSchema,
+  ZoneControllerSchema,
   ZoneDhcpPrefixSummarySchema,
   ZoneInventorySchema,
   ZoneListItemSchema,
@@ -360,6 +384,7 @@ export {
   type ZoneContact,
   type ContactInput as ZoneContactInput,
   type ZoneContactType,
+  type ZoneController,
   type ZoneDhcpPrefixSummary,
   type ZoneInventory,
   type ZoneListItem,
@@ -369,7 +394,22 @@ export {
 
 export { InterfaceIpPrefixSchema, InterfaceSchema, type Interface } from './interface';
 
-export { BridgeResponseSchema, BridgeTypeEnum, type BridgeResponse, type BridgeType } from './dcim-bridges';
+export {
+  BridgeResponseSchema,
+  BridgeTypeEnum,
+  BridgesQuerySchema,
+  UpdateZoneControllerRequestSchema,
+  ZoneControllerResponseSchema,
+  ZoneControllerTypeEnum,
+  ZoneControllersQuerySchema,
+  type BridgeResponse,
+  type BridgeType,
+  type BridgesQuery,
+  type UpdateZoneControllerRequest,
+  type ZoneControllerResponse,
+  type ZoneControllerType,
+  type ZoneControllersQuery,
+} from './dcim-zctrls';
 
 export {
   CommissionServerRequestSchema,
@@ -417,16 +457,19 @@ export {
 
 export {
   CreateDeviceTestRunRequestSchema,
+  DEVICE_TEST_TYPE_LABELS,
   DeviceTestRunResponseSchema,
   DeviceTestStatusSchema,
+  DeviceTestStatusValues,
   DeviceTestTypeSchema,
+  DeviceTestTypeValues,
   UpdateDeviceTestRunRequestSchema,
   type CreateDeviceTestRunRequest,
   type DeviceTestRunResponse,
   type DeviceTestStatusEnum,
   type DeviceTestTypeEnum,
   type UpdateDeviceTestRunRequest,
-} from './bridge';
+} from './device-tests';
 
 export { GPU_TYPE_VALUES, GpuQuantitySchema, GpuTypeSchema, type GpuQuantity, type GpuType } from './gpu';
 
@@ -514,11 +557,13 @@ export {
   ZoneBootPrefixSchema,
   ZoneBootReadinessSchema,
   ZoneBridgeDhcpHealthSchema,
+  ZoneControllerDhcpHealthSchema,
   type BootReadinessFinding,
   type DeviceBootReadiness,
   type ZoneBootPrefix,
   type ZoneBootReadiness,
   type ZoneBridgeDhcpHealth,
+  type ZoneControllerDhcpHealth,
 } from './boot-readiness';
 export {
   BootExpectedSchema,
@@ -589,9 +634,15 @@ export {
   BridgeLifecycleEventResponseSchema,
   BridgeLifecycleEventSchema,
   BridgeLifecycleEventTypeSchema,
+  ZoneControllerLifecycleActionTypeSchema,
+  ZoneControllerLifecycleEventResponseSchema,
+  ZoneControllerLifecycleEventSchema,
+  ZoneControllerLifecycleEventTypeSchema,
   type BridgeLifecycleEvent,
   type BridgeLifecycleEventResponse,
-} from './bridge-lifecycle';
+  type ZoneControllerLifecycleEvent,
+  type ZoneControllerLifecycleEventResponse,
+} from './zctrl-lifecycle';
 
 export {
   AirflowSchema,
@@ -899,6 +950,7 @@ export {
 export {
   DeviceCoreModelSchema,
   DeviceCoreSchema,
+  DeviceCoreUpdateSchema,
   DeviceCoreZoneSchema,
   DeviceCountsSchema,
   DeviceDescriptionUpdateSchema,
@@ -910,6 +962,7 @@ export {
   ZoneUuidSuffixSchema,
   roleDescriptorSchema,
   type DeviceCore,
+  type DeviceCoreUpdate,
   type DeviceCounts,
   type DeviceListFilters,
 } from './device-core';
@@ -1019,12 +1072,14 @@ export {
 export {
   PluginConfigLayerSchema,
   PluginContractBindingSchema,
+  PluginGrantRowSchema,
   PluginNoticeSchema,
   PluginStatusReasonSchema,
   PluginStatusRowSchema,
   PluginStatusSchema,
   type PluginConfigLayer,
   type PluginContractBinding,
+  type PluginGrantRow,
   type PluginNotice,
   type PluginStatus,
   type PluginStatusReason,

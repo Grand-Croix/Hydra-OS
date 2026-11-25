@@ -1,11 +1,11 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { DeviceTokenRevocationReason } from '@repo/database';
-import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
-import { BridgeDeprovisionService } from 'src/brokkr-bridge/lifecycle/deprovision.service';
-import { LifecyclePreparationService } from 'src/brokkr-bridge/lifecycle/lifecycle-preparation.service';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
-import { ReservationRecord } from 'src/reservations/reservation.record';
+import { endOpenRentalWithRevocation } from 'src/lifecycle/end-open-rental';
+import { DeviceContextService } from 'src/zctrl/device-context.service';
+import { ZctrlDeprovisionService } from 'src/zctrl/lifecycle/deprovision.service';
+import { LifecyclePreparationService } from 'src/zctrl/lifecycle/lifecycle-preparation.service';
 
 export interface DeprovisionContext {
   deploymentId: string;
@@ -15,7 +15,7 @@ export interface DeprovisionContext {
 export class DeprovisionOperation {
   constructor(
     private readonly lifecyclePrep: LifecyclePreparationService,
-    private readonly bridgeDeprovision: BridgeDeprovisionService,
+    private readonly zctrlDeprovision: ZctrlDeprovisionService,
     private readonly deviceTokensService: DeviceTokensService,
     private readonly deviceContext: DeviceContextService,
   ) {}
@@ -31,7 +31,7 @@ export class DeprovisionOperation {
     return { deploymentId: aggregate.id };
   }
 
-  // Same precondition the bridge dispatch enforces; checked before any write so a 400 changes nothing.
+  // Same precondition the zone controller dispatch enforces; checked before any write so a 400 changes nothing.
   async assertDispatchable(deviceId: string): Promise<void> {
     await this.deviceContext.resolve(deviceId);
   }
@@ -46,7 +46,7 @@ export class DeprovisionOperation {
     }
 
     await this.lifecyclePrep.prepareForDeprovision(params.deviceId, params.jobId);
-    await this.bridgeDeprovision.deprovisionDevice(params.deviceId, params.jobId);
+    await this.zctrlDeprovision.deprovisionDevice(params.deviceId, params.jobId);
   }
 
   async dispatch(params: {
@@ -72,21 +72,11 @@ export class DeprovisionOperation {
     }
 
     await this.lifecyclePrep.prepareForDeprovision(params.deviceId, params.jobId);
-    await this.bridgeDeprovision.deprovisionDevice(params.deviceId, params.jobId);
+    await this.zctrlDeprovision.deprovisionDevice(params.deviceId, params.jobId);
 
-    await this.deviceTokensService.runWithDeploymentTokenRevocation(
-      {
-        deviceId: params.deviceId,
-        reason: DeviceTokenRevocationReason.DEPLOYMENT_ENDED,
-        note: `Deployment ended by deprovision job ${params.jobId}`,
-      },
-      async (tx) => {
-        record.endDeployment();
-        await record.save({ tx });
-        if (record.data.reservationId) {
-          await ReservationRecord.endActiveByIdUnscoped(record.data.reservationId, tx);
-        }
-      },
-    );
+    await endOpenRentalWithRevocation(this.deviceTokensService, record, {
+      deviceId: params.deviceId,
+      note: `Deployment ended by deprovision job ${params.jobId}`,
+    });
   }
 }

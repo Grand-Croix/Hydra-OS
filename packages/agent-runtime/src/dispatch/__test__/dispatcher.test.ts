@@ -4,7 +4,7 @@ import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-ho
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
 import { protoToZodWorkRequest, setLogSink, type BufferedEntry } from '@repo/agent-channel-client';
 import { WorkRequestSchema as ProtoWorkRequestSchema } from '@repo/agent-channel-client/gen/brokkr/agent/v1/work_pb';
-import type { CollectionResult, WorkProgress, WorkRequest, WorkResponse } from '@repo/bridge-agent-protocol';
+import type { CollectionResult, WorkProgress, WorkRequest, WorkResponse } from '@repo/zctrl-agent-protocol';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { dispatch } from '../dispatcher';
@@ -46,13 +46,13 @@ describe('dispatcher resultDelivered settlement', () => {
 
     const send = async (msg: AnyOutMsg): Promise<void> => {
       if (msg.type === 'work.response') {
-        throw new Error('bridge unreachable');
+        throw new Error('zone controller unreachable');
       }
     };
     await dispatch(makeReq(op), send, { registry });
 
     expect(capturedCtx).not.toBeNull();
-    await expect(capturedCtx!.resultDelivered).rejects.toThrow('bridge unreachable');
+    await expect(capturedCtx!.resultDelivered).rejects.toThrow('zone controller unreachable');
   });
 
   it('rejects resultDelivered when the handler throws and the failure-message send also rejects', async () => {
@@ -64,12 +64,12 @@ describe('dispatcher resultDelivered settlement', () => {
     });
 
     const send = async (_msg: AnyOutMsg): Promise<void> => {
-      throw new Error('bridge unreachable');
+      throw new Error('zone controller unreachable');
     };
     await dispatch(makeReq(op), send, { registry });
 
     expect(capturedCtx).not.toBeNull();
-    await expect(capturedCtx!.resultDelivered).rejects.toThrow('bridge unreachable');
+    await expect(capturedCtx!.resultDelivered).rejects.toThrow('zone controller unreachable');
   });
 
   it('replies INVALID_INPUT on the proto/gRPC path when input fails the per-operation schema', async () => {
@@ -113,7 +113,7 @@ describe('dispatcher resultDelivered settlement', () => {
       const op = `test.no-awaiter-${Math.random()}`;
       registerPluginOperation(op, z.any(), z.any(), () => ({ ok: true }));
       const send = async (msg: AnyOutMsg): Promise<void> => {
-        if (msg.type === 'work.response') throw new Error('bridge unreachable');
+        if (msg.type === 'work.response') throw new Error('zone controller unreachable');
       };
       await dispatch(makeReq(op), send, { registry });
       await new Promise((r) => setImmediate(r));

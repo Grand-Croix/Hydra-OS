@@ -63,7 +63,7 @@ function comparePluginIds(a: string, b: string): number {
 export class HostPluginGateBus {
   private readonly logger = new Logger(HostPluginGateBus.name);
   private readonly gates = new Map<BrokkrGateName, RegisteredGate[]>();
-  private readonly allowlist = new Map<string, ReadonlySet<BrokkrGateName>>();
+  private readonly allowlist = new Map<string, ReadonlySet<string>>();
   private readonly breakers = new Map<string, BreakerState>();
   private readonly failClosedGates = new Set<BrokkrGateName>();
 
@@ -73,7 +73,7 @@ export class HostPluginGateBus {
     this.failClosedGates.add(gate);
   }
 
-  authorize(pluginId: string, allowedGates: readonly BrokkrGateName[] = []): void {
+  authorize(pluginId: string, allowedGates: readonly string[] = []): void {
     this.allowlist.set(pluginId, new Set(allowedGates));
   }
 

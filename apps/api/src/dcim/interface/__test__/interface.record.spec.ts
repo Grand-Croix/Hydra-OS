@@ -582,7 +582,7 @@ describe('InterfaceRecord', () => {
       ).rejects.toThrow(/must belong to the same device/);
     });
 
-    it('accepts an owner-scoped (bridge) create whose lagId is an on-device interface', async () => {
+    it('accepts an owner-scoped (zone-controller) create whose lagId is an on-device interface', async () => {
       mockDevice.findUnique.mockResolvedValue({ id: deviceId });
       mockDelegate.findMany.mockResolvedValue([{ ...fullIface, id: 'lag-1', type: InterfaceType.BOND }]);
       mockDelegate.create.mockResolvedValue({ id: 'new-1' });

@@ -1,5 +1,5 @@
-import { NODE_DESC_PATTERN } from '@repo/bridge-agent-protocol';
 import { isRecord, SSH_KEY_TYPES } from '@repo/utils';
+import { NODE_DESC_PATTERN } from '@repo/zctrl-agent-protocol';
 import yaml from 'js-yaml';
 
 import { assertNoControlChars, renderEnv, shellQuote, stripTrailingNewline } from './env';

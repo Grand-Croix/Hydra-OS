@@ -3,10 +3,11 @@ import { z } from 'zod';
 import { BooleanQueryParamSchema, IpxeBootUrlSchema } from './common';
 import { SelectableContractTypeSchema } from './contract-type';
 import { availableLayersFields } from './customizations';
-import { DeviceCoreSchema, DeviceListFiltersSchema } from './device-core';
+import { DeviceCoreSchema, DeviceCoreUpdateSchema, DeviceListFiltersSchema } from './device-core';
 import { InterfaceSchema } from './interface';
 import { IpxeBuildTargetSchema } from './ipam';
 import { PaginationQuerySchema } from './pagination';
+import { PLAIN_TEXT_DISALLOWED_PATTERNS, PLAIN_TEXT_RULES, rejectDisallowedPlainText } from './plain-text';
 import { zodEnumFromPrisma } from './prisma-enum';
 import { customizationsField, provisionCommonFields, teeField } from './provision';
 import { LiveOsSlugSchema } from './zone-live-os';
@@ -282,7 +283,7 @@ export const ServerSchema = z.object({
     .boolean()
     .nullable()
     .describe(
-      'Result of the latest GPU validation, or of the latest GPU burn-in for a device never validated: true when it passed, false when it failed or did not complete, null when no test has run. Bridge health lives on the health routes.',
+      'Result of the latest GPU validation, or of the latest GPU burn-in for a device never validated: true when it passed, false when it failed or did not complete, null when no test has run. Zone controller health lives on the health routes.',
     ),
   diagnosticLogs: DiagnosticLogsStateSchema.nullable()
     .optional()
@@ -394,36 +395,21 @@ export const UpdateListingRequestSchema = z
 
 export type UpdateListingRequest = z.infer<typeof UpdateListingRequestSchema>;
 
-const BIDI_CONTROLS: readonly string[] = ['\u202E', '\u202D', '\u200E', '\u200F'];
-
-// Removed in this order by the hub's anti-spoofing sanitizer; the order is load-bearing (`&am/p;` strips to '').
-export const NICKNAME_DISALLOWED_PATTERNS = [
-  /[<>"'/\\]/g,
-  /&(?:[a-zA-Z]+|#\d+|#x[0-9a-fA-F]+);/g,
-  new RegExp(`[${BIDI_CONTROLS.join('')}]`, 'g'),
-] as const;
-
-const visible = (match: string) =>
-  BIDI_CONTROLS.includes(match) ? `U+${match.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}` : match;
+export const NICKNAME_DISALLOWED_PATTERNS = PLAIN_TEXT_DISALLOWED_PATTERNS;
 
 export const ServerNicknameSchema = z
   .string()
   .trim()
   .max(255, 'Nickname must be at most 255 characters')
-  .superRefine((value, ctx) => {
-    const found = NICKNAME_DISALLOWED_PATTERNS.flatMap((pattern) => [...value.matchAll(pattern)])
-      .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
-      .map((match) => visible(match[0]));
-    if (found.length > 0) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: `Nickname contains characters that are not allowed: ${[...new Set(found)].join(' ')}`,
-      });
-    }
-  });
+  .superRefine(rejectDisallowedPlainText('Nickname'));
 
-const NICKNAME_RULES =
-  'Trimmed; empty clears it. At most 255 characters; < > " \' / \\, HTML entities and bidi control characters are rejected.';
+/** Admin device nickname write; stricter than `DeviceCoreUpdateSchema.nickname` (sanitizer, 255 cap, empty clears). */
+export const ClearableNicknameUpdateSchema = ServerNicknameSchema.transform((value) => value || null)
+  .nullable()
+  .optional()
+  .describe('Operator-supplied display nickname; empty or null clears it.');
+
+const NICKNAME_RULES = `Trimmed; empty clears it. At most 255 characters; ${PLAIN_TEXT_RULES}`;
 
 export const UpdateNicknameRequestSchema = z.object({
   nickname: ServerNicknameSchema.describe(`New nickname to assign to the device. ${NICKNAME_RULES}`),
@@ -431,8 +417,10 @@ export const UpdateNicknameRequestSchema = z.object({
 
 export type UpdateNicknameRequest = z.infer<typeof UpdateNicknameRequestSchema>;
 
-export const UpdateServerInfoRequestSchema = z.object({
-  nickname: ServerNicknameSchema.optional().describe(`New nickname for the device. ${NICKNAME_RULES}`),
+export const UpdateServerInfoRequestSchema = DeviceCoreUpdateSchema.extend({
+  nickname: ServerNicknameSchema.nullable()
+    .optional()
+    .describe(`New nickname for the device; null clears it. ${NICKNAME_RULES}`),
   ecoMode: z.boolean().optional().describe('Whether to enable eco mode (power-saving when idle)'),
   ipxeBuildTarget: IpxeBuildTargetSchema.nullable()
     .optional()
@@ -477,6 +465,12 @@ export type ProvisionServerRequest = z.infer<typeof ProvisionServerRequestSchema
 
 const MAX_INTERRUPTIBLE_NOTICE_PERIOD_MS = 7 * 24 * 60 * 60 * 1000;
 
+const reservationInviteDeviceIds = z
+  .array(z.string().uuid())
+  .min(1, 'An invite needs one device')
+  .max(1, 'An invite holds one device; create separate invites for more')
+  .describe('Device UUID for this invite. An invite holds one device, so exactly one id is accepted.');
+
 export const CreateReservationInviteRequestSchema = z.object({
   inviterEmail: z.string().email().describe('Email of the admin or supplier creating the invite'),
   inviteeEmail: z.string().email().describe('Email of the buyer being invited'),
@@ -487,7 +481,7 @@ export const CreateReservationInviteRequestSchema = z.object({
   price: z.number().nonnegative().describe('Total price per billing period'),
   billingFrequency: BillingFrequencySchema.describe('How often the buyer will be billed'),
   dateExpires: z.coerce.date().describe('When the invite expires'),
-  deviceIds: z.array(z.string()).describe('Device IDs included in this reservation'),
+  deviceIds: reservationInviteDeviceIds,
   notes: z.string().optional().describe('Internal notes about the reservation invite'),
   interruptibleNoticePeriod: z
     .number()
@@ -507,7 +501,7 @@ export const EditReservationInviteRequestSchema = z.object({
   price: z.number().nonnegative().describe('Updated price per billing period'),
   billingFrequency: BillingFrequencySchema.describe('Updated billing frequency'),
   dateExpires: z.coerce.date().describe('Updated expiration date'),
-  deviceIds: z.array(z.string()).describe('Updated list of device IDs'),
+  deviceIds: reservationInviteDeviceIds,
   notes: z.string().optional().describe('Updated internal notes'),
   interruptibleNoticePeriod: z
     .number()
@@ -540,7 +534,7 @@ export const CollectInventoryResponseSchema = z.object({
   jobId: z
     .string()
     .describe(
-      'Stable per-device collection job id. Collection is coalesced per device, so a request made while a collection is already running returns the same id instead of starting a duplicate. The run is asynchronous — the bridge waits for Brokkr Live, collects hardware, and reports back via discovery.complete.',
+      'Stable per-device collection job id. Collection is coalesced per device, so a request made while a collection is already running returns the same id instead of starting a duplicate. The run is asynchronous — the zone controller waits for Brokkr Live, collects hardware, and reports back via discovery.complete.',
     ),
 });
 

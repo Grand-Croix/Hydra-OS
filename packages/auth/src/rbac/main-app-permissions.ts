@@ -16,6 +16,12 @@ export const MAIN_APP_PERMISSIONS: PermissionDefinition[] = [
     description: 'Configure organization single sign-on',
     audit: 'mutating',
   },
+  {
+    resource: 'organization',
+    action: 'manage-identity-provider',
+    description: 'Set, replace, or remove the SSO identity provider',
+    audit: 'mutating',
+  },
 
   { resource: 'member', action: 'read', description: 'View organization members', audit: 'read-only' },
   { resource: 'member', action: 'delete', description: 'Remove members from the organization', audit: 'mutating' },
@@ -60,6 +66,14 @@ export const MAIN_APP_PERMISSIONS: PermissionDefinition[] = [
   { resource: 'api-key', action: 'create', description: 'Create API keys', audit: 'mutating' },
   { resource: 'api-key', action: 'update', description: 'Edit API key permissions', audit: 'mutating' },
   { resource: 'api-key', action: 'delete', description: 'Revoke API keys', audit: 'mutating' },
+
+  { resource: 'service-user', action: 'read', description: 'View service users', audit: 'read-only' },
+  {
+    resource: 'service-user',
+    action: 'manage',
+    description: 'Create and disable service users and mint and revoke their API keys',
+    audit: 'mutating',
+  },
 
   { resource: 'webhook', action: 'read', description: 'View webhooks', audit: 'read-only' },
   { resource: 'webhook', action: 'create', description: 'Create webhooks', audit: 'mutating' },

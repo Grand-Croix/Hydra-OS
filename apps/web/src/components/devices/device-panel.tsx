@@ -1,12 +1,13 @@
-import type { BridgeResponse, DeviceCore, Server } from '@repo/api-client';
+import type { DeviceCore, Server, ZoneControllerResponse } from '@repo/api-client';
 import { DeviceStatusBadge } from '@repo/domain-ui/components/device-status-badge';
 import { DeviceRoleBadge } from '@repo/domain-ui/components/device-views';
+import { deviceRoleLabel } from '@repo/domain-ui/components/rack-views';
 import { TagChips } from '@repo/domain-ui/components/tag-chips';
 import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { DetailSection, SummaryRow } from '@repo/ui/components/detail-section';
 import { definePanel } from '@repo/ui/components/entity-panel';
-import { capitalizeFirstLetter, formatSize, getBridgeStatusBadgeVariant } from '@repo/utils';
+import { capitalizeFirstLetter, formatSize, getZoneControllerStatusBadgeVariant } from '@repo/utils';
 import { linkOptions } from '@tanstack/react-router';
 import { Cpu, Info, MapPin, Network, RadioTower, Tag } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -24,7 +25,7 @@ import {
   type DeviceRoleConfig,
   type RoleDevice,
 } from './device-roles';
-import { BRIDGE_TAB_SOURCE, SERVER_TAB_SOURCE } from './device-tab-sources';
+import { SERVER_TAB_SOURCE, ZCTRL_TAB_SOURCE } from './device-tab-sources';
 import { useDeviceAccess } from './use-device-access';
 
 type PanelDevice = Pick<
@@ -158,22 +159,23 @@ export const serverPanel = definePanel<Server>(entityIcon('server'), {
   fullPage: (server) => linkOptions({ to: '/dcim/servers/$deviceId', params: { deviceId: server.id } }),
 });
 
-export const bridgePanel = definePanel<BridgeResponse>(entityIcon('bridge'), {
-  useItem: BRIDGE_TAB_SOURCE.useItem,
-  title: (bridge) => bridge.name,
-  status: (bridge) => (
-    <Badge variant={getBridgeStatusBadgeVariant(bridge.status)}>{capitalizeFirstLetter(bridge.status)}</Badge>
+export const zctrlPanel = definePanel<ZoneControllerResponse>(entityIcon('bridge'), {
+  useItem: ZCTRL_TAB_SOURCE.useItem,
+  title: (zctrl) => zctrl.name,
+  status: (zctrl) => (
+    <Badge variant={getZoneControllerStatusBadgeVariant(zctrl.status)}>{capitalizeFirstLetter(zctrl.status)}</Badge>
   ),
   counts: coreCounts,
-  sections: (bridge) => (
-    <DeviceCoreSections label="Bridge" summary={bridge.type} device={bridge}>
+  // `label` is the display name of the stored zone controller device role.
+  sections: (zctrl) => (
+    <DeviceCoreSections label={deviceRoleLabel('Bridge')} summary={zctrl.type} device={zctrl}>
       <DetailSection icon={RadioTower} title="Presence">
         <SummaryRow label="Online">
-          <Badge variant={bridge.online ? 'success' : 'destructive'}>{bridge.online ? 'Online' : 'Offline'}</Badge>
+          <Badge variant={zctrl.online ? 'success' : 'destructive'}>{zctrl.online ? 'Online' : 'Offline'}</Badge>
         </SummaryRow>
-        <SummaryRow label="Leader">{bridge.is_leader ? 'Yes' : 'No'}</SummaryRow>
+        <SummaryRow label="Leader">{zctrl.is_leader ? 'Yes' : 'No'}</SummaryRow>
       </DetailSection>
     </DeviceCoreSections>
   ),
-  fullPage: (bridge) => linkOptions({ to: '/dcim/bridges/$bridgeId', params: { bridgeId: bridge.id } }),
+  fullPage: (zctrl) => linkOptions({ to: '/dcim/zctrls/$zctrlId', params: { zctrlId: zctrl.id } }),
 });

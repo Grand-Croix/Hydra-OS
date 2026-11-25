@@ -11,14 +11,14 @@ import type { RequestDeviceHealthCheckResponse } from '@repo/api-client';
 import { type Prisma, ServerLifecycleStatus } from '@repo/database';
 import type { Redis } from 'ioredis';
 import { randomUUID } from 'node:crypto';
-import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
-import { BridgeQueueService } from 'src/brokkr-bridge/queue/bridge-queue.service';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { REDIS_CLIENT } from 'src/common/redis';
 import { deviceHealthRequested } from 'src/common/redis/redis-keys';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { DeviceContextService } from 'src/zctrl/device-context.service';
+import { ZctrlQueueService } from 'src/zctrl/queue/zctrl-queue.service';
 import {
   buildHealthCheckDispatch,
   HEALTH_CHECK_ELIGIBLE_WHERE,
@@ -40,7 +40,7 @@ export class HealthCheckDispatcher {
     @Inject(PrismaClient) private readonly prisma: Pick<PrismaClient, 'device' | 'deviceHealthCheck'>,
     @Inject(REDIS_CLIENT) private readonly redis: Pick<Redis, 'set'>,
     @Inject(DeviceContextService) private readonly deviceContext: Pick<DeviceContextService, 'resolveFromDevice'>,
-    @Inject(BridgeQueueService) private readonly bridgeQueue: Pick<BridgeQueueService, 'enqueueSagaJob'>,
+    @Inject(ZctrlQueueService) private readonly zctrlQueue: Pick<ZctrlQueueService, 'enqueueSagaJob'>,
     @Inject(ContextService) private readonly contextService: Pick<ContextService, 'buildAuditPayload'>,
     @Logger(HealthCheckDispatcher.name) private readonly logger: Pick<LoggerService, 'log'>,
   ) {}
@@ -52,10 +52,10 @@ export class HealthCheckDispatcher {
     });
     if (!device) return this.refuseIneligible(deviceId);
     if (!device.zoneId) {
-      throw new BadRequestException('This device is not assigned to a zone, so no bridge can probe it');
+      throw new BadRequestException('This device is not assigned to a zone, so no zone controller can probe it');
     }
 
-    // one run costs up to four BMC logins and the bridge never backs off; a rejected credential must be fixed first
+    // one run costs up to four BMC logins and the zone controller never backs off; a rejected credential must be fixed first
     const latest = await this.prisma.deviceHealthCheck.findFirst({
       where: { deviceId },
       orderBy: { testedAt: 'desc' },
@@ -79,7 +79,7 @@ export class HealthCheckDispatcher {
     const ctx = await this.deviceContext.resolveFromDevice(device);
     const jobId = `health-request-${randomUUID()}`;
     const { payload, options } = buildHealthCheckDispatch(device, ctx);
-    await this.bridgeQueue.enqueueSagaJob(device.zoneId, 'device_health_check', jobId, payload, device.id, options);
+    await this.zctrlQueue.enqueueSagaJob(device.zoneId, 'device_health_check', jobId, payload, device.id, options);
 
     const audit = this.contextService.buildAuditPayload();
     this.logger.log(`Health check requested: device=${deviceId} job=${jobId} actor=${audit.triggeredBy}`);
@@ -94,14 +94,16 @@ export class HealthCheckDispatcher {
     });
     if (!device) throw new NotFoundException('Device not found');
     if (device.server?.lifecycleStatus === ServerLifecycleStatus.OFFLINE) {
-      throw new BadRequestException('This device is offline, so the bridge cannot probe it');
+      throw new BadRequestException('This device is offline, so the zone controller cannot probe it');
     }
     if (!HEALTH_CHECK_ROLES.includes(device.role)) {
       throw new BadRequestException(`This device has the ${device.role} role; only servers are probed`);
     }
     if (!device.interfaces.some((iface) => iface.mgmtOnly && iface.ipAddresses.length > 0)) {
-      throw new BadRequestException('This device has no management interface address, so the bridge cannot probe it');
+      throw new BadRequestException(
+        'This device has no management interface address, so the zone controller cannot probe it',
+      );
     }
-    throw new BadRequestException('This device is not eligible for a bridge health check');
+    throw new BadRequestException('This device is not eligible for a zone controller health check');
   }
 }

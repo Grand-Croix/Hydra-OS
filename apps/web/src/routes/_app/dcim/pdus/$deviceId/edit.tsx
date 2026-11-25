@@ -1,37 +1,35 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { PduVoltageTypeFormInputSchema } from '@repo/api-client';
-import { Button } from '@repo/ui/components/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
-import { Skeleton } from '@repo/ui/components/skeleton';
+import { PduPowerStatusSchema, PduVoltageTypeFormInputSchema, type Pdu } from '@repo/api-client';
+import { powerStatusOptions } from '@repo/domain-ui/enum-options';
+import {
+  deviceCoreFormSchema,
+  deviceCoreFormValues,
+  deviceCoreUpdateBody,
+  DeviceEditForm,
+} from '@repo/domain-ui/form/device-core-form';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormSelect } from '@repo/ui/form/form-select';
-import { FormTextarea } from '@repo/ui/form/form-textarea';
-import { useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
-import { useEffect } from 'react';
+import { createFileRoute } from '@tanstack/react-router';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { invalidateRoleDevice, PDU_ROLE } from '~/components/devices/device-roles';
+import { PDU_ROLE } from '~/components/devices/device-roles';
+import { RoleDeviceEditPage, useRoleDeviceEdit } from '~/components/devices/role-device-edit';
 import { tsr } from '~/lib/api';
 
-const wholeNumber = z.string().regex(/^\d*$/, 'Must be a whole number');
+const wholeNumber = z.string().regex(/^\d*$/, 'Must be a whole number, or empty to clear');
 
-const editSchema = z.object({
-  nickname: z.string(),
-  description: z.string(),
+const POWER_OPTIONS = powerStatusOptions(PduPowerStatusSchema);
+
+const editSchema = deviceCoreFormSchema.extend({
   outletCount: wholeNumber,
   ratedAmperage: wholeNumber,
   voltageType: PduVoltageTypeFormInputSchema,
-  powerStatus: z.enum(['', 'On', 'Off']),
+  powerStatus: z.union([z.literal(''), PduPowerStatusSchema]),
 });
 
 type EditFormData = z.infer<typeof editSchema>;
 
-const POWER_OPTIONS = [
-  { label: 'Unknown', value: '' },
-  { label: 'On', value: 'On' },
-  { label: 'Off', value: 'Off' },
-] as const;
+const toNumber = (value: string) => (value.trim() === '' ? null : Number(value));
 
 export const Route = createFileRoute('/_app/dcim/pdus/$deviceId/edit')({
   staticData: { breadcrumb: 'Edit' },
@@ -40,117 +38,54 @@ export const Route = createFileRoute('/_app/dcim/pdus/$deviceId/edit')({
 
 function EditPduPage() {
   const { deviceId } = Route.useParams();
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  return (
+    <RoleDeviceEditPage config={PDU_ROLE} deviceId={deviceId}>
+      {(device) => <PduEditForm device={device} />}
+    </RoleDeviceEditPage>
+  );
+}
 
-  const { item: pdu, isPending: isLoading } = PDU_ROLE.useItem(deviceId);
+function formValues(device: Pdu): EditFormData {
+  return {
+    ...deviceCoreFormValues(device),
+    outletCount: device.outletCount != null ? String(device.outletCount) : '',
+    ratedAmperage: device.ratedAmperage != null ? String(device.ratedAmperage) : '',
+    voltageType: device.voltageType ?? '',
+    powerStatus: device.powerStatus ?? '',
+  };
+}
 
+function PduEditForm({ device }: { device: Pdu }) {
+  const { deviceId } = device;
+  const edit = useRoleDeviceEdit(PDU_ROLE, device);
   const updateMutation = tsr.updatePdu.useMutation({ meta: { successMessage: 'PDU updated' } });
-
-  const { control, handleSubmit, reset } = useForm<EditFormData>({
-    resolver: zodResolver(editSchema),
-    defaultValues: {
-      nickname: '',
-      description: '',
-      outletCount: '',
-      ratedAmperage: '',
-      voltageType: '',
-      powerStatus: '',
-    },
-  });
-
-  useEffect(() => {
-    if (pdu) {
-      reset(
-        {
-          nickname: pdu.nickname ?? '',
-          description: pdu.description ?? '',
-          outletCount: pdu.outletCount != null ? String(pdu.outletCount) : '',
-          ratedAmperage: pdu.ratedAmperage != null ? String(pdu.ratedAmperage) : '',
-          voltageType: pdu.voltageType ?? '',
-          powerStatus: pdu.powerStatus ?? '',
-        },
-        { keepDirtyValues: true },
-      );
-    }
-  }, [pdu, reset]);
-
-  if (isLoading) return <Skeleton className="h-64" />;
-  if (!pdu) return null;
-
-  if (pdu.deletedAt) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle>PDU Decommissioned</CardTitle>
-          <CardDescription>This PDU has been decommissioned and can no longer be modified.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Button variant="outline" asChild>
-            <Link to="/dcim/pdus/$deviceId" params={{ deviceId }}>
-              Back to PDU
-            </Link>
-          </Button>
-        </CardContent>
-      </Card>
-    );
-  }
+  const form = useForm<EditFormData>({ resolver: zodResolver(editSchema), defaultValues: formValues(device) });
 
   const onSubmit = async (formData: EditFormData) => {
-    const toNum = (s: string) => (s.trim() === '' ? null : Number(s));
     await updateMutation.mutateAsync({
       params: { deviceId },
       body: {
-        nickname: formData.nickname.trim() || null,
-        description: formData.description,
-        outletCount: toNum(formData.outletCount),
-        ratedAmperage: toNum(formData.ratedAmperage),
+        ...deviceCoreUpdateBody(formData),
+        outletCount: toNumber(formData.outletCount),
+        ratedAmperage: toNumber(formData.ratedAmperage),
         voltageType: formData.voltageType || null,
         powerStatus: formData.powerStatus === '' ? null : formData.powerStatus,
       },
     });
-    await invalidateRoleDevice(PDU_ROLE, queryClient, deviceId);
-    navigate({ to: '/dcim/pdus/$deviceId', params: { deviceId } });
+    await edit.saved();
   };
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Edit PDU</CardTitle>
-        <CardDescription>Update details for {pdu.nickname || pdu.name}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          <FormInput control={control} name="nickname" label="Nickname" />
-          <FormTextarea
-            control={control}
-            name="description"
-            label="Description"
-            description="Operator notes: what it feeds, quirks, who to call."
-          />
-          <FormInput control={control} name="outletCount" label="Outlets" description="Total switched outlets." />
-          <FormInput
-            control={control}
-            name="ratedAmperage"
-            label="Rated amperage"
-            description="Total rated amperage at the inlet."
-          />
-          <FormInput control={control} name="voltageType" label="Voltage" description="e.g. 120V, 208V, 240V." />
-          <FormSelect control={control} name="powerStatus" label="Power status" options={POWER_OPTIONS} />
-          <div className="flex gap-2 pt-2">
-            <Button type="submit" disabled={updateMutation.isPending}>
-              {updateMutation.isPending ? 'Saving...' : 'Save Changes'}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => navigate({ to: '/dcim/pdus/$deviceId', params: { deviceId } })}
-            >
-              Cancel
-            </Button>
-          </div>
-        </form>
-      </CardContent>
-    </Card>
+    <DeviceEditForm form={form} {...edit.formProps} pending={updateMutation.isPending} onSubmit={onSubmit}>
+      <FormInput control={form.control} name="outletCount" label="Outlets" description="Total switched outlets." />
+      <FormInput
+        control={form.control}
+        name="ratedAmperage"
+        label="Rated amperage"
+        description="Total rated amperage at the inlet."
+      />
+      <FormInput control={form.control} name="voltageType" label="Voltage" description="e.g. 120V, 208V, 240V." />
+      <FormSelect control={form.control} name="powerStatus" label="Power status" options={POWER_OPTIONS} />
+    </DeviceEditForm>
   );
 }

@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 
+import type { LogLevel } from '@nestjs/common';
 import {
   DEFAULT_TIER_THRESHOLDS,
   redfishTlsVerifyFrom,
@@ -11,6 +12,7 @@ import {
   type HostConcurrencyLimits,
   type TierThresholds,
 } from '@repo/monitoring-common';
+import { LOG_LEVEL_NAMES, resolveNestLogLevels } from '@repo/utils';
 import { z } from 'zod';
 
 // Where the nunjucks template lives. Dev cwd is the app dir; the Docker image sets the env.
@@ -31,28 +33,40 @@ export const TELEGRAF_MANAGER_VERSION = process.env.TELEGRAF_MANAGER_VERSION ?? 
 export interface TelegrafManagerConfig {
   readonly port: number;
   readonly host: string;
-  // Loopback bridge-api this manager reads inventory from and proxies device access through.
-  readonly bridgeApiUrl: string;
-  // shared secret the bridge's credential routes require; unset means the bridge refuses them
+  // Loopback zone controller this manager reads inventory from and proxies device access through.
+  readonly zctrlApiUrl: string;
+  // shared secret the zone controller's credential routes require; unset means it refuses them
   readonly credentialsToken: string | undefined;
-  // verify bmc certificates on direct redfish calls; mirrors the bridge's REDFISH_TLS_VERIFY
+  // verify bmc certificates on direct redfish calls; mirrors the zone controller's REDFISH_TLS_VERIFY
   readonly redfishTlsVerify: boolean;
   readonly outputConfPath: string;
   // group given read access to the rendered config when the manager runs as root
   readonly confGid: number;
   readonly pollIntervalSeconds: number;
-  // fallback when the zone leaves it unset; matches the bridge's env var name
+  // fallback when the zone leaves it unset; matches the zone controller's env var name
   readonly halfOpenCooldownSeconds: number;
-  // fallbacks when the zone leaves them unset; tier and concurrency env names match the bridge's
+  // fallbacks when the zone leaves them unset; tier and concurrency env names match the zone controller's
   readonly pingCount: number;
   readonly tierThresholds: TierThresholds;
   readonly hostConcurrency: HostConcurrencyLimits;
   readonly probeTimeoutSeconds: number;
+  // nest levels to print, from LOG_LEVEL
+  readonly logLevels: LogLevel[];
 }
 
 const count = (fallback: number) => z.coerce.number().int().min(1).max(20).default(fallback);
 
 const envSchema = z.object({
+  // an unknown level fails the boot rather than silently printing everything
+  LOG_LEVEL: z
+    .string()
+    .default('info')
+    .transform((level, ctx): LogLevel[] => {
+      const levels = resolveNestLogLevels(level);
+      if (levels) return levels;
+      ctx.addIssue({ code: 'custom', message: `LOG_LEVEL must be one of ${LOG_LEVEL_NAMES.join(', ')}` });
+      return z.NEVER;
+    }),
   PORT: z.coerce.number().int().positive().default(DEFAULT_PORT),
   HOST: z.string().min(1).default(DEFAULT_HOST),
   BRIDGE_API_URL: z.string().url().default(DEFAULT_BRIDGE_API_URL),
@@ -97,7 +111,7 @@ export function loadTelegrafManagerConfig(env: NodeJS.ProcessEnv = process.env):
   return {
     port: parsed.PORT,
     host: parsed.HOST,
-    bridgeApiUrl: parsed.BRIDGE_API_URL.replace(/\/+$/, ''),
+    zctrlApiUrl: parsed.BRIDGE_API_URL.replace(/\/+$/, ''),
     credentialsToken: parsed.BRIDGE_CREDENTIALS_TOKEN,
     redfishTlsVerify: redfishTlsVerifyFrom(parsed.REDFISH_TLS_VERIFY),
     outputConfPath: parsed.TELEGRAF_OWNED_CONF_PATH,
@@ -116,5 +130,6 @@ export function loadTelegrafManagerConfig(env: NodeJS.ProcessEnv = process.env):
       ipmi: parsed.MONITORING_HOST_IPMI_CONCURRENCY,
     },
     probeTimeoutSeconds: parsed.TELEGRAF_PROBE_TIMEOUT_SECONDS,
+    logLevels: parsed.LOG_LEVEL,
   };
 }

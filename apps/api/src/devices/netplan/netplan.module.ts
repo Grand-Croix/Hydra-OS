@@ -5,7 +5,7 @@ import { DeviceContextModule } from '../device-context/device-context.module';
 import { NetplanController } from './netplan.controller';
 import { NetplanService } from './netplan.service';
 
-// Bridge callers inject NetplanService directly, bypassing the controller's org gate — they validate device ownership elsewhere.
+// Zone controller callers inject NetplanService directly, bypassing the controller's org gate — they validate device ownership elsewhere.
 @Module({
   imports: [DeviceContextModule, ContextModule, PrismaModule],
   controllers: [NetplanController],

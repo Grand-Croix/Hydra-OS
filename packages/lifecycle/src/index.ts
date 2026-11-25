@@ -1,4 +1,5 @@
 import './lifecycle-events';
+export type { LifecycleFailureReason } from './lifecycle-events';
 
 export * from './device-telemetry-sync';
 export * from './gate.types';

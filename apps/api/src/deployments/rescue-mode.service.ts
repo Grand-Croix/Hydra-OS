@@ -2,16 +2,16 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { LayerRecord } from '@repo/layers';
 import { isLiveOsSlug, LIFECYCLE_LIVE_BOOT_SLUG, LIVE_OS_SLUGS } from '@repo/utils';
 import { randomUUID } from 'crypto';
-import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
-import { DeviceRecordPublisher } from 'src/brokkr-bridge/device-record/device-record-publisher.service';
-import { LiveOsReader } from 'src/brokkr-bridge/device-record/live-os.reader';
-import { BridgePowerControlService } from 'src/brokkr-bridge/lifecycle/power-control.service';
-import { ServerTokenService } from 'src/brokkr-bridge/server-token/server-token.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { ConfigAtomWriter } from 'src/common/redis/config-atom-writer.service';
 import { rescueSshKeys, TTL_RESCUE_SSH_KEYS_SECONDS } from 'src/common/redis/redis-keys';
 import { LoggerService } from 'src/logger/logger.service';
+import { DeviceContextService } from 'src/zctrl/device-context.service';
+import { DeviceRecordPublisher } from 'src/zctrl/device-record/device-record-publisher.service';
+import { LiveOsReader } from 'src/zctrl/device-record/live-os.reader';
+import { ZctrlPowerControlService } from 'src/zctrl/lifecycle/power-control.service';
+import { ServerTokenService } from 'src/zctrl/server-token/server-token.service';
 import { DeploymentPresenter } from './deployment.presenter';
 import type { DeploymentAggregate } from './types/deployments.types';
 
@@ -30,7 +30,7 @@ export class RescueModeService {
     private readonly serverTokenService: ServerTokenService,
     private readonly deviceRecordPublisher: DeviceRecordPublisher,
     private readonly liveOsReader: LiveOsReader,
-    private readonly bridgePowerControlService: BridgePowerControlService,
+    private readonly zctrlPowerControlService: ZctrlPowerControlService,
     @Logger(RescueModeService.name) private readonly logger: LoggerService,
   ) {}
 
@@ -124,7 +124,7 @@ export class RescueModeService {
       this.logger.warn(`Failed to publish device_record for ${opLabel} of ${deviceId}: ${getErrorMessage(error)}`);
     }
 
-    await this.bridgePowerControlService.rebootDevice(deviceId, planId, { bootDevice: 'pxe' });
+    await this.zctrlPowerControlService.rebootDevice(deviceId, planId, { bootDevice: 'pxe' });
     return planId;
   }
 }

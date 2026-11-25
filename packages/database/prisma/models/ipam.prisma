@@ -32,6 +32,10 @@ enum IpamRole {
   MANAGEMENT
   NAT
   PRIMARY
+  // Labels only: nothing in BOSS branches on these three.
+  STORAGE
+  CUSTOMER
+  IPMI
 }
 
 model Prefix {
@@ -62,9 +66,6 @@ model Prefix {
 
   vlanId String?
   vlan   Vlan?   @relation(fields: [vlanId], references: [id], onDelete: SetNull)
-
-  gatewayIpId String?
-  gatewayIp   IpAddress? @relation("PrefixGatewayIp", fields: [gatewayIpId], references: [id], onDelete: SetNull)
 
   // VRRP floating IP advertised to the zone's bridges for this subnet. The hub
   // is the authoritative source: setting it publishes per-bridge Redis atoms the
@@ -137,7 +138,6 @@ model Prefix {
   @@index([vrfId])
   @@index([parentId])
   @@index([vlanId])
-  @@index([gatewayIpId])
   @@index([vrrpVipId])
   @@index([zoneId])
   @@index([status])
@@ -161,10 +161,6 @@ model IpAddress {
   vrfId String?
   vrf   Vrf?    @relation(fields: [vrfId], references: [id], onDelete: SetNull)
 
-  assignedObjectType AssignedObjectType?
-  assignedObjectId   String?
-
-  // Direct FK to Interface (replaces polymorphic pattern during migration)
   interface   Interface? @relation(fields: [interfaceId], references: [id], onDelete: SetNull)
   interfaceId String?
 
@@ -180,7 +176,6 @@ model IpAddress {
   routingPrefixId String?
   routingPrefix   Prefix? @relation("IpRoutingPrefix", fields: [routingPrefixId], references: [id], onDelete: SetNull)
 
-  gatewayForPrefixes     Prefix[]     @relation("PrefixGatewayIp")
   vrrpForPrefixes        Prefix[]     @relation("PrefixVrrpVip")
   bgpLocalSessions       BgpSession[] @relation("bgpLocalAddress")
   bgpRemoteSessions      BgpSession[] @relation("bgpRemoteAddress")
@@ -197,7 +192,6 @@ model IpAddress {
   @@index([vrfId])
   @@index([status])
   @@index([dnsName])
-  @@index([assignedObjectType, assignedObjectId])
   @@index([interfaceId])
   @@index([natInsideId])
   @@index([routingPrefixId])
@@ -290,12 +284,6 @@ enum IpStatus {
   RESERVED
   DEPRECATED
   DHCP
-}
-
-enum AssignedObjectType {
-  Interface
-  VirtualMachine
-  Device
 }
 
 enum VlanStatus {

@@ -11,6 +11,15 @@ import {
   UpdateServerInfoRequestSchema,
 } from '../baremetal';
 
+const DEVICE_ID = '11111111-1111-4111-8111-111111111111';
+const OTHER_DEVICE_ID = '22222222-2222-4222-8222-222222222222';
+
+const REFUSED_DEVICE_LISTS: Array<[string, string[]]> = [
+  ['an empty list', []],
+  ['two device ids', [DEVICE_ID, OTHER_DEVICE_ID]],
+  ['a non-UUID id', ['dev-1']],
+];
+
 const VALID_CREATE = {
   inviterEmail: 'admin@example.com',
   inviteeEmail: 'buyer@example.com',
@@ -18,14 +27,14 @@ const VALID_CREATE = {
   price: 100,
   billingFrequency: 'MONTHLY',
   dateExpires: new Date(),
-  deviceIds: ['dev-1'],
+  deviceIds: [DEVICE_ID],
 };
 
 const VALID_EDIT = {
   price: 100,
   billingFrequency: 'MONTHLY',
   dateExpires: new Date(),
-  deviceIds: ['dev-1'],
+  deviceIds: [DEVICE_ID],
 };
 
 describe('CreateReservationInviteRequestSchema', () => {
@@ -42,6 +51,23 @@ describe('CreateReservationInviteRequestSchema', () => {
   it('rejects a negative price', () => {
     expect(CreateReservationInviteRequestSchema.safeParse({ ...VALID_CREATE, price: -1 }).success).toBe(false);
   });
+
+  it.each(REFUSED_DEVICE_LISTS)('rejects %s', (_label, deviceIds) => {
+    expect(CreateReservationInviteRequestSchema.safeParse({ ...VALID_CREATE, deviceIds }).success).toBe(false);
+  });
+
+  it('names the one-device rule when given two device ids', () => {
+    const result = CreateReservationInviteRequestSchema.safeParse({
+      ...VALID_CREATE,
+      deviceIds: [DEVICE_ID, OTHER_DEVICE_ID],
+    });
+    expect(result.error?.issues[0]?.message).toBe('An invite holds one device; create separate invites for more');
+  });
+
+  it('asks for one device when given an empty list', () => {
+    const result = CreateReservationInviteRequestSchema.safeParse({ ...VALID_CREATE, deviceIds: [] });
+    expect(result.error?.issues[0]?.message).toBe('An invite needs one device');
+  });
 });
 
 describe('EditReservationInviteRequestSchema', () => {
@@ -51,6 +77,23 @@ describe('EditReservationInviteRequestSchema', () => {
 
   it('rejects a negative price', () => {
     expect(EditReservationInviteRequestSchema.safeParse({ ...VALID_EDIT, price: -5 }).success).toBe(false);
+  });
+
+  it.each(REFUSED_DEVICE_LISTS)('rejects %s', (_label, deviceIds) => {
+    expect(EditReservationInviteRequestSchema.safeParse({ ...VALID_EDIT, deviceIds }).success).toBe(false);
+  });
+
+  it('names the one-device rule when given two device ids', () => {
+    const result = EditReservationInviteRequestSchema.safeParse({
+      ...VALID_EDIT,
+      deviceIds: [DEVICE_ID, OTHER_DEVICE_ID],
+    });
+    expect(result.error?.issues[0]?.message).toBe('An invite holds one device; create separate invites for more');
+  });
+
+  it('asks for one device when given an empty list', () => {
+    const result = EditReservationInviteRequestSchema.safeParse({ ...VALID_EDIT, deviceIds: [] });
+    expect(result.error?.issues[0]?.message).toBe('An invite needs one device');
   });
 });
 
@@ -113,6 +156,8 @@ const VALID_SERVER = {
   },
   networking: {},
   serial: null,
+  systemSerial: null,
+  chassisSerial: null,
   assetTag: null,
   description: null,
   zone: null,
@@ -226,8 +271,16 @@ describe('DiagnosticLogsStateSchema', () => {
   });
 });
 
+describe('baremetal reservation invite routes', () => {
+  it('create and edit declare 400 for a refused request', () => {
+    for (const route of [baremetalRoutes.createReservationInvite, baremetalRoutes.editReservationInvite]) {
+      expect(route.responses[400].safeParse({ statusCode: 400, message: 'refused' }).success).toBe(true);
+    }
+  });
+});
+
 describe('baremetal lifecycle routes', () => {
-  it('power and provision declare 409 for a request refused while a bridge saga still holds the device', () => {
+  it('power and provision declare 409 for a request refused while a zctrl saga still holds the device', () => {
     for (const route of [baremetalRoutes.powerServer, baremetalRoutes.provisionBaremetalServer]) {
       expect(route.responses[409].safeParse({ statusCode: 409, message: 'still being processed' }).success).toBe(true);
     }

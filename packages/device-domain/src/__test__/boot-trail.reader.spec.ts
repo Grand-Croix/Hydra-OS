@@ -129,7 +129,7 @@ describe('BootTrailReader.read', () => {
     expect(out.candidateMacs).toEqual([MAC]);
   });
 
-  it('promotes the candidate the bridge recorded a marker for', async () => {
+  it('promotes the candidate the zone controller recorded a marker for', async () => {
     const { reader, keys } = setup({
       probes: [
         [null, 0],
@@ -546,7 +546,7 @@ describe('BootTrailReader.readForCandidates', () => {
     expect(prisma.interface.findMany).not.toHaveBeenCalled();
   });
 
-  it('promotes the candidate the bridge recorded a marker for', async () => {
+  it('promotes the candidate the zone controller recorded a marker for', async () => {
     const { redis } = fakeRedis(
       [
         [null, 0],

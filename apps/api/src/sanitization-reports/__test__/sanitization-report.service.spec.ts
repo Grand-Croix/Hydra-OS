@@ -1,8 +1,8 @@
 import { Test, type TestingModule } from '@nestjs/testing';
-import type { SanitizationReport } from 'src/brokkr-bridge/types/queue.types';
 import { REDIS_CLIENT } from 'src/common/redis';
 import { pendingSanitizationReports } from 'src/common/redis/redis-keys';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import type { SanitizationReport } from 'src/zctrl/types/queue.types';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { SanitizationReportService } from '../sanitization-report.service';
 
@@ -243,7 +243,7 @@ describe('SanitizationReportService', () => {
     expect(Number.isNaN(create.startedAt.getTime())).toBe(false);
   });
 
-  it('persists the bridge tolerant failure shape with fail-closed fallbacks', async () => {
+  it('persists the zone-controller tolerant failure shape with fail-closed fallbacks', async () => {
     prisma.device.findUnique.mockResolvedValue(DEVICE_WITH_SERVER);
     await service.createFromStepResult(
       DEVICE_ID,

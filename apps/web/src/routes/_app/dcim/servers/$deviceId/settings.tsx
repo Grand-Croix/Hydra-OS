@@ -7,20 +7,27 @@ import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 
 import { IpxeBuildTargetSchema, LiveOsSlugSchema, type Server } from '@repo/api-client';
+import { ipxeTargetOptions } from '@repo/domain-ui/enum-options';
+import {
+  deviceCoreFormSchema,
+  deviceCoreFormValues,
+  deviceCoreUpdateBody,
+  DeviceEditForm,
+  type DeviceCoreFormValues,
+} from '@repo/domain-ui/form/device-core-form';
 import { ServerPriceForm, type ServerPriceFormSubmitData } from '@repo/domain-ui/form/server-price-form';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { Label } from '@repo/ui/components/label';
 import { Switch } from '@repo/ui/components/switch';
-import { FormInput } from '@repo/ui/form/form-input';
 import { FormSelect } from '@repo/ui/form/form-select';
 import { FormSubmitButton } from '@repo/ui/form/form-submit-button';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { AccessDeniedCard } from '~/components/access-denied-card';
 import { DecommissionedServerOverlay } from '~/components/decommissioned-server-overlay';
+import { DeviceModelField, DeviceZoneField } from '~/components/devices/device-core-pickers';
 import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
 import { BRAND_NAME } from '~/lib/branding';
-import { ipxeTargetOptions } from '~/lib/enum-options';
 import { DecommissionSection } from './-settings-decommission';
 
 const parentRoute = getRouteApi('/_app/dcim/servers/$deviceId');
@@ -31,7 +38,6 @@ export const Route = createFileRoute('/_app/dcim/servers/$deviceId/settings')({
 });
 
 const serverInfoSchema = z.object({
-  nickname: z.string().optional(),
   ipxeBuildTarget: z.union([z.literal(''), IpxeBuildTargetSchema]).optional(),
   liveOs: z.union([z.literal(''), LiveOsSlugSchema]).optional(),
 });
@@ -60,6 +66,7 @@ function ServerSettingsPage() {
   return (
     <div className="relative space-y-4">
       <DecommissionedServerOverlay deletedAt={device.deletedAt} />
+      {canUpdate && <DeviceDetailsCard device={device} />}
       {canUpdate && (
         <div className="grid gap-4 lg:grid-cols-2">
           <ServerInfoCard device={device} deviceId={params.deviceId} queryClient={queryClient} router={router} />
@@ -68,6 +75,41 @@ function ServerSettingsPage() {
       )}
       {canDecommission && <DecommissionSection device={device} />}
     </div>
+  );
+}
+
+function DeviceDetailsCard({ device }: { device: Server }) {
+  const deviceId = device.id;
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const savedValues = () => deviceCoreFormValues({ ...device, nickname: device.dcim?.nickname, status: undefined });
+  const form = useForm<DeviceCoreFormValues>({
+    resolver: zodResolver(deviceCoreFormSchema),
+    defaultValues: savedValues(),
+  });
+  const { mutateAsync: updateDeviceInfo, isPending } = tsr.updateServerInfo.useMutation({
+    meta: { successMessage: 'Device updated' },
+  });
+
+  const onSubmit = async (values: DeviceCoreFormValues) => {
+    await updateDeviceInfo({ params: { deviceId }, body: deviceCoreUpdateBody(values) });
+    queryClient.removeQueries({ queryKey: ['server', deviceId] });
+    await router.invalidate();
+  };
+
+  return (
+    <DeviceEditForm
+      form={form}
+      title="Device"
+      description="Name, serials, model and zone. The lifecycle drives the status, so it is not set here."
+      role="Server"
+      showStatus={false}
+      modelField={<DeviceModelField seed={device.deviceModel} />}
+      zoneField={<DeviceZoneField seed={device.zone} />}
+      pending={isPending}
+      onSubmit={onSubmit}
+      onCancel={() => form.reset(savedValues())}
+    />
   );
 }
 
@@ -100,7 +142,6 @@ function ServerInfoCard({
   const form = useForm<ServerInfoFormData>({
     resolver: zodResolver(serverInfoSchema),
     defaultValues: {
-      nickname: device.dcim?.nickname ?? '',
       ipxeBuildTarget: device.ipxeBuildTarget ?? '',
       liveOs: device.liveOs ?? '',
     },
@@ -110,27 +151,14 @@ function ServerInfoCard({
     meta: { successMessage: 'Settings updated' },
   });
 
-  const currentNickname = form.watch('nickname');
   const currentIpxeTarget = form.watch('ipxeBuildTarget');
   const originalIpxeTarget = device.ipxeBuildTarget ?? '';
   const currentLiveOs = form.watch('liveOs');
   const hasChanges = useMemo(() => {
     return (
-      currentNickname !== (device.dcim?.nickname ?? '') ||
-      ecoMode !== originalEcoMode ||
-      currentIpxeTarget !== originalIpxeTarget ||
-      currentLiveOs !== (device.liveOs ?? '')
+      ecoMode !== originalEcoMode || currentIpxeTarget !== originalIpxeTarget || currentLiveOs !== (device.liveOs ?? '')
     );
-  }, [
-    currentNickname,
-    device.dcim?.nickname,
-    ecoMode,
-    originalEcoMode,
-    currentIpxeTarget,
-    originalIpxeTarget,
-    currentLiveOs,
-    device.liveOs,
-  ]);
+  }, [ecoMode, originalEcoMode, currentIpxeTarget, originalIpxeTarget, currentLiveOs, device.liveOs]);
 
   const handleSubmit = async (data: ServerInfoFormData) => {
     // '' (inherit) and undefined both map to null; any valid target passes through.
@@ -140,7 +168,6 @@ function ServerInfoCard({
     await updateDeviceInfo({
       params: { deviceId },
       body: {
-        nickname: data.nickname,
         ecoMode,
         ...(ipxeChanged ? { ipxeBuildTarget } : {}),
         ...(liveOsChanged ? { liveOs: data.liveOs || null } : {}),
@@ -163,7 +190,6 @@ function ServerInfoCard({
       <CardContent>
         <form onSubmit={form.handleSubmit(handleSubmit)} className="space-y-6">
           <div className="space-y-4">
-            <FormInput control={form.control} name="nickname" label="Nickname" placeholder="Enter Nickname" />
             <FormSelect
               control={form.control}
               name="ipxeBuildTarget"

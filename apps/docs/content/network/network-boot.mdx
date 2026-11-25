@@ -8,27 +8,27 @@ slug: network/network-boot
 
 import { BRAND_NAME } from '~/lib/branding';
 
-Every server in a zone boots from a shared set of iPXE builds: three firmware targets per CPU architecture, with no build per machine. The Bridge computes device identity, the boot decision, and secrets per request from live state. There is no per-machine PXE configuration file to create or template, and none to clean up.
+Every server in a zone boots from a shared set of iPXE builds: three firmware targets per CPU architecture, with no build per machine. The zone controller computes device identity, the boot decision, and secrets per request from live state. There is no per-machine PXE configuration file to create or template, and none to clean up.
 
 ## The pipeline at a glance
 
 | Stage            | Transport     | What happens                                                                                                                               |
 | ---------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| DHCP / ProxyDHCP | UDP 67 / 4011 | The Bridge answers PXE requests with a TFTP server and an architecture-matched bootfile name                                               |
+| DHCP / ProxyDHCP | UDP 67 / 4011 | The zone controller answers PXE requests with a TFTP server and an architecture-matched bootfile name                                      |
 | TFTP             | UDP 69        | The firmware downloads the {BRAND_NAME} iPXE binary; the filename resolves dynamically to the shared build for its target and architecture |
-| iPXE chain       | HTTP(S)       | The embedded boot script collects hardware and BMC identifiers and posts them to `/api/chain` on the Bridge                                |
-| Boot decision    | HTTP(S)       | The Bridge resolves the device and returns the iPXE script for its current state                                                           |
+| iPXE chain       | HTTP(S)       | The embedded boot script collects hardware and BMC identifiers and posts them to `/api/chain` on the zone controller                       |
+| Boot decision    | HTTP(S)       | The zone controller resolves the device and returns the iPXE script for its current state                                                  |
 | Kernel + initrds | HTTP(S)       | Discovery and rescue boots fetch a kernel and a stack of initrds, including one built on demand for the device                             |
 
-Only the iPXE binary travels over TFTP. Every later stage uses HTTP(S) against the Bridge.
+Only the iPXE binary travels over TFTP. Every later stage uses HTTP(S) against the zone controller.
 
 ## DHCP and ProxyDHCP
 
-The Bridge's DHCP engine serves each subnet in one of two modes. In authoritative mode it leases addresses and supplies PXE boot options in the same exchange. In proxy mode an existing DHCP server keeps address assignment while the Bridge answers only PXE requests. The Bridge sends a supplemental offer on port 67 and acknowledges the PXE follow-up on port 4011. A per-subnet MAC allowlist can restrict which machines receive boot options in proxy mode. See [DHCP and PXE](/network/dhcp-and-pxe) for configuration.
+The zone controller's DHCP engine serves each subnet in one of two modes. In authoritative mode it leases addresses and supplies PXE boot options in the same exchange. In proxy mode an existing DHCP server keeps address assignment while the zone controller answers only PXE requests. It sends a supplemental offer on port 67 and acknowledges the PXE follow-up on port 4011. A per-subnet MAC allowlist can restrict which machines receive boot options in proxy mode. See [DHCP and PXE](/network/dhcp-and-pxe) for configuration.
 
 <Note>The proxy-mode allowlist fails closed. An empty allowlist denies boot options to every machine.</Note>
 
-The Bridge derives the bootfile name from DHCP option 93 (client system architecture):
+The zone controller derives the bootfile name from DHCP option 93 (client system architecture):
 
 | Option 93                      | Architecture | Bootfile            |
 | ------------------------------ | ------------ | ------------------- |
@@ -56,10 +56,10 @@ The boot script is embedded in the binary at build time. The script:
 
 1. Reads the BMC LAN configuration and asset tag as fallback identifiers.
 2. Configures the NIC via DHCP.
-3. Posts to `/api/chain` on the Bridge: NIC MAC and IP, SMBIOS serial, board serial, chassis serial, system UUID, manufacturer, the BMC identifiers, platform, and build architecture.
+3. Posts to `/api/chain` on the zone controller: NIC MAC and IP, SMBIOS serial, board serial, chassis serial, system UUID, manufacturer, the BMC identifiers, platform, and build architecture.
 4. On failure, retries with doubling backoff up to 8 attempts, then beacons `/api/chain-unreachable` to the DHCP next-server and drops to an iPXE shell.
 
-The BMC identifiers matter because a factory-fresh machine's NIC MAC may not be registered anywhere yet, and SMBIOS fields can hold blank placeholder values. The BMC MAC and IP give the Bridge stable identities to resolve against. The asset tag is not used for resolution. The Bridge records it as a commissioning fact for pending devices.
+The BMC identifiers matter because a factory-fresh machine's NIC MAC may not be registered anywhere yet, and SMBIOS fields can hold blank placeholder values. The BMC MAC and IP give the zone controller stable identities to resolve against. The asset tag is not used for resolution. The zone controller records it as a commissioning fact for pending devices.
 
 <Note>
   When the chain URL is HTTPS, the matching CA is compiled into the firmware as a trust anchor. Without the trust
@@ -68,7 +68,7 @@ The BMC identifiers matter because a factory-fresh machine's NIC MAC may not be 
 
 ## The `/api/chain` decision
 
-The Bridge rejects requests with an unsupported build architecture before resolution. It returns HTTP 400 and no script. For every other request, the Bridge drops locally administered MACs and BIOS placeholder values, resolves the remaining identifiers to a device record, and renders a script from live state:
+The zone controller rejects requests with an unsupported build architecture before resolution. It returns HTTP 400 and no script. For every other request, it drops locally administered MACs and BIOS placeholder values, resolves the remaining identifiers to a device record, and renders a script from live state:
 
 | Device state                                                    | Rendered script                                                                                                                        |
 | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -76,9 +76,9 @@ The Bridge rejects requests with an unsupported build architecture before resolu
 | Known device, record not yet published                          | Retry: wait 5 seconds, re-chain with the same identifiers and an incremented retry count; after 5 retries, fall back to discovery boot |
 | Provisioning with a customer iPXE script                        | Phone home with credentials minted by Brokkr, clear them, then chainload the customer's script URL                                     |
 | Rescue requested, or no OS installed, or discovery OS installed | Discovery boot (a missing OS also triggers inventory collection)                                                                       |
-| OS installed                                                    | Disk boot: chainload GRUB from the Bridge where the platform supports it, otherwise boot the local disk directly                       |
+| OS installed                                                    | Disk boot: chainload GRUB from the zone controller where the platform supports it, otherwise boot the local disk directly              |
 
-Customer iPXE script URLs pass an injection guard before the Bridge chains them: HTTP or HTTPS only, with no control characters. A failed lookup degrades to the status-based boot rather than failing the request. Unknown machines appear in commissioning as soon as they chain, before any OS has run on them. See [Inventory and discovery](/infrastructure/inventory-and-discovery).
+Customer iPXE script URLs pass an injection guard before the zone controller chains them: HTTP or HTTPS only, with no control characters. A failed lookup degrades to the status-based boot rather than failing the request. Unknown machines appear in commissioning as soon as they chain, before any OS has run on them. See [Inventory and discovery](/infrastructure/inventory-and-discovery).
 
 The discovery and disk-boot scripts tag their downloads with an `x-brokkr-job-id` header, so operators can correlate fetches with the originating job.
 
@@ -93,18 +93,18 @@ bridge-agent.img                    the Brokkr Live Agent (shared)
 brokkr-discovery-<device-id>.img    built on demand for this device
 ```
 
-The Bridge assembles the last image per request. It copies a template tree, renders every template with device-specific values, and packs the result as a cpio archive. The image bakes in:
+The zone controller assembles the last image per request. It copies a template tree, renders every template with device-specific values, and packs the result as a cpio archive. The image bakes in:
 
-- **Agent credentials** (`agent.yaml`): device ID, zone ID, the gRPC endpoint of every Bridge in the zone, and a bearer token. Commissioned devices receive a device-scoped token whose expiry slides on agent activity. Machines that are not yet commissioned receive a per-MAC discovery token with a fixed expiry. See [Secrets and device tokens](/security/secrets-and-device-tokens).
-- **Network identity**: the device's netplan rendered to `etc/netplan/zz-brokkr.yaml`, plus `/etc/hosts` entries mapping Bridge hostnames to IPs reachable from the device's own subnet.
-- **SSH access**: the Bridge's SSH public keys in root's `authorized_keys`.
+- **Agent credentials** (`agent.yaml`): device ID, zone ID, the gRPC endpoint of every zone controller in the zone, and a bearer token. Commissioned devices receive a device-scoped token whose expiry slides on agent activity. Machines that are not yet commissioned receive a per-MAC discovery token with a fixed expiry. See [Secrets and device tokens](/security/secrets-and-device-tokens).
+- **Network identity**: the device's netplan rendered to `etc/netplan/zz-brokkr.yaml`, plus `/etc/hosts` entries mapping zone controller hostnames to IPs reachable from the device's own subnet.
+- **SSH access**: the zone controller's SSH public keys in root's `authorized_keys`.
 - **CA trust**: the Brokkr Live Agent pins TLS to the system CA bundle. The discovery OS image carries the platform CAs in its trust store, and an initramfs hook re-runs `update-ca-certificates` when the initrd stack adds new certificates.
 
-A rescue boot serves the same images. While the deployment is in rescue, the per-device image also carries the deployment's SSH keys in root's `authorized_keys`, and the Bridge caches it apart from the normal image.
+A rescue boot serves the same images. While the deployment is in rescue, the per-device image also carries the deployment's SSH keys in root's `authorized_keys`, and the zone controller caches it apart from the normal image.
 
 <Note>
   These images embed live secrets. Key and token files are written with mode 0600. Responses are served with
-  `Cache-Control: no-store`. The Bridge deletes the built image from disk after a short delay.
+  `Cache-Control: no-store`. The zone controller deletes the built image from disk after a short delay.
 </Note>
 
 If a boot stalls anywhere in this pipeline, start with [Troubleshooting provisioning](/help/getting-help).

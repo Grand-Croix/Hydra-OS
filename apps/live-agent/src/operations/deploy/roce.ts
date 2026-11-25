@@ -4,7 +4,13 @@ import { registerOperation } from '../../dispatch/registry';
 import { getErrorMessage } from '../../errors';
 import { run } from '../../exec';
 import { makeLogger } from '../../logger';
-import { HYDRA_ACS_DISABLE_SERVICE, HYDRA_ROCE_ECMP_SERVICE, HYDRA_ROCE_ECMP_SH } from '../../render/roce';
+import {
+  HYDRA_ACS_DISABLE_SERVICE,
+  HYDRA_ROCE_ECMP_SERVICE,
+  HYDRA_ROCE_ECMP_SH,
+  HYDRA_ROCE_QOS_SERVICE,
+  HYDRA_ROCE_QOS_SH,
+} from '../../render/roce';
 import { assertTargetPathSafe } from './target-path';
 const logger = makeLogger('deploy');
 
@@ -48,6 +54,12 @@ const ENABLED_UNITS: EnabledUnit[] = [
       },
     ],
     consequence: 'no east-west ECMP routes, so cross-node RDMA/NCCL over the RoCE rails will fail',
+  },
+  {
+    name: 'hydra-roce-qos.service',
+    content: HYDRA_ROCE_QOS_SERVICE,
+    files: [{ relPath: 'usr/local/sbin/hydra-roce-qos.sh', content: HYDRA_ROCE_QOS_SH, mode: SCRIPT_MODE }],
+    consequence: 'no DSCP trust / PFC on the RoCE rails, so RoCE runs lossy',
   },
 ];
 

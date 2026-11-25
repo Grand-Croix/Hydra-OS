@@ -51,4 +51,10 @@ describe('defineConfig', () => {
 
     expect(hydraosConfigSchema.parse(config)).toMatchObject({ bind: config.bind, prefer: config.prefer });
   });
+
+  it('accepts grants keyed by plugin id', () => {
+    const config = defineConfig({ grants: { a: ['gate:x', 'db:full'] } });
+
+    expect(hydraosConfigSchema.parse(config)).toMatchObject({ grants: config.grants });
+  });
 });

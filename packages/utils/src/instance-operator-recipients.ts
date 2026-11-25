@@ -4,7 +4,7 @@ export type InstanceOperatorRecipientMember = {
 };
 
 export type FindInstanceOperatorMembers = (args: {
-  where: { organization: { isInstanceOperator: true }; deletedAt: null };
+  where: { organization: { isInstanceOperator: true }; deletedAt: null; user: { kind: 'Human' } };
   select: { organizationId: true; user: { select: { id: true } } };
 }) => Promise<InstanceOperatorRecipientMember[]>;
 
@@ -12,7 +12,7 @@ export async function findInstanceOperatorRecipients(
   findMany: FindInstanceOperatorMembers,
 ): Promise<{ userIds: string[]; organizationId?: string }> {
   const members = await findMany({
-    where: { organization: { isInstanceOperator: true }, deletedAt: null },
+    where: { organization: { isInstanceOperator: true }, deletedAt: null, user: { kind: 'Human' } },
     select: { organizationId: true, user: { select: { id: true } } },
   });
   const userIds = [...new Set(members.map((m) => m.user.id))];

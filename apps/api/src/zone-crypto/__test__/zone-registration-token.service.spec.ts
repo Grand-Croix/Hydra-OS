@@ -398,7 +398,7 @@ describe('ZoneRegistrationTokenService', () => {
       expect(mockPrisma.zoneRegistrationToken.update).not.toHaveBeenCalled();
     });
 
-    it('throws ConflictException when token has already been consumed by a bridge', async () => {
+    it('throws ConflictException when token has already been consumed by a zone controller', async () => {
       mockPrisma.zoneRegistrationToken.findUnique.mockResolvedValue({
         id: TOKEN_ID,
         zoneId: ZONE_ID,
@@ -444,7 +444,7 @@ describe('ZoneRegistrationTokenService', () => {
       expect(newExpiresAtMs).toBeLessThanOrEqual(after);
     });
 
-    it('throws ConflictException when a bridge consumes the token between read and update (P2025 race)', async () => {
+    it('throws ConflictException when a zone controller consumes the token between read and update (P2025 race)', async () => {
       mockPrisma.zoneRegistrationToken.findUnique.mockResolvedValue({
         id: TOKEN_ID,
         zoneId: ZONE_ID,

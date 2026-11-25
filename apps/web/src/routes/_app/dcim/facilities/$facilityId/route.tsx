@@ -1,13 +1,13 @@
 import type { FacilityDetail } from '@repo/api-client';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
-import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
+import { HeaderFact, HeaderFactLink } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute, notFound, useMatches } from '@tanstack/react-router';
-import { Pencil, Trash2 } from 'lucide-react';
+import { Briefcase, Contact, Hotel, Pencil, Trash2 } from 'lucide-react';
 import { useIsInstanceOperator } from '~/hooks/use-is-instance-operator';
 import { tsr } from '~/lib/api';
 import { FACILITY_TABS } from './-facility-tabs';
@@ -64,12 +64,29 @@ function FacilityLayout() {
   return (
     <div className="space-y-6">
       <PageHeader
+        variant="detail"
         title={<TypewriterText text={facility.name} />}
-        description={facility.operator ?? undefined}
-        meta={
+        facts={
           <>
-            <Badge variant="secondary">Colocations {facility.colocationCount}</Badge>
-            <Badge variant="secondary">Contacts {facility.contactCount}</Badge>
+            <HeaderFact label="Operator" icon={Briefcase}>
+              {facility.operator}
+            </HeaderFact>
+            <HeaderFactLink
+              to="/dcim/facilities/$facilityId/colocations"
+              params={{ facilityId }}
+              label="Colocations"
+              icon={Hotel}
+            >
+              {facility.colocationCount}
+            </HeaderFactLink>
+            <HeaderFactLink
+              to="/dcim/facilities/$facilityId/contacts"
+              params={{ facilityId }}
+              label="Contacts"
+              icon={Contact}
+            >
+              {facility.contactCount}
+            </HeaderFactLink>
           </>
         }
         actions={

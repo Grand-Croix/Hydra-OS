@@ -50,7 +50,7 @@ describe('MCP whoami', () => {
     );
     vi.stubEnv('HOME', home);
     vi.stubEnv('BROKKR_BRIDGE', undefined);
-    vi.stubEnv('BROKKR_API_KEY', undefined);
+    vi.stubEnv('HYDRAOS_API_KEY', undefined);
     vi.stubGlobal('fetch', vi.fn(fakeApi));
     vi.resetModules();
   });
@@ -84,8 +84,8 @@ describe('MCP whoami', () => {
     return first && typeof first === 'object' && 'text' in first && typeof first.text === 'string' ? first.text : '';
   }
 
-  it('reports the API key org when BROKKR_API_KEY is the only credential', async () => {
-    vi.stubEnv('BROKKR_API_KEY', ENV_KEY);
+  it('reports the API key org when HYDRAOS_API_KEY is the only credential', async () => {
+    vi.stubEnv('HYDRAOS_API_KEY', ENV_KEY);
 
     const result = await callWhoami();
 
@@ -119,7 +119,7 @@ describe('MCP whoami', () => {
   }
 
   it('returns the same API-key response as `brokkr whoami --json`, both built by formatApiKeyWhoami', async () => {
-    vi.stubEnv('BROKKR_API_KEY', ENV_KEY);
+    vi.stubEnv('HYDRAOS_API_KEY', ENV_KEY);
     // A spy around the real builder proves both paths go through it.
     vi.doMock('../../../core/auth.js', async (importOriginal) => {
       const actual = await importOriginal<typeof import('../../../core/auth.js')>();

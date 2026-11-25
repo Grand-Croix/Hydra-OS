@@ -3,6 +3,7 @@ import { RequestSource, TenantType } from '@repo/database';
 import { randomUUID } from 'crypto';
 import { AuthType, type IdentityContext } from 'src/auth/identity-context';
 import { DesignationOperatorPolicy } from 'src/common/authz/operator-policy';
+import type { StaffCandidate } from 'src/common/authz/staff-policy';
 import type { DeviceIdentityContext } from 'src/device-tokens/device-tokens.types';
 import { describe, expect, it, vi } from 'vitest';
 import { ContextService, type RequestContext } from '../context.service';
@@ -35,6 +36,166 @@ function apiKeyIdentity(userId = 'user-apikey'): IdentityContext {
 function deviceIdentity(): DeviceIdentityContext {
   return { deviceId: 'dev-1', tokenId: 'tok-1', supplierId: 'sup-1' } as unknown as DeviceIdentityContext;
 }
+
+function sessionStartedAt(createdAt: Date, userId?: string, ssoProviderId?: string): IdentityContext {
+  const identity = sessionIdentity(userId);
+  if (identity.authType !== AuthType.Session) throw new Error('expected a session identity');
+  const session = { ...identity.session.session, createdAt, ssoProviderId };
+  return { ...identity, session: { ...identity.session, session } };
+}
+
+describe('ContextService operator audience', () => {
+  it('reports no staff and no operator audience for a tenant member with the default policy', () => {
+    const svc = makeService();
+    svc.run({ requestId: 'r', identity: sessionStartedAt(new Date('2026-11-01T00:00:00Z')) }, () => {
+      expect(svc.isStaff).toBe(false);
+      expect(svc.isOperatorAudience).toBe(false);
+    });
+  });
+
+  it('reports the operator audience for the instance operator organization', () => {
+    const svc = makeService();
+    const identity = apiKeyIdentity();
+    identity.organization.isInstanceOperator = true;
+    svc.run({ requestId: 'r', identity }, () => {
+      expect(svc.isOperatorAudience).toBe(true);
+      expect(svc.isStaff).toBe(false);
+    });
+  });
+
+  it('hands the staff policy the session start of a session caller and null for an API key', () => {
+    const isStaff = vi.fn((candidate: StaffCandidate) => candidate.sessionCreatedAt !== null);
+    const svc = new ContextService(new DesignationOperatorPolicy(), { staffOrganizationId: () => null, isStaff });
+    const createdAt = new Date('2026-11-01T00:00:00Z');
+
+    svc.run({ requestId: 'r', identity: sessionStartedAt(createdAt, 'user-staff') }, () => {
+      expect(svc.isOperatorAudience).toBe(true);
+    });
+    svc.run({ requestId: 'r', identity: apiKeyIdentity('user-staff') }, () => {
+      expect(svc.isStaff).toBe(false);
+    });
+    expect(isStaff).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ userId: 'user-staff', authType: 'session', sessionCreatedAt: createdAt }),
+    );
+    expect(isStaff).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ userId: 'user-staff', authType: 'api-key', sessionCreatedAt: null }),
+    );
+  });
+
+  it('exposes the provider and the start time of a session, and null for an API key', () => {
+    const svc = makeService();
+    const createdAt = new Date('2026-11-01T00:00:00Z');
+
+    svc.run({ requestId: 'r', identity: sessionStartedAt(createdAt, 'user-staff', 'org-staff') }, () => {
+      expect(svc.sessionProviderId).toBe('org-staff');
+      expect(svc.sessionCreatedAt).toBe(createdAt);
+    });
+    svc.run({ requestId: 'r', identity: sessionStartedAt(createdAt) }, () => {
+      expect(svc.sessionProviderId).toBeNull();
+    });
+    svc.run({ requestId: 'r', identity: apiKeyIdentity() }, () => {
+      expect(svc.sessionProviderId).toBeNull();
+      expect(svc.sessionCreatedAt).toBeNull();
+    });
+  });
+
+  it('throws 401 for the session facts when no identity is bound', () => {
+    const svc = makeService();
+
+    svc.run({ requestId: 'r' }, () => {
+      expect(() => svc.sessionProviderId).toThrow(UnauthorizedException);
+      expect(() => svc.sessionCreatedAt).toThrow(UnauthorizedException);
+    });
+  });
+
+  it('hands the staff policy the session provider', () => {
+    const isStaff = vi.fn((candidate: StaffCandidate) => candidate.sessionProviderId !== null);
+    const svc = new ContextService(new DesignationOperatorPolicy(), { staffOrganizationId: () => null, isStaff });
+    const createdAt = new Date('2026-11-01T00:00:00Z');
+
+    svc.run({ requestId: 'r', identity: sessionStartedAt(createdAt, 'user-staff', 'org-staff') }, () => {
+      expect(svc.isStaff).toBe(true);
+    });
+    svc.run({ requestId: 'r', identity: apiKeyIdentity('user-staff') }, () => {
+      expect(svc.isStaff).toBe(false);
+    });
+    expect(isStaff).toHaveBeenNthCalledWith(1, expect.objectContaining({ sessionProviderId: 'org-staff' }));
+    expect(isStaff).toHaveBeenNthCalledWith(2, expect.objectContaining({ sessionProviderId: null }));
+  });
+
+  it('throws 401 for the staff and operator audience reads when no identity is bound', () => {
+    const isStaff = vi.fn(() => true);
+    const svc = new ContextService(new DesignationOperatorPolicy(), { staffOrganizationId: () => null, isStaff });
+
+    svc.run({ requestId: 'r' }, () => {
+      expect(() => svc.isStaff).toThrow(UnauthorizedException);
+      expect(() => svc.isOperatorAudience).toThrow(UnauthorizedException);
+    });
+    expect(isStaff).not.toHaveBeenCalled();
+  });
+
+  it('keeps the session facts that the guard stores on a route with no identity', () => {
+    const svc = makeService();
+    const facts = { sessionProviderId: 'org-staff', sessionCreatedAt: new Date('2026-11-01T00:00:00Z') };
+
+    svc.run({ requestId: 'r' }, () => {
+      expect(svc.sessionOnlyFacts).toBeUndefined();
+      svc.sessionOnlyFacts = facts;
+      expect(svc.sessionOnlyFacts).toBe(facts);
+      expect(() => svc.sessionCreatedAt).toThrow(UnauthorizedException);
+    });
+    svc.run({ requestId: 'r2' }, () => {
+      expect(svc.sessionOnlyFacts).toBeUndefined();
+    });
+  });
+
+  it.each([
+    { kind: 'a session', identity: () => sessionStartedAt(new Date('2026-11-01T00:00:00Z'), 'user-staff') },
+    { kind: 'an API key', identity: () => apiKeyIdentity('user-staff') },
+  ])('hands the staff policy the hostname fact of the store for $kind', ({ identity }) => {
+    const isStaff = vi.fn((candidate: StaffCandidate) => candidate.onStaffHost);
+    const svc = new ContextService(new DesignationOperatorPolicy(), { staffOrganizationId: () => null, isStaff });
+
+    svc.run({ requestId: 'r', identity: identity(), onStaffHost: true }, () => {
+      expect(svc.isStaff).toBe(true);
+    });
+    svc.run({ requestId: 'r', identity: identity() }, () => {
+      expect(svc.isStaff).toBe(false);
+    });
+    expect(isStaff).toHaveBeenNthCalledWith(1, expect.objectContaining({ onStaffHost: true }));
+    expect(isStaff).toHaveBeenNthCalledWith(2, expect.objectContaining({ onStaffHost: false }));
+  });
+});
+
+describe('ContextService staff hostname', () => {
+  it('is false outside a request', () => {
+    expect(makeService().onStaffHost).toBe(false);
+  });
+
+  it('returns the value of the store', () => {
+    const svc = makeService();
+
+    svc.run({ requestId: 'r', onStaffHost: true }, () => {
+      expect(svc.onStaffHost).toBe(true);
+    });
+    svc.run({ requestId: 'r', onStaffHost: false }, () => {
+      expect(svc.onStaffHost).toBe(false);
+    });
+    svc.run({ requestId: 'r' }, () => {
+      expect(svc.onStaffHost).toBe(false);
+    });
+  });
+
+  it('is false in a system scope that starts inside a staff hostname request', () => {
+    const svc = makeService();
+
+    svc.run({ requestId: 'r', onStaffHost: true }, () => {
+      expect(svc.runAsSystem('org-1', () => svc.onStaffHost)).toBe(false);
+    });
+  });
+});
 
 describe('ContextService.requireSessionUser', () => {
   it('returns the session user when email is present', () => {

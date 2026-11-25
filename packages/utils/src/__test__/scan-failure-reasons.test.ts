@@ -8,7 +8,7 @@ describe('SCAN_FAILURE_REASONS', () => {
     }
   });
 
-  it('names the three bridge codes, the two hub codes and unknown', () => {
+  it('names the three zctrl codes, the two hub codes and unknown', () => {
     expect(Object.keys(SCAN_FAILURE_REASONS).sort()).toEqual([
       'bridge_failed',
       'discovery_timeout',

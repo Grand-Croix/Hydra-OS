@@ -606,6 +606,9 @@ const verifyCloudInitStep: Step<VerifyCloudInitParams> = {
 /** Passes the hub's trust check (https + *.hydrahost.com). Plumbing-only -- not fetched in the sim. */
 const TRUSTED_IPXE_URL = 'https://boot.hydrahost.com/rescue.ipxe';
 
+const SETTLED_PLAN_STATUSES: ReadonlySet<string> = new Set(['complete', 'failed', 'cancelled']);
+const SAGA_SETTLE_TIMEOUT_MS = 900_000;
+
 const ipxeCustomParamsSchema = CORE_STEP_SPECS['provision-ipxe-custom'].with;
 type IpxeCustomParams = z.infer<typeof ipxeCustomParamsSchema>;
 
@@ -644,16 +647,7 @@ const ipxeCustomStep: Step<IpxeCustomParams> = {
     expect(neg2.status, 'ipxeUrl with a non-custom OS must be rejected').toBe(400);
 
     // Positive: provision ipxe-custom + url, assert the hub stored it for the chain.
-    await awaitDiscoveryReady(ctx.dataIp, ctx.deviceId);
-    const res = await ctx.hubAdmin.provision(
-      ctx.deviceId,
-      await buildProvisionPayload(ctx.hubDb, ctx.deviceId, {
-        osSlug: 'ipxe-custom',
-        deploymentName: 'e2e-ipxe',
-        ipxeUrl: url,
-      }),
-    );
-    expect(res.status, `ipxe-custom provision rejected: ${JSON.stringify(res.body)}`).toBe(200);
+    const jobId = await fireProvision(ctx, 'e2e-ipxe', { osSlug: 'ipxe-custom', ipxeUrl: url });
 
     const got = await pollUntil(
       () => ctx.bridgeRedis.getIpxeUrl(ctx.deviceId),
@@ -661,7 +655,25 @@ const ipxeCustomStep: Step<IpxeCustomParams> = {
       { timeout: 60_000, interval: 3_000 },
     );
     expect(got, 'hub did not store the ipxe_url for the chain').toBe(url);
-    step(`provision-ipxe-custom: ipxe_url stored (${url})`);
+    step(`provision-ipxe-custom: ipxe_url stored (${url}), awaiting the provision saga to settle...`);
+
+    // Nothing phones home from an external iPXE URL, so the hub never reaches PROVISIONED; the bridge
+    // plan is the settle signal, and the hub answers 409 to an end-rental while the saga is live.
+    const plan = await pollUntil(
+      () => getPlanSnapshot(jobId),
+      (p) => SETTLED_PLAN_STATUSES.has(p?.status?.toLowerCase() ?? ''),
+      { timeout: SAGA_SETTLE_TIMEOUT_MS, interval: 15_000 },
+    );
+    const status = plan?.status?.toLowerCase() ?? 'missing';
+    if (!SETTLED_PLAN_STATUSES.has(status)) {
+      throw new Error(
+        `ipxe-custom provision saga ${jobId} did not settle within ${SAGA_SETTLE_TIMEOUT_MS / 1000}s (last plan status: ${status})`,
+      );
+    }
+    expect(status, `ipxe-custom provision saga ended ${status}: ${plan?.error ?? 'no error recorded'}`).toBe(
+      'complete',
+    );
+    step('provision-ipxe-custom: provision saga complete');
   },
 };
 
@@ -688,9 +700,17 @@ async function requireHaSpokes(): Promise<void> {
 }
 
 /** Fire a provision and return its job id once the device is PROVISIONING -- does NOT await PROVISIONED. */
-async function fireProvision(ctx: PlanContext, deploymentName: string): Promise<string> {
+async function fireProvision(
+  ctx: PlanContext,
+  deploymentName: string,
+  opts: { osSlug?: string; ipxeUrl?: string } = {},
+): Promise<string> {
   await awaitDiscoveryReady(ctx.dataIp, ctx.deviceId);
-  const payload = await buildProvisionPayload(ctx.hubDb, ctx.deviceId, { osSlug: OS_SLUG, deploymentName });
+  const payload = await buildProvisionPayload(ctx.hubDb, ctx.deviceId, {
+    osSlug: opts.osSlug ?? OS_SLUG,
+    deploymentName,
+    ipxeUrl: opts.ipxeUrl,
+  });
   const res = await ctx.hubAdmin.provision(ctx.deviceId, payload);
   expect(res.status, `provision rejected: ${JSON.stringify(res.body)}`).toBe(200);
   await pollUntil(

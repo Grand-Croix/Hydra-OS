@@ -61,7 +61,7 @@ def test_prisma_parser_finds_unmapped_models_columns_and_enums():
     assert {"DeviceRole", "DeviceStatus", "ServerLifecycleStatus"} <= schema.enums
 
     device = schema.model_for_table("Device")
-    assert {"id", "name", "status", "role", "zoneId", "networkType"} <= device.columns
+    assert {"id", "name", "status", "role", "zoneId", "egressType"} <= device.columns
     assert {"lifecycleStatus", "storageLayouts"} <= schema.model_for_table("Server").columns
 
 

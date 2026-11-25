@@ -55,6 +55,7 @@ _VLAN_UPDATE = """    name = EXCLUDED.name,
     "vrfId" = EXCLUDED."vrfId",
     "zoneId" = EXCLUDED."zoneId",
     "vlanGroupId" = EXCLUDED."vlanGroupId",
+    "tagServers" = EXCLUDED."tagServers",
     "deletedAt" = CASE WHEN EXISTS (
         SELECT 1 FROM "Vlan" taken
         WHERE taken."zoneId" = EXCLUDED."zoneId" AND taken.vid = EXCLUDED.vid
@@ -74,6 +75,7 @@ _RANGE_UPDATE = """    start = EXCLUDED.start,
     "updatedAt" = NOW()"""
 
 
+# sim VMs sit on an untagged network, so a server-tagged VLAN renders an eth0.<vid> the VM cannot reach
 def _vlan_sql(
     vlan_id: str,
     name: str,
@@ -91,13 +93,13 @@ def _vlan_sql(
     return f"""-- VLAN {name} vid={vid} zone={zone_id}
 INSERT INTO "Vlan" AS cur (
     id, name, vid, description, status, role,
-    "organizationId", "vrfId", "zoneId", "vlanGroupId",
+    "organizationId", "vrfId", "zoneId", "vlanGroupId", "tagServers",
     "createdAt", "updatedAt"
 ) VALUES (
     {q(vlan_id)}, {q(name)}, {vid},
     {q(f"Sim VLAN {name} (seeded for admin IPAM)")},
     {q(status)}::"VlanStatus", {role_sql},
-    {q(org_id)}, {q(vrf_id)}, {q(zone_id)}, {q(vlan_group_id)},
+    {q(org_id)}, {q(vrf_id)}, {q(zone_id)}, {q(vlan_group_id)}, false,
     NOW(), NOW()
 )
 {on_conflict(_VLAN_UPDATE, removed=removed)}

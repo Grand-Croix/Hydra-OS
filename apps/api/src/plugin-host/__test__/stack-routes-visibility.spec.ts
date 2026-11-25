@@ -4,7 +4,10 @@ import { isRecord } from '@repo/utils';
 import { isAppRoute } from '@ts-rest/core';
 import { describe, expect, it } from 'vitest';
 
+import { warmPublicOpenApi } from '../../../test/setup/warm-public-openapi';
 import { generateApiDocument } from '../../common/openapi';
+
+warmPublicOpenApi();
 
 const STACKS_PATH = `${API_PREFIX}/stacks`;
 

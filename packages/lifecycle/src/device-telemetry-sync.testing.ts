@@ -15,5 +15,6 @@ export function createDeviceTelemetrySyncMock(): Mocked<DeviceTelemetrySync> {
     onModuleDestroy: vi.fn<DeviceTelemetrySync['onModuleDestroy']>(),
     flush: vi.fn<DeviceTelemetrySync['flush']>(),
     backfill: vi.fn<DeviceTelemetrySync['backfill']>(),
+    reconcile: vi.fn<DeviceTelemetrySync['reconcile']>(),
   });
 }

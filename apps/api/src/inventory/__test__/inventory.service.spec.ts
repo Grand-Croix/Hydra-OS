@@ -221,7 +221,6 @@ describe('InventoryService.triggerListingEvent webhook payload', () => {
     inviteeOrganization: {
       id: 'org-1',
       name: 'Counterparty Org',
-      auth0OrganizationId: 'auth0-secret',
       metadata: { secret: true },
       deletedAt: null,
       email: 'org@tenant.example',
@@ -308,14 +307,7 @@ describe('InventoryService.triggerListingEvent webhook payload', () => {
 
     const [, eventDto] = scheduleDelivery.mock.calls[0];
     const serialized = JSON.stringify(eventDto.data);
-    for (const leak of [
-      'auth0-secret',
-      'org@tenant.example',
-      'invitee@tenant.example',
-      'inviter@tenant.example',
-      'auth0OrganizationId',
-      'deletedAt',
-    ]) {
+    for (const leak of ['org@tenant.example', 'invitee@tenant.example', 'inviter@tenant.example', 'deletedAt']) {
       expect(serialized).not.toContain(leak);
     }
   });

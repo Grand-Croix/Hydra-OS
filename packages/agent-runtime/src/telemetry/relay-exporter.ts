@@ -5,7 +5,7 @@ import { getErrorMessage } from '@repo/utils';
 
 export type TraceSender = (otlpTraces: Uint8Array) => Promise<void>;
 
-// Must stay under the bridge's ReportTraces RESOURCE_EXHAUSTED cap (1 MiB).
+// Must stay under the zone controller's ReportTraces RESOURCE_EXHAUSTED cap (1 MiB).
 const MAX_BATCH_BYTES = 1024 * 1024;
 
 /** Diagnostics go to stderr, never the agent logger — a logger line would feed the log shipper while the trace pipeline itself is failing. */

@@ -112,7 +112,7 @@ describe('DeploymentsController', () => {
     expect(response).toEqual({ status: 200, body: { success: true, jobId: 'job-deprovision-1' } });
   });
 
-  it('returns the bridge plan id from rescue activate', async () => {
+  it('returns the zone-controller plan id from rescue activate', async () => {
     const handler = await controller.activateRescueMode();
     const response = await handler({ params: { id: 'deploy-1' } } as never);
 
@@ -122,7 +122,7 @@ describe('DeploymentsController', () => {
     });
   });
 
-  it('returns the bridge plan id from rescue deactivate', async () => {
+  it('returns the zone-controller plan id from rescue deactivate', async () => {
     const handler = await controller.deactivateRescueMode();
     const response = await handler({ params: { id: 'deploy-1' } } as never);
 

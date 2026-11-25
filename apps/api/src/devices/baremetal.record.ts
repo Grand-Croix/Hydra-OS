@@ -1,6 +1,11 @@
-import { HttpException, HttpStatus, NotFoundException } from '@nestjs/common';
+import { ConflictException, HttpException, HttpStatus, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry, createActiveRecord, TenantContextRequiredError } from '@repo/active-record';
-import type { CommissionServerRequest, ServersQuery, UpdateListingRequest } from '@repo/api-client';
+import type {
+  CommissionServerRequest,
+  ServersQuery,
+  UpdateListingRequest,
+  UpdateServerInfoRequest,
+} from '@repo/api-client';
 import {
   DeviceRole,
   DeviceStatus,
@@ -29,10 +34,11 @@ import {
   isDiagnosticLogsFilterValue,
   loadDeviceIdsByDiagnosticLogsState,
   narrowsByDeviceFilters,
+  ServerSpecHelper,
 } from '@repo/device-domain';
 import { TagAssignmentRepository } from '@repo/tags';
 import { isIP } from 'node:net';
-import { sanitizeNickname } from 'src/common/sanitize-nickname.util';
+import { buildDeviceCorePatch, checkDeviceCoreUpdate, type DeviceCoreChange } from 'src/common/device-core-patch.util';
 import { devicesPaginationConfig } from 'src/devices/baremetal.pagination';
 import { z } from 'zod';
 
@@ -300,8 +306,18 @@ export class BaremetalRecord extends createActiveRecord(BaremetalPersistenceSche
     });
   }
 
+  async applyCoreUpdate(input: UpdateServerInfoRequest, tx?: Prisma.TransactionClient): Promise<DeviceCoreChange> {
+    const movesZone = input.zoneId !== undefined && input.zoneId !== this.data.zoneId;
+    if (movesZone && ServerSpecHelper.activeDeployment(this.data.server.deployments)) {
+      throw new ConflictException('Release the server before moving it to another zone');
+    }
+    const change = await checkDeviceCoreUpdate(this.data, input, tx);
+    this.set(buildDeviceCorePatch(input));
+    return change;
+  }
+
   updateNickname(nickname: string): this {
-    return this.set({ nickname: sanitizeNickname(nickname).trim() || null });
+    return this.set(buildDeviceCorePatch({ nickname }));
   }
 
   static async findPaginated(
@@ -1000,7 +1016,7 @@ export class BaremetalRecord extends createActiveRecord(BaremetalPersistenceSche
     });
   }
 
-  // IPMI credentials are stripped from the persisted job payload — only needed transiently by the bridge, and must not survive in the audit log.
+  // IPMI credentials are stripped from the persisted job payload — only needed transiently by the zone controller, and must not survive in the audit log.
   static async createCommissionJob(commissionDTO: CommissionServerRequest, jobId: string) {
     const client = ActiveRecordRegistry.client;
     const ctx = ActiveRecordRegistry.context;

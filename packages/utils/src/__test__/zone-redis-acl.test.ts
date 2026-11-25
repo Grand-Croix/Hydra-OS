@@ -1,6 +1,7 @@
 import {
   generateZoneAclPassword,
   ZONE_ACL_USERNAME_PREFIX,
+  zoneAclRedisCloudRuleTokens,
   zoneAclRuleTokens,
   zoneAclUsername,
   zoneIdFromAclUsername,
@@ -33,6 +34,26 @@ describe('zoneAclRuleTokens', () => {
       '+keys',
       '+info',
     ]);
+  });
+});
+
+describe('zoneAclRedisCloudRuleTokens', () => {
+  it('emits the Redis Cloud rule set: categories first, key patterns last, no channel patterns', () => {
+    expect(zoneAclRedisCloudRuleTokens(ZONE_ID)).toEqual([
+      '+@all',
+      '-@admin',
+      '-@dangerous',
+      '+keys',
+      '+info',
+      `~${ZONE_ID}:*`,
+      '~results:*',
+    ]);
+  });
+
+  it('carries the same grants as the Redis ACL rule set minus the channel patterns', () => {
+    expect([...zoneAclRedisCloudRuleTokens(ZONE_ID)].sort()).toEqual(
+      zoneAclRuleTokens(ZONE_ID).filter((token) => !token.startsWith('&')).sort(),
+    );
   });
 });
 

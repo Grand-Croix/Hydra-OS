@@ -18,6 +18,7 @@ describe.skipIf(!connectionString)('device effects extension transition cause (i
       createDeviceEffectsExtension({
         redisPubSub: { publish },
         statusEffectsQueue: { add },
+        eventBus: { emit: vi.fn() },
         baseClient,
         logger: { warn: vi.fn(), error: vi.fn() },
       }),

@@ -90,7 +90,7 @@ This unmounts each volume and closes its LUKS container.
 
 ## Why the Brokkr Live Agent renders the scripts
 
-The [Brokkr Live Agent](/infrastructure/host-agent) renders the three helper scripts on the device from its own built-in templates. The Bridge sends only validated volume parameters: device paths, mapper names, and mountpoints. It never sends script bodies, so a compromised Bridge cannot inject shell code through these scripts. The Brokkr Live Agent writes each script atomically with mode `0755`. A template error aborts the install before anything is written.
+The [Brokkr Live Agent](/infrastructure/host-agent) renders the three helper scripts on the device from its own built-in templates. The zone controller sends only validated volume parameters: device paths, mapper names, and mountpoints. It never sends script bodies, so a compromised zone controller cannot inject shell code through these scripts. The Brokkr Live Agent writes each script atomically with mode `0755`. A template error aborts the install before anything is written.
 
 ## Encrypted spare disks survive reprovision
 

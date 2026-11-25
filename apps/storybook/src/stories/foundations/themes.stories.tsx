@@ -45,7 +45,9 @@ function ColorSection({
 }) {
   return (
     <section className="flex flex-col gap-3">
-      <h3 className="text-text-muted font-mono text-xs tracking-wide uppercase">{color.label}</h3>
+      <h3 className="text-text-muted font-mono text-xs tracking-wide uppercase">
+        {[color.label, color.darkLabel].filter(Boolean).join(' / ')}
+      </h3>
       <div className="flex flex-wrap gap-4">
         {THEME_STYLES.map((style) =>
           (['dark', 'light'] as const).map((mode) => (

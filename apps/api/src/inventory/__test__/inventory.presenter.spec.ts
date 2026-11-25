@@ -38,7 +38,7 @@ const mockDevice: DeviceAggregate = {
   hddCount: null,
   gpuModel: 'H100',
   gpuCount: 8,
-  networkType: 'Public',
+  egressType: 'Public',
   vpcCapable: false,
   ecoMode: false,
   teeEnabled: false,
@@ -169,19 +169,19 @@ describe('InventoryPresenter', () => {
       expect(parsed.error?.issues ?? []).toEqual([]);
     });
 
-    it('parses against InventoryListingSchema for an unclassified device with no network type', () => {
+    it('parses against InventoryListingSchema for an unclassified device with no egress type', () => {
       const ctx = createMockContext({
         device: {
           ...mockDevice,
           id: '7f1c9a52-0f6f-4a4f-9c21-3a6f0f8c1b2d',
-          networkType: null,
+          egressType: null,
           server: { ...mockDevice.server, storageLayouts: { configs: [], default: {} } },
         },
       });
 
       const result = InventoryPresenter.toResponse(ctx);
 
-      expect(result.networking.networkType).toBeNull();
+      expect(result.networking.egressType).toBeNull();
       const parsed = InventoryListingSchema.safeParse(result);
       expect(parsed.error?.issues ?? []).toEqual([]);
     });
@@ -194,7 +194,7 @@ describe('InventoryPresenter', () => {
       const ctx = createMockContext({
         device: {
           ...mockDevice,
-          networkType: 'NAT',
+          egressType: 'NAT',
           interfaces: [
             {
               mgmtOnly: false,

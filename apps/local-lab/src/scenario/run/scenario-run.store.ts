@@ -5,13 +5,15 @@ import {
   BaselineLayerIdSchema,
   LayerDiffSchema,
   PhaseStatusSchema,
-  type ResultStatus,
   type ScenarioEvent,
   ScenarioEventSchema,
+  type ScenarioLastResult,
+  ScenarioLastResultSchema,
   type ScenarioPhase,
   ScenarioPhaseSchema,
   type ScenarioRun,
   ScenarioRunSchema,
+  ScenarioRunStatusSchema,
   StepResultSchema,
 } from '../../contract';
 import { getDb } from '../../db/db';
@@ -220,7 +222,7 @@ export class ScenarioRunStore {
   }
 
   /** Keyed `<bundle id>@<version>`: a result of one version says nothing about another. */
-  lastResults(): Map<string, ResultStatus> {
+  lastResults(): Map<string, ScenarioLastResult> {
     const rows = getDb()
       .prepare(
         `SELECT bundle_id, bundle_version, status FROM scenario_runs r
@@ -228,13 +230,12 @@ export class ScenarioRunStore {
            WHERE s.bundle_id = r.bundle_id AND s.bundle_version = r.bundle_version AND s.finished_at IS NOT NULL)`,
       )
       .all();
-    const out = new Map<string, ResultStatus>();
+    const out = new Map<string, ScenarioLastResult>();
     for (const raw of rows) {
       const r = LastResultRowSchema.parse(raw);
-      out.set(
-        `${r.bundle_id}@${r.bundle_version}`,
-        r.status === 'passed' ? 'passed' : r.status === 'cancelled' ? 'skipped' : 'failed',
-      );
+      const status = ScenarioRunStatusSchema.parse(r.status);
+      const result = ScenarioLastResultSchema.safeParse(status);
+      out.set(`${r.bundle_id}@${r.bundle_version}`, result.success ? result.data : 'failed');
     }
     return out;
   }

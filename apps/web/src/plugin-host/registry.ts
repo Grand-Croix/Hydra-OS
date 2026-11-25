@@ -9,7 +9,10 @@ import frontendPluginsConfig from '@hydrahost/plugins-config/frontend';
 import { type contract, createApiClient } from '@repo/api-client';
 import { type ClientInferResponseBody } from '@ts-rest/core';
 
+import { NO_AUDIENCE_FACTS, viewerAudienceFacts, type ViewerAudienceFacts } from '~/hooks/plugin-host-context-query';
+
 import { type BindingRow, droppedByBinding } from './contract-groups';
+import { audienceAllows, effectiveAudience, type PluginAudience } from './plugin-audience';
 import { type CorePathMatcher, type PublicRouteRegistryEntry, validatePublicPluginRoutes } from './public-routes';
 
 const api = createApiClient({ baseUrl: '' });
@@ -60,12 +63,12 @@ async function loadFrontendModule(
   throw new Error(`unsupported frontend kind "${String(unhandled)}"`);
 }
 
-async function fetchIsInstanceOperator(): Promise<boolean> {
+async function fetchViewerFacts(): Promise<ViewerAudienceFacts> {
   try {
     const res = await api.getPluginHostContext();
-    return res.status === 200 ? res.body.isInstanceOperator : false;
+    return res.status === 200 ? viewerAudienceFacts(res.body) : NO_AUDIENCE_FACTS;
   } catch {
-    return false;
+    return NO_AUDIENCE_FACTS;
   }
 }
 
@@ -85,6 +88,7 @@ export interface RouteRegistryEntry {
   pluginId: string;
   route: PluginRoute;
   table: NonNullable<PluginFrontendModule['routes']>;
+  audience: PluginAudience;
 }
 
 export interface PluginRegistry {
@@ -165,16 +169,23 @@ export async function loadPluginRegistry(isCorePath: CorePathMatcher): Promise<P
   const publicRoutes: PublicRouteRegistryEntry[] = [];
   const regions: Map<string, RegionRegistryEntry> = new Map();
 
-  const [{ ids: enabledPluginIds, frontendKinds, hubVersions, bindings }, isInstanceOperator] = await Promise.all([
+  const [{ ids: enabledPluginIds, frontendKinds, hubVersions, bindings }, facts] = await Promise.all([
     fetchEnabledPlugins(),
-    fetchIsInstanceOperator(),
+    fetchViewerFacts(),
   ]);
   const rule: SlotRule = { enabledPluginIds, definers: slotDefiners() };
 
   for (const entry of frontendPluginsConfig) {
     const kind = frontendKinds.get(entry.plugin.id);
     if (kind === undefined) continue;
-    if (entry.plugin.operatorOnly && !isInstanceOperator) continue;
+    const audience = effectiveAudience(entry.plugin);
+    if (audience === undefined) {
+      console.error(
+        `[plugin-host] plugin "${entry.plugin.id}" declares the unknown audience "${String(entry.plugin.audience)}"; not loaded`,
+      );
+      continue;
+    }
+    if (!audienceAllows(audience, facts)) continue;
     const hubVersion = hubVersions?.get(entry.plugin.id);
     // a cached bundle can meet a newer hub during a rolling deploy, and halves from two builds must not mount together
     if (hubVersion !== undefined && hubVersion !== entry.plugin.version) {
@@ -217,6 +228,7 @@ export async function loadPluginRegistry(isCorePath: CorePathMatcher): Promise<P
           pluginId: entry.plugin.id,
           route: frontendModule.rootRoute,
           table: frontendModule.routes ?? [],
+          audience,
         });
       } else if (frontendModule.routes) {
         console.error(`[plugin-host] plugin "${entry.plugin.id}" declares routes without a rootRoute; routes ignored`);

@@ -163,7 +163,7 @@ let
       label = "Log level";
       group = "Logging";
       kind = "select";
-      # `warning`, not `warn`: core/logging/bridge-logger.ts honours only debug/warning/error and
+      # `warning`, not `warn`: core/logging/zctrl-logger.ts honours only debug/warning/error and
       # silently reads everything else as info, so offering `warn` would hand back info-level logs.
       choices = [
         "debug"
@@ -263,7 +263,7 @@ let
       group = "Behavior";
       kind = "bool";
       editable = false;
-      description = "Declared for the bridge but read nowhere in apps/bridge or apps/live-agent, so flipping it has no runtime effect today.";
+      description = "Declared for the bridge but read nowhere in apps/zctrl or apps/live-agent, so flipping it has no runtime effect today.";
     };
     ANALYTICS_ENABLED = {
       label = "Analytics";
@@ -515,7 +515,7 @@ let
         # harmless.
         exec = ''
           ${cdRepo "HUB_REPO_PATH"}
-          export ASSETS_DIR="$PWD/apps/bridge/assets"
+          export ASSETS_DIR="$PWD/apps/zctrl/assets"
           if [ -z "''${BROKKR_REGISTRATION_TOKEN:-}" ] && [ -s "''${BRIDGE_REGISTRATION_TOKEN_FILE:-}" ]; then
             export BROKKR_REGISTRATION_TOKEN="$(cat "$BRIDGE_REGISTRATION_TOKEN_FILE")"
           fi
@@ -550,7 +550,7 @@ let
           spoke_port_guard "$PWD" "$PORT" "$GRPC_INTERNAL_PORT" || exit 1
           # --watch: restart when spoke-watch rewrites dist. Caps survive reloads — the bm
           # BRIDGE_NODE_BIN is the ambient-cap wrapper, and the bridge node --watch spawns inherits them.
-          spoke_supervise "$BRIDGE_NODE_BIN" ${lib.optionalString config.spoke.watch "--watch --watch-preserve-output "}apps/bridge/dist/main.js
+          spoke_supervise "$BRIDGE_NODE_BIN" ${lib.optionalString config.spoke.watch "--watch --watch-preserve-output "}apps/zctrl/dist/main.js
         '';
         ready = {
           http.get = {
@@ -592,8 +592,12 @@ let
       value = {
         after = [ "devenv:processes:${bridgeProc}" ];
         process-compose = {
-          # PDU_SNMP_COMMUNITY backs the ${...} ref the rendered owned.conf emits for PDU SNMP.
-          environment = [ "PDU_SNMP_COMMUNITY=${pduSnmpCommunity}" ];
+          # PDU_SNMP_COMMUNITY backs the ${...} ref the rendered owned.conf emits for PDU SNMP, and
+          # BRIDGE_CREDENTIALS_TOKEN the one its secret store sends to telegraf-manager's secrets route.
+          environment = [
+            "PDU_SNMP_COMMUNITY=${pduSnmpCommunity}"
+            "BRIDGE_CREDENTIALS_TOKEN=${simBridgeCredentialsToken}"
+          ];
           namespace = "spoke";
           description = "Telegraf";
         };
@@ -695,7 +699,7 @@ in
 
   tasks = {
     "spoke:init" = {
-      description = "spoke: build apps/bridge (NestJS) + the device agent via turbo, stage the agent bundle to the per-slot agent dir, create the persistent-storage dir.";
+      description = "spoke: build apps/zctrl (NestJS) + the device agent via turbo, stage the agent bundle to the per-slot agent dir, create the persistent-storage dir.";
       after = [ "hub:init" ];
       exec = ''
         . "${config.devenv.root}/devenv/lib/with-task-log.sh"
@@ -709,12 +713,12 @@ in
         ${
           if config.spoke.watch then
             ''
-              # spoke-watch owns apps/bridge/dist under watch — it recompiles on every source change, so
+              # spoke-watch owns apps/zctrl/dist under watch — it recompiles on every source change, so
               # rebuilding here is redundant AND harmful: turbo rewrites its outputs even on a cache hit,
               # and this task re-runs on every Apply / spoke restart, which `node --watch` answers by
               # SIGTERMing a live, healthy bridge. Build only to seed a cold tree (nothing is running yet
               # to restart); the watcher's initial full pass converges anything the seed left stale.
-              [ -s apps/bridge/dist/main.js ] || pnpm exec turbo run build --filter=bridge
+              [ -s apps/zctrl/dist/main.js ] || pnpm exec turbo run build --filter=zctrl
               # the agent bundle has no watcher, so it must stay fresh every run — but --only keeps turbo
               # off its dependency closure (packages/*/dist, hub:init's output, which the bridge loads).
               # live-agent's build script runs `pnpm gen` itself, so --only drops no codegen.
@@ -722,7 +726,7 @@ in
             ''
           else
             # no watcher and no `node --watch`: a dist rewrite reloads nothing, so build both outright.
-            "pnpm exec turbo run build --filter=bridge --filter=live-agent"
+            "pnpm exec turbo run build --filter=zctrl --filter=live-agent"
         }
         # Build the native afpacket addon (BSD BPF/AF_PACKET) the DHCP server loads; `nest build` skips
         # it, so macOS DHCP silently falls back to the unusable dgram :67 path. pnpm exec keeps it hermetic.
@@ -738,7 +742,7 @@ in
           printf '%s-%s-%s\n' "$(node -p process.versions.modules)" "$(uname -m)" "$newest"
         }
         ensure_afpacket_addon() {
-          local dir=apps/bridge/native/afpacket want have drift
+          local dir=apps/zctrl/native/afpacket want have drift
           local have_abi have_arch have_src want_abi want_arch want_src
           want=$(afpacket_stamp "$dir")
           have=$(cat "$dir/build/.stamp" 2>/dev/null || true)
@@ -932,7 +936,7 @@ in
     };
   };
 
-  # one process per (zone, bridge): the NestJS bridge (apps/bridge/dist/main.js), plus one shared
+  # one process per (zone, bridge): the NestJS bridge (apps/zctrl/dist/main.js), plus one shared
   # spoke-watch compiler. Under remoteInfra (dev/stg) no local spoke runs — the deployed dev/stg
   # bridge owns the zone, and a local bridge would compete for the zone's BullMQ leader election
   # and could dispatch ops to real hardware.
@@ -943,7 +947,7 @@ in
       ++ lib.optionals telegrafEnabled (map mkTelegrafManager bridgeRoster)
     )
     // lib.optionalAttrs config.spoke.watch {
-      # ONE watch compiler for all bridges (they share apps/bridge/dist; per-bridge nest --watch
+      # ONE watch compiler for all bridges (they share apps/zctrl/dist; per-bridge nest --watch
       # would race N compilers on one outDir). build:watch skips the outDir clean so the initial
       # pass never rips dist out from under the already-running bridges.
       spoke-watch = {
@@ -954,7 +958,7 @@ in
         };
         exec = ''
           ${cdRepo "HUB_REPO_PATH"}
-          exec pnpm --filter bridge build:watch
+          exec pnpm --filter zctrl build:watch
         '';
         restart.on = "on_failure";
       };

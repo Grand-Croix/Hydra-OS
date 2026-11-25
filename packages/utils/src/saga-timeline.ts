@@ -389,7 +389,7 @@ function lastEventAt(events: readonly TimelineEvent[]): string | null {
   return latest;
 }
 
-// a failure the bridge rewound past waits for its retry, so it is not the run's failure
+// a failure the zone controller rewound past waits for its retry, so it is not the run's failure
 function awaitRewoundRetries(steps: readonly TimelineStep[], jobState: SagaJobState): TimelineStep[] {
   const starts = steps.flatMap((step) =>
     step.origin === 'bridge' ? step.executions.map((execution) => clock(execution.startedAt)) : [],

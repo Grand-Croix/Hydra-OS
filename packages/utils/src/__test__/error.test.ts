@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeError, ensureError, getErrorMessage, isError, unwrapErrorMessage } from '../error';
+import { describeError, ensureError, getErrorMessage, hasErrnoCode, isError, unwrapErrorMessage } from '../error';
 
 describe('isError', () => {
   it('returns true for Error instances and subclasses', () => {
@@ -12,6 +12,31 @@ describe('isError', () => {
     expect(isError({ message: 'boom' })).toBe(false);
     expect(isError(null)).toBe(false);
     expect(isError(undefined)).toBe(false);
+  });
+});
+
+describe('hasErrnoCode', () => {
+  it('accepts an Error carrying a string code', () => {
+    expect(hasErrnoCode(Object.assign(new Error('missing'), { code: 'ENOENT' }))).toBe(true);
+  });
+
+  it('rejects an Error with no code or a non-string code', () => {
+    expect(hasErrnoCode(new Error('plain'))).toBe(false);
+    expect(hasErrnoCode(Object.assign(new Error('numeric'), { code: 2 }))).toBe(false);
+    expect(hasErrnoCode(Object.assign(new Error('nullish'), { code: undefined }))).toBe(false);
+  });
+
+  it('rejects values that are not Error instances, even with a string code', () => {
+    expect(hasErrnoCode({ message: 'fake', code: 'ENOENT' })).toBe(false);
+    expect(hasErrnoCode('ENOENT')).toBe(false);
+    expect(hasErrnoCode(null)).toBe(false);
+    expect(hasErrnoCode(undefined)).toBe(false);
+  });
+
+  it('narrows to a string code', () => {
+    const error: unknown = Object.assign(new Error('busy'), { code: 'EBUSY' });
+    if (!hasErrnoCode(error)) throw new Error('expected an errno error');
+    expect(error.code.toLowerCase()).toBe('ebusy');
   });
 });
 

@@ -231,8 +231,6 @@ export class IpAddressRepository extends BaseIpamRepository {
           "dnsName",
           "organizationId",
           "vrfId",
-          "assignedObjectType",
-          "assignedObjectId",
           "interfaceId",
           "natInsideId",
           "createdAt",
@@ -245,8 +243,6 @@ export class IpAddressRepository extends BaseIpamRepository {
           ${entity.state.dnsName},
           ${entity.state.organizationId},
           ${entity.state.vrfId},
-          ${entity.state.assignedObjectType}::"AssignedObjectType",
-          ${entity.state.assignedObjectId},
           ${entity.state.interfaceId},
           ${entity.state.natInsideId},
           now(),
@@ -259,8 +255,6 @@ export class IpAddressRepository extends BaseIpamRepository {
           "dnsName",
           "organizationId",
           "vrfId",
-          "assignedObjectType",
-          "assignedObjectId",
           "interfaceId",
           "natInsideId",
           "createdAt",
@@ -287,8 +281,6 @@ export class IpAddressRepository extends BaseIpamRepository {
           ip."dnsName",
           ip."organizationId",
           ip."vrfId",
-          ip."assignedObjectType",
-          ip."assignedObjectId",
           ip."interfaceId",
           ip."natInsideId",
           ip."createdAt",
@@ -326,16 +318,6 @@ export class IpAddressRepository extends BaseIpamRepository {
           THEN ${entity.state.interfaceId}
           ELSE ip."interfaceId"
         END,
-        "assignedObjectType" = CASE
-          WHEN ${entity.changes.interfaceId}
-          THEN ${entity.state.assignedObjectType}::"AssignedObjectType"
-          ELSE ip."assignedObjectType"
-        END,
-        "assignedObjectId" = CASE
-          WHEN ${entity.changes.interfaceId}
-          THEN ${entity.state.assignedObjectId}
-          ELSE ip."assignedObjectId"
-        END,
         "natInsideId" = CASE
           WHEN ${entity.changes.natInsideId}
           THEN ${entity.state.natInsideId}
@@ -352,8 +334,6 @@ export class IpAddressRepository extends BaseIpamRepository {
         ip."dnsName",
         ip."organizationId",
         ip."vrfId",
-        ip."assignedObjectType",
-        ip."assignedObjectId",
         ip."interfaceId",
         ip."natInsideId",
         ip."createdAt",

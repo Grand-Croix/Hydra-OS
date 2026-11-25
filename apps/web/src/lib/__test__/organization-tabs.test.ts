@@ -17,6 +17,16 @@ describe('visibleOrganizationTabs', () => {
     expect(visibleOrganizationTabs(allow('event-log:access')).map((tab) => tab.title)).toContain('Event Log');
   });
 
+  it('hides service users from a member without service-user:read', () => {
+    expect(visibleOrganizationTabs(allow('service-user:manage')).map((tab) => tab.title)).not.toContain(
+      'Service Users',
+    );
+  });
+
+  it('shows service users to a member holding service-user:read', () => {
+    expect(visibleOrganizationTabs(allow('service-user:read')).map((tab) => tab.title)).toContain('Service Users');
+  });
+
   it('leaves ungated tabs visible to a member with no permissions at all', () => {
     expect(visibleOrganizationTabs(denyAll).map((tab) => tab.title)).toEqual([
       'Members',
@@ -32,6 +42,7 @@ describe('visibleOrganizationTabs', () => {
       'Members',
       'Roles',
       'API Keys',
+      'Service Users',
       'Webhooks',
       'Event Log',
       'Settings',

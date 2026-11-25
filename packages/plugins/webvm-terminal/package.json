@@ -1,5 +1,6 @@
 {
   "name": "@hydrahost/plugin-webvm-terminal",
+  "private": true,
   "version": "0.1.0",
   "description": "Browser Linux terminal (WebVM/CheerpX) plugin. Adds a sidebar entry that opens a Debian VM running entirely in the browser in a popup window. The popup document is the only page served with COOP/COEP (cross-origin isolation for SharedArrayBuffer), so the main app, including payment iframes, is unaffected.",
   "license": "Apache-2.0",

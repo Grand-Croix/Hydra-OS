@@ -3,21 +3,17 @@ import { Inject, Injectable } from '@nestjs/common';
 
 import { GrantListResponseSchema, GrantRowSchema, type GrantRow } from '../schemas';
 
-function columns(prefix = ''): string {
-  return `
-  ${prefix}id,
-  ${prefix}zone_id            AS "zoneId",
-  ${prefix}requested_by       AS "requestedBy",
-  ${prefix}requested_by_email AS "requestedByEmail",
-  ${prefix}group_id           AS "groupId",
-  ${prefix}policy_id          AS "policyId",
-  ${prefix}setup_key_id       AS "setupKeyId",
-  ${prefix}created_at         AS "createdAt",
-  ${prefix}expires_at         AS "expiresAt",
-  ${prefix}revoked_at         AS "revokedAt"`;
-}
-
-const COLUMNS = columns();
+const COLUMNS = `
+  id,
+  zone_id            AS "zoneId",
+  requested_by       AS "requestedBy",
+  requested_by_email AS "requestedByEmail",
+  group_id           AS "groupId",
+  policy_id          AS "policyId",
+  setup_key_id       AS "setupKeyId",
+  created_at         AS "createdAt",
+  expires_at         AS "expiresAt",
+  revoked_at         AS "revokedAt"`;
 
 const TABLE = 'plugin_netbird_zone_access.grants';
 
@@ -50,16 +46,15 @@ export class GrantRepository {
     return GrantRowSchema.parse(rows[0]);
   }
 
-  async listActive(organizationId: string, zoneId?: string): Promise<GrantRow[]> {
-    const clauses = ['z."organizationId" = $1', 'g.revoked_at IS NULL', 'g.expires_at > now()'];
-    const params: unknown[] = [organizationId];
+  async listActive(zoneId?: string): Promise<GrantRow[]> {
+    const clauses = ['revoked_at IS NULL', 'expires_at > now()'];
+    const params: unknown[] = [];
     if (zoneId) {
       params.push(zoneId);
-      clauses.push(`g.zone_id = $${params.length}::uuid`);
+      clauses.push(`zone_id = $${params.length}::uuid`);
     }
     const rows = await this.db.$queryRawUnsafe<unknown[]>(
-      `SELECT ${columns('g.')} FROM ${TABLE} g JOIN "Zone" z ON z.id = g.zone_id::text ` +
-        `WHERE ${clauses.join(' AND ')} ORDER BY g.created_at DESC`,
+      `SELECT ${COLUMNS} FROM ${TABLE} WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC`,
       ...params,
     );
     return GrantListResponseSchema.parse(rows);

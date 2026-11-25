@@ -36,6 +36,10 @@ const LINK_REJECTION_MESSAGE =
 const SIGN_UP_REJECTION_MESSAGE =
   'Your account is not eligible for SSO sign-up. Ask an administrator for an invitation.';
 
+export const SSO_PROVISIONING_FAILED_CODE = 'SSO_PROVISIONING_FAILED';
+export const SSO_PROVISIONING_FAILED_MESSAGE =
+  'SSO sign-in could not be completed. Ask an administrator of your organization.';
+
 const FRESH_SIGNUP_WINDOW_MS = 60_000;
 
 const normalizeEmail = (email: string): string => email.trim().toLowerCase();
@@ -60,7 +64,18 @@ const hasPendingInvitation = async (
   return match !== null;
 };
 
-export const createSsoProvisionUserAdapter = (ssoProvisionUser?: SsoProvisionUser) => {
+// a failed read counts as strict, so an unknown mode never lets a sign-in through
+const isStrictProvider = async (prismaClient: PrismaClient, providerId: string): Promise<boolean> => {
+  try {
+    const provider = await prismaClient.ssoProvider.findUnique({ where: { providerId }, select: { strict: true } });
+    return provider?.strict === true;
+  } catch (error) {
+    console.error(`[sso-provisioning] could not read the mode of provider=${providerId}; treated as strict`, error);
+    return true;
+  }
+};
+
+export const createSsoProvisionUserAdapter = (prismaClient: PrismaClient, ssoProvisionUser?: SsoProvisionUser) => {
   return async (data: unknown): Promise<void> => {
     if (!ssoProvisionUser) return;
     const parsed = SsoProvisionDataSchema.parse(data);
@@ -75,7 +90,15 @@ export const createSsoProvisionUserAdapter = (ssoProvisionUser?: SsoProvisionUse
         claims: parsed.userInfo,
       });
     } catch (error) {
-      console.error('[sso-provisioning] provisioning failed; sign-in continues', error);
+      const who = `provider=${parsed.provider.providerId} user=${parsed.user.id} org=${parsed.provider.organizationId}`;
+      if (await isStrictProvider(prismaClient, parsed.provider.providerId)) {
+        console.error(`[sso-provisioning] provisioning failed; sign-in refused for a strict provider ${who}`, error);
+        throw new APIError('FORBIDDEN', {
+          code: SSO_PROVISIONING_FAILED_CODE,
+          message: SSO_PROVISIONING_FAILED_MESSAGE,
+        });
+      }
+      console.error(`[sso-provisioning] provisioning failed; sign-in continues ${who}`, error);
     }
   };
 };
@@ -105,7 +128,7 @@ export const assertSsoAccountCreationAllowed = async (prismaClient: PrismaClient
     throw new APIError('UNAUTHORIZED', { message: SIGN_UP_REJECTION_MESSAGE });
   }
   const emailDomain = user.email.split('@')[1];
-  if (!provider.domainVerifiedAt || !emailDomain || !domainMatches(emailDomain, provider.domain)) {
+  if (!provider.domainVerifiedAt || !emailDomain || !domainMatches(emailDomain, provider)) {
     return rejectIneligible(prismaClient, user);
   }
   const member = await prismaClient.member.findUnique({

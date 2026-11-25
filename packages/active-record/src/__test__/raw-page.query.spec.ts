@@ -199,6 +199,15 @@ describe('rawOrderBy', () => {
       'ORDER BY i."speed" DESC NULLS LAST, i."id" ASC',
     );
   });
+
+  it('resolves a relation-path sort through the relation aliases', () => {
+    expect(
+      rawOrderBy('g', { sort: 'vrf:asc' }, { ...config, sortableFields: { vrf: 'vrf.name' } }, [], { vrf: 'v' }).sql,
+    ).toBe('ORDER BY v."name" ASC, g."id" ASC');
+    expect(() => rawOrderBy('g', { sort: 'vrf:asc' }, { ...config, sortableFields: { vrf: 'vrf.name' } })).toThrow(
+      'No table alias for relation in pagination config: vrf',
+    );
+  });
 });
 
 describe('rawPageBounds', () => {

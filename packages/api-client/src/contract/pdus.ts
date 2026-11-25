@@ -52,9 +52,16 @@ export const pduRoutes = c.router({
     path: '/pdus/:deviceId',
     pathParams: DeviceIdParamSchema,
     body: UpdatePduRequestSchema,
-    responses: { ...authedErrorResponses, 200: PduSchema, 400: ErrorResponseSchema, 404: ErrorResponseSchema },
+    responses: {
+      ...authedErrorResponses,
+      200: PduSchema,
+      400: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+    },
     summary: 'Update PDU',
-    description: 'Updates the editable fields of a power distribution unit by its Device UUID.',
+    description:
+      'Updates the editable fields of a power distribution unit by its Device UUID. Accepts the shared device fields (name, serials, asset tag, status, model, zone) alongside the role fields; a serial or asset tag already on another live device returns 409.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   decommissionPdu: {

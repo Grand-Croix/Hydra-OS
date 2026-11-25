@@ -34,8 +34,8 @@ function renderCard(props: { ipAddressId?: string; address?: string; vrfId?: str
 }
 
 const prefixes = [
-  { id: 'p-wide', prefix: '10.0.0.0/8', vrfId: null, gatewayIpId: null },
-  { id: 'p-narrow', prefix: '10.0.0.0/24', vrfId: null, gatewayIpId: null },
+  { id: 'p-wide', prefix: '10.0.0.0/8', vrfId: null, gatewayIp: null },
+  { id: 'p-narrow', prefix: '10.0.0.0/24', vrfId: null, gatewayIp: null },
 ];
 
 const meta = { page: 1, pageSize: 100, totalItems: 1, totalPages: 1 };
@@ -89,7 +89,10 @@ describe('IpAddressGatewayCard render', () => {
     usePrefixesQuery.mockReturnValue({
       data: {
         status: 200,
-        body: { data: [{ id: 'p-narrow', prefix: '10.0.0.0/24', vrfId: null, gatewayIpId: 'ip1' }], meta },
+        body: {
+          data: [{ id: 'p-narrow', prefix: '10.0.0.0/24', vrfId: null, gatewayIp: { id: 'ip1', address: '10.0.0.5' } }],
+          meta,
+        },
       },
       isPending: false,
       isError: false,

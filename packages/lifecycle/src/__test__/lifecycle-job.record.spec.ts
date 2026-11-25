@@ -60,9 +60,9 @@ describe('LifecycleJobRecord transitions', () => {
   });
 
   it('fail(error): from RUNNING → FAILED and records the error; illegal from REQUESTED', () => {
-    const job = jobAt(LifecycleJobPhase.RUNNING).fail('bridge timeout');
+    const job = jobAt(LifecycleJobPhase.RUNNING).fail('zone controller timeout');
     expect(job.data.phase).toBe(LifecycleJobPhase.FAILED);
-    expect(job.data.error).toBe('bridge timeout');
+    expect(job.data.error).toBe('zone controller timeout');
     expect(() => jobAt(LifecycleJobPhase.REQUESTED).fail('x')).toThrow(IllegalPhaseTransitionError);
   });
 

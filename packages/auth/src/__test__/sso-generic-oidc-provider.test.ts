@@ -26,7 +26,7 @@ describe('generic oidc provider (fully compliant, no quirks)', () => {
     });
     const restore = provider.install();
 
-    // 1. Discovery -- the same call `OrganizationSsoService.discoverOrReject` makes when an admin registers a provider.
+    // 1. Discovery -- the same call `OrganizationSsoProviderWriter.discoverOrReject` makes when an admin registers a provider.
     const discover = createSsoOidcDiscovery({ trustAllOrigins: true });
     const discovered = await discover(ISSUER);
     expect(discovered).toMatchObject({

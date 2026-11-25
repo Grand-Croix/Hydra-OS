@@ -20,7 +20,7 @@ export function decryptStash(key: Buffer, blob: string, requestId: string): Buff
   return unwrapWithKek(key, blob, requestId);
 }
 
-// Reveal stash protocol shared by device and zone reveals: the bridge's reply is re-encrypted with a hub-only key,
+// Reveal stash protocol shared by device and zone reveals: the zone controller's reply is re-encrypted with a hub-only key,
 // AAD-bound to the request, and read back exactly once.
 export function revealStashKey(aadDeviceId: string, requestId: string): string {
   return `device-secret:reveal:${aadDeviceId}:${requestId}`;

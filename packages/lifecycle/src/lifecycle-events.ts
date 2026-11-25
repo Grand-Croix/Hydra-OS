@@ -1,4 +1,4 @@
-import type {} from '@hydrahost/plugin-sdk';
+import type { EventDevice } from '@hydrahost/plugin-sdk';
 import type { BillingFrequency, JobType, RequestSource } from '@repo/database';
 
 declare module '@hydrahost/plugin-sdk' {
@@ -12,6 +12,7 @@ declare module '@hydrahost/plugin-sdk' {
       organizationId: string | null;
       source: RequestSource;
       performedBy: string;
+      device: EventDevice | null;
     };
 
     'cluster.attached': {
@@ -49,8 +50,18 @@ declare module '@hydrahost/plugin-sdk' {
       message: string;
     };
 
-    'provision.completed': LifecycleOutcome;
-    'provision.failed': LifecycleOutcome & { error: string; customerNotified?: boolean };
+    /** Any job type reached COMPLETED; the per-type events below still fire alongside it. */
+    'lifecycle.completed': LifecycleOutcome & LifecycleTiming;
+    /** Any job type reached FAILED (aborted: false) or ABORTED (aborted: true). */
+    'lifecycle.failed': LifecycleOutcome &
+      LifecycleTiming & { aborted: boolean; reason: LifecycleFailureReason; error: string };
+
+    'provision.completed': LifecycleOutcome & LifecycleTiming;
+    'provision.failed': LifecycleOutcome & {
+      reason: LifecycleFailureReason;
+      error: string;
+      customerNotified?: boolean;
+    };
     'reprovision.completed': LifecycleOutcome;
     'deprovision.completed': LifecycleOutcome;
     'deprovision.failed': LifecycleOutcome & { error: string };
@@ -71,6 +82,7 @@ declare module '@hydrahost/plugin-sdk' {
       deviceId: string;
       deploymentName: string;
       delayMs: number;
+      device: EventDevice | null;
     };
 
     'provision.started': {
@@ -85,6 +97,7 @@ declare module '@hydrahost/plugin-sdk' {
       deviceName: string;
       deviceClass: string;
       supplierOrganizationId: string | null;
+      device: EventDevice | null;
     };
 
     'lifecycle.deferred': {
@@ -100,6 +113,7 @@ declare module '@hydrahost/plugin-sdk' {
       cause: 'gate' | 'fabric';
       /** Plugin id the host gate bus attested for a gate deferral; null for a fabric hold. */
       deferredBy: string | null;
+      device: EventDevice | null;
     };
   }
 }
@@ -110,6 +124,13 @@ interface LifecycleOutcome {
   deviceId: string | null;
   deploymentId: string | null;
   organizationId: string | null;
+  device: EventDevice | null;
 }
 
-export {};
+interface LifecycleTiming {
+  /** Dispatch to terminal; null when the job never dispatched or its record has no dispatch time. */
+  durationMs: number | null;
+}
+
+/** What ended a failed job: the hub's own dispatch, the bridge, an abort, or a watchdog or stuck-sweep deadline. */
+export type LifecycleFailureReason = 'dispatch_failed' | 'bridge_failed' | 'aborted' | 'deadline_exceeded';

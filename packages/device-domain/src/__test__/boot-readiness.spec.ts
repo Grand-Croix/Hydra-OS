@@ -2,7 +2,7 @@ import {
   type DeviceBootTrail,
   EMPTY_BOOT_HANDOFF,
   type PrefixDhcpConfig,
-  type ZoneBridgeDhcpHealth,
+  type ZoneControllerDhcpHealth,
 } from '@repo/api-client';
 import { BOOT_CODES, BOOT_STEP_BUDGET_MS } from '@repo/utils';
 import { describe, expect, it } from 'vitest';
@@ -32,6 +32,7 @@ const READY_CONFIG: PrefixDhcpConfig = {
   dhcpProxyAllowedMacs: [PXE_MAC],
   dhcpProxyPeerAuthoritative: true,
   dhcpRelayAgentIp: null,
+  gatewayIp: null,
 };
 
 const SAME_DEVICE: BootIdentity = { pxeDeviceId: 'device-1', bmcDeviceId: 'device-1' };
@@ -254,7 +255,7 @@ describe('deviceBootReadiness', () => {
     expect(out.evaluated).toEqual({ hubPrefix: false, bootTrail: false, bootedWithoutDhcp: false, gateway: false });
   });
 
-  it('flags a boot that reached the chain without a bridge decision and raises no trail finding', () => {
+  it('flags a boot that reached the chain without a zone controller decision and raises no trail finding', () => {
     const out = evaluate({
       trail: trail({
         trail: {
@@ -450,8 +451,8 @@ describe('zoneBootReadiness', () => {
   const CHECKED_AT = '2026-09-16T12:00:00.000Z';
   const answering = { isLeader: true, hydrated: true, answering: true, pxePortBound: true };
   const standby = { isLeader: false, hydrated: true, answering: false, pxePortBound: false };
-  const bridge = (over: Partial<ZoneBridgeDhcpHealth> = {}): ZoneBridgeDhcpHealth => ({
-    instanceId: 'bridge-a',
+  const zctrl = (over: Partial<ZoneControllerDhcpHealth> = {}): ZoneControllerDhcpHealth => ({
+    instanceId: 'zctrl-a',
     online: true,
     isLeader: true,
     dhcp: answering,
@@ -467,9 +468,21 @@ describe('zoneBootReadiness', () => {
     ...over,
   });
   const evaluateZone = (over: Partial<ZoneBootReadinessInput> = {}) =>
-    zoneBootReadiness({ zoneId: ZONE, bridges: [bridge()], prefixes: [primary()], checkedAt: CHECKED_AT, ...over });
+    zoneBootReadiness({ zoneId: ZONE, zctrls: [zctrl()], prefixes: [primary()], checkedAt: CHECKED_AT, ...over });
 
-  it('is ready when a bridge answers DHCP and the PRIMARY prefix has a gateway and a mode', () => {
+  it('reads the presence list from the deprecated key, so an old caller keeps working', () => {
+    const out = zoneBootReadiness({
+      zoneId: ZONE,
+      bridges: [zctrl()],
+      prefixes: [primary()],
+      checkedAt: CHECKED_AT,
+    });
+    expect(out.findings).toEqual([]);
+    expect(out.zoneServesDhcp).toBe(true);
+    expect(out.bridges).toHaveLength(1);
+  });
+
+  it('is ready when a zone controller answers DHCP and the PRIMARY prefix has a gateway and a mode', () => {
     const out = evaluateZone();
     expect(out.findings).toEqual([]);
     expect(out).toMatchObject({
@@ -492,9 +505,9 @@ describe('zoneBootReadiness', () => {
     expect(out.ready).toBe(false);
   });
 
-  it('raises PXE-117 on a gateway-less PRIMARY prefix when no online bridge answers DHCP', () => {
+  it('raises PXE-117 on a gateway-less PRIMARY prefix when no online zone controller answers DHCP', () => {
     const out = evaluateZone({
-      bridges: [bridge({ dhcp: standby, isLeader: false })],
+      zctrls: [zctrl({ dhcp: standby, isLeader: false })],
       prefixes: [primary({ gateway: null })],
     });
     expect(out.findings.map((f) => [f.code, f.source])).toEqual([
@@ -527,27 +540,27 @@ describe('zoneBootReadiness', () => {
   });
 
   it('reports health unknown with PXE-107, never PXE-105, when the presence predates the standby field', () => {
-    const out = evaluateZone({ bridges: [bridge({ dhcp: null })] });
+    const out = evaluateZone({ zctrls: [zctrl({ dhcp: null })] });
     expect(out.findings.map((f) => [f.code, f.source])).toEqual([['PXE-107', 'bridge-health']]);
     expect(out.zoneServesDhcp).toBeNull();
     expect(out.ready).toBe(true);
   });
 
-  it('lets one answering bridge outvote a bridge with no health report', () => {
-    const out = evaluateZone({ bridges: [bridge({ instanceId: 'old', dhcp: null, isLeader: false }), bridge()] });
+  it('lets one answering zone controller outvote a zone controller with no health report', () => {
+    const out = evaluateZone({ zctrls: [zctrl({ instanceId: 'old', dhcp: null, isLeader: false }), zctrl()] });
     expect(out.findings).toEqual([]);
     expect(out.zoneServesDhcp).toBe(true);
   });
 
-  it('raises PXE-105 when no bridge is online', () => {
-    const out = evaluateZone({ bridges: [bridge({ online: false })] });
+  it('raises PXE-105 when no zone controller is online', () => {
+    const out = evaluateZone({ zctrls: [zctrl({ online: false })] });
     expect(out.findings.map((f) => f.code)).toEqual(['PXE-105']);
     expect(out.zoneServesDhcp).toBe(false);
     expect(out.ready).toBe(false);
   });
 
-  it('reports the bridge health as not evaluated when the presence could not be read', () => {
-    const out = evaluateZone({ bridges: null });
+  it('reports the zone controller health as not evaluated when the presence could not be read', () => {
+    const out = evaluateZone({ zctrls: null });
     expect(out.findings.map((f) => f.code)).toEqual(['PXE-107']);
     expect(out.bridges).toEqual([]);
     expect(out.evaluated.bridgeHealth).toBe(false);

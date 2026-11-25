@@ -1,5 +1,6 @@
+import { Test } from '@nestjs/testing';
 import { OrganizationMembershipRole } from '@repo/database';
-import type { PrismaClient } from 'src/prisma/prisma.client';
+import { PrismaClient } from 'src/prisma/prisma.client';
 import { describe, expect, it, vi } from 'vitest';
 import { OrganizationMembershipsRepository } from '../organization-members.repository';
 
@@ -113,7 +114,7 @@ describe('OrganizationMembershipsRepository member-list user projection', () => 
     await repo.findByOrganizationId('org-1');
 
     expect(findMany).toHaveBeenCalledWith({
-      where: { organizationId: 'org-1', deletedAt: null },
+      where: { organizationId: 'org-1', deletedAt: null, user: { kind: 'Human' } },
       include: { user: { select: { id: true, email: true, name: true, image: true } } },
     });
 
@@ -136,6 +137,46 @@ describe('OrganizationMembershipsRepository member-list user projection', () => 
     for (const field of redactedUserFields) {
       expect(userSelect).not.toHaveProperty(field);
     }
+  });
+});
+
+describe('OrganizationMembershipsRepository keeps service users off people-facing reads', () => {
+  async function repositoryOver(member: object) {
+    const moduleRef = await Test.createTestingModule({
+      providers: [OrganizationMembershipsRepository, { provide: PrismaClient, useValue: { member } }],
+    }).compile();
+    return moduleRef.get(OrganizationMembershipsRepository);
+  }
+
+  it('lists and counts only human members', async () => {
+    const findMany = vi.fn().mockResolvedValue([]);
+    const count = vi.fn().mockResolvedValue(0);
+    const repo = await repositoryOver({ findMany, count });
+
+    await repo.findByOrganizationIdPaginated('org-1', { page: 1, search: 'svc' });
+
+    const where = findMany.mock.calls[0][0].where;
+    expect(where).toMatchObject({ organizationId: 'org-1', deletedAt: null, user: { kind: 'Human' } });
+    expect(count).toHaveBeenCalledWith({ where });
+  });
+
+  const lookups: Array<'findByIdAndOrganizationId' | 'findByIdAndOrganizationIdLean'> = [
+    'findByIdAndOrganizationId',
+    'findByIdAndOrganizationIdLean',
+  ];
+
+  it.each(lookups)('%s matches only a human membership', async (method) => {
+    const findUnique = vi.fn().mockResolvedValue(null);
+    const repo = await repositoryOver({ findUnique });
+
+    await expect(repo[method]('mem-1', 'org-1')).resolves.toBeNull();
+
+    expect(findUnique.mock.calls[0][0].where).toEqual({
+      id: 'mem-1',
+      organizationId: 'org-1',
+      deletedAt: null,
+      user: { kind: 'Human' },
+    });
   });
 });
 
@@ -170,6 +211,7 @@ describe('OrganizationMembershipsRepository owner-transfer eligibility', () => {
             },
           },
           user: {
+            kind: 'Human',
             OR: [{ banned: false }, { banExpires: { lte: expect.any(Date) } }],
           },
         },

@@ -46,7 +46,7 @@ describe('resolveApiKeySource', () => {
     });
   });
 
-  it('reads BROKKR_API_KEY when --api-key has no inline value (no warning)', () => {
+  it('reads HYDRAOS_API_KEY when --api-key has no inline value (no warning)', () => {
     const result = resolveApiKeySource(true, 'env-key');
     expect(result).toEqual({ source: 'env', key: 'env-key' });
     expect('warnArgvExposure' in result).toBe(false);
@@ -60,7 +60,7 @@ describe('resolveApiKeySource', () => {
     });
   });
 
-  it('trims whitespace from BROKKR_API_KEY and ignores an all-whitespace value', () => {
+  it('trims whitespace from HYDRAOS_API_KEY and ignores an all-whitespace value', () => {
     expect(resolveApiKeySource(true, '  padded-key  ')).toEqual({ source: 'env', key: 'padded-key' });
     expect(resolveApiKeySource(true, '   ')).toEqual({ source: 'prompt' });
   });
@@ -158,7 +158,7 @@ describe('brokkr login', () => {
   beforeEach(() => {
     vi.unstubAllEnvs();
     delete process.env['BROKKR_BRIDGE'];
-    delete process.env['BROKKR_API_KEY'];
+    delete process.env['HYDRAOS_API_KEY'];
     saveConfig({ activeEnv: 'local', environments: { local: { apiUrl: 'http://localhost:3000' } } });
     invalidateConfigCache();
     invalidateSessionCaches();

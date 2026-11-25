@@ -2,6 +2,7 @@ import {
   applyDecorators,
   type CanActivate,
   type ExecutionContext,
+  Header,
   HttpException,
   HttpStatus,
   Inject,
@@ -14,6 +15,16 @@ import {
 import { PLUGIN_RATE_LIMITER, type PluginRateLimiter, type PluginRateLimitPolicy } from './plugin-rate-limiter';
 
 export const PublicRoute = () => SetMetadata('isPublic', true);
+
+/** The marker key of a secret body. The hub sends no `ETag` and never answers 304 for it. @experimental */
+export const SECRET_RESPONSE = Symbol.for('@hydrahost/plugin-sdk/SECRET_RESPONSE');
+
+/** Marks a secret body and sets `Cache-Control: private, no-store, no-cache, must-revalidate`. @experimental */
+export const SecretResponse = (): MethodDecorator =>
+  applyDecorators(
+    SetMetadata(SECRET_RESPONSE, true),
+    Header('Cache-Control', 'private, no-store, no-cache, must-revalidate'),
+  );
 
 export { PLUGIN_OPERATOR_ADMIN_ORG, PluginOperatorGuard } from './operator-guard';
 

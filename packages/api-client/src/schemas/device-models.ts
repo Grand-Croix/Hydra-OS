@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AirflowSchema } from './cdus';
 import { PaginationQuerySchema, createPaginatedResponseSchema } from './pagination';
 import { DeviceRoleCountSchema, ManufacturerSummarySchema } from './summaries';
 
@@ -12,6 +13,7 @@ export const DeviceModelSchema = z.object({
   isFullDepth: z.boolean().describe('Whether the device occupies the full depth of a rack'),
   heightU: z.number().int().nullable().describe('Height in rack units'),
   maxPowerW: z.number().int().nullable().describe('Maximum power draw in watts'),
+  airflow: AirflowSchema.nullable().describe('Direction air moves through the chassis; null when unknown'),
   deviceCount: z.number().int().nonnegative().describe('Live devices of this model, across every role'),
   createdAt: z.coerce.date().describe('Creation timestamp'),
   updatedAt: z.coerce.date().describe('Last update timestamp'),
@@ -33,6 +35,7 @@ export const CreateDeviceModelRequestSchema = z.object({
   isFullDepth: z.boolean().optional().describe('Whether the device occupies the full depth of a rack'),
   heightU: z.number().int().min(0).max(1000).nullable().optional().describe('Height in rack units'),
   maxPowerW: z.number().int().min(0).nullable().optional().describe('Maximum power draw in watts'),
+  airflow: AirflowSchema.nullable().optional().describe('Direction air moves through the chassis; null clears it'),
 });
 export type CreateDeviceModelRequest = z.infer<typeof CreateDeviceModelRequestSchema>;
 

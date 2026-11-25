@@ -1,203 +1,134 @@
-import { IpamPrefix } from '@repo/api-client';
-import type { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
-import type { DhcpConfigRedisWriterService } from 'src/brokkr-bridge/dhcp/dhcp-config-redis-writer.service';
-import type { DhcpDerivationService } from 'src/brokkr-bridge/dhcp/dhcp-derivation.service';
-import type { DhcpLeaseReaderService } from 'src/brokkr-bridge/dhcp/dhcp-lease-reader.service';
-import { VrrpRedisWriterService } from 'src/brokkr-bridge/vrrp/vrrp-redis-writer.service';
+import type { UpdatePrefixDhcpConfig } from '@repo/api-client';
 import { ContextService } from 'src/common/context/context.service';
+import type { GatewayRepository } from 'src/ipam/gateway/gateway.repository';
 import { LoggerService } from 'src/logger/logger.service';
+import type { DhcpConfigPublisherService } from 'src/zctrl/dhcp/dhcp-config-publisher.service';
+import type { DhcpConfigRedisWriterService } from 'src/zctrl/dhcp/dhcp-config-redis-writer.service';
+import type { DhcpDerivationService } from 'src/zctrl/dhcp/dhcp-derivation.service';
+import type { DhcpLeaseReaderService } from 'src/zctrl/dhcp/dhcp-lease-reader.service';
+import { VrrpRedisWriterService } from 'src/zctrl/vrrp/vrrp-redis-writer.service';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PrefixRepository } from '../prefix.repository';
+import type { PrefixRepository } from '../prefix.repository';
 import { PrefixService } from '../prefix.service';
 
 const PREFIX_ID = 'prefix-1';
-const ZONE_ID = '99999999-0000-0000-0000-000000000000';
-const OLD_GW = 'gw-ip-old';
 const NEW_GW = 'gw-ip-new';
-const VRF_ID = 'vrf-1';
-const FAKE_TX = { queryRaw: vi.fn(), executeRaw: vi.fn(), createChangelog: vi.fn() };
+const BAD_GW = 'gw-ip-bad';
 
-function makePrefix(overrides?: Partial<IpamPrefix>): IpamPrefix {
-  return {
-    id: PREFIX_ID,
-    prefix: '10.0.1.0/24',
-    status: 'ACTIVE',
-    role: null,
-    organizationId: 'org-1',
-    vrfId: null,
-    parentId: null,
-    vlanId: null,
-    gatewayIpId: null,
-    vrrpVipId: null,
-    prefixRoleId: null,
-    description: null,
-    associatedPrefixId: null,
-    bondParameters: null,
-    zoneId: ZONE_ID,
-    createdAt: new Date(0),
-    updatedAt: new Date(0),
-    deletedAt: null,
-    ...overrides,
-  };
-}
-
-describe('PrefixService gateway record sync', () => {
+describe('PrefixService gateway (Gateway-table backed)', () => {
   const repo = {
     restore: vi.fn(),
-    ensureVrf: vi.fn(),
-    ensureZone: vi.fn(),
-    ensurePrefixRole: vi.fn(),
-    ensureGateway: vi.fn(),
-    getDhcpConfig: vi.fn(),
-    getDnsOverride: vi.fn(),
-    updateWithConflictGuard: vi.fn(),
-    persistUnderLock: vi.fn(),
-    save: vi.fn(),
-    replacePrefixVrrpBindings: vi.fn(),
-    syncGatewayRecordOnSet: vi.fn(),
-    syncGatewayRecordOnClear: vi.fn(),
+    validatePrefixGatewayRequest: vi.fn(),
+    publishOrClearDhcpAtom: vi.fn(),
+    requireLiveZone: vi.fn().mockResolvedValue(undefined),
+    getAssociatedPrefixId: vi.fn().mockResolvedValue(null),
+    updateDhcpConfigUnderZoneLock: vi.fn(),
+    resolveGatewayIpId: vi.fn(),
+    resolvePrefixGatewayIp: vi.fn(),
+  };
+  const gatewayRepo = {
+    upsertForPrefix: vi.fn(),
+    deletePrimaryForPrefix: vi.fn(),
   };
   const contextService = { requirePermission: vi.fn(), organizationId: 'org-1' };
-  const vrrpWriter = { set: vi.fn(), clear: vi.fn() };
-  const dhcpWriter = { set: vi.fn(), clear: vi.fn() };
-  const dhcpPublisher = { republishOne: vi.fn() };
-  const dhcpLeaseReader = { listLeasesForPrefix: vi.fn() };
-  const dhcpDerivation = { listReservationsForPrefix: vi.fn() };
-  const dnsPublisher = {
-    publishPrefixDnsOverride: vi.fn(),
-    clearPrefixDnsOverride: vi.fn(),
-  };
-  const logger = { log: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const dhcpPublisher = { republishOne: vi.fn().mockResolvedValue(true) };
   const service = new PrefixService(
     repo as unknown as PrefixRepository,
+    gatewayRepo as unknown as GatewayRepository,
     contextService as unknown as ContextService,
-    vrrpWriter as unknown as VrrpRedisWriterService,
-    dhcpWriter as unknown as DhcpConfigRedisWriterService,
+    {} as VrrpRedisWriterService,
+    {} as DhcpConfigRedisWriterService,
     dhcpPublisher as unknown as DhcpConfigPublisherService,
-    dhcpLeaseReader as unknown as DhcpLeaseReaderService,
-    dhcpDerivation as unknown as DhcpDerivationService,
-    dnsPublisher as never,
-    logger as unknown as LoggerService,
+    {} as DhcpLeaseReaderService,
+    {} as DhcpDerivationService,
+    {} as never,
+    { log: vi.fn(), warn: vi.fn(), error: vi.fn() } as unknown as LoggerService,
     {} as never,
   );
 
   beforeEach(() => {
     vi.clearAllMocks();
-    repo.ensureVrf.mockResolvedValue(undefined);
-    repo.ensureZone.mockResolvedValue(undefined);
-    repo.ensurePrefixRole.mockResolvedValue(undefined);
-    repo.getDhcpConfig.mockResolvedValue({ dhcpMode: null, dhcpRelayAgentIp: null });
-    repo.getDnsOverride.mockResolvedValue({ serveDns: null, upstreamOverride: [] });
-    repo.updateWithConflictGuard.mockImplementation(async (entity, _before, _vrfChanged, afterSave) => {
-      const row = entity.state as IpamPrefix;
-      if (afterSave) await afterSave(row, FAKE_TX);
-      return row;
-    });
-    repo.persistUnderLock.mockImplementation(async (entity, _before, afterSave) => {
-      const row = entity.state as IpamPrefix;
-      if (afterSave) await afterSave(row, FAKE_TX);
-      return row;
-    });
-    repo.syncGatewayRecordOnSet.mockResolvedValue({ action: 'created', customRowPreserved: false });
-    repo.syncGatewayRecordOnClear.mockResolvedValue({ action: 'removed', customRowPreserved: false });
-    dhcpPublisher.republishOne.mockResolvedValue(true);
+    repo.restore.mockResolvedValue({ id: PREFIX_ID });
+    gatewayRepo.upsertForPrefix.mockResolvedValue({});
+    gatewayRepo.deletePrimaryForPrefix.mockResolvedValue(undefined);
   });
   afterEach(() => vi.restoreAllMocks());
 
-  it('setPrefixGateway upserts the Gateway record in the prefix-update tx', async () => {
-    repo.restore.mockResolvedValue(makePrefix({ gatewayIpId: null }));
+  it('setPrefixGateway validates first, then upserts the primary Gateway row', async () => {
+    repo.validatePrefixGatewayRequest.mockResolvedValue({ valid: true });
 
     await service.setPrefixGateway(PREFIX_ID, NEW_GW);
 
-    expect(repo.updateWithConflictGuard).toHaveBeenCalledTimes(1);
-    expect(repo.syncGatewayRecordOnSet).toHaveBeenCalledWith(PREFIX_ID, NEW_GW, null, null, FAKE_TX);
-    expect(repo.syncGatewayRecordOnClear).not.toHaveBeenCalled();
+    expect(repo.validatePrefixGatewayRequest).toHaveBeenCalledWith({ prefixId: PREFIX_ID, gatewayIpId: NEW_GW });
+    expect(gatewayRepo.upsertForPrefix).toHaveBeenCalledWith(PREFIX_ID, NEW_GW, 'org-1');
+    expect(gatewayRepo.deletePrimaryForPrefix).not.toHaveBeenCalled();
+    expect(repo.restore).toHaveBeenCalledWith(PREFIX_ID);
   });
 
-  it('setPrefixGateway on change passes the previous gateway ip and the prefix vrf', async () => {
-    repo.restore.mockResolvedValue(makePrefix({ gatewayIpId: OLD_GW, vrfId: VRF_ID }));
+  it('setPrefixGateway rejects an invalid gateway before any Gateway write', async () => {
+    repo.validatePrefixGatewayRequest.mockResolvedValue({ valid: false, reason: 'not inside prefix' });
 
-    await service.setPrefixGateway(PREFIX_ID, NEW_GW);
-
-    expect(repo.syncGatewayRecordOnSet).toHaveBeenCalledWith(PREFIX_ID, NEW_GW, OLD_GW, VRF_ID, FAKE_TX);
+    await expect(service.setPrefixGateway(PREFIX_ID, BAD_GW)).rejects.toMatchObject({ status: 400 });
+    expect(gatewayRepo.upsertForPrefix).not.toHaveBeenCalled();
   });
 
-  it('clearPrefixGateway removes the auto-managed Gateway record in the same tx', async () => {
-    repo.restore.mockResolvedValue(makePrefix({ gatewayIpId: OLD_GW }));
-
+  it('clearPrefixGateway deletes the primary Gateway row', async () => {
     await service.clearPrefixGateway(PREFIX_ID);
 
-    expect(repo.persistUnderLock).toHaveBeenCalledTimes(1);
-    expect(repo.syncGatewayRecordOnClear).toHaveBeenCalledWith(PREFIX_ID, OLD_GW, FAKE_TX);
-    expect(repo.syncGatewayRecordOnSet).not.toHaveBeenCalled();
+    expect(gatewayRepo.deletePrimaryForPrefix).toHaveBeenCalledWith(PREFIX_ID, 'org-1');
+    expect(gatewayRepo.upsertForPrefix).not.toHaveBeenCalled();
   });
 
-  it('updatePrefix with a new gatewayIpId syncs the Gateway record', async () => {
-    repo.restore.mockResolvedValue(makePrefix({ gatewayIpId: null }));
+  describe('updateDhcpConfig gatewayIp', () => {
+    const input: UpdatePrefixDhcpConfig = {
+      dhcpMode: 'AUTHORITATIVE',
+      dhcpLeaseTtlSeconds: 3600,
+      ipxeBuildTarget: 'IPXE',
+      dhcpOptions: [],
+      dhcpProxyAllowedMacs: [],
+      dhcpProxyPeerAuthoritative: false,
+      dhcpRelayAgentIp: null,
+    };
 
-    await service.updatePrefix(PREFIX_ID, { gatewayIpId: NEW_GW } as never);
+    beforeEach(() => {
+      repo.restore.mockResolvedValue({
+        id: PREFIX_ID,
+        zoneId: 'zone-1',
+        prefix: '10.0.1.0/24',
+        role: 'COMMON',
+        status: 'ACTIVE',
+      });
+      // The prefix-row write never sees the Gateway table, so it reports no gateway.
+      repo.updateDhcpConfigUnderZoneLock.mockResolvedValue({ ...input, gatewayIp: null });
+      repo.resolveGatewayIpId.mockResolvedValue(NEW_GW);
+    });
 
-    expect(repo.syncGatewayRecordOnSet).toHaveBeenCalledWith(PREFIX_ID, NEW_GW, null, null, FAKE_TX);
-  });
+    it('returns the gateway it just set, not the pre-write value', async () => {
+      repo.resolvePrefixGatewayIp.mockResolvedValue('10.0.1.77');
 
-  it('updatePrefix changing the gatewayIpId passes the previous value', async () => {
-    repo.restore.mockResolvedValue(makePrefix({ gatewayIpId: OLD_GW }));
+      const result = await service.updateDhcpConfig(PREFIX_ID, { ...input, gatewayIp: '10.0.1.77' });
 
-    await service.updatePrefix(PREFIX_ID, { gatewayIpId: NEW_GW } as never);
+      expect(gatewayRepo.upsertForPrefix).toHaveBeenCalledWith(PREFIX_ID, NEW_GW, 'org-1');
+      expect(result.gatewayIp).toBe('10.0.1.77');
+    });
 
-    expect(repo.syncGatewayRecordOnSet).toHaveBeenCalledWith(PREFIX_ID, NEW_GW, OLD_GW, null, FAKE_TX);
-  });
+    it('returns the surviving secondary gateway after a null clear, as the read does', async () => {
+      repo.resolvePrefixGatewayIp.mockResolvedValue('10.0.1.150');
 
-  it('updatePrefix clearing the gatewayIpId removes the auto-managed record', async () => {
-    repo.restore.mockResolvedValue(makePrefix({ gatewayIpId: OLD_GW }));
+      const result = await service.updateDhcpConfig(PREFIX_ID, { ...input, gatewayIp: null });
 
-    await service.updatePrefix(PREFIX_ID, { gatewayIpId: null } as never);
+      expect(gatewayRepo.deletePrimaryForPrefix).toHaveBeenCalledWith(PREFIX_ID, 'org-1');
+      expect(result.gatewayIp).toBe('10.0.1.150');
+    });
 
-    expect(repo.syncGatewayRecordOnClear).toHaveBeenCalledWith(PREFIX_ID, OLD_GW, FAKE_TX);
-    expect(repo.syncGatewayRecordOnSet).not.toHaveBeenCalled();
-  });
+    it('returns the unchanged gateway when gatewayIp is omitted', async () => {
+      repo.resolvePrefixGatewayIp.mockResolvedValue('10.0.1.77');
 
-  it('updatePrefix with an unchanged gatewayIpId does not sync', async () => {
-    repo.restore.mockResolvedValue(makePrefix({ gatewayIpId: OLD_GW }));
+      const result = await service.updateDhcpConfig(PREFIX_ID, input);
 
-    await service.updatePrefix(PREFIX_ID, { gatewayIpId: OLD_GW } as never);
-
-    expect(repo.syncGatewayRecordOnSet).not.toHaveBeenCalled();
-    expect(repo.syncGatewayRecordOnClear).not.toHaveBeenCalled();
-  });
-
-  it('updatePrefix without gatewayIpId in the input does not sync', async () => {
-    repo.restore.mockResolvedValue(makePrefix({ gatewayIpId: OLD_GW }));
-
-    await service.updatePrefix(PREFIX_ID, { status: 'RESERVED' } as never);
-
-    expect(repo.syncGatewayRecordOnSet).not.toHaveBeenCalled();
-    expect(repo.syncGatewayRecordOnClear).not.toHaveBeenCalled();
-  });
-
-  it('setPrefixGateway logs when an operator-customized row is preserved', async () => {
-    repo.restore.mockResolvedValue(makePrefix({ gatewayIpId: OLD_GW }));
-    repo.syncGatewayRecordOnSet.mockResolvedValue({ action: 'created', customRowPreserved: true });
-
-    await service.setPrefixGateway(PREFIX_ID, NEW_GW);
-
-    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('operator-customized'));
-  });
-
-  it('clearPrefixGateway logs when an operator-customized row is preserved', async () => {
-    repo.restore.mockResolvedValue(makePrefix({ gatewayIpId: OLD_GW }));
-    repo.syncGatewayRecordOnClear.mockResolvedValue({ action: 'noop', customRowPreserved: true });
-
-    await service.clearPrefixGateway(PREFIX_ID);
-
-    expect(logger.log).toHaveBeenCalledWith(expect.stringContaining('operator-customized'));
-  });
-
-  it('setPrefixGateway does not log preservation on a clean sync', async () => {
-    repo.restore.mockResolvedValue(makePrefix({ gatewayIpId: null }));
-
-    await service.setPrefixGateway(PREFIX_ID, NEW_GW);
-
-    expect(logger.log).not.toHaveBeenCalledWith(expect.stringContaining('operator-customized'));
+      expect(gatewayRepo.upsertForPrefix).not.toHaveBeenCalled();
+      expect(gatewayRepo.deletePrimaryForPrefix).not.toHaveBeenCalled();
+      expect(result.gatewayIp).toBe('10.0.1.77');
+    });
   });
 });

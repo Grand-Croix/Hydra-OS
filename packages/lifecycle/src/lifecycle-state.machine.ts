@@ -16,8 +16,8 @@ export const ALLOWED_TRANSITIONS: Record<LifecycleJobPhase, readonly LifecycleJo
     LifecycleJobPhase.ABORTED,
   ],
   [LifecycleJobPhase.DEFERRED]: [LifecycleJobPhase.AUTHORIZING, LifecycleJobPhase.ABORTED],
-  // DISPATCHED/RUNNING → ABORTED is the operator cancel: the bridge ends a cancelled wait without a notification,
-  // so the hub records the terminal phase itself
+  // DISPATCHED/RUNNING → ABORTED is the operator cancel: the zone controller ends a cancelled wait
+  // without a notification, so the hub records the terminal phase itself
   [LifecycleJobPhase.DISPATCHED]: [
     LifecycleJobPhase.RUNNING,
     LifecycleJobPhase.SCHEDULED,
@@ -61,7 +61,9 @@ export function assertTransition(from: LifecycleJobPhase | undefined, to: Lifecy
   }
 }
 
-export type BridgeEventType = 'stage_changed' | 'job_failed' | 'job_completed' | 'job_blocked';
+export type ZoneControllerEventType = 'stage_changed' | 'job_failed' | 'job_completed' | 'job_blocked';
+/** @deprecated Use `ZoneControllerEventType`. */
+export type BridgeEventType = ZoneControllerEventType;
 
 const AWAITS_PHONE_HOME: ReadonlySet<JobType> = new Set([JobType.Provision, JobType.Reprovision]);
 
@@ -79,7 +81,7 @@ export type SystemSagaName =
   | 'enrich_via_pxe'
   | 'gpu_validation';
 
-/** Bridge sagas the hub starts without an actor, deployment or gate; their outcome never writes the device's lifecycle or power status. Each wire saga name is declared here once for the dispatching services and the results consumer. */
+/** Zone controller sagas the hub starts without an actor, deployment or gate; their outcome never writes the device's lifecycle or power status. Each wire saga name is declared here once for the dispatching services and the results consumer. */
 export const SYSTEM_JOB_SAGAS = {
   [JobType.InventoryCollection]: 'inventory_collection',
   [JobType.Benchmarks]: 'benchmarks',
@@ -101,7 +103,7 @@ const PRE_RUNNING: ReadonlySet<LifecycleJobPhase> = new Set([
 export function nextPhaseForBridge(
   jobType: JobType,
   current: LifecycleJobPhase,
-  eventType: BridgeEventType,
+  eventType: ZoneControllerEventType,
   status: string,
   stepName: string,
 ): LifecycleJobPhase | null {

@@ -1,12 +1,13 @@
-import { IpamPrefix } from '@repo/api-client';
 import { BadRequestException } from '@nestjs/common';
-import type { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
-import type { DhcpConfigRedisWriterService } from 'src/brokkr-bridge/dhcp/dhcp-config-redis-writer.service';
-import type { DhcpDerivationService } from 'src/brokkr-bridge/dhcp/dhcp-derivation.service';
-import type { DhcpLeaseReaderService } from 'src/brokkr-bridge/dhcp/dhcp-lease-reader.service';
-import { VrrpRedisWriterService } from 'src/brokkr-bridge/vrrp/vrrp-redis-writer.service';
+import { IpamPrefix } from '@repo/api-client';
 import { ContextService } from 'src/common/context/context.service';
+import type { GatewayRepository } from 'src/ipam/gateway/gateway.repository';
 import { LoggerService } from 'src/logger/logger.service';
+import type { DhcpConfigPublisherService } from 'src/zctrl/dhcp/dhcp-config-publisher.service';
+import type { DhcpConfigRedisWriterService } from 'src/zctrl/dhcp/dhcp-config-redis-writer.service';
+import type { DhcpDerivationService } from 'src/zctrl/dhcp/dhcp-derivation.service';
+import type { DhcpLeaseReaderService } from 'src/zctrl/dhcp/dhcp-lease-reader.service';
+import { VrrpRedisWriterService } from 'src/zctrl/vrrp/vrrp-redis-writer.service';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrefixRepository } from '../prefix.repository';
 import { PrefixService } from '../prefix.service';
@@ -26,7 +27,6 @@ function makePrefix(overrides?: Partial<IpamPrefix>): IpamPrefix {
     vrfId: null,
     parentId: null,
     vlanId: null,
-    gatewayIpId: null,
     vrrpVipId: null,
     prefixRoleId: null,
     description: null,
@@ -81,6 +81,7 @@ describe('PrefixService DHCP auto-enable on PRIMARY/MANAGEMENT role', () => {
   const logger = { log: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const service = new PrefixService(
     repo as unknown as PrefixRepository,
+    {} as GatewayRepository,
     contextService as unknown as ContextService,
     vrrpWriter as unknown as VrrpRedisWriterService,
     dhcpWriter as unknown as DhcpConfigRedisWriterService,

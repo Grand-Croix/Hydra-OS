@@ -51,7 +51,7 @@ describe('TargetRegistry', () => {
     expect(registry.list()).toEqual([]);
   });
 
-  it('tierOf returns the pushed tier, and null for a device the bridge has no outcome for yet', () => {
+  it('tierOf returns the pushed tier, and null for a device the zone controller has no outcome for yet', () => {
     const registry = new TargetRegistry();
     registry.upsert({ device_id: 'a', monitoring_tier: 'unauthorized' });
     registry.upsert({ device_id: 'b' });

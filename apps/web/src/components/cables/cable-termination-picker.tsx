@@ -1,12 +1,12 @@
 import { DcimCableTerminationTypeSchema } from '@repo/api-client';
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
-import { FormCombobox } from '@repo/ui/form/form-combobox';
 import { FormSelect } from '@repo/ui/form/form-select';
 import { sentenceCase } from '@repo/utils';
+import { keepPreviousData } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import type { Control, FieldValues, Path } from 'react-hook-form';
 import { useWatch } from 'react-hook-form';
-import { CircuitCombobox, CircuitSideCombobox, DeviceCombobox } from '~/components/fk-comboboxes';
+import { CircuitCombobox, CircuitSideCombobox, DeviceCombobox, SearchFkCombobox } from '~/components/fk-comboboxes';
 import { tsr } from '~/lib/api';
 
 const TERMINATION_TYPE_OPTIONS = DcimCableTerminationTypeSchema.options.map((value) => ({
@@ -14,22 +14,13 @@ const TERMINATION_TYPE_OPTIONS = DcimCableTerminationTypeSchema.options.map((val
   label: sentenceCase(value),
 }));
 
-function PortCombobox<T extends FieldValues>({
-  control,
-  name,
-  deviceId,
-  terminationType,
-}: {
-  control: Control<T>;
-  name: Path<T>;
-  deviceId?: string;
-  terminationType?: string;
-}) {
+function usePortOptions(terminationType: string | undefined, deviceId: string | undefined, search: string) {
   const on = (t: string) => terminationType === t && !!deviceId;
   const q = (type: string) => ({
-    queryKey: ['cable-port', type, deviceId],
-    queryData: { query: { deviceId, pageSize: 100 } },
+    queryKey: ['cable-port', type, deviceId, search],
+    queryData: { query: { deviceId, search: search || undefined, pageSize: 100 } },
     enabled: on(type),
+    placeholderData: keepPreviousData,
   });
 
   const iface = tsr.listDcimInterfaces.useQuery(q('INTERFACE'));
@@ -57,15 +48,31 @@ function PortCombobox<T extends FieldValues>({
     REAR_PORT:
       rearPort.data?.status === 200 ? rearPort.data.body.data.map((p) => ({ value: p.id, label: p.name })) : [],
   };
-  const options = terminationType ? (optionMap[terminationType] ?? []) : [];
+  return terminationType ? (optionMap[terminationType] ?? []) : [];
+}
 
+function PortCombobox<T extends FieldValues>({
+  control,
+  name,
+  deviceId,
+  terminationType,
+}: {
+  control: Control<T>;
+  name: Path<T>;
+  deviceId?: string;
+  terminationType?: string;
+}) {
+  function usePortOptionsForEnd(search: string) {
+    return usePortOptions(terminationType, deviceId, search);
+  }
   const ready = !!deviceId && !!terminationType;
   return (
-    <FormCombobox
+    <SearchFkCombobox
+      key={`${terminationType}:${deviceId}`}
       control={control}
       name={name}
       label="Port"
-      options={options}
+      useOptions={usePortOptionsForEnd}
       disabled={!ready}
       placeholder={ready ? 'Select a port' : 'Select a device and port type first'}
       emptyMessage="No matching ports on this device"

@@ -27,15 +27,15 @@ export class BuildService {
       this.runner.emit(run, `[build] repo=${repoPath}\n`);
       const steps: Array<{ label: string; cmd: string; args: string[]; cwd?: string }> = [
         {
-          label: 'pnpm --filter @repo/bridge-agent-protocol build',
+          label: 'pnpm --filter @repo/zctrl-agent-protocol build',
           cmd: 'pnpm',
-          args: ['--filter', '@repo/bridge-agent-protocol', 'build'],
+          args: ['--filter', '@repo/zctrl-agent-protocol', 'build'],
           cwd: repoPath,
         },
         {
-          label: 'pnpm --filter bridge-agent build',
+          label: 'pnpm --filter zctrl-agent build',
           cmd: 'pnpm',
-          args: ['--filter', 'bridge-agent', 'build'],
+          args: ['--filter', 'zctrl-agent', 'build'],
           cwd: repoPath,
         },
         {

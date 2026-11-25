@@ -1,5 +1,5 @@
 import type { Server } from '@repo/api-client';
-import type { DiagnosticDevice } from '@repo/domain-ui/components/diagnostic-header-lines';
+import type { DiagnosticDevice } from '@repo/domain-ui/components/diagnostic-header-facts';
 
 export type DiagnosticServer = Pick<Server, 'id' | 'name' | 'dcim' | 'status' | 'zoneId' | 'zoneName' | 'networking'>;
 

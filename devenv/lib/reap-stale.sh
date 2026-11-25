@@ -3,7 +3,7 @@
 # `task up` is clean. Two classes — both devenv-supervised processes; the simulator FLEET plane
 # (ipmi_sim / sushy / socket_vmnet + libvirt domains) is torn down by the engine's `local.fleet
 # down`/`nuke`, not here:
-#   1. orphaned prod hub/spoke build — a detached `apps/{api,bridge}/dist/main` reparented to PID 1
+#   1. orphaned prod hub/spoke build — a detached `apps/{api,zctrl}/dist/main` reparented to PID 1
 #      (a prior `pnpm start:prod` / crashed supervisor) squatting :3000/:8000; the EADDRINUSE that
 #      blocks preflight.
 #   2. a leftover session `virtqemud` — `process-compose down` stops the supervised one; a crashed/
@@ -139,22 +139,22 @@ cwd_owned_by() { # <cwd> <root> → 0 if cwd belongs to root's checkout
 # merely contains the pattern and the `/bin/sh -c node …` wrapper. `pnpm start:prod` runs a relative
 # `node dist/main` from apps/<app>, so that orphan's argv names no app: its cwd does, and a cwd only
 # counts inside one of the given roots' checkouts.
-hub_spoke_build() { # <pid> <root>... → 0 if pid is a node apps/{api,bridge} prod build
+hub_spoke_build() { # <pid> <root>... → 0 if pid is a node apps/{api,zctrl} prod build
   local pid="$1" cmd cwd root
   shift
   case "$(proc_binary "$pid")" in node | MainThread) ;; *) return 1 ;; esac
   cmd="$(ps -o command= -p "$pid" 2>/dev/null)"
-  printf '%s' "$cmd" | grep -qE 'apps/(api|bridge)/dist/main' && return 0
+  printf '%s' "$cmd" | grep -qE 'apps/(api|zctrl)/dist/main' && return 0
   printf '%s' "$cmd" | grep -qE '(^|[[:space:]])(\./)?dist/main(\.js)?([[:space:]]|$)' || return 1
   cwd="$(proc_cwd "$pid")"
-  case "$cwd" in */apps/api | */apps/bridge) ;; *) return 1 ;; esac
+  case "$cwd" in */apps/api | */apps/zctrl) ;; *) return 1 ;; esac
   for root in "$@"; do
     [ -n "$root" ] && cwd_owned_by "$cwd" "$root" && return 0
   done
   return 1
 }
 
-# 1. orphaned prod hub/spoke builds. `apps/(api|bridge)/dist/main` is ordinary NestJS layout that a
+# 1. orphaned prod hub/spoke builds. `apps/(api|zctrl)/dist/main` is ordinary NestJS layout that a
 # sibling repo hits too, so containment to this checkout's hub/spoke roots applies in every mode.
 # Default/--check additionally exempts anything under a live process-compose; --post-down drops
 # that exemption.
@@ -177,7 +177,7 @@ reap_orphan_builds() { # <post-down> <hub-root> <spoke-root>
 bridge_orphan() { # <pid> <root> → 0 if pid is root's bridge build with no process-compose ancestor
   local pid="$1" root="$2"
   case "$(proc_binary "$pid")" in node | MainThread) ;; *) return 1 ;; esac
-  case "$(ps -o command= -p "$pid" 2>/dev/null)" in *apps/bridge/dist/main*) ;; *) return 1 ;; esac
+  case "$(ps -o command= -p "$pid" 2>/dev/null)" in *apps/zctrl/dist/main*) ;; *) return 1 ;; esac
   cwd_owned_by "$(proc_cwd "$pid")" "$root" || return 1
   ! pc_ancestored "$pid"
 }

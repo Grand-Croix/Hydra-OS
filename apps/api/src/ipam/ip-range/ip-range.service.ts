@@ -10,8 +10,8 @@ import {
 import { TagObjectType } from '@repo/database';
 import type { PaginatedResult } from '@repo/database/pagination';
 import { TagAssignmentRepository, withTags } from '@repo/tags';
-import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
 import { ContextService } from 'src/common/context/context.service';
+import { DhcpConfigPublisherService } from 'src/zctrl/dhcp/dhcp-config-publisher.service';
 import { IpRangeEntity } from './ip-range.entity';
 import { IpRangeRepository } from './ip-range.repository';
 

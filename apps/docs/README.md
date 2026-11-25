@@ -55,7 +55,7 @@ These docs are also the product's shop window. Every page runs two registers:
 2. **The body instructs** — plain-language discipline borrowed from controlled
    language standards, without their vocabulary straitjacket:
    - One term, one meaning. Use the glossary's word for a concept and never a
-     synonym ("bridge", not sometimes "spoke agent"; "layer", never "image").
+     synonym ("zone controller", not sometimes "spoke agent"; "layer", never "image").
    - Procedures: active voice, present tense, one instruction per sentence.
    - Warnings and prerequisites come _before_ the step they protect, not after.
    - Short sentences in procedural content; the leash loosens in conceptual

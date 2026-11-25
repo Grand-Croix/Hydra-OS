@@ -2,13 +2,14 @@ import { ConflictException, NotFoundException } from '@nestjs/common';
 import { derivePublicKey, deviceSecretAad, open } from '@repo/crypto';
 import { DeviceSecretKind, ZoneSecretPurpose } from '@repo/database';
 import { randomBytes } from 'node:crypto';
+import { DeviceSecretAtomSchema } from 'src/device-secret/device-secret-atom.schema';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ZoneSecretService } from '../zone-secret.service';
 
 const ZONE_ID = '00000000-0000-0000-0000-111111111111';
 const ACTOR = { userId: 'dcc-owner', email: 'dcc-owner@hydrahost.test', apiKeyId: 'dcc-key' };
 const ZONE_PRIV = randomBytes(32);
-const ENROLLMENT = { id: 'zk-1', zonePub: derivePublicKey(ZONE_PRIV), generation: 4 };
+const ENROLLMENT = { id: '00000000-0000-0000-0000-222222222222', zonePub: derivePublicKey(ZONE_PRIV), generation: 4 };
 const CREATED_AT = new Date('2026-11-03T00:00:00.000Z');
 const row = (version: number, kind: DeviceSecretKind = DeviceSecretKind.USER) => ({
   version,
@@ -60,6 +61,11 @@ function build() {
   const zoneCryptoConfig = { privateKey: randomBytes(32) };
   const zoneCryptoRepository = { findEnrollmentByZoneId: vi.fn().mockResolvedValue(ENROLLMENT) };
   const audit = { record: vi.fn() };
+  const atomWriter = {
+    readAtom: vi.fn().mockResolvedValue(null),
+    writeAtomJson: vi.fn().mockResolvedValue({ written: true }),
+    delKey: vi.fn().mockResolvedValue(undefined),
+  };
   const service = new ZoneSecretService(
     prisma as never,
     zoneCryptoConfig as never,
@@ -68,8 +74,9 @@ function build() {
     {} as never,
     {} as never,
     { log: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    atomWriter as never,
   );
-  return { service, prisma, tx, zoneCryptoConfig, zoneCryptoRepository, audit, order };
+  return { service, prisma, tx, zoneCryptoConfig, zoneCryptoRepository, audit, order, atomWriter };
 }
 
 describe('ZoneSecretService.writeFor', () => {
@@ -86,7 +93,7 @@ describe('ZoneSecretService.writeFor', () => {
     expect(ctx.tx.zoneSecret.create.mock.calls[0]?.[0].data).toMatchObject({
       zoneId: ZONE_ID,
       version: 1,
-      zoneKeyId: 'zk-1',
+      zoneKeyId: ENROLLMENT.id,
       keyGen: 4,
       createdById: ACTOR.userId,
     });
@@ -198,9 +205,10 @@ describe('ZoneSecretService.writeFor', () => {
   });
 });
 
-describe('ZoneSecretService.getSnmpDefaultFor', () => {
+describe('ZoneSecretService.publishSnmpDefaultAtom', () => {
   const V2C = { community: 'zone-comm' };
-  const BRIDGE = { type: 'BRIDGE' as const, id: 'bridge-a' };
+  const USER = { type: 'USER' as const, id: ACTOR.userId };
+  const KEY = 'config:snmp-default:SNMP_PDU';
 
   async function sealedDefault(purpose: ZoneSecretPurpose, kind: DeviceSecretKind) {
     const ctx = build();
@@ -209,15 +217,20 @@ describe('ZoneSecretService.getSnmpDefaultFor', () => {
     if (!data) throw new Error('writeFor created no row');
     const stored = { ...data, zoneId: ZONE_ID, zoneKeyId: ENROLLMENT.id, keyGen: ENROLLMENT.generation, purpose };
     ctx.prisma.zoneSecret.findFirst.mockResolvedValue(stored);
+    ctx.audit.record.mockClear();
     return ctx;
   }
 
-  it("hands a PDU the zone's PDU default as a blob the bridge opens with the AAD it carries", async () => {
+  it('publishes the default as one zone atom the zone controller opens with the AAD it carries, and audits the dispatch', async () => {
     const ctx = await sealedDefault(ZoneSecretPurpose.SNMP_PDU, DeviceSecretKind.SNMP_V2C);
-    ctx.prisma.device.findUnique.mockResolvedValue({ zoneId: ZONE_ID, role: 'PDU' });
 
-    const blob = await ctx.service.getSnmpDefaultFor('pdu-1', DeviceSecretKind.SNMP_V2C, BRIDGE);
-    if (!blob) throw new Error('no zone default returned');
+    await expect(ctx.service.publishSnmpDefaultAtom(ZONE_ID, ZoneSecretPurpose.SNMP_PDU, USER)).resolves.toBe(
+      'written',
+    );
+
+    const [zoneId, key, written] = ctx.atomWriter.writeAtomJson.mock.calls[0] ?? [];
+    expect([zoneId, key]).toEqual([ZONE_ID, KEY]);
+    const blob = DeviceSecretAtomSchema.parse(written);
     const plaintext = open(
       ZONE_PRIV,
       derivePublicKey(ctx.zoneCryptoConfig.privateKey),
@@ -233,39 +246,60 @@ describe('ZoneSecretService.getSnmpDefaultFor', () => {
         keyGen: blob.keyGen,
       }),
     );
-
     expect(JSON.parse(plaintext.toString('utf8'))).toEqual(V2C);
-    expect(ctx.audit.record).toHaveBeenLastCalledWith(
+    expect(ctx.audit.record).toHaveBeenCalledWith(
       expect.objectContaining({ zoneId: ZONE_ID, event: 'DISPATCH', zoneSecretPurpose: ZoneSecretPurpose.SNMP_PDU }),
     );
   });
 
-  it.each([
-    ['Switch', ZoneSecretPurpose.SNMP_SWITCH],
-    ['NetworkSwitch', ZoneSecretPurpose.SNMP_SWITCH],
-  ])('looks up the switch default for a %s', async (role, purpose) => {
-    const ctx = await sealedDefault(purpose, DeviceSecretKind.SNMP_V2C);
-    ctx.prisma.device.findUnique.mockResolvedValue({ zoneId: ZONE_ID, role });
+  it('writes and audits nothing when the atom already holds the current default, so the hourly check is silent', async () => {
+    const ctx = await sealedDefault(ZoneSecretPurpose.SNMP_PDU, DeviceSecretKind.SNMP_V2C);
+    await ctx.service.publishSnmpDefaultAtom(ZONE_ID, ZoneSecretPurpose.SNMP_PDU, USER);
+    ctx.atomWriter.readAtom.mockResolvedValue(ctx.atomWriter.writeAtomJson.mock.calls[0]?.[2]);
+    ctx.atomWriter.writeAtomJson.mockClear();
+    ctx.audit.record.mockClear();
 
-    await ctx.service.getSnmpDefaultFor('sw-1', DeviceSecretKind.SNMP_V2C, BRIDGE);
+    await expect(ctx.service.publishSnmpDefaultAtom(ZONE_ID, ZoneSecretPurpose.SNMP_PDU, USER)).resolves.toBe(
+      'unchanged',
+    );
+    expect(ctx.atomWriter.writeAtomJson).not.toHaveBeenCalled();
+    expect(ctx.audit.record).not.toHaveBeenCalled();
+  });
 
-    expect(ctx.prisma.zoneSecret.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { zoneId: ZONE_ID, purpose, invalidatedAt: null } }),
+  it('audits no dispatch when the write lost to a newer envelope, which already carries this default or a later one', async () => {
+    const ctx = await sealedDefault(ZoneSecretPurpose.SNMP_PDU, DeviceSecretKind.SNMP_V2C);
+    ctx.atomWriter.writeAtomJson.mockResolvedValue({ written: false, reason: 'stale' });
+
+    await expect(ctx.service.publishSnmpDefaultAtom(ZONE_ID, ZoneSecretPurpose.SNMP_PDU, USER)).resolves.toBe(
+      'unchanged',
+    );
+    expect(ctx.audit.record).not.toHaveBeenCalled();
+  });
+
+  it('withdraws the atom when the zone has no live default left, as after a zone re-key', async () => {
+    const ctx = build();
+    ctx.prisma.zoneSecret.findFirst.mockResolvedValue(null);
+    ctx.atomWriter.readAtom.mockResolvedValue({ kind: 'SNMP_V2C' });
+
+    await expect(ctx.service.publishSnmpDefaultAtom(ZONE_ID, ZoneSecretPurpose.SNMP_PDU, USER)).resolves.toBe(
+      'withdrawn',
+    );
+    expect(ctx.atomWriter.delKey).toHaveBeenCalledWith(ZONE_ID, KEY);
+  });
+
+  it('rewrites an atom it cannot read instead of leaving the zone without its default', async () => {
+    const ctx = await sealedDefault(ZoneSecretPurpose.SNMP_PDU, DeviceSecretKind.SNMP_V2C);
+    ctx.atomWriter.readAtom.mockRejectedValue(new Error('malformed envelope'));
+
+    await expect(ctx.service.publishSnmpDefaultAtom(ZONE_ID, ZoneSecretPurpose.SNMP_PDU, USER)).resolves.toBe(
+      'written',
     );
   });
 
-  it('returns nothing when the default is of the other kind, so the bridge falls through to its next kind', async () => {
-    const ctx = await sealedDefault(ZoneSecretPurpose.SNMP_PDU, DeviceSecretKind.SNMP_V2C);
-    ctx.prisma.device.findUnique.mockResolvedValue({ zoneId: ZONE_ID, role: 'PDU' });
+  it('never rejects from the reconcile, which runs unattended at boot and hourly', async () => {
+    const ctx = build();
+    ctx.prisma.zoneSecret.findMany.mockRejectedValue(new Error('connection reset'));
 
-    expect(await ctx.service.getSnmpDefaultFor('pdu-1', DeviceSecretKind.SNMP_V3, BRIDGE)).toBeNull();
-  });
-
-  it('has no default for a role the zone does not poll over SNMP', async () => {
-    const ctx = await sealedDefault(ZoneSecretPurpose.SNMP_PDU, DeviceSecretKind.SNMP_V2C);
-    ctx.prisma.device.findUnique.mockResolvedValue({ zoneId: ZONE_ID, role: 'Server' });
-
-    expect(await ctx.service.getSnmpDefaultFor('srv-1', DeviceSecretKind.SNMP_V2C, BRIDGE)).toBeNull();
-    expect(ctx.prisma.zoneSecret.findFirst).not.toHaveBeenCalled();
+    await expect(ctx.service.reconcileSnmpDefaultAtoms()).resolves.toBeUndefined();
   });
 });

@@ -39,4 +39,20 @@ export class NotificationsController {
       return { status: 200 as const, body };
     });
   }
+
+  @TsRestHandler(contract.getNotificationPreferences)
+  getNotificationPreferences() {
+    return tsRestHandler(contract.getNotificationPreferences, async () => {
+      const body = await this.notifications.getPreferences();
+      return { status: 200 as const, body };
+    });
+  }
+
+  @TsRestHandler(contract.updateNotificationPreferences)
+  updateNotificationPreferences() {
+    return tsRestHandler(contract.updateNotificationPreferences, async ({ body }) => {
+      const updated = await this.notifications.updatePreferences(body);
+      return { status: 200 as const, body: updated };
+    });
+  }
 }

@@ -532,7 +532,7 @@ describe('a bind entry that names no candidate', () => {
       [
         `bind in ${PRESET} sets "hydraos/geocoder/v1" to radar-geocoding, which is not a candidate: ` +
           'no installed plugin has that id. Candidates: none',
-        'Or set HYDRAOS_BASE_PRESET= to drop that preset',
+        'Or set HYDRAOS_BASE_PRESET=@hydrahost/preset-recommended to replace that preset',
       ],
     ],
     [

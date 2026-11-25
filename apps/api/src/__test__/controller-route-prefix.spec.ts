@@ -1,8 +1,8 @@
 import { API_PREFIX } from '@repo/api-client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { collectModuleControllers, controllerRoutePaths } from './controller-route-paths';
+import { collectModuleControllers, controllerRoutePaths } from '../common/controller-route-paths';
 
-const UNPREFIXED_ROUTES = new Set(['/api/events/devices', '/healthcheck', '/version', '/whoami']);
+const UNPREFIXED_ROUTES = new Set(['/api/events/devices', '/healthcheck', '/healthcheck/ready', '/version', '/whoami']);
 
 describe(`AppModule controllers register routes under the ${API_PREFIX} prefix`, () => {
   const savedEnv = { ...process.env };
@@ -14,7 +14,7 @@ describe(`AppModule controllers register routes under the ${API_PREFIX} prefix`,
     for (const key of ['BASE_URL', 'S3_ENDPOINT_URL']) process.env[key] ??= 'http://localhost';
     for (const key of [
       'HH_ENV',
-      'BROKKR_HUB_PRIVATE_KEY',
+      'HYDRAOS_HUB_PRIVATE_KEY',
       'S3_ACCESS_KEY_ID',
       'S3_BUCKET',
       'S3_SECRET_ACCESS_KEY',
@@ -31,7 +31,7 @@ describe(`AppModule controllers register routes under the ${API_PREFIX} prefix`,
 
   it('every bound route outside the infra allowlist starts with the API prefix', async () => {
     const { AppModule } = await import('../app.module');
-    const controllers = collectModuleControllers(AppModule);
+    const controllers = await collectModuleControllers(AppModule);
     expect(controllers.length).toBeGreaterThan(50);
 
     const offenders: string[] = [];

@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { ServerSpecHelper, type ServerSpecsInput } from '@repo/device-domain';
 import { LAYER_SLUGS } from '@repo/layers';
-import { platformVariant } from 'src/brokkr-bridge/lifecycle/platform-slug';
+import { platformVariant } from 'src/zctrl/lifecycle/platform-slug';
 
 export function isTeeRequested(
   operatingSystem: string,

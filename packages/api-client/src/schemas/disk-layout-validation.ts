@@ -1,6 +1,7 @@
+import { ENCRYPT_RESTRICTED_MOUNTPOINTS } from '@repo/utils';
 import type { z } from 'zod';
 
-export const ENCRYPT_RESTRICTED_MOUNTPOINTS = ['/', '/home', '/tmp', '/usr', '/var'] as const;
+export { ENCRYPT_RESTRICTED_MOUNTPOINTS };
 
 interface DiskLayoutEntry {
   mountpoint: string;

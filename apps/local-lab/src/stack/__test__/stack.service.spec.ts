@@ -94,7 +94,7 @@ function makeService(opts: { realRedeploy?: boolean; gate?: OpLeaseGate } = {}) 
     socketMtimeMs: vi.fn((): number | null => null),
     tailFileLast: vi.fn((_path: string): string | undefined => undefined),
     processInfo: vi.fn(
-      (): Promise<{ environment: string[] }> => Promise.resolve({ environment: ['BROKKR_HUB_PRIVATE_KEY=zone-key'] }),
+      (): Promise<{ environment: string[] }> => Promise.resolve({ environment: ['HYDRAOS_HUB_PRIVATE_KEY=zone-key'] }),
     ),
     ensureRunning: vi.fn(() => Promise.resolve()),
     ensureStopped: vi.fn(() => Promise.resolve()),
@@ -723,7 +723,7 @@ describe('StackService fleet-apply — within-bm roster steps (F3)', () => {
   });
 
   it('passes the live hub zone key to the seal so it can seal instead of skipping', async () => {
-    vi.stubEnv('BROKKR_HUB_PRIVATE_KEY', '');
+    vi.stubEnv('HYDRAOS_HUB_PRIVATE_KEY', '');
     const { svc, runner, pc, overlay, rendered, fleet } = makeService();
     rendered.refreshFleetYaml.mockResolvedValue('/repo/fleet.yml');
     overlay.planes.mockReturnValue(BM_ONLY);
@@ -736,11 +736,11 @@ describe('StackService fleet-apply — within-bm roster steps (F3)', () => {
 
     expect(pc.processInfo).toHaveBeenCalledWith('hub-api');
     const seal = runner.spawn.mock.calls.find((c) => c[1] === 'pnpm' && c[2].includes('seed:baremetal-bmc'));
-    expect(seal?.[3]).toMatchObject({ BROKKR_HUB_PRIVATE_KEY: 'zone-key' });
+    expect(seal?.[3]).toMatchObject({ HYDRAOS_HUB_PRIVATE_KEY: 'zone-key' });
   });
 
   it('omits the zone key when the live hub has none, rather than passing an empty one', async () => {
-    vi.stubEnv('BROKKR_HUB_PRIVATE_KEY', '');
+    vi.stubEnv('HYDRAOS_HUB_PRIVATE_KEY', '');
     const { svc, runner, pc, overlay, rendered, fleet } = makeService();
     rendered.refreshFleetYaml.mockResolvedValue('/repo/fleet.yml');
     overlay.planes.mockReturnValue(BM_ONLY);
@@ -753,7 +753,7 @@ describe('StackService fleet-apply — within-bm roster steps (F3)', () => {
     await vi.waitFor(() => expect(runner.finalize).toHaveBeenCalled());
 
     const seal = runner.spawn.mock.calls.find((c) => c[1] === 'pnpm' && c[2].includes('seed:baremetal-bmc'));
-    expect(seal?.[3]).not.toHaveProperty('BROKKR_HUB_PRIVATE_KEY');
+    expect(seal?.[3]).not.toHaveProperty('HYDRAOS_HUB_PRIVATE_KEY');
   });
 
   it('converges bare-metal roster drift when the engine defers with exit 3', async () => {

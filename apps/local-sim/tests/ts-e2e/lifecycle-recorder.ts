@@ -5,7 +5,7 @@
  *   ATOM  — Redis keyspace notifications for zone device atoms
  *   DB    — Postgres pg_notify via LISTEN sim_lifecycle
  *   SAGA  — spoke stdout log tail for saga step events
- *   API   — hub-api stdout log tail for HTTP requests + BridgeResultsConsumer
+ *   API   — hub-api stdout log tail for HTTP requests + ZctrlResultsConsumer
  *
  * Each source POSTs events to the lab API's event endpoint (TEST_EVENTS_URL).
  * Start/stop via start() / stop() around a lifecycle test.
@@ -35,7 +35,8 @@ const HTTP_SKIP = new Set(['/healthcheck', '/api/v1/auth/sign-in/email']);
 // set-active carries the org id in the path, so it needs a pattern, not a Set entry.
 const HTTP_SKIP_RE = /^\/api\/v1\/organizations\/[^/]+\/set-active$/;
 const HTTP_DEVICE_RE = /\/devices\/(?<dev>[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})/;
-const BRIDGE_RESULT_RE = /\[BridgeResultsConsumer\]\s+(?<msg>.+)/;
+// Both contexts: the hub's consumer class was renamed, and a stale hub image on a shared sim still prints the old one.
+const ZCTRL_RESULT_RE = /\[(?:ZctrlResultsConsumer|BridgeResultsConsumer)\]\s+(?<msg>.+)/;
 const BRIDGE_RESULT_DEVICE_RE = /device=(?<dev>[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})/;
 
 const SAGA_START_RE =
@@ -453,7 +454,7 @@ export class LifecycleRecorder {
       return;
     }
 
-    m = BRIDGE_RESULT_RE.exec(line);
+    m = ZCTRL_RESULT_RE.exec(line);
     if (m?.groups) {
       const msg = m.groups.msg.trim();
       const devM = BRIDGE_RESULT_DEVICE_RE.exec(msg);

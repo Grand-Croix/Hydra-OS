@@ -1,3 +1,4 @@
+import { CAPABILITY_ITEM_PATTERN, type CapabilityItem, isCapabilityItem } from '@hydrahost/plugin-sdk';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, extname, join, resolve, sep } from 'node:path';
@@ -37,6 +38,12 @@ const contractKey = z.string().regex(CONTRACT_KEY, 'must be a key in upper case,
 const pluginId = z.string().regex(new RegExp(`^${KEBAB_NAME}$`));
 const PREFER_RECORD_MESSAGE =
   'prefer takes { "<contract id>": ["<plugin id>", …] }. The pair form [["a", "b"]] is gone: write one list per contract';
+const GRANT_ITEM_MESSAGE = 'a grant item is <kind>:<value>, with kind gate, csp, db, route or csp-staff';
+// the regex reaches the emitted JSON schema, which drops refinements; the refine narrows the type to CapabilityItem
+const grantItem = z
+  .string()
+  .regex(CAPABILITY_ITEM_PATTERN, GRANT_ITEM_MESSAGE)
+  .refine(isCapabilityItem, { message: GRANT_ITEM_MESSAGE });
 
 export const hydraosConfigSchema = z
   .object({
@@ -45,6 +52,7 @@ export const hydraosConfigSchema = z
     plugins: z.array(hydraosPluginEntrySchema).default([]),
     bind: z.record(contractId, z.union([pluginId, z.record(contractKey, pluginId)])).default({}),
     prefer: z.record(contractId, z.array(pluginId).min(1), { invalid_type_error: PREFER_RECORD_MESSAGE }).default({}),
+    grants: z.record(pluginId, z.array(grantItem)).default({}),
   })
   .strict()
   .superRefine((config, ctx) => {
@@ -97,11 +105,19 @@ export interface PreferSetting {
   layer: string;
 }
 
+export interface GrantSetting {
+  pluginId: string;
+  item: CapabilityItem;
+  // the lowest layer that names the item
+  layer: string;
+}
+
 export interface LoadedHydraosConfig {
   file: string | undefined;
   plugins: HydraosConfigEntry[];
   bind: BindSetting[];
   preferLists: PreferSetting[];
+  grants: GrantSetting[];
   chain: HydraosConfigLayer[];
   // the chain's layers in merge order, lowest first
   layers: HydraosConfigLayer[];
@@ -140,6 +156,7 @@ export function loadHydraosConfig(
     plugins: [...merged.values()],
     bind: layers.reduce<BindSetting[]>((settings, layer) => mergeBind(settings, layer.bind), []),
     preferLists: layers.reduce<PreferSetting[]>((settings, layer) => mergePreferLists(settings, layer.preferLists), []),
+    grants: layers.reduce<GrantSetting[]>((settings, layer) => mergeGrants(settings, layer.grants), []),
     chain: layers.flatMap((layer) => layer.chain),
     layers: layers.flatMap((layer) => layer.layers),
   };
@@ -227,11 +244,12 @@ function resolveLayer(
   chain: HydraosConfigLayer[],
   layers: HydraosConfigLayer[],
   requireFn: NodeJS.Require,
-): Pick<LoadedHydraosConfig, 'plugins' | 'bind' | 'preferLists'> {
+): Pick<LoadedHydraosConfig, 'plugins' | 'bind' | 'preferLists' | 'grants'> {
   const layer = readLayer(current.file, requireFn);
   const merged = new Map<string, HydraosConfigEntry>();
   let bind: BindSetting[] = [];
   let preferLists: PreferSetting[] = [];
+  let grants: GrantSetting[] = [];
   for (const spec of layer.extends) {
     const preset = resolvePreset(spec, current.file, requireFn);
     if (stack.includes(preset.file)) {
@@ -243,6 +261,7 @@ function resolveLayer(
     mergeLayer(merged, resolved.plugins);
     bind = mergeBind(bind, resolved.bind);
     preferLists = mergePreferLists(preferLists, resolved.preferLists);
+    grants = mergeGrants(grants, resolved.grants);
   }
   mergeLayer(
     merged,
@@ -252,7 +271,8 @@ function resolveLayer(
   const lists = Object.entries(layer.prefer).map(([contract, plugins]) => ({ contract, plugins, layer: current.spec }));
   preferLists = mergePreferLists(preferLists, lists);
   bind = mergeBind(bind, bindSettings(layer.bind, current.spec));
-  return { plugins: [...merged.values()], bind, preferLists };
+  grants = mergeGrants(grants, grantSettings(layer.grants, current.spec));
+  return { plugins: [...merged.values()], bind, preferLists, grants };
 }
 
 export function mergeLayer(merged: Map<string, HydraosConfigEntry>, entries: readonly HydraosConfigEntry[]): void {
@@ -293,6 +313,19 @@ function mergeBind(lower: readonly BindSetting[], higher: readonly BindSetting[]
 
 function mergePreferLists(lower: readonly PreferSetting[], higher: readonly PreferSetting[]): PreferSetting[] {
   return [...lower.filter((entry) => !higher.some((next) => next.contract === entry.contract)), ...higher];
+}
+
+function grantSettings(grants: z.output<typeof hydraosConfigSchema>['grants'], layer: string): GrantSetting[] {
+  return Object.entries(grants).flatMap(([pluginId, items]) => items.map((item) => ({ pluginId, item, layer })));
+}
+
+// a union: no layer removes an item, and the lowest layer that names one keeps its label
+export function mergeGrants(lower: readonly GrantSetting[], higher: readonly GrantSetting[]): GrantSetting[] {
+  const merged = [...lower];
+  for (const entry of higher) {
+    if (!merged.some((held) => held.pluginId === entry.pluginId && held.item === entry.item)) merged.push(entry);
+  }
+  return merged;
 }
 
 function resolvePreset(spec: string, from: string, requireFn: NodeJS.Require): HydraosConfigLayer {

@@ -15,7 +15,7 @@ function main(): void {
       `  hub_pub (hex): ${publicKeyHex}`,
       '    └─ expect this in the hub boot log: "Hub crypto loaded; hub_pub=<hex>"',
       '',
-      '  Set the line below as BROKKR_HUB_PRIVATE_KEY in the hub deployment secret env.',
+      '  Set the line below as HYDRAOS_HUB_PRIVATE_KEY in the hub deployment secret env.',
       '  Treat it as a secret: never commit it, never log it, one key per environment.',
       '',
     ].join('\n'),

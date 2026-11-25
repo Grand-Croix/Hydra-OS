@@ -7,7 +7,7 @@
 // Agents refuse with error code STACKS_DISABLED unless agent.yaml sets
 // `stacks.enabled: true`. Cross-field constraints (exactly one of command or
 // files, chroot requires target_path, secret inputs are strings, size caps)
-// are enforced by the Zod schema in @repo/bridge-agent-protocol.
+// are enforced by the Zod schema in @repo/zctrl-agent-protocol.
 
 syntax = "proto3";
 

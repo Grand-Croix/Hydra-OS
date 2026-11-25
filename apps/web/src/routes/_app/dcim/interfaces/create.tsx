@@ -1,5 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { DcimInterfaceTypeSchema } from '@repo/api-client';
+import { enumOptions } from '@repo/domain-ui/enum-options';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { FormCheckbox } from '@repo/ui/form/form-checkbox';
@@ -13,7 +14,6 @@ import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { DeviceCombobox } from '~/components/fk-comboboxes';
 import { tsr } from '~/lib/api';
-import { enumOptions } from '~/lib/enum-options';
 
 const createSchema = z.object({
   name: z.string().min(1, 'Name is required'),

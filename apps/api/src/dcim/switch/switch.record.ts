@@ -13,7 +13,7 @@ import {
   switchListPaginationConfig,
 } from '@repo/device-domain';
 import { taggedWhereClause } from '@repo/tags';
-import { buildDeviceCorePatch } from 'src/common/device-core-patch.util';
+import { buildDeviceCorePatch, type DeviceUpdateResult, saveDeviceCoreUpdate } from 'src/common/device-core-patch.util';
 import { z } from 'zod';
 
 const switchAggregateInclude = {
@@ -84,12 +84,13 @@ export class SwitchRecord extends createActiveRecord(SwitchPersistenceSchema, 'd
     );
   }
 
-  static async updateByDeviceId(deviceId: string, input: UpdateSwitchRequest): Promise<SwitchRecord> {
+  static async updateByDeviceId(
+    deviceId: string,
+    input: UpdateSwitchRequest,
+  ): Promise<DeviceUpdateResult<SwitchRecord>> {
     this.requireAction('update');
     const record = await this.findByDeviceIdOrThrow(deviceId);
-    record.applyPatch(input);
-    await record.save();
-    return record;
+    return saveDeviceCoreUpdate(record, input, () => record.applyPatch(input));
   }
 
   static async decommissionByDeviceId(deviceId: string): Promise<void> {

@@ -1,5 +1,6 @@
 import * as React from 'react';
 
+import { ChipsAsText } from './link-chip';
 import { Separator } from './separator';
 
 /** Titled block for a detail sheet or summary card: rule, icon + uppercase label, then rows. */
@@ -20,13 +21,18 @@ export function DetailSection({
           <Icon className="text-text-muted h-3.5 w-3.5" />
           <h4 className="text-text-muted text-xs font-medium tracking-wider uppercase">{title}</h4>
         </div>
-        {children}
+        <div>{children}</div>
       </div>
     </>
   );
 }
 
-/** Label on the left, value on the right; `nullFallback` shows when children is null, undefined or empty. */
+/**
+ * Label on the left, value on the right; `nullFallback` shows when children is null, undefined or empty.
+ * Odd rows are shaded so a wide row stays easy to follow; shading counts siblings, so keep each group
+ * of rows in its own element. The shade bleeds 8px past each side, so the host needs `px-2` or more.
+ * Chips in the value render as linked text.
+ */
 export function SummaryRow({
   label,
   children,
@@ -38,10 +44,12 @@ export function SummaryRow({
 }) {
   const empty = children == null || children === '';
   return (
-    <div className="flex items-center justify-between py-1.5">
-      <span className="text-text-muted text-sm">{label}</span>
-      <span className="text-sm font-medium">
-        {empty ? <span className="text-text-muted">{nullFallback}</span> : children}
+    <div className="odd:bg-foreground/4 -mx-2 flex items-center justify-between rounded-sm px-2 py-1.5">
+      <span role="term" className="text-text-muted text-sm">
+        {label}
+      </span>
+      <span role="definition" className="text-sm font-medium">
+        {empty ? <span className="text-text-muted">{nullFallback}</span> : <ChipsAsText>{children}</ChipsAsText>}
       </span>
     </div>
   );

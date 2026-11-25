@@ -1,6 +1,5 @@
-import { ASCII_LOGOS } from '@repo/ui/ascii-art';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { BRAND_NAME } from '~/lib/branding';
+import { BRAND_ASCII, BRAND_NAME, BRAND_SLUG } from '~/lib/branding';
 
 const LOGO_COLORS = [
   'text-accent',
@@ -41,7 +40,7 @@ function targetOk(name: string) {
 }
 
 function buildLines(logoIndex: number): ReactNode[] {
-  const logo = ASCII_LOGOS[logoIndex];
+  const logo = BRAND_ASCII[logoIndex];
   const logoLines = logo.split('\n');
 
   return [
@@ -68,7 +67,7 @@ function buildLines(logoIndex: number): ReactNode[] {
     serviceOk('NVMe Storage Array Controller'),
     serviceOk('InfiniBand Fabric Manager'),
     serviceOk('RDMA Communication Manager'),
-    serviceOk(`Marketplace Daemon (${BRAND_NAME.toLowerCase()}d)`),
+    serviceOk(`Marketplace Daemon (${BRAND_SLUG}d)`),
     serviceOk('Deployment Orchestrator'),
     serviceOk('Container Runtime Interface'),
     serviceOk('Bid/Ask Matching Engine'),
@@ -96,7 +95,7 @@ export function SystemdBootScreen() {
   const [visibleCount, setVisibleCount] = useState(BATCH_SIZE);
   const genRef = useRef(0);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const logoIndex = useMemo(() => Math.floor(Math.random() * ASCII_LOGOS.length), []);
+  const logoIndex = useMemo(() => Math.floor(Math.random() * BRAND_ASCII.length), []);
   const allLines = useMemo(() => buildLines(logoIndex), [logoIndex]);
 
   useEffect(() => {

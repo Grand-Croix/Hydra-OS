@@ -18,6 +18,7 @@ import {
   rejectUnavailableSharedSsoCallback,
   rejectUnavailableSsoCallback,
   rejectUnavailableSsoSignIn,
+  SSO_PROVISIONING_FAILED_CODE,
   withSsoClientSecretDecryption,
   type MemberRoleRow,
   type SsoProvisionUser,
@@ -32,17 +33,29 @@ import {
   readActiveOrganizationId,
   resolveActiveOrganizationId,
 } from './active-organization.ts';
+import { API_KEY_PREFIX, API_KEY_RATE_LIMIT_MAX, API_KEY_RATE_LIMIT_WINDOW_MS } from './api-key-options.ts';
 import { assertSignUpNamesPresent, deriveUserName } from './name.ts';
 import { revokeOtherSessionsOnPasswordChange } from './password-change-session-revocation.ts';
 import { breachedPasswordCheck, MIN_PASSWORD_LENGTH } from './password-policy.ts';
 import { comparePassword, hashPassword } from './password.ts';
 import { MAIN_APP_PERMISSIONS } from './rbac/main-app-permissions.ts';
 import { isOwnerCapable, rolePermissionKeys } from './rbac/types.ts';
+import { httpEndpointPaths, REPLACED_SSO_MANAGEMENT_PATHS } from './replaced-built-in-routes.ts';
+import { resolveSessionSsoProviderId, SSO_PROVIDER_CALLBACK_PATHS } from './session-provenance.ts';
 import { signInEventLogging, type SignInEvent } from './sign-in-events.ts';
 import { MAX_PASSWORD_LENGTH } from './sign-up-schemas.ts';
 import { signUpVerification } from './sign-up-verification.ts';
 
+export { mintApiKeyWithOrgScope, revokeApiKeyWithFallback } from './api-key-mint.ts';
+export type {
+  ApiKeyMintDeps,
+  DeleteApiKeyInput,
+  MintApiKeyBody,
+  MintApiKeyWithOrgScopeInput,
+  MintedApiKey,
+} from './api-key-mint.ts';
 export {
+  apiKeyScopePermissions,
   isGrantableApiKeyPermission,
   parseApiKeyPermissions,
   parseApiKeyPermissionScope,
@@ -52,8 +65,10 @@ export {
 export type { ApiKeyPermissionScope } from './api-key-permissions.ts';
 export { MIN_PASSWORD_LENGTH } from './password-policy.ts';
 export { BCRYPT_MAX_PASSWORD_BYTES, comparePassword, hashPassword } from './password.ts';
+export { REPLACED_SSO_MANAGEMENT_PATHS } from './replaced-built-in-routes.ts';
+export { SERVICE_USER_ORG_DISABLED_REASON, SERVICE_USER_PLATFORM_DISABLED_REASON } from './service-user-ban-reasons.ts';
 export type { SignInEvent, SignInMechanism } from './sign-in-events.ts';
-export { deriveUserName };
+export { API_KEY_PREFIX, API_KEY_RATE_LIMIT_MAX, API_KEY_RATE_LIMIT_WINDOW_MS, deriveUserName };
 
 export const isMainAppOwnerCapableRole = (role: MemberRoleRow): boolean =>
   isOwnerCapable(MAIN_APP_PERMISSIONS, rolePermissionKeys(role));
@@ -66,8 +81,20 @@ export interface SecondaryStorage {
 
 export type EmailVerificationOtpType = 'sign-in' | 'email-verification' | 'forget-password' | 'change-email';
 
+export const LOCAL_DEV_TRUSTED_ORIGINS: readonly string[] = ['http://localhost:5173', 'http://localhost:3000'];
+
 // OTP lifetime in seconds; passed to the plugin and forwarded to the host callback so it can render an expiry the plugin doesn't expose to the caller.
 const EMAIL_OTP_EXPIRES_IN_SECONDS = 300;
+
+export interface StaffHostAuthOptions {
+  /** host of the staff hostname, with the port when it is not the default */
+  host: string;
+  protocol: 'http' | 'https';
+  /** base URL of each other hostname */
+  fallbackBaseUrl: string;
+  /** true when the present request arrived on the staff hostname */
+  isStaffHostRequest: () => boolean;
+}
 
 export interface CreateAuthClientOptions {
   prismaClient: PrismaClient;
@@ -100,6 +127,8 @@ export interface CreateAuthClientOptions {
   ssoSecretPepper?: string;
   /** Called once per genuine sign-in (never a failed attempt, never sign-up) so the host can write it to its durable audit trail. */
   onSignIn?: (event: SignInEvent) => Promise<void>;
+  /** A second hostname with its own base URL. Each session is stamped with the hostname that created it. */
+  staffHost?: StaffHostAuthOptions;
 }
 
 // Server-stamped header carrying Express's resolved `req.ip`. Better Auth would otherwise trust the client-spoofable leftmost `x-forwarded-for`/`cf-connecting-ip`; keying the limiter solely on this header makes the host-resolved IP the source of truth (see apps/api/src/auth/auth.controller.ts).
@@ -107,13 +136,16 @@ export const INTERNAL_CLIENT_IP_HEADER = 'x-brokkr-client-ip';
 
 export const IP_ADDRESS_HEADERS: string[] = [INTERNAL_CLIENT_IP_HEADER];
 
-// Correlates the shared callback's before hook (resolves the provider from OAuth `state`) with the
-// after hook's `missing_user_info` warning; keyed on `ctx.context`, the one AuthContext instance per request.
+// Carries the provider the shared callback's before hook resolves from OAuth `state` to the session create
+// hook and the after hook's `missing_user_info` warning; keyed on `ctx.context`, one AuthContext per request.
 const sharedCallbackProviderIds = new WeakMap<object, string>();
+
+// the token of the session that this request created, for the after hook that removes it when provisioning is refused
+const createdSessionTokens = new WeakMap<object, string>();
 
 export const createAuthClient = ({
   prismaClient,
-  trustedOrigins = ['http://localhost:5173', 'http://localhost:3000'],
+  trustedOrigins = [...LOCAL_DEV_TRUSTED_ORIGINS],
   secondaryStorage,
   sendResetPassword,
   sendVerificationOtp,
@@ -130,6 +162,7 @@ export const createAuthClient = ({
   ssoProvisionUser,
   ssoSecretPepper,
   onSignIn,
+  staffHost,
 }: CreateAuthClientOptions) => {
   const database = prismaAdapter(
     ssoSecretPepper ? withSsoClientSecretDecryption(prismaClient, ssoSecretPepper) : prismaClient,
@@ -137,12 +170,51 @@ export const createAuthClient = ({
   );
   const activeOrganizationSource = prismaActiveOrganizationSource(prismaClient);
   const verificationOptional = relaxEmailVerification || allowUnverifiedSignUp;
+  const organizationPlugin = organization({
+    allowUserToCreateOrganization: true,
+    disableOrganizationDeletion: true,
+  });
+  const apiKeyPlugin = apiKey({
+    defaultPrefix: API_KEY_PREFIX,
+    enableMetadata: true,
+    keyExpiration: { minExpiresIn: API_KEY_MIN_EXPIRES_IN_DAYS, maxExpiresIn: API_KEY_MAX_EXPIRES_IN_DAYS },
+    rateLimit: {
+      enabled: true,
+      timeWindow: API_KEY_RATE_LIMIT_WINDOW_MS,
+      maxRequests: API_KEY_RATE_LIMIT_MAX,
+    },
+    schema: {
+      apikey: {
+        modelName: 'apiKey',
+        fields: {
+          referenceId: 'userId',
+        },
+      },
+    },
+  });
   return betterAuth({
+    ...(staffHost
+      ? {
+          baseURL: {
+            allowedHosts: [staffHost.host],
+            fallback: staffHost.fallbackBaseUrl,
+            protocol: staffHost.protocol,
+          },
+        }
+      : {}),
     basePath: `${API_PREFIX}/auth`,
+    // disabled over HTTP only: the hub serves these through its own API and still calls them through auth.api
+    disabledPaths: [
+      ...REPLACED_SSO_MANAGEMENT_PATHS,
+      ...httpEndpointPaths(organizationPlugin),
+      ...httpEndpointPaths(apiKeyPlugin),
+    ],
     advanced: {
       ipAddress: {
         ipAddressHeaders: IP_ADDRESS_HEADERS,
       },
+      // 1.6 trusts x-forwarded-host under a dynamic baseURL unless this is false, and the hub reads the Host header only
+      trustedProxyHeaders: false,
       ...(relaxOrigins ? { disableCSRFCheck: true } : {}),
     },
     database,
@@ -192,6 +264,17 @@ export const createAuthClient = ({
         activeOrganizationId: {
           type: 'string',
           required: false,
+        },
+        ssoProviderId: {
+          type: 'string',
+          required: false,
+          input: false,
+        },
+        // no defaultValue: it would make the inferred key required, and the create hook sets the value each time
+        staffHost: {
+          type: 'boolean',
+          required: false,
+          input: false,
         },
       },
     },
@@ -248,7 +331,8 @@ export const createAuthClient = ({
       },
       session: {
         create: {
-          before: async (session) => {
+          before: async (session, context) => {
+            if (context) createdSessionTokens.set(context.context, session.token);
             const user = await prismaClient.user.findUnique({
               where: { id: session.userId },
               select: { banned: true, banExpires: true },
@@ -263,7 +347,17 @@ export const createAuthClient = ({
             const provided = readActiveOrganizationId(session);
             const activeOrganizationId =
               provided ?? (await resolveActiveOrganizationId(activeOrganizationSource, session.userId));
-            return { data: { ...session, activeOrganizationId } };
+            const ssoProviderId = resolveSessionSsoProviderId(context, (authContext) =>
+              sharedCallbackProviderIds.get(authContext),
+            );
+            return {
+              data: {
+                ...session,
+                activeOrganizationId,
+                ssoProviderId,
+                staffHost: staffHost?.isStaffHostRequest() ?? false,
+              },
+            };
           },
         },
       },
@@ -312,16 +406,12 @@ export const createAuthClient = ({
           const pinnedProviderId = await rejectUnavailableSsoSignIn(prismaClient, ctx.body);
           if (pinnedProviderId) return { context: { body: pinSsoSignInProvider(ctx.body, pinnedProviderId) } };
         }
-        if (
-          ctx.path === '/sso/callback/:providerId' ||
-          ctx.path === '/sso/saml2/callback/:providerId' ||
-          ctx.path === '/sso/saml2/sp/acs/:providerId'
-        ) {
+        if (SSO_PROVIDER_CALLBACK_PATHS.has(ctx.path)) {
           await rejectUnavailableSsoCallback(prismaClient, ctx.params);
         }
         if (ctx.path === SSO_CALLBACK_PATH) {
           // Non-destructive lookup (the endpoint's own parseState call consumes the record afterward);
-          // stash the resolved provider for the after hook's warning, which can no longer resolve it.
+          // the session create hook stamps the session from the stashed provider, so it is security-relevant.
           const ssoCallbackProviderId = await rejectUnavailableSharedSsoCallback(
             prismaClient,
             ctx.query,
@@ -333,8 +423,13 @@ export const createAuthClient = ({
       // The SSO plugin's `missing_user_info` redirect has no hook of its own, so this inspects the
       // dispatched response after the fact instead of patching the vendored endpoint.
       after: createAuthMiddleware(async (ctx) => {
-        if (ctx.path !== '/sso/callback/:providerId' && ctx.path !== SSO_CALLBACK_PATH) return;
         const returned = ctx.context.returned;
+        if (isAPIError(returned) && returned.body?.code === SSO_PROVISIONING_FAILED_CODE) {
+          const token = createdSessionTokens.get(ctx.context);
+          if (token) await ctx.context.internalAdapter.deleteSession(token);
+          return;
+        }
+        if (ctx.path !== '/sso/callback/:providerId' && ctx.path !== SSO_CALLBACK_PATH) return;
         if (!isAPIError(returned) || !(returned.headers instanceof Headers)) return;
         const location = returned.headers.get('location');
         if (!location) return;
@@ -351,28 +446,8 @@ export const createAuthClient = ({
       }),
     },
     plugins: [
-      organization({
-        allowUserToCreateOrganization: true,
-        disableOrganizationDeletion: true,
-      }),
-      apiKey({
-        defaultPrefix: 'brk_',
-        enableMetadata: true,
-        keyExpiration: { minExpiresIn: API_KEY_MIN_EXPIRES_IN_DAYS, maxExpiresIn: API_KEY_MAX_EXPIRES_IN_DAYS },
-        rateLimit: {
-          enabled: true,
-          timeWindow: 60 * 1000,
-          maxRequests: 100,
-        },
-        schema: {
-          apikey: {
-            modelName: 'apiKey',
-            fields: {
-              referenceId: 'userId',
-            },
-          },
-        },
-      }),
+      organizationPlugin,
+      apiKeyPlugin,
       twoFactor({
         issuer: 'Brokkr',
       }),
@@ -412,7 +487,7 @@ export const createAuthClient = ({
         disableImplicitSignUp: false,
         trustEmailVerified: true,
         provisionUserOnEveryLogin: true,
-        provisionUser: createSsoProvisionUserAdapter(ssoProvisionUser),
+        provisionUser: createSsoProvisionUserAdapter(prismaClient, ssoProvisionUser),
         providersLimit: Number.MAX_SAFE_INTEGER,
         // Shared callback for every org — the provider resolves from OAuth state (see
         // rejectUnavailableSharedSsoCallback), not the URL; relative, so it resolves like basePath above.

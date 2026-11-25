@@ -21,7 +21,7 @@ const HUB_PUB = derivePublicKey(HUB_PRIV);
 const ZONE_PRIV = rawPriv();
 const ZONE_PUB = derivePublicKey(ZONE_PRIV);
 
-function hubToBridgeAad(overrides: Partial<Aad> = {}): Aad {
+function hubToZctrlAad(overrides: Partial<Aad> = {}): Aad {
   return {
     aad_v: 1,
     zone_id: ZONE_ID,
@@ -33,7 +33,7 @@ function hubToBridgeAad(overrides: Partial<Aad> = {}): Aad {
   };
 }
 
-function makeBridgeToHubEnvelope(plaintext: Buffer, aadOverrides: Partial<Aad> = {}) {
+function makeZctrlToHubEnvelope(plaintext: Buffer, aadOverrides: Partial<Aad> = {}) {
   const aad: Aad = {
     aad_v: 1,
     zone_id: ZONE_ID,
@@ -79,14 +79,14 @@ describe('SealedEnvelopeService', () => {
     service = module.get(SealedEnvelopeService);
   });
 
-  describe('sealHubToBridge → opened by the bridge wire (cross-impl parity)', () => {
-    it('produces an envelope the bridge opens to byte-identical plaintext', async () => {
+  describe('sealHubToZctrl → opened by the zone controller wire (cross-impl parity)', () => {
+    it('produces an envelope the zone controller opens to byte-identical plaintext', async () => {
       const plaintext = Buffer.from(
         JSON.stringify({ plan_id: 'p', payload: { username: 'admin', password: 's3cret' } }),
       );
-      const aad = hubToBridgeAad();
+      const aad = hubToZctrlAad();
 
-      const env = await service.sealHubToBridge(ZONE_ID, plaintext, aad);
+      const env = await service.sealHubToZctrl(ZONE_ID, plaintext, aad);
 
       expect(env.envelope_v).toBe(1);
       expect(env.aad).toEqual(aad);
@@ -103,109 +103,109 @@ describe('SealedEnvelopeService', () => {
 
     it('keeps BMC credentials opaque on the wire (F5)', async () => {
       const plaintext = Buffer.from(JSON.stringify({ payload: { password: 'TOP-SECRET-BMC' } }));
-      const env = await service.sealHubToBridge(ZONE_ID, plaintext, hubToBridgeAad());
+      const env = await service.sealHubToZctrl(ZONE_ID, plaintext, hubToZctrlAad());
       const wire = JSON.stringify(env);
       expect(wire).not.toContain('TOP-SECRET-BMC');
     });
 
     it('rejects a non hub_to_bridge direction (routing_mismatch)', async () => {
       await expect(
-        service.sealHubToBridge(ZONE_ID, Buffer.from('x'), hubToBridgeAad({ direction: 'bridge_to_hub' })),
+        service.sealHubToZctrl(ZONE_ID, Buffer.from('x'), hubToZctrlAad({ direction: 'bridge_to_hub' })),
       ).rejects.toMatchObject({ reason: 'routing_mismatch' });
     });
 
     it('throws SealKeyUnknownError when the zone is not enrolled', async () => {
       mockRepo.findEnrollmentByZoneId.mockResolvedValue(null);
-      await expect(service.sealHubToBridge(ZONE_ID, Buffer.from('x'), hubToBridgeAad())).rejects.toBeInstanceOf(
+      await expect(service.sealHubToZctrl(ZONE_ID, Buffer.from('x'), hubToZctrlAad())).rejects.toBeInstanceOf(
         SealKeyUnknownError,
       );
     });
 
     it('throws SealKeyUnknownError when hub crypto is dormant', async () => {
       mockConfig.privateKey = null;
-      await expect(service.sealHubToBridge(ZONE_ID, Buffer.from('x'), hubToBridgeAad())).rejects.toBeInstanceOf(
+      await expect(service.sealHubToZctrl(ZONE_ID, Buffer.from('x'), hubToZctrlAad())).rejects.toBeInstanceOf(
         SealKeyUnknownError,
       );
     });
   });
 
-  describe('openBridgeToHub', () => {
-    it('round-trips a genuine bridge-sealed result', async () => {
+  describe('openZctrlToHub', () => {
+    it('round-trips a genuine zone-controller-sealed result', async () => {
       const plaintext = Buffer.from(JSON.stringify({ zone_prefix: ZONE_ID, status: 'completed' }));
-      const env = makeBridgeToHubEnvelope(plaintext);
-      const opened = await service.openBridgeToHub(env, { queueName: 'inbox' });
+      const env = makeZctrlToHubEnvelope(plaintext);
+      const opened = await service.openZctrlToHub(env, { queueName: 'inbox' });
       expect(opened.plaintext.equals(plaintext)).toBe(true);
       expect(opened.zoneId).toBe(ZONE_ID);
     });
 
     it('rejects a tampered ciphertext (tamper)', async () => {
-      const env = makeBridgeToHubEnvelope(Buffer.from('hello'));
+      const env = makeZctrlToHubEnvelope(Buffer.from('hello'));
       const bytes = Buffer.from(env.ciphertext, 'base64');
       bytes[0] ^= 0xff;
       env.ciphertext = bytes.toString('base64');
-      await expect(service.openBridgeToHub(env, { queueName: 'inbox' })).rejects.toMatchObject({ reason: 'tamper' });
+      await expect(service.openZctrlToHub(env, { queueName: 'inbox' })).rejects.toMatchObject({ reason: 'tamper' });
     });
 
     it('rejects a queue_name mismatch (routing_mismatch)', async () => {
-      const env = makeBridgeToHubEnvelope(Buffer.from('x'));
-      await expect(service.openBridgeToHub(env, { queueName: 'lifecycle' })).rejects.toMatchObject({
+      const env = makeZctrlToHubEnvelope(Buffer.from('x'));
+      await expect(service.openZctrlToHub(env, { queueName: 'lifecycle' })).rejects.toMatchObject({
         reason: 'routing_mismatch',
       });
     });
 
     it('rejects a direction mismatch (routing_mismatch)', async () => {
-      const env = makeBridgeToHubEnvelope(Buffer.from('x'), { direction: 'hub_to_bridge' });
-      await expect(service.openBridgeToHub(env, { queueName: 'inbox' })).rejects.toMatchObject({
+      const env = makeZctrlToHubEnvelope(Buffer.from('x'), { direction: 'hub_to_bridge' });
+      await expect(service.openZctrlToHub(env, { queueName: 'inbox' })).rejects.toMatchObject({
         reason: 'routing_mismatch',
       });
     });
 
     it('rejects a malformed envelope (bad version)', async () => {
-      const env = { ...makeBridgeToHubEnvelope(Buffer.from('x')), envelope_v: 2 };
-      await expect(service.openBridgeToHub(env, { queueName: 'inbox' })).rejects.toMatchObject({
+      const env = { ...makeZctrlToHubEnvelope(Buffer.from('x')), envelope_v: 2 };
+      await expect(service.openZctrlToHub(env, { queueName: 'inbox' })).rejects.toMatchObject({
         reason: 'malformed_envelope',
       });
     });
 
     it('rejects non-base64 fields (malformed_envelope)', async () => {
-      const env = { ...makeBridgeToHubEnvelope(Buffer.from('x')), eph_pub: 'not base64!!!' };
-      await expect(service.openBridgeToHub(env, { queueName: 'inbox' })).rejects.toMatchObject({
+      const env = { ...makeZctrlToHubEnvelope(Buffer.from('x')), eph_pub: 'not base64!!!' };
+      await expect(service.openZctrlToHub(env, { queueName: 'inbox' })).rejects.toMatchObject({
         reason: 'malformed_envelope',
       });
     });
 
     it('rejects a non-string zone_id (malformed_envelope, not key_unknown)', async () => {
-      const base = makeBridgeToHubEnvelope(Buffer.from('x'));
+      const base = makeZctrlToHubEnvelope(Buffer.from('x'));
       const env = { ...base, aad: { ...base.aad, zone_id: 12345 } };
-      const error = await service.openBridgeToHub(env, { queueName: 'inbox' }).catch((e: unknown) => e);
+      const error = await service.openZctrlToHub(env, { queueName: 'inbox' }).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(SealOpenError);
       expect(error).not.toBeInstanceOf(SealKeyUnknownError);
       expect(error).toMatchObject({ reason: 'malformed_envelope' });
     });
 
     it('throws SealKeyUnknownError when the sending zone is not enrolled', async () => {
-      const env = makeBridgeToHubEnvelope(Buffer.from('x'));
+      const env = makeZctrlToHubEnvelope(Buffer.from('x'));
       mockRepo.findEnrollmentByZoneId.mockResolvedValue(null);
-      await expect(service.openBridgeToHub(env, { queueName: 'inbox' })).rejects.toBeInstanceOf(SealKeyUnknownError);
+      await expect(service.openZctrlToHub(env, { queueName: 'inbox' })).rejects.toBeInstanceOf(SealKeyUnknownError);
     });
 
     it('throws SealKeyUnknownError when hub crypto is dormant', async () => {
-      const env = makeBridgeToHubEnvelope(Buffer.from('x'));
+      const env = makeZctrlToHubEnvelope(Buffer.from('x'));
       mockConfig.privateKey = null;
-      await expect(service.openBridgeToHub(env, { queueName: 'inbox' })).rejects.toBeInstanceOf(SealKeyUnknownError);
+      await expect(service.openZctrlToHub(env, { queueName: 'inbox' })).rejects.toBeInstanceOf(SealKeyUnknownError);
     });
 
     it('processes a STALE result (freshness is advisory, not enforced)', async () => {
       const plaintext = Buffer.from(JSON.stringify({ ok: true }));
-      const env = makeBridgeToHubEnvelope(plaintext, { created_at: Date.now() - 10 * 60_000 });
-      const opened = await service.openBridgeToHub(env, { queueName: 'inbox' });
+      const env = makeZctrlToHubEnvelope(plaintext, { created_at: Date.now() - 10 * 60_000 });
+      const opened = await service.openZctrlToHub(env, { queueName: 'inbox' });
       expect(opened.plaintext.equals(plaintext)).toBe(true);
     });
 
     it('processes a FUTURE-SKEWED result (freshness advisory, future branch)', async () => {
       const plaintext = Buffer.from(JSON.stringify({ ok: true }));
-      const env = makeBridgeToHubEnvelope(plaintext, { created_at: Date.now() + 10 * 60_000 });
-      const opened = await service.openBridgeToHub(env, { queueName: 'inbox' });
+      const env = makeZctrlToHubEnvelope(plaintext, { created_at: Date.now() + 10 * 60_000 });
+      const opened = await service.openZctrlToHub(env, { queueName: 'inbox' });
       expect(opened.plaintext.equals(plaintext)).toBe(true);
     });
 
@@ -213,8 +213,8 @@ describe('SealedEnvelopeService', () => {
       const OTHER_ZONE = '00000000-0000-4000-8000-0000000000ff';
       const OTHER_PUB = derivePublicKey(rawPriv());
       mockRepo.findEnrollmentByZoneId.mockResolvedValue({ zoneId: OTHER_ZONE, zonePub: OTHER_PUB });
-      const env = makeBridgeToHubEnvelope(Buffer.from('x'), { zone_id: OTHER_ZONE });
-      await expect(service.openBridgeToHub(env, { queueName: 'inbox' })).rejects.toMatchObject({ reason: 'tamper' });
+      const env = makeZctrlToHubEnvelope(Buffer.from('x'), { zone_id: OTHER_ZONE });
+      await expect(service.openZctrlToHub(env, { queueName: 'inbox' })).rejects.toMatchObject({ reason: 'tamper' });
     });
   });
 
@@ -257,7 +257,7 @@ describe('SealedEnvelopeService', () => {
         vi.advanceTimersByTime(31_000);
 
         await expect(service.isZoneEnrolled(ZONE_ID)).resolves.toBe(true);
-        await expect(service.sealHubToBridge(ZONE_ID, Buffer.from('x'), hubToBridgeAad())).rejects.toBeInstanceOf(
+        await expect(service.sealHubToZctrl(ZONE_ID, Buffer.from('x'), hubToZctrlAad())).rejects.toBeInstanceOf(
           SealKeyUnknownError,
         );
       } finally {
@@ -268,14 +268,14 @@ describe('SealedEnvelopeService', () => {
     it('inbound open also fails closed on a seen-sealed zone during the transient null', async () => {
       vi.useFakeTimers();
       try {
-        const env = makeBridgeToHubEnvelope(Buffer.from('x'));
-        await service.openBridgeToHub(env, { queueName: 'inbox' });
+        const env = makeZctrlToHubEnvelope(Buffer.from('x'));
+        await service.openZctrlToHub(env, { queueName: 'inbox' });
 
         mockRepo.findEnrollmentByZoneId.mockResolvedValue(null);
         vi.advanceTimersByTime(31_000);
 
         await expect(service.isZoneEnrolled(ZONE_ID)).resolves.toBe(true);
-        await expect(service.openBridgeToHub(env, { queueName: 'inbox' })).rejects.toBeInstanceOf(SealKeyUnknownError);
+        await expect(service.openZctrlToHub(env, { queueName: 'inbox' })).rejects.toBeInstanceOf(SealKeyUnknownError);
       } finally {
         vi.useRealTimers();
       }

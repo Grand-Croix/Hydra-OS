@@ -1,5 +1,7 @@
+import { airflowLabel } from '@repo/domain-ui/components/device-views';
 import { SummaryRow } from '@repo/ui/components/detail-section';
 import { FactCard } from '@repo/ui/components/fact-card';
+import { FactGrid } from '@repo/ui/components/fact-grid';
 import { createFileRoute, getRouteApi } from '@tanstack/react-router';
 import { HardDrive, Pencil } from 'lucide-react';
 import { DeviceRoleCountRows } from '~/components/devices/device-role-counts';
@@ -21,7 +23,7 @@ function DeviceModelOverview() {
   if (!model) return null;
 
   return (
-    <div className="grid gap-4 sm:grid-cols-2">
+    <FactGrid>
       <FactCard
         icon={DeviceModelIcon}
         title="Device model"
@@ -50,6 +52,7 @@ function DeviceModelOverview() {
         <SummaryRow label="Full depth">{model.isFullDepth ? 'Yes' : 'No'}</SummaryRow>
         <SummaryRow label="Form factor">{model.formFactor}</SummaryRow>
         <SummaryRow label="Max power (W)">{model.maxPowerW}</SummaryRow>
+        <SummaryRow label="Airflow">{airflowLabel(model.airflow)}</SummaryRow>
       </FactCard>
       <FactCard icon={HardDrive} title="Devices">
         <DeviceRoleCountRows
@@ -58,6 +61,6 @@ function DeviceModelOverview() {
           emptyMessage="No devices use this model."
         />
       </FactCard>
-    </div>
+    </FactGrid>
   );
 }

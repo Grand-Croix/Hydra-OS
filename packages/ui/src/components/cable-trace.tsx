@@ -1,8 +1,6 @@
 import { ArrowLeftRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import * as React from 'react';
 
-import { Badge } from './badge';
-
 export interface CableTraceEndView {
   device: React.ReactNode;
   port: React.ReactNode;
@@ -20,29 +18,6 @@ export interface CableTraceHopView {
   from: React.ReactNode;
   to: React.ReactNode;
   detail: React.ReactNode;
-}
-
-export interface CableTraceSummaryProps {
-  complete: boolean;
-  segmentCount: number;
-  /** Total length label, e.g. `1 m / 3.28 ft`; null renders the em dash. */
-  length: string | null;
-}
-
-export function CableTraceSummary({ complete, segmentCount, length }: CableTraceSummaryProps) {
-  return (
-    <>
-      <Badge variant={complete ? 'success' : 'warning'} size="sm">
-        {complete ? 'Trace completed' : 'Incomplete'}
-      </Badge>
-      <span>
-        Segments <span className="text-foreground">{segmentCount}</span>
-      </span>
-      <span>
-        Total length <span className="text-foreground">{length ?? '—'}</span>
-      </span>
-    </>
-  );
 }
 
 function End({ end, mirrored }: { end: CableTraceEndView; mirrored?: boolean }) {

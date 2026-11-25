@@ -1,9 +1,7 @@
-import { TagObjectType } from '@repo/database';
-import { queryPillValues } from '@repo/database/pagination';
+import type { TagObjectType } from '@repo/database';
 import type { TagAssignmentRepository } from './tag-assignment.repository';
+import { OBJECT_TYPE_PILL } from './tag.pagination';
 import { visibleObjectIds } from './taggable-kinds';
-
-const OBJECT_TYPES = Object.values(TagObjectType);
 
 /**
  * Ids of the tags on objects the scope can see, for the object types the `objectType` pills keep
@@ -14,7 +12,7 @@ export async function tagIdsForObjectTypes(
   organizationId: string | null,
   query: { objectType?: TagObjectType; filters?: string },
 ): Promise<string[] | undefined> {
-  const pillTypes = queryPillValues(query.filters, 'objectType', OBJECT_TYPES);
+  const pillTypes = OBJECT_TYPE_PILL.values(query.filters);
   const types = query.objectType
     ? (pillTypes ?? [query.objectType]).filter((type) => type === query.objectType)
     : pillTypes;

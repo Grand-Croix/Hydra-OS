@@ -1,0 +1,17 @@
+{
+  "name": "@fixture/plugin-root-optin",
+  "version": "1.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "main": "./backend.js",
+  "exports": {
+    "./backend": "./backend.js",
+    "./package.json": "./package.json"
+  },
+  "hydraos": { "id": "root-optin", "backend": "./backend", "enable": false },
+  "peerDependencies": {
+    "@hydrahost/plugin-sdk": ">=0.2.0",
+    "@nestjs/common": "^11.0.0",
+    "zod": "^3.25.0"
+  }
+}

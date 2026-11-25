@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { PluginOperatorGuard } from '../operator-guard';
 import type { PluginOperatorPolicy, PluginRequestContext } from '../request-context';
+import { createTestRequestContext } from '../testing';
 
 /** Stand-in for HostPluginRequestContext.requireOperator; host spec covers the real impl. */
 function applyRequireOperator(
@@ -18,24 +19,9 @@ function applyRequireOperator(
 function makeCtx(
   overrides: Partial<Pick<PluginRequestContext, 'isInstanceOperator' | 'organizationId'>> = {},
 ): PluginRequestContext {
-  const base = {
-    userId: 'u-1',
-    email: 'u@example.com',
-    firstName: 'U',
-    lastName: 'One',
-    organizationId: 'other-org',
-    role: 'Admin' as const,
-    isInstanceOperator: false,
-    authType: 'session' as const,
-    requirePermission: vi.fn(),
-    requireInstanceOperator: vi.fn(),
-    requireSessionAuth: vi.fn(),
-    ...overrides,
-  };
-  return {
-    ...base,
-    requireOperator: (policy?: PluginOperatorPolicy) => applyRequireOperator(base, policy),
-  };
+  const ctx = createTestRequestContext({ organizationId: 'other-org', ...overrides });
+  ctx.requireOperator = (policy?: PluginOperatorPolicy) => applyRequireOperator(ctx, policy);
+  return ctx;
 }
 
 describe('PluginOperatorGuard', () => {

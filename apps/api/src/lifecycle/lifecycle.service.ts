@@ -38,18 +38,24 @@ import {
 } from '@repo/lifecycle';
 import { provisionContractTypeWriteRejection } from '@repo/utils';
 import { Queue } from 'bullmq';
-import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
-import { BridgeQueueService } from 'src/brokkr-bridge/queue/bridge-queue.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
+import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
+import { withPowerChangeSource } from 'src/devices/device-status-effects/power-change-source';
+import { readEventDevice } from 'src/events/event-device';
+import { emitLifecycleOutcome, failureReason } from 'src/lifecycle/lifecycle-outcome-events';
 import { LoggerService } from 'src/logger/logger.service';
 import { deferringPlugin, GateUnavailableError, HostPluginGateBus } from 'src/plugin-host/host-plugin-gate-bus';
 import { type BilledProvisionLine } from 'src/reservations/reservation-provisioning.service';
 import { ReservationsService } from 'src/reservations/reservations.service';
+import { DeviceContextService } from 'src/zctrl/device-context.service';
+import { DeviceRecordPublisher } from 'src/zctrl/device-record/device-record-publisher.service';
+import { ZctrlQueueService } from 'src/zctrl/queue/zctrl-queue.service';
 import { z } from 'zod';
 import { getErrorMessage } from '../common/error-utils';
 import { ClusterNetworkService } from './cluster-network.service';
 import { DeviceLifecycleClaim } from './device-lifecycle-claim';
+import { endOpenRentalWithRevocation } from './end-open-rental';
 import { MaintenanceGateService } from './maintenance-gate.service';
 import { DeprovisionOperation } from './operations/deprovision.operation';
 import { PowerControlOperation } from './operations/power-control.operation';
@@ -187,9 +193,11 @@ export class LifecycleService {
     private readonly reservationsService: ReservationsService,
     private readonly clusterNetwork: ClusterNetworkService,
     private readonly maintenanceGate: MaintenanceGateService,
-    private readonly bridgeQueue: BridgeQueueService,
+    private readonly zctrlQueue: ZctrlQueueService,
     private readonly deviceContext: DeviceContextService,
     private readonly deviceClaim: DeviceLifecycleClaim,
+    private readonly deviceTokensService: DeviceTokensService,
+    private readonly deviceRecordPublisher: DeviceRecordPublisher,
     @Logger(LifecycleService.name) private readonly logger: LoggerService,
   ) {
     for (const gate of FAIL_CLOSED_GATES) this.gateBus.markFailClosed(gate);
@@ -545,6 +553,7 @@ export class LifecycleService {
       organizationId,
       source: job.data.source,
       performedBy,
+      device: await readEventDevice(deviceId),
     });
   }
 
@@ -648,6 +657,7 @@ export class LifecycleService {
       deviceId: input.deviceId,
       deploymentName: input.request.deploymentName,
       delayMs: noticeMs,
+      device: await readEventDevice(input.deviceId),
     });
 
     return { deprovisionJobId: deprovisionJob.data.id, incomingJobId, claimId };
@@ -777,6 +787,7 @@ export class LifecycleService {
           reason: deferredReason,
           cause: deferralCause,
           deferredBy,
+          device: await readEventDevice(request.deviceId),
         });
       } else {
         this.logger.warn(`startLinkedProvision: job ${linkedJobId} left AUTHORIZING concurrently — skipping defer`);
@@ -823,6 +834,7 @@ export class LifecycleService {
       organizationId: request.organizationId,
       source: request.source,
       performedBy: request.userId,
+      device: await readEventDevice(request.deviceId),
     });
   }
 
@@ -846,7 +858,7 @@ export class LifecycleService {
       return;
     }
     job.abort(reason);
-    this.emitRequestFailure(job);
+    await this.emitRequestFailure(job);
     if (job.data.deploymentId) await this.endReservationForDeployment(job.data.deploymentId);
     if (claimId) await this.releaseInterruptibleClaim(claimId);
     this.logger.warn(`abortLinkedProvision: job ${linkedJobId} aborted: ${reason}`);
@@ -905,7 +917,7 @@ export class LifecycleService {
         )
       ) {
         job.abort(message);
-        this.emitRequestFailure(job);
+        await this.emitRequestFailure(job);
         await this.endReservationForDeployment(deploymentId);
         if (claimId) await this.releaseInterruptibleClaim(claimId);
       } else {
@@ -933,6 +945,7 @@ export class LifecycleService {
         reason: pendingReason,
         cause: 'fabric',
         deferredBy: null,
+        device: await readEventDevice(deviceId),
       });
       return false;
     }
@@ -951,7 +964,7 @@ export class LifecycleService {
       await this.clusterNetwork.detach(deploymentId, request.deviceId);
       job.fail(getErrorMessage(error));
       await job.save();
-      this.emitRequestFailure(job);
+      await this.emitRequestFailure(job);
       await this.endReservationForDeployment(deploymentId);
       if (claimId) await this.releaseInterruptibleClaim(claimId);
       throw error;
@@ -975,6 +988,7 @@ export class LifecycleService {
       organizationId,
       source: job.data.source,
       performedBy,
+      device: await readEventDevice(deviceId),
     });
     return true;
   }
@@ -1000,7 +1014,7 @@ export class LifecycleService {
       return false;
     }
     job.abort(reason);
-    this.emitRequestFailure(job, options?.customerNotified);
+    await this.emitRequestFailure(job, options?.customerNotified);
     if (job.data.deploymentId) await this.endReservationForDeployment(job.data.deploymentId);
     const claimId = this.tryReadClaimId(job.data.payload);
     if (claimId) await this.releaseInterruptibleClaim(claimId);
@@ -1014,6 +1028,34 @@ export class LifecycleService {
     } catch (error) {
       this.logger.error(`Failed to compensate reservation ${reservationId}: ${getErrorMessage(error)}`);
     }
+  }
+
+  private async endProvisionRentalQuietly(jobId: string, deviceId: string, deploymentId: string): Promise<boolean> {
+    try {
+      const deployment: DeploymentRecord | null = await DeploymentRecord.findOneUnscoped({
+        where: { id: deploymentId, endDate: null },
+      });
+      if (!deployment) return false;
+      await endOpenRentalWithRevocation(this.deviceTokensService, deployment, {
+        deviceId,
+        note: `Deployment ended by failed provision job ${jobId}`,
+      });
+    } catch (error) {
+      this.logger.error(
+        `Failed to end deployment ${deploymentId} for failed provision ${jobId}: ${getErrorMessage(error)}`,
+      );
+      return false;
+    }
+    try {
+      const result = await this.deviceRecordPublisher.writeForDevice(deviceId, { requestId: jobId });
+      DeviceRecordPublisher.warnIfPublishSkipped(this.logger, result, 'provisionFailure', deviceId, jobId);
+    } catch (error) {
+      this.logger.warn(
+        `Failed to republish device_record for provisionFailure of ${deviceId}: ${getErrorMessage(error)}`,
+        jobId,
+      );
+    }
+    return true;
   }
 
   private async endActiveDeploymentForAbort(deploymentId: string): Promise<void> {
@@ -1056,7 +1098,7 @@ export class LifecycleService {
       }
       if (to === LifecycleJobPhase.FAILED) job.fail(getErrorMessage(error));
       else job.abort(getErrorMessage(error));
-      this.emitRequestFailure(job);
+      await this.emitRequestFailure(job);
       await this.releaseInterruptibleClaim(claimId);
       this.logger.warn(`startLinkedProvision: job ${job.data.id} terminated (permanent): ${getErrorMessage(error)}`);
       return;
@@ -1159,6 +1201,7 @@ export class LifecycleService {
       }
       if (to === LifecycleJobPhase.FAILED) job.fail(getErrorMessage(error));
       else job.abort(getErrorMessage(error));
+      emitLifecycleOutcome(this.eventBus, job, 'dispatch_failed', await readEventDevice(job.data.deviceId));
       await DeploymentRecord.clearScheduledInterruption(deploymentId, organizationId);
       if (job.data.linkedJobId) {
         await this.abortLinkedProvision(
@@ -1197,7 +1240,7 @@ export class LifecycleService {
   private async emitProvisionStarted(
     event: Omit<
       BrokkrEventMap['provision.started'],
-      'billingFrequency' | 'reservationPrice' | 'deviceName' | 'deviceClass' | 'supplierOrganizationId'
+      'billingFrequency' | 'reservationPrice' | 'deviceName' | 'deviceClass' | 'supplierOrganizationId' | 'device'
     >,
   ): Promise<void> {
     let line: BilledProvisionLine;
@@ -1222,6 +1265,7 @@ export class LifecycleService {
       deviceName: line.deviceName || event.deviceId,
       deviceClass: line.deviceClass,
       supplierOrganizationId: line.supplierOrganizationId,
+      device: await readEventDevice(event.deviceId),
     });
   }
 
@@ -1284,7 +1328,7 @@ export class LifecycleService {
     }
   }
 
-  /** A system job has no actor, deployment or gate — nothing to bill, defer or emit; the row exists so inbound results correlate and the timeline is queryable. */
+  /** A system job has no actor, deployment or gate — nothing to bill or defer; the row exists so inbound results correlate and the timeline is queryable. */
   async runSystem(params: RunSystemParams): Promise<LifecycleJobRecord> {
     const payload: SystemJobPayload = { source: params.source, zoneId: params.zoneId };
     const job: LifecycleJobRecord = LifecycleJobRecord.build({
@@ -1298,15 +1342,20 @@ export class LifecycleService {
       payload,
     });
     await job.save();
-    await this.proceed(job, { dispatch: params.dispatch });
+    try {
+      await this.proceed(job, { dispatch: params.dispatch });
+    } catch (error) {
+      emitLifecycleOutcome(this.eventBus, job, 'dispatch_failed', await readEventDevice(job.data.deviceId));
+      throw error;
+    }
     return job;
   }
 
-  // The bridge runs one device-lock saga at a time and fails a second after the lock-wait cap, so refuse before any write.
-  private async assertNoBridgeSagaInFlight(deviceId: string): Promise<void> {
+  // The zone controller runs one device-lock saga at a time and fails a second after the lock-wait cap, so refuse before any write.
+  private async assertNoZctrlSagaInFlight(deviceId: string): Promise<void> {
     const zoneId = await this.deviceContext.getDeviceZoneId(deviceId);
     if (!zoneId) return;
-    const sagaName = await this.bridgeQueue.findLiveDeviceLockSaga(zoneId, deviceId);
+    const sagaName = await this.zctrlQueue.findLiveDeviceLockSaga(zoneId, deviceId);
     if (!sagaName) return;
     this.logger.warn(
       `Refusing lifecycle request for device ${deviceId}: ${sagaName} saga still live in zone ${zoneId}`,
@@ -1338,7 +1387,7 @@ export class LifecycleService {
   }
 
   private async runClaimed(params: RunParams): Promise<LifecycleJobRecord> {
-    await this.assertNoBridgeSagaInFlight(params.deviceId);
+    await this.assertNoZctrlSagaInFlight(params.deviceId);
     const job: LifecycleJobRecord = LifecycleJobRecord.build({
       jobType: params.jobType,
       phase: LifecycleJobPhase.REQUESTED,
@@ -1376,19 +1425,26 @@ export class LifecycleService {
         },
       });
     } catch (error) {
-      // The bridge never accepted the job, so inbound will never fire — signal the orphaned Deployment for billing's refund compensation here.
-      this.emitRequestFailure(job);
-      if (prep.reservationId) await this.endReservationQuietly(prep.reservationId);
+      // The zone controller never accepted the job, so inbound will never fire — signal the orphaned Deployment for billing's refund compensation here.
+      await this.emitRequestFailure(job);
+      // prep.deploymentId, not params/job deploymentId: only a deployment this job's prepare created is ours to end.
+      const rentalEnded =
+        params.jobType === JobType.Provision && prep.deploymentId
+          ? await this.endProvisionRentalQuietly(job.data.id, params.deviceId, prep.deploymentId)
+          : false;
+      if (!rentalEnded && prep.reservationId) await this.endReservationQuietly(prep.reservationId);
       if (dispatchEntered && POWER_FAMILY.has(params.jobType)) {
         try {
-          await ActiveRecordRegistry.client.server.updateMany({
-            where: {
-              deviceId: params.deviceId,
-              powerStatus: { in: [...TRANSITIONAL_SERVER_POWER_STATUSES] },
-              device: { lastJobId: job.data.id },
-            },
-            data: { powerStatus: null },
-          });
+          await withPowerChangeSource('lifecycle', () =>
+            ActiveRecordRegistry.client.server.updateMany({
+              where: {
+                deviceId: params.deviceId,
+                powerStatus: { in: [...TRANSITIONAL_SERVER_POWER_STATUSES] },
+                device: { lastJobId: job.data.id },
+              },
+              data: { powerStatus: null },
+            }),
+          );
         } catch (resetError) {
           this.logger.error(
             `Failed to reset transitional powerStatus for device ${params.deviceId}: ${getErrorMessage(resetError)}`,
@@ -1410,6 +1466,7 @@ export class LifecycleService {
         reason: result.reason,
         cause: result.cause,
         deferredBy: result.deferredBy,
+        device: await readEventDevice(params.deviceId),
       });
       return job;
     }
@@ -1430,12 +1487,15 @@ export class LifecycleService {
       organizationId: params.organizationId,
       source: params.source,
       performedBy: params.performedBy,
+      device: await readEventDevice(params.deviceId),
     });
 
     return job;
   }
 
-  private emitRequestFailure(job: LifecycleJobRecord, customerNotified?: boolean): void {
+  private async emitRequestFailure(job: LifecycleJobRecord, customerNotified?: boolean): Promise<void> {
+    const device = await readEventDevice(job.data.deviceId);
+    emitLifecycleOutcome(this.eventBus, job, 'dispatch_failed', device);
     const jobType = job.data.jobType;
     if (jobType !== JobType.Provision && jobType !== JobType.Reprovision) return;
     if (jobType === JobType.Provision && !job.data.deploymentId) return;
@@ -1445,6 +1505,8 @@ export class LifecycleService {
       deviceId: job.data.deviceId,
       deploymentId: job.data.deploymentId,
       organizationId: job.data.organizationId,
+      device,
+      reason: failureReason(job.data.phase, 'dispatch_failed'),
       error: job.data.error ?? 'lifecycle request failed before dispatch',
       ...(customerNotified === true ? { customerNotified } : {}),
     });

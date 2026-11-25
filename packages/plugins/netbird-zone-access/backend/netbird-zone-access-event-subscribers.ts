@@ -4,18 +4,12 @@ import { getErrorMessage } from '@repo/utils';
 
 import './netbird-zone-access-events.types';
 
-import { JitGrantService } from './jit-grant.service';
 import { TopologyReconcilerService } from './netbird-topology-reconciler.service';
 
 const PLUGIN_ID = 'netbird-zone-access';
 
 export interface ZoneReconciler {
   reconcileZone(zoneId: string): Promise<unknown>;
-  teardownZone(zoneId: string): Promise<unknown>;
-}
-
-export interface GrantRevoker {
-  revokeActiveForZone(zoneId: string): Promise<void>;
 }
 
 @Injectable()
@@ -28,8 +22,6 @@ export class NetbirdZoneAccessEventSubscribers implements OnModuleInit, OnModule
     private readonly eventBus: PluginEventBus,
     @Inject(TopologyReconcilerService)
     private readonly reconciler: ZoneReconciler,
-    @Inject(JitGrantService)
-    private readonly grants: GrantRevoker,
   ) {}
 
   onModuleInit(): void {
@@ -56,12 +48,7 @@ export class NetbirdZoneAccessEventSubscribers implements OnModuleInit, OnModule
 
   private async handleZoneDeactivated(event: BrokkrEventMap['zone.deactivated']): Promise<void> {
     try {
-      await this.grants.revokeActiveForZone(event.id);
-    } catch (error) {
-      this.logger.error(`Failed to revoke grants for zone ${event.id}: ${getErrorMessage(error)}`);
-    }
-    try {
-      await this.reconciler.teardownZone(event.id);
+      await this.reconciler.reconcileZone(event.id);
     } catch (error) {
       this.logger.error(`Failed to tear down zone ${event.id}: ${getErrorMessage(error)}`);
     }

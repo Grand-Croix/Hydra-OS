@@ -1,8 +1,11 @@
 import { INestApplicationContext } from '@nestjs/common';
 import { requireSystemRoleId } from '@repo/auth/rbac';
 import { OrganizationMembershipRole } from '@repo/database';
-import { DEFAULT_OIDC_SCOPES, generateSsoVerificationToken } from '@repo/sso';
-import { ssoProviderIdForOrganization } from 'src/organizations/sso/organization-sso.service';
+import { type SsoOidcDiscovery } from '@repo/sso';
+import { getSsoSecretPepper } from '../../auth/sso-secret-pepper';
+import { OrganizationSsoProviderWriter } from '../../organizations/sso/organization-sso-provider.writer';
+import { OrganizationSsoRepository } from '../../organizations/sso/organization-sso.repository';
+import { reconcileSeededSsoProvider } from '../../organizations/sso/sso-provider-seed';
 import { PrismaClient } from '../../prisma/prisma.client';
 import { resolveAuthBypassPolicy } from '../local-simulation';
 
@@ -23,21 +26,17 @@ const SSO_PROVIDER_SPECS: SsoProviderSpec[] = [
   { organizationId: SSO_REQUIRED_ORG_ID, domain: 'sso-required.brokkr.local', required: true },
 ];
 
-function buildOidcConfig(issuer: string, clientId: string, clientSecret: string): string {
-  return JSON.stringify({
+// the Dex layout is answered here, with no request, so the hub boots while Dex is down
+const localDexDiscovery: SsoOidcDiscovery = (issuer) =>
+  Promise.resolve({
     issuer,
-    clientId,
-    clientSecret,
+    discoveryEndpoint: `${issuer}/.well-known/openid-configuration`,
     authorizationEndpoint: `${issuer}/auth`,
     tokenEndpoint: `${issuer}/token`,
-    tokenEndpointAuthentication: 'client_secret_basic',
     jwksEndpoint: `${issuer}/keys`,
-    discoveryEndpoint: `${issuer}/.well-known/openid-configuration`,
     userInfoEndpoint: `${issuer}/userinfo`,
-    overrideUserInfo: false,
-    scopes: [...DEFAULT_OIDC_SCOPES],
+    tokenEndpointAuthentication: 'client_secret_basic',
   });
-}
 
 async function seedInviteeInvitation(prisma: PrismaClient): Promise<void> {
   const invitee = await prisma.user.findUnique({ where: { email: SSO_INVITEE_EMAIL } });
@@ -83,39 +82,27 @@ export async function seedSsoProviders(app: INestApplicationContext): Promise<vo
   if (!resolveAuthBypassPolicy().seedBypassUser) return;
 
   const prisma = app.get(PrismaClient);
+  const repository = app.get(OrganizationSsoRepository);
   const issuer = process.env.LOCAL_SSO_ISSUER || 'http://127.0.0.1:5556/dex';
   const clientId = process.env.LOCAL_SSO_CLIENT_ID || 'brokkr-local';
   const clientSecret = process.env.LOCAL_SSO_CLIENT_SECRET || 'brokkr-local-secret';
-  const oidcConfig = buildOidcConfig(issuer, clientId, clientSecret);
-
-  const verifiedAt = new Date();
+  // the http issuer is allowed here alone, and only past the simulation posture check above
+  const writer = new OrganizationSsoProviderWriter(
+    repository,
+    localDexDiscovery,
+    { warn: (message) => console.warn(`[bootstrap] ${message}`) },
+    getSsoSecretPepper(),
+    { allowHttpIssuer: true },
+  );
 
   for (const spec of SSO_PROVIDER_SPECS) {
-    const providerId = ssoProviderIdForOrganization(spec.organizationId);
-    await prisma.ssoProvider.upsert({
-      where: { providerId },
-      update: {
-        issuer,
-        domain: spec.domain,
-        oidcConfig,
-        organizationId: spec.organizationId,
-        enabled: true,
-        required: spec.required,
-        domainVerifiedAt: verifiedAt,
-      },
-      create: {
-        providerId,
-        issuer,
-        domain: spec.domain,
-        oidcConfig,
-        organizationId: spec.organizationId,
-        enabled: true,
-        required: spec.required,
-        domainVerificationToken: generateSsoVerificationToken(),
-        domainVerifiedAt: verifiedAt,
-      },
-    });
-    console.info(`[bootstrap] sso provider ${providerId} reconciled for domain ${spec.domain}`);
+    const outcome = await reconcileSeededSsoProvider(
+      { writer, repository },
+      { organizationId: spec.organizationId, issuer, clientId, clientSecret, domain: spec.domain },
+    );
+    if (outcome.status === 'created-elsewhere') continue;
+    await repository.update(outcome.providerId, { enabled: true, required: spec.required });
+    console.info(`[bootstrap] sso provider ${outcome.providerId} reconciled for domain ${spec.domain}`);
   }
 
   await seedInviteeInvitation(prisma);

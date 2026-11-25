@@ -1,11 +1,11 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { type JobSolLogsQuery, type JobSolLogsResponse } from '@repo/api-client';
 import { LifecycleJobRecord } from '@repo/lifecycle';
-import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
-import { SolLogService } from 'src/brokkr-bridge/sol-logs/sol-log.service';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { LoggerService } from 'src/logger/logger.service';
+import { DeviceContextService } from 'src/zctrl/device-context.service';
+import { SolLogService } from 'src/zctrl/sol-logs/sol-log.service';
 
 export const DEVICE_PIN = Symbol('DEVICE_PIN');
 

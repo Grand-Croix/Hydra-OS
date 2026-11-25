@@ -7,15 +7,12 @@ import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { TagAssignmentRepository } from '@repo/tags';
 import { defer, from } from 'rxjs';
 import { AuthType, type IdentityContext } from 'src/auth/identity-context';
-import { LiveOsRepublisher } from 'src/brokkr-bridge/device-record/live-os-republisher.service';
-import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
-import { BridgeCommissioningService } from 'src/brokkr-bridge/lifecycle/commissioning.service';
-import { BridgeInventoryCollectionService } from 'src/brokkr-bridge/lifecycle/inventory-collection.service';
 import { CloudInitTemplatesService } from 'src/cloud-init-templates/cloud-init-templates.service';
 import { DesignationOperatorPolicy } from 'src/common/authz/operator-policy';
 import { ActiveRecordContextProvider } from 'src/common/context/active-record-context.provider';
 import { ContextService } from 'src/common/context/context.service';
 import { DeviceSecretService } from 'src/device-secret/device-secret.service';
+import { DeviceCoreUpdateEffects } from 'src/device-telemetry/device-core-update-effects.service';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
 import { BaremetalController } from 'src/devices/baremetal.controller';
 import { BaremetalService } from 'src/devices/baremetal.service';
@@ -24,6 +21,10 @@ import { LifecycleService } from 'src/lifecycle/lifecycle.service';
 import { OrganizationsService } from 'src/organizations/organizations.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { CloudInitProcessor, ProvisionValidatorService } from 'src/provision/processors';
+import { LiveOsRepublisher } from 'src/zctrl/device-record/live-os-republisher.service';
+import { DhcpConfigPublisherService } from 'src/zctrl/dhcp/dhcp-config-publisher.service';
+import { ZctrlCommissioningService } from 'src/zctrl/lifecycle/commissioning.service';
+import { ZctrlInventoryCollectionService } from 'src/zctrl/lifecycle/inventory-collection.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUDIT_ACTION_KEY, type AuditActionOptions } from '../audit-action.decorator';
 import { EventLogInterceptor } from '../event-log.interceptor';
@@ -70,8 +71,8 @@ describe('device read capture', () => {
         BaremetalService,
         { provide: ContextService, useValue: contextService },
         { provide: PrismaClient, useValue: {} },
-        { provide: BridgeCommissioningService, useValue: {} },
-        { provide: BridgeInventoryCollectionService, useValue: {} },
+        { provide: ZctrlCommissioningService, useValue: {} },
+        { provide: ZctrlInventoryCollectionService, useValue: {} },
         { provide: OrganizationsService, useValue: {} },
         { provide: InventoryService, useValue: {} },
         { provide: LifecycleService, useValue: {} },
@@ -81,6 +82,7 @@ describe('device read capture', () => {
         { provide: EventEmitter2, useValue: { emit: vi.fn() } },
         { provide: DeviceSecretService, useValue: {} },
         { provide: DeviceTokensService, useValue: {} },
+        { provide: DeviceCoreUpdateEffects, useValue: { applied: vi.fn() } },
         { provide: DhcpConfigPublisherService, useValue: {} },
         { provide: LiveOsRepublisher, useValue: {} },
         { provide: TagAssignmentRepository, useValue: { tagsByObject: vi.fn().mockResolvedValue(new Map()) } },

@@ -7,7 +7,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
 import { entityIcon } from '~/components/entity-chip';
 import { IpRangeTable } from '~/components/ip-ranges/ip-range-table';
-import { IP_GROUP_TABS } from '~/lib/listing-tabs';
+import { ADDRESSING_GROUP_TABS } from '~/lib/listing-tabs';
 
 const IpRangeIcon = entityIcon('ipRange');
 
@@ -32,7 +32,7 @@ function IpRangesPage() {
         description="Contiguous address pools carved out of a prefix, such as DHCP pools and reserved blocks."
         actions={createButton}
       >
-        <ListingTabs tabs={IP_GROUP_TABS} />
+        <ListingTabs tabs={ADDRESSING_GROUP_TABS} />
       </PageHeader>
       <IpRangeTable
         name="ip-ranges"

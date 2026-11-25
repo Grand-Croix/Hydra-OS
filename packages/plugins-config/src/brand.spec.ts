@@ -73,6 +73,14 @@ function resolveIn(files: Files, env: NodeJS.ProcessEnv = {}): { brand: Resolved
 
 const BRAND = '@acme/brand';
 const listed = operatorFile([{ package: BRAND }]);
+const recommendedPreset: Files = {
+  'node_modules/@hydrahost/preset-recommended/package.json': JSON.stringify({
+    name: '@hydrahost/preset-recommended',
+    version: '1.0.0',
+    main: 'preset.json',
+  }),
+  'node_modules/@hydrahost/preset-recommended/preset.json': JSON.stringify({ plugins: [] }),
+};
 const enabledByPreset = {
   ...brandPackage(BRAND, 'acme-brand', { enable: false }),
   ...preset([{ package: BRAND, enabled: true }]),
@@ -96,15 +104,16 @@ describe('resolveBrand', () => {
       false,
     ],
     [
-      'HH_FORCE_BOSS drops the preset',
-      enabledByPreset,
+      'HH_FORCE_BOSS swaps the preset for the recommended one',
+      { ...enabledByPreset, ...recommendedPreset },
       { HYDRAOS_BASE_PRESET: '@acme/preset', HH_FORCE_BOSS: 'true' },
       false,
     ],
   ])('when %s', (_case, files, env, resolved) => {
     const { brand, dir } = resolveIn(files, env);
+    const packageDir = join(dir, 'node_modules', BRAND);
     expect(brand).toEqual(
-      resolved ? { packageName: BRAND, name: 'Acme', entryPath: join(dir, 'node_modules', BRAND, 'brand.js') } : null,
+      resolved ? { packageName: BRAND, name: 'Acme', packageDir, entryPath: join(packageDir, 'brand.js') } : null,
     );
   });
 
@@ -168,6 +177,7 @@ describe('resolveBrand', () => {
       expect(brand).toEqual({
         packageName: '@acme/brand-root',
         name: 'Acme',
+        packageDir: join(dir, 'node_modules', '@acme/brand-root'),
         entryPath: join(dir, 'node_modules', '@acme/brand-root', 'brand.js'),
         iconsDir: join(dir, 'node_modules', '@acme/brand-root', 'icons'),
       });

@@ -1,4 +1,4 @@
-// Organization metadata is stored verbatim and read back as a JSON object, so the update schema must reject anything else.
+// Organization metadata must be a JSON object. Surrounding whitespace is removed before the length check.
 import { describe, expect, it } from 'vitest';
 import { UpdateOrganizationRequestSchema } from '../organizations';
 
@@ -13,6 +13,12 @@ describe('UpdateOrganizationRequestSchema.metadata', () => {
 
   it('accepts null to clear the metadata', () => {
     expect(accepts(null)).toBe(true);
+  });
+
+  it('trims surrounding whitespace', () => {
+    expect(UpdateOrganizationRequestSchema.parse({ metadata: '  {"vatId":"GB123"}  ' }).metadata).toBe(
+      '{"vatId":"GB123"}',
+    );
   });
 
   it.each([

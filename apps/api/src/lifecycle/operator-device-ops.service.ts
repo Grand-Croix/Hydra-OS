@@ -1,16 +1,16 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { GpuValidationService, type GpuValidationOptions } from 'src/brokkr-bridge/benchmarks/gpu-validation.service';
-import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
-import { BridgeInventoryCollectionService } from 'src/brokkr-bridge/lifecycle/inventory-collection.service';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { RescueModeService } from 'src/deployments/rescue-mode.service';
+import { GpuValidationService, type GpuValidationOptions } from 'src/zctrl/benchmarks/gpu-validation.service';
+import { DeviceContextService } from 'src/zctrl/device-context.service';
+import { ZctrlInventoryCollectionService } from 'src/zctrl/lifecycle/inventory-collection.service';
 
 // Operator equivalents of `DeploymentsService`'s customer-facing discovery/GPU validation/rescue
 // actions, keyed by deviceId and unscoped by tenant — the caller (operator-lifecycle plugin) gates on instance-operator identity.
 @Injectable()
 export class OperatorDeviceOpsService {
   constructor(
-    private readonly bridgeInventoryCollectionService: BridgeInventoryCollectionService,
+    private readonly zctrlInventoryCollectionService: ZctrlInventoryCollectionService,
     private readonly gpuValidationService: GpuValidationService,
     private readonly deviceContextService: DeviceContextService,
     private readonly rescueModeService: RescueModeService,
@@ -18,7 +18,7 @@ export class OperatorDeviceOpsService {
 
   async forceDiscovery(deviceId: string): Promise<{ jobId: string }> {
     const { zoneId } = await this.deviceContextService.resolveBmcZoneContext(deviceId);
-    return this.bridgeInventoryCollectionService.startInventoryCollection(deviceId, zoneId, 'manual');
+    return this.zctrlInventoryCollectionService.startInventoryCollection(deviceId, zoneId, 'manual');
   }
 
   async runGpuValidation(deviceId: string, options: GpuValidationOptions) {

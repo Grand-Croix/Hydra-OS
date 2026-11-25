@@ -17,7 +17,7 @@ const LINKED: ReadonlyArray<readonly [EntityKind, string]> = [
   ['cdu', '/dcim/cdus/abc'],
   ['patchPanel', '/dcim/patch-panels/abc'],
   ['rackBrush', '/dcim/rack-brushes/abc'],
-  ['bridge', '/dcim/bridges/abc'],
+  ['bridge', '/dcim/zctrls/abc'],
   ['deviceModel', '/device-models/abc'],
   ['interface', '/dcim/interfaces/abc'],
   ['consolePort', '/dcim/console-ports/abc'],

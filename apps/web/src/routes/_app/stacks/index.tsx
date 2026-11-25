@@ -2,11 +2,13 @@ import type { StackSummary } from '@repo/api-client';
 import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
 import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import { useServerTable } from '@repo/domain-ui/hooks/use-server-table';
-import { Button } from '@repo/ui/components/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
+import { ButtonLink } from '@repo/ui/components/button-link';
+import { Card, CardContent } from '@repo/ui/components/card';
+import { PageHeader } from '@repo/ui/components/page-header';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { keepPreviousData } from '@tanstack/react-query';
-import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { Boxes, Plus } from 'lucide-react';
 import { tsr } from '~/lib/api';
 
 import { StackPhaseBadge } from './-phase-badge';
@@ -72,33 +74,52 @@ function StacksPage() {
 
   const rows = query.data?.status === 200 ? query.data.body.data : [];
   const meta = query.data?.status === 200 ? query.data.body.meta : undefined;
+  const isBlankSlate = !query.isLoading && !query.isFetching && meta?.totalItems === 0 && !table.search;
+
+  const createButton = (size?: 'sm') => (
+    <ButtonLink size={size} to="/stacks/create">
+      <Plus className="mr-2 h-4 w-4" />
+      New Stack
+    </ButtonLink>
+  );
 
   return (
     <div className="space-y-6">
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle>Stacks</CardTitle>
-            <Button asChild>
-              <Link to="/stacks/create">New Stack</Link>
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <ServerDataTable
-            table={table}
-            data={rows}
-            meta={meta}
-            isPending={query.isPending}
-            isFetching={query.isFetching && !query.isLoading}
-            searchPlaceholder="Search stacks..."
-            emptyMessage="No stacks yet. Create one to start reconciling infrastructure."
-            onRowClick={(row) => {
-              void navigate({ to: '/stacks/$stackId', params: { stackId: row.id } });
-            }}
-          />
-        </CardContent>
-      </Card>
+      <PageHeader
+        title="Stacks"
+        description="Declared infrastructure that the hub keeps reconciled."
+        actions={createButton('sm')}
+      />
+      {isBlankSlate ? (
+        <Card>
+          <CardContent className="flex flex-col items-center justify-center py-12">
+            <Boxes className="text-text-muted mb-4 h-12 w-12" />
+            <h3 className="mb-2 text-lg font-semibold">No stacks yet</h3>
+            <p className="text-text-muted mb-6 max-w-sm text-center text-sm">
+              A stack declares hosts and roles; the hub keeps them reconciled.
+            </p>
+            {createButton()}
+          </CardContent>
+        </Card>
+      ) : (
+        <Card>
+          <CardContent>
+            <ServerDataTable
+              table={table}
+              data={rows}
+              meta={meta}
+              isPending={query.isPending}
+              isFetching={query.isFetching && !query.isLoading}
+              searchPlaceholder="Search stacks..."
+              searchLabel="Search stacks"
+              emptyMessage="No stacks found"
+              onRowClick={(row) => {
+                void navigate({ to: '/stacks/$stackId', params: { stackId: row.id } });
+              }}
+            />
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

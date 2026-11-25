@@ -1,15 +1,15 @@
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { ASN_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
-import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
+import { HeaderFactCopy, HeaderFactLink } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { asnLabel, isRecord } from '@repo/utils';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
-import { Pencil, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, Hash, Pencil, Trash2 } from 'lucide-react';
+import { EntityFact } from '~/components/entity-chip';
 import { PermittedAction } from '~/components/permitted-action';
-import { SummaryChip } from '~/components/summary-chips';
 import { tsr } from '~/lib/api';
 import { IpamDetailLayoutSkeleton } from '../../-detail-layout-skeleton';
 
@@ -48,13 +48,16 @@ function AsnLayout() {
   return (
     <div className="space-y-6">
       <PageHeader
+        variant="detail"
         title={<TypewriterText text={asnLabel(asn.asn)} />}
-        description={asn.description ?? undefined}
-        meta={
+        description={asn.description}
+        facts={
           <>
-            {asn.asdot && <Badge variant="secondary">asdot {asn.asdot}</Badge>}
-            <Badge variant="secondary">Sessions {asn.sessionCount}</Badge>
-            <SummaryChip kind="organization" summary={asn.organization} empty={null} />
+            <HeaderFactCopy label="asdot" icon={Hash} value={asn.asdot} />
+            <HeaderFactLink to="/ipam/asns/$asnId/sessions" params={{ asnId }} label="Sessions" icon={ArrowLeftRight}>
+              {asn.sessionCount}
+            </HeaderFactLink>
+            <EntityFact label="Organization" kind="organization" target={asn.organization} />
           </>
         }
         actions={

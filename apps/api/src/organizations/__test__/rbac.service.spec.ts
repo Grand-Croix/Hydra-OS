@@ -203,6 +203,20 @@ describe('RbacService ordinary assignment policy', () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  it('loads the target only as a human membership', async () => {
+    const target = member('member-1', 'target', role('reader', ['member:read']));
+    const { service, tx } = build(target, role('reader-2', ['member:read']));
+
+    await service.assignRoleToMember(ORG, target.id, 'reader-2', {
+      userId: 'actor',
+      permissions: managerPermissions,
+    });
+
+    expect(tx.member.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: target.id, user: { kind: 'Human' } } }),
+    );
+  });
+
   it('fails closed for missing, deleted, and cross-org members', async () => {
     const proposed = role('reader', ['member:read']);
     await expect(
@@ -387,6 +401,7 @@ describe('RbacService dedicated owner flow', () => {
         organizationId: ORG,
         deletedAt: null,
         user: {
+          kind: 'Human',
           OR: [{ banned: false }, { banExpires: { lte: expect.any(Date) } }],
         },
         assignedRole: {
@@ -402,6 +417,22 @@ describe('RbacService dedicated owner flow', () => {
       },
       include: expect.any(Object),
     });
+  });
+
+  it('loads only human memberships for every owner-flow target', async () => {
+    const grant = build();
+    await grant.service.grantOwnerAccess(ORG, 'recipient', 'owner', ownerPermissions);
+    const revoke = build();
+    await revoke.service.revokeOwnerAccess(ORG, 'source', 'reader', ownerPermissions);
+    const transfer = build({ owners: 1 });
+    await transfer.service.transferOwnership(ORG, 'source', 'recipient', 'owner', 'reader', ownerPermissions);
+
+    for (const { tx } of [grant, revoke, transfer]) {
+      expect(tx.member.findUnique.mock.calls.length).toBeGreaterThan(0);
+      for (const [args] of tx.member.findUnique.mock.calls) {
+        expect(args.where.user).toEqual({ kind: 'Human' });
+      }
+    }
   });
 
   it('does not count a DB-prefiltered partial owner role as owner-capable', async () => {

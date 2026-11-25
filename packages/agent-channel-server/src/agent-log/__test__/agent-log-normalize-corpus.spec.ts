@@ -38,12 +38,12 @@ const corpus = loadCorpus<AgentLogNormalizeCorpus>({
 
 const JOB_ID_TS_OVERRIDES: Readonly<Record<string, string>> = { job_id_null: 'null' };
 
-const BRIDGE_EMITTERS = ['log_debug', 'log_info', 'log_warning', 'log_error'];
+const ZCTRL_EMITTERS = ['log_debug', 'log_info', 'log_warning', 'log_error'];
 
 const vectorsByName = new Map(corpus.vectors.map((v) => [v.name, v]));
 
 describe('agent-log-entry-normalize-v1 corpus shape', () => {
-  it('corpus caps equal the bridge byte caps', () => {
+  it('corpus caps equal the zone controller byte caps', () => {
     expect(corpus.caps.message_bytes).toBe(REPORTLOGS_MAX_MESSAGE_BYTES);
     expect(corpus.caps.fields_json_bytes).toBe(REPORTLOGS_MAX_FIELDS_JSON_BYTES);
   });
@@ -53,16 +53,16 @@ describe('agent-log-entry-normalize-v1 corpus shape', () => {
     expect(new Set(names).size).toBe(names.length);
   });
 
-  it('corpus level table equals the bridge level map plus the info default', () => {
+  it('corpus level table equals the zone controller level map plus the info default', () => {
     expect(corpus.emitter_names).toEqual({ ...AGENT_LOG_LEVEL_TO_EMITTER, _default: AGENT_LOG_DEFAULT_EMITTER });
   });
 
-  it('every referenced emitter is a bridge emitter', () => {
+  it('every referenced emitter is a zone controller emitter', () => {
     const referenced = new Set([
       ...Object.values(corpus.emitter_names),
       ...corpus.vectors.map((v) => v.expected.emitter),
     ]);
-    for (const emitter of referenced) expect(BRIDGE_EMITTERS).toContain(emitter);
+    for (const emitter of referenced) expect(ZCTRL_EMITTERS).toContain(emitter);
   });
 });
 

@@ -36,7 +36,8 @@ export class PluginsMetaService {
   }
 
   getPluginHostContext(): PluginHostContextBody {
-    return { isInstanceOperator: this.contextService.isInstanceOperator };
+    const { isInstanceOperator, isOperatorAudience, isStaff } = this.contextService;
+    return { isInstanceOperator, isOperatorAudience, isStaff };
   }
 
   getPluginStatus(): PluginStatusBody {

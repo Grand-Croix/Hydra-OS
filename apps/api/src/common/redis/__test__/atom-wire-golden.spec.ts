@@ -1,18 +1,18 @@
-// Pins the exact bytes ConfigAtomWriter writes for the atom envelope and every bridge-read atom value to the bridge's
-// atom-envelope-bytes-v1 and atom-values-v1 golden corpora; the bridge-side twin is atom-wire-golden.spec.ts there.
-import { DeviceRecordSchema } from 'src/brokkr-bridge/device-record/device-record.schema';
-import { DhcpAtomSchema, DhcpZoneOpsAtomSchema } from 'src/brokkr-bridge/dhcp/dhcp-atom.schema';
-import { DnsConfigAtomSchema, DnsPrefixOverrideAtomSchema } from 'src/brokkr-bridge/dns/dns-atom.schema';
-import { DnsRecordsAtomSchema } from 'src/brokkr-bridge/dns/dns-records-atom.schema';
-import { NetplanAtomSchema } from 'src/brokkr-bridge/netplan/netplan-atom.schema';
-import { DeployTokenSchema } from 'src/brokkr-bridge/server-token/server-token.service';
-import { VrrpAtomSchema } from 'src/brokkr-bridge/vrrp/vrrp-atom.schema';
+// Pins the exact bytes ConfigAtomWriter writes for the atom envelope and every zone-controller-read atom value to the
+// zone controller's atom-envelope-bytes-v1 and atom-values-v1 golden corpora; its twin is atom-wire-golden.spec.ts there.
 import { DeviceSecretAtomSchema } from 'src/device-secret/device-secret-atom.schema';
 import type { LoggerService } from 'src/logger/logger.service';
+import { DeviceRecordSchema } from 'src/zctrl/device-record/device-record.schema';
+import { DhcpAtomSchema, DhcpZoneOpsAtomSchema } from 'src/zctrl/dhcp/dhcp-atom.schema';
+import { DnsConfigAtomSchema, DnsPrefixOverrideAtomSchema } from 'src/zctrl/dns/dns-atom.schema';
+import { DnsRecordsAtomSchema } from 'src/zctrl/dns/dns-records-atom.schema';
+import { NetplanAtomSchema } from 'src/zctrl/netplan/netplan-atom.schema';
+import { DeployTokenSchema } from 'src/zctrl/server-token/server-token.service';
+import { VrrpAtomSchema } from 'src/zctrl/vrrp/vrrp-atom.schema';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { ConfigAtomWriter } from '../config-atom-writer.service';
-import { loadBridgeWireVectors } from './bridge-wire-vectors';
+import { loadZctrlWireVectors } from './zctrl-wire-vectors';
 
 const EnvelopeVectorSchema = z.object({
   name: z.string(),
@@ -39,13 +39,13 @@ const AtomVectorSchema = z.object({
   bytes: z.string(),
 });
 
-const envelopes = loadBridgeWireVectors(
+const envelopes = loadZctrlWireVectors(
   'atom-envelope-bytes-v1',
   '02020d03efb450f98fef8eb6345736335bb59b3f702da915ce000f72cbf8722a',
   z.object({ zone_id: z.string(), written_at: z.number().int(), vectors: z.array(EnvelopeVectorSchema) }),
 );
 
-const atoms = loadBridgeWireVectors(
+const atoms = loadZctrlWireVectors(
   'atom-values-v1',
   '9daf2a056a47e899cef226c006143a309baa2b5197c90948f619494add4b191a',
   z.object({ zone_id: z.string(), written_at: z.number().int(), atoms: z.array(AtomVectorSchema) }),
@@ -97,8 +97,9 @@ describe('atom wire golden corpora (hub writer)', () => {
   });
 
   function lastWrite(): { wire: unknown; bytes: unknown; writtenAt: unknown; ttl: unknown } {
-    const [, , wire, bytes, writtenAt, ttl] = evalCalls.at(-1) ?? [];
-    return { wire, bytes, writtenAt, ttl };
+    const call = evalCalls.at(-1) ?? [];
+    const [bytes, writtenAt, ttl] = call.slice(-3);
+    return { wire: call[2], bytes, writtenAt, ttl };
   }
 
   it.each(envelopes.vectors.map((v) => [v.name, v] as const))('%s writes the golden envelope bytes', async (_l, v) => {

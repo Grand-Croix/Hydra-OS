@@ -1,4 +1,5 @@
-import { MiddlewareConsumer, Module, type DynamicModule, type Type } from '@nestjs/common';
+import { Logger, MiddlewareConsumer, Module, type DynamicModule, type Type } from '@nestjs/common';
+import { APP_INTERCEPTOR } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
 import { PrismaModule } from './prisma';
 import { PrismaClient } from './prisma/prisma.client';
@@ -8,14 +9,15 @@ import { EventEmitterModule } from '@nestjs/event-emitter';
 import { AuthModule } from './auth/auth.module';
 import { BmcModule } from './bmc/bmc.module';
 import { PluginPhoneHomeModule } from './bmc/plugin-phone-home.module';
-import { BrokkrBridgeModule } from './brokkr-bridge/brokkr-bridge.module';
-import { PluginBridgeSagasHostModule } from './brokkr-bridge/plugin-sagas/plugin-bridge-sagas-host.module';
 import { CommonModule } from './common/common.module';
 import { ContextModule } from './common/context/context.module';
+import { ContextService } from './common/context/context.service';
+import { SecretResponseInterceptor } from './common/secret-response.interceptor';
 import { SpaStaticModule } from './common/spa-static.module';
 import { DeploymentsModule } from './deployments/deployments.module';
 import { DeviceTestRunsModule } from './device-test-runs/device-test-runs.module';
 import { EventLogModule } from './event-log/event-log.module';
+import { EventLogService } from './event-log/event-log.service';
 import { InventoryModule } from './inventory/inventory.module';
 import { IpamModule } from './ipam/ipam.module';
 import { JobLogsModule } from './job-logs/job-logs.module';
@@ -23,16 +25,23 @@ import { JobsModule } from './jobs/jobs.module';
 import { LoggerModule } from './logger/logger.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { WebhookModule } from './webhook/webhook.module';
+import { PluginZctrlSagasHostModule } from './zctrl/plugin-sagas/plugin-zctrl-sagas-host.module';
+import { ZctrlModule } from './zctrl/zctrl.module';
 
 import {
+  PLUGIN_AUDIT,
   PLUGIN_GATE_BUS,
+  PLUGIN_PRISMA_CLIENT,
   PLUGIN_RATE_LIMITER,
   PLUGIN_REDIS_CLIENT,
+  PLUGIN_SCHEMA_DB,
   type ContractDeclarations,
+  type PluginManifest,
 } from '@hydrahost/plugin-sdk';
-import pluginsConfig, { contractBindings } from '@hydrahost/plugins-config';
+import pluginsConfig, { contractBindings, pluginCapabilities } from '@hydrahost/plugins-config';
 import { BullModule } from '@nestjs/bullmq';
 import { ActiveRecordModule } from '@repo/active-record';
+import { contract as coreContract } from '@repo/api-client';
 import { getBullMqTelemetry } from '@repo/telemetry';
 import type Redis from 'ioredis';
 import { AppController } from './app.controller';
@@ -42,10 +51,13 @@ import { CloudInitTemplatesModule } from './cloud-init-templates/cloud-init-temp
 import { CommissioningModule } from './commissioning/commissioning.module';
 import { ActiveRecordContextProvider } from './common/context/active-record-context.provider';
 import { ContextMiddleware } from './common/context/context.middleware';
+import { moduleRoutes } from './common/controller-route-paths';
+import { API_DOCS_ROUTES } from './common/docs-paths';
+import { HubReadinessModule } from './common/hub-readiness.module';
 import { LoggingMiddleware } from './common/logging-middleware';
 import { REDIS_CLIENT, RedisModule } from './common/redis';
 import { createRedisConnectionConfig } from './common/redis/redis.config';
-import { DcimBridgesModule } from './dcim-bridges/dcim-bridges.module';
+import { DcimZctrlsModule } from './dcim-zctrls/dcim-zctrls.module';
 import { CduModule } from './dcim/cdu/cdu.module';
 import { DcimModule } from './dcim/dcim.module';
 import { PatchPanelModule } from './dcim/patch-panel/patch-panel.module';
@@ -77,6 +89,7 @@ import { OrganizationsModule } from './organizations/organizations.module';
 import { PermissionsModule } from './permissions/permissions.module';
 import { pluginContractWiring } from './plugin-host/contract-collector';
 import { ContractRegistryModule, hubContractDefinitions } from './plugin-host/contract-registry.module';
+import { createPluginAudit } from './plugin-host/host-plugin-audit';
 import {
   HostPluginGateBusModule,
   PLUGIN_GATE_BUS_SCOPED_FACTORY,
@@ -84,9 +97,25 @@ import {
 } from './plugin-host/host-plugin-gate-bus.module';
 import { createPluginRateLimiter } from './plugin-host/host-plugin-rate-limiter';
 import { createNamespacedRedisClient } from './plugin-host/host-plugin-redis-client';
+import {
+  buildPathAliases,
+  contractRoutes,
+  describePathAliases,
+  hubPathAliasTable,
+  type PathAliasSource,
+} from './plugin-host/path-alias-table';
+import { deniedPrismaClient, missingSchemaDb } from './plugin-host/plugin-db-proxies';
 import { PluginHostModule } from './plugin-host/plugin-host.module';
+import {
+  assertPluginRoutePolicies,
+  buildPluginRoutes,
+  type PluginRouteSource,
+} from './plugin-host/plugin-route-policy';
+import { hubPluginRouteTable } from './plugin-host/plugin-route-table';
+import { PluginSchemaDbFactory } from './plugin-host/plugin-schema-db.factory';
 import { PluginsMetaController } from './plugin-host/plugins-meta.controller';
 import { PluginsMetaService } from './plugin-host/plugins-meta.service';
+import { shareScopedModules } from './plugin-host/scoped-module-imports';
 import { ProvisionModule } from './provision/provision.module';
 import { RegionsModule } from './regions/regions.module';
 import { ReservationsModule } from './reservations/reservations.module';
@@ -114,11 +143,12 @@ const enabledPluginEntries = pluginsConfig.filter((entry) => entry.enabled);
     ContractRegistryModule,
     ContextModule,
     LoggerModule.forRoot(),
+    HubReadinessModule,
     RedisModule,
     AuthModule,
     BgpModule,
     BmcModule,
-    BrokkrBridgeModule,
+    ZctrlModule,
     CircuitsModule,
     CloudInitTemplatesModule,
     CommonModule,
@@ -130,7 +160,7 @@ const enabledPluginEntries = pluginsConfig.filter((entry) => entry.enabled);
     RouterModule,
     PatchPanelModule,
     RackBrushModule,
-    DcimBridgesModule,
+    DcimZctrlsModule,
     DeviceTelemetryModule,
     DeploymentsModule,
     DeviceModelModule,
@@ -198,7 +228,7 @@ const enabledPluginEntries = pluginsConfig.filter((entry) => entry.enabled);
     }),
   ],
   controllers: [AppController, PluginsMetaController],
-  providers: [PluginsMetaService],
+  providers: [PluginsMetaService, { provide: APP_INTERCEPTOR, useClass: SecretResponseInterceptor }],
 })
 export class AppModule {
   configure(consumer: MiddlewareConsumer) {
@@ -207,18 +237,37 @@ export class AppModule {
 
   static async withPluginBackends(): Promise<DynamicModule> {
     const resolved: DynamicModule[] = [];
+    const routeSources: PluginRouteSource[] = [];
+    const aliasSources: PathAliasSource[] = [];
     for (const entry of enabledPluginEntries) {
+      aliasSources.push({ pluginId: entry.plugin.id, declared: entry.plugin.pathAliases });
       const thunk = entry.plugin.backendModule;
       if (!thunk) continue;
       const mod = await thunk();
       const moduleClass = ('default' in mod ? mod.default : mod) as Type<unknown>;
       // Bind PLUGIN_GATE_BUS to the trusted manifest id, never plugin-asserted — a plugin must not veto another's gates.
       resolved.push(AppModule.scopedPluginModule(moduleClass, entry.plugin.id, entry.plugin));
+      routeSources.push({
+        pluginId: entry.plugin.id,
+        manifest: entry.plugin,
+        moduleClass,
+        publicRoutes: pluginCapabilities.get(entry.plugin.id)?.publicRoutes ?? [],
+      });
     }
+    const report = await buildPluginRoutes(routeSources);
+    assertPluginRoutePolicies(report, new Logger('PluginRoutes'));
+    hubPluginRouteTable.load(report.routes);
     if (process.env.STACKS_ENABLED === 'true') {
       const { StackModule } = await import('./stack/stack.module');
       resolved.push({ module: StackModule });
     }
+    // the tree that Nest builds, so the alias check also sees a hub route that is not in the core contract
+    const hubRoutes = await moduleRoutes({ module: AppModule, imports: resolved });
+    // main.ts mounts the API docs on the HTTP adapter, outside that tree
+    const served = [...report.routes, ...contractRoutes(coreContract), ...hubRoutes, ...API_DOCS_ROUTES];
+    const aliases = buildPathAliases(aliasSources, served);
+    describePathAliases(aliases, new Date(), new Logger('PathAliases'));
+    hubPathAliasTable.load(aliases);
     return {
       module: AppModule,
       imports: resolved,
@@ -228,18 +277,47 @@ export class AppModule {
   private static scopedPluginModule(
     moduleClass: Type<unknown>,
     pluginId: string,
-    declarations: ContractDeclarations,
+    manifest: ContractDeclarations & Pick<PluginManifest, 'schemaName' | 'dataAccess'>,
   ): DynamicModule {
-    const contracts = pluginContractWiring(pluginId, declarations, contractBindings, hubContractDefinitions);
+    const contracts = pluginContractWiring(pluginId, manifest, contractBindings, hubContractDefinitions);
+    const scoped = [
+      AppModule.scopedGateBusModule(pluginId),
+      AppModule.scopedRedisModule(pluginId),
+      AppModule.scopedAuditModule(pluginId),
+      AppModule.scopedDbModule(pluginId, manifest),
+      PluginZctrlSagasHostModule.scopedFor(pluginId),
+      contracts.contractsModule,
+    ];
+    shareScopedModules(moduleClass, scoped);
     return {
       module: moduleClass,
-      imports: [
-        AppModule.scopedGateBusModule(pluginId),
-        AppModule.scopedRedisModule(pluginId),
-        PluginBridgeSagasHostModule.scopedFor(pluginId),
-        contracts.contractsModule,
-      ],
+      imports: scoped,
       providers: [contracts.collector],
+    };
+  }
+
+  private static scopedDbModule(
+    pluginId: string,
+    manifest: Pick<PluginManifest, 'schemaName' | 'dataAccess'>,
+  ): DynamicModule {
+    const ScopedDbModule = class {};
+    Object.defineProperty(ScopedDbModule, 'name', { value: `ScopedDbModule(${pluginId})` });
+    const schemaName = manifest.schemaName;
+    return {
+      module: ScopedDbModule,
+      providers: [
+        pluginCapabilities.get(pluginId)?.dataAccess === true
+          ? { provide: PLUGIN_PRISMA_CLIENT, useExisting: PrismaClient }
+          : { provide: PLUGIN_PRISMA_CLIENT, useValue: deniedPrismaClient(pluginId) },
+        schemaName === undefined
+          ? { provide: PLUGIN_SCHEMA_DB, useValue: missingSchemaDb(pluginId) }
+          : {
+              provide: PLUGIN_SCHEMA_DB,
+              useFactory: (factory: PluginSchemaDbFactory) => factory.clientFor(pluginId, schemaName),
+              inject: [PluginSchemaDbFactory],
+            },
+      ],
+      exports: [PLUGIN_PRISMA_CLIENT, PLUGIN_SCHEMA_DB],
     };
   }
 
@@ -278,6 +356,23 @@ export class AppModule {
         },
       ],
       exports: [PLUGIN_GATE_BUS],
+    };
+  }
+
+  private static scopedAuditModule(pluginId: string): DynamicModule {
+    const ScopedAuditModule = class {};
+    Object.defineProperty(ScopedAuditModule, 'name', { value: `ScopedAuditModule(${pluginId})` });
+    return {
+      module: ScopedAuditModule,
+      providers: [
+        {
+          provide: PLUGIN_AUDIT,
+          useFactory: (eventLog: EventLogService, context: ContextService) =>
+            createPluginAudit(eventLog, context, pluginId),
+          inject: [EventLogService, ContextService],
+        },
+      ],
+      exports: [PLUGIN_AUDIT],
     };
   }
 }

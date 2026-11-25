@@ -82,8 +82,6 @@
               "status": "ACTIVE",
               "deletedAt": null,
               "vrfId": "00000000-0000-4000-8000-000000000017",
-              "assignedObjectType": "Interface",
-              "assignedObjectId": "00000000-0000-4000-8000-000000000014",
               "interfaceId": "00000000-0000-4000-8000-000000000014",
               "routingPrefixId": null,
               "routingPrefix": null,
@@ -156,8 +154,6 @@
               "status": "ACTIVE",
               "deletedAt": null,
               "vrfId": "00000000-0000-4000-8000-000000000017",
-              "assignedObjectType": "Interface",
-              "assignedObjectId": "00000000-0000-4000-8000-000000000019",
               "interfaceId": "00000000-0000-4000-8000-000000000019",
               "routingPrefixId": null,
               "routingPrefix": null,
@@ -350,8 +346,6 @@
                 "status": "ACTIVE",
                 "deletedAt": null,
                 "vrfId": "00000000-0000-4000-8000-000000000017",
-                "assignedObjectType": null,
-                "assignedObjectId": null,
                 "interfaceId": null,
                 "routingPrefixId": null
               },
@@ -372,8 +366,6 @@
                 "status": "ACTIVE",
                 "deletedAt": null,
                 "vrfId": "00000000-0000-4000-8000-000000000017",
-                "assignedObjectType": null,
-                "assignedObjectId": null,
                 "interfaceId": null,
                 "routingPrefixId": null
               },
@@ -394,8 +386,6 @@
                 "status": "ACTIVE",
                 "deletedAt": null,
                 "vrfId": "00000000-0000-4000-8000-000000000017",
-                "assignedObjectType": null,
-                "assignedObjectId": null,
                 "interfaceId": null,
                 "routingPrefixId": null
               },
@@ -449,8 +439,6 @@
                 "status": "ACTIVE",
                 "deletedAt": null,
                 "vrfId": "00000000-0000-4000-8000-000000000017",
-                "assignedObjectType": null,
-                "assignedObjectId": null,
                 "interfaceId": null,
                 "routingPrefixId": null
               },
@@ -471,8 +459,6 @@
                 "status": "ACTIVE",
                 "deletedAt": null,
                 "vrfId": "00000000-0000-4000-8000-000000000017",
-                "assignedObjectType": null,
-                "assignedObjectId": null,
                 "interfaceId": null,
                 "routingPrefixId": null
               },

@@ -569,7 +569,7 @@ describe('Dispatcher', () => {
     expect(handle.queue.qsize()).toBe(0);
   });
 
-  it('emits cancel_work onto the session queue when the bridge times out', async () => {
+  it('emits cancel_work onto the session queue when the zone controller times out', async () => {
     const { dispatcher, registry } = buildRig();
     const handle = registry.register('dev-timeout');
 

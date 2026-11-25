@@ -1,1 +1,1 @@
-{ "plugins": [] }
+{ "extends": ["@hydrahost/preset-recommended"], "plugins": [] }

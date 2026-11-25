@@ -102,7 +102,7 @@ export function EditRegionPage() {
       await router.invalidate();
       goBack();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Invalid form values');
+      if (error instanceof Error) toast.error(error.message);
     }
   };
 

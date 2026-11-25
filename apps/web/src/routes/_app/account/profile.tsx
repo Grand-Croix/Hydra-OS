@@ -13,6 +13,7 @@ import { FormInput } from '@repo/ui/form/form-input';
 import { FormSelect } from '@repo/ui/form/form-select';
 import { FormSubmitButton } from '@repo/ui/form/form-submit-button';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
+import { ORGANIZATIONS_QUERY } from '~/hooks/organizations-query';
 import { tsr } from '~/lib/api';
 
 const profileFormSchema = UpdateUserRequestSchema.pick({ firstName: true, lastName: true }).required();
@@ -91,10 +92,7 @@ type DefaultOrgFormData = z.infer<typeof defaultOrgFormSchema>;
 function DefaultOrganizationCard() {
   const queryClient = tsr.useQueryClient();
 
-  const { data: organizations } = tsr.listOrganizations.useQuery({
-    queryKey: ['organizations'],
-    queryData: { query: { pageSize: 100 } },
-  });
+  const { data: organizations } = tsr.listOrganizations.useQuery(ORGANIZATIONS_QUERY);
 
   const { mutateAsync: setDefaultOrg, isPending } = tsr.setDefaultOrganization.useMutation({
     meta: { successMessage: 'Default organization updated successfully' },

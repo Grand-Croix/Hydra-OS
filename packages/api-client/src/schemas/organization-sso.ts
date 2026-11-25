@@ -6,6 +6,9 @@ export const LOWERCASE_HOSTNAME_REGEX = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[
  *  single-sourced so the better-auth `redirectURI` and the card's displayed callback URL can't drift. */
 export const SSO_CALLBACK_PATH = '/sso/callback';
 
+/** The `error` value of the 403 that the hub returns when a session cannot act in a strict organization. */
+export const SSO_SESSION_REQUIRED_ERROR = 'SSO_SESSION_REQUIRED';
+
 export const SsoDomainVerificationBlockSchema = z.object({
   status: z
     .enum(['pending', 'verified', 'superseded'])
@@ -21,6 +24,9 @@ export const OrganizationSsoProviderSchema = z.object({
   providerId: z.string().describe('Unique identifier of the SSO provider, deterministic per organization'),
   issuer: z.string().describe('OIDC issuer URL of the identity provider'),
   domain: z.string().describe('Email domain matched against member sign-ins for this provider'),
+  exactDomain: z
+    .boolean()
+    .describe('Whether only the exact domain matches; when false, subdomains of the domain match too'),
   clientId: z.string().describe('OAuth client ID registered with the identity provider'),
   enabled: z.boolean().describe('Whether SSO sign-in is currently enabled for the organization'),
   required: z.boolean().describe('Whether members on the matched domain must sign in via SSO'),
@@ -29,6 +35,26 @@ export const OrganizationSsoProviderSchema = z.object({
     .nullable()
     .describe(
       'Name of the ID-token claim carrying IdP role values to sync into an internal role on every login (e.g. Entra App Roles default "roles"); null disables role-claim sync for this provider',
+    ),
+  defaultRoleId: z
+    .string()
+    .nullable()
+    .describe(
+      'Id of the role a member gets when SSO provisions the membership with no invitation and no mapped role; null means the system Member role',
+    ),
+  strict: z
+    .boolean()
+    .describe(
+      'Whether members act in the organization only through a session of this provider; owners are not exempt, and only the break-glass account keeps password sign-in',
+    ),
+  breakGlassUserId: z
+    .string()
+    .nullable()
+    .describe('Id of the one user who keeps password sign-in while strict mode is on, or null when none is named'),
+  demoteOnMissingClaim: z
+    .boolean()
+    .describe(
+      'Whether a member whose role claim maps to no role moves to the default role of the provider at SSO sign-in; owner-capable members are never changed',
     ),
   domainVerification: SsoDomainVerificationBlockSchema.describe(
     'Proof-of-control state for the claimed domain; SSO cannot be enabled or required until it is verified',
@@ -48,6 +74,12 @@ export const UpsertOrganizationSsoProviderRequestSchema = z.object({
     .max(253, 'Domain must be at most 253 characters')
     .regex(LOWERCASE_HOSTNAME_REGEX, 'Domain must be a lowercase hostname')
     .describe('Email domain to match member sign-ins against (lowercase hostname)'),
+  exactDomain: z
+    .boolean()
+    .optional()
+    .describe(
+      'Whether only the exact domain matches, with no subdomain match; omit to keep the current value (false on first configuration)',
+    ),
   clientId: z.string().min(1).describe('OAuth client ID issued by the identity provider'),
   clientSecret: z
     .string()
@@ -75,6 +107,34 @@ export const UpsertOrganizationSsoProviderRequestSchema = z.object({
     .optional()
     .describe(
       'Name of the ID-token claim carrying IdP role values to sync into an internal role on every login (suggested default "roles", Entra\'s default App Roles claim name); omit to keep the current value, null to disable role-claim sync',
+    ),
+  defaultRoleId: z
+    .string()
+    .min(1)
+    .nullable()
+    .optional()
+    .describe(
+      'Id of the role for a member that SSO provisions with no invitation and no mapped role; omit to keep the current value, null to use the system Member role. The caller must hold every permission of the role, and an owner-capable role is rejected',
+    ),
+  strict: z
+    .boolean()
+    .optional()
+    .describe(
+      'Whether members act in the organization only through a session of this provider; needs required and a break-glass account, and only an owner can change it; omit to keep the current value',
+    ),
+  breakGlassUserId: z
+    .string()
+    .min(1)
+    .nullable()
+    .optional()
+    .describe(
+      'Id of the user who keeps password sign-in under strict mode: a live owner of the organization who has a password; only an owner can change it; omit to keep the current value, null to clear it while strict mode is off',
+    ),
+  demoteOnMissingClaim: z
+    .boolean()
+    .optional()
+    .describe(
+      'Whether a member whose role claim maps to no role moves to the default role at SSO sign-in; needs a roles claim name and a default role; omit to keep the current value',
     ),
 });
 
@@ -104,7 +164,7 @@ export const UpsertSsoRoleMappingRequestSchema = z.object({
     .string()
     .min(1, 'Select a role')
     .describe(
-      'Id of the organization role to map the external value to; mapping to an owner-capable role requires an owner-capable actor',
+      'Id of the organization role to map the external value to; the actor must hold every permission of the role, and an owner-capable role requires an owner-capable actor',
     ),
 });
 

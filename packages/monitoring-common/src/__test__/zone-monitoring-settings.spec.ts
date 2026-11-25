@@ -10,8 +10,8 @@ import {
 import { zoneTelegrafConfigSchema } from '../zone-telegraf-config';
 
 describe('zone monitoring rows', () => {
-  // a setting stored in a row but left out of the atom would save fine and never reach a bridge or the manager
-  it('carries every numeric setting from its row into the atom the bridges read', () => {
+  // a setting stored in a row but left out of the atom would save fine and never reach a zone controller or the manager
+  it('carries every numeric setting from its row into the atom the zone controllers read', () => {
     const numeric = Object.entries(ZONE_MONITORING_KEYS).filter(
       ([field]) => field !== 'addendum' && field !== 'disabledSources',
     );
@@ -36,7 +36,7 @@ describe('zone monitoring rows', () => {
     expect(settingsFromRows(upserts)).toEqual(settings);
   });
 
-  it('publishes saved bridge timings in the atom fields the bridges parse, leaving unset ones null', () => {
+  it('publishes saved zone controller timings in the atom fields they parse, leaving unset ones null', () => {
     const settings = settingsFromRows([
       { key: 'telegraf.bridge.active_device_rescan_seconds', value: 900 },
       { key: 'telegraf.bridge.state_refresh_seconds', value: 240 },
@@ -51,7 +51,7 @@ describe('zone monitoring rows', () => {
     });
   });
 
-  it('publishes saved throttle and BMC load settings in the atom fields the bridge and manager parse', () => {
+  it('publishes saved throttle and BMC load settings in the atom fields the zone controller and manager parse', () => {
     const settings = settingsFromRows([
       { key: 'telegraf.tier.suspend_after', value: 5 },
       { key: 'telegraf.manager.redfish_host_concurrency', value: 2 },

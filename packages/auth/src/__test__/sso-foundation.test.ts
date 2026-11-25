@@ -84,7 +84,7 @@ describe('sso foundation', () => {
       const before = auth.options.databaseHooks?.session?.create?.before;
       expect(before).toBeDefined();
       await expect(before?.(sessionFixture)).resolves.toEqual({
-        data: { ...sessionFixture, activeOrganizationId: null },
+        data: { ...sessionFixture, activeOrganizationId: null, ssoProviderId: null, staffHost: false },
       });
     });
   });

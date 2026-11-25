@@ -1,5 +1,5 @@
 import { createOperationRegistry } from '@repo/agent-runtime';
-import { deviceCatalog } from '@repo/bridge-agent-protocol';
+import { deviceCatalog } from '@repo/zctrl-agent-protocol';
 
 export type { Handler, HandlerContext, IntermediateMessage } from '@repo/agent-runtime';
 

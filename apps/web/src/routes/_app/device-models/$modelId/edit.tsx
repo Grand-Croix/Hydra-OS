@@ -63,7 +63,7 @@ function EditDeviceModelPage() {
             Edit device model
           </CardTitle>
           <CardDescription>
-            Changing the manufacturer or model also changes the slug bridges use as the device type.
+            Changing the manufacturer or model also changes the slug zone controllers use as the device type.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">

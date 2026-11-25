@@ -12,6 +12,8 @@ enum RequestSource {
   // Headless actors (cron, saga, plugin host) that run under ContextService.runAsSystem
   // and therefore resolve to no identity.
   SYSTEM
+  // No application actor was set (psql, migration). Distinct from SYSTEM.
+  DATABASE
 }
 
 enum DeploymentLifecycleActionType {

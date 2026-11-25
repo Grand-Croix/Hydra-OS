@@ -12,7 +12,7 @@ with the repo-level `NOTICE`/`THIRD-PARTY-LICENSES.md`.
 
 This inventory covers all encryption source code that ships in the public OSS tree, not only
 `packages/crypto/`. Several proprietary packages and internal-infrastructure paths are excluded
-from the public sync, but every path inventoried below — `packages/crypto` and the `apps/bridge`
+from the public sync, but every path inventoried below — `packages/crypto` and the `apps/zctrl`
 sources named — ships publicly. All primitives are standard and come from Node's built-in
 `node:crypto` — there is **no bespoke algorithm**.
 
@@ -32,26 +32,26 @@ has only dev dependencies; see `packages/crypto/package.json`).
 | AAD            | Canonical additional-authenticated-data struct        | (plain serialization, not crypto)                         | `src/aad.ts`                              |
 
 The at-rest envelope (`AtRestEncryptor`) frames as `base64(nonce(12) ‖ ciphertext ‖ tag(16))`
-and was extracted from the bridge's former Redis encryptor into the shared package. It is
+and was extracted from the zone controller's former Redis encryptor into the shared package. It is
 consumed by the hub admin API for DB column encryption (keyed via `ZONE_SECRETS_AT_REST_KEY`)
-and by the bridge for Redis value encryption (keyed via `BRIDGE_AT_REST_KEY`, §1b).
+and by the zone controller for Redis value encryption (keyed via `BRIDGE_AT_REST_KEY`, §1b).
 
 Public API surface (shipped in the OSS tree): `seal`, `open`, `derivePublicKey`,
 `AtRestEncryptor`, plus the AAD canonicalizer and error types — re-exported from `src/index.ts`.
 
-### 1b. Bridge Redis at-rest encryption (`apps/bridge/src/common/redis/redis-client/redis.client.ts`)
+### 1b. Zone controller Redis at-rest encryption (`apps/zctrl/src/common/redis/redis-client/redis.client.ts`)
 
 Formerly a **second, independent** AES-256-GCM implementation
-(`redis-encryptor.ts`). That copy has been **deleted**: the bridge's Redis value
+(`redis-encryptor.ts`). That copy has been **deleted**: the zone controller's Redis value
 encryption is now a **consumer** of §1a's `AtRestEncryptor` (the shared file was
 originally extracted from it), so only one at-rest AEAD implementation ships.
 Envelope framing and key handling are unchanged: `base64(nonce(12) ‖ ciphertext ‖ tag(16))`,
 key supplied via `BRIDGE_AT_REST_KEY` (32 raw bytes, base64-encoded).
 
-### 1c. Bridge zone-crypto bootstrap (`apps/bridge/src/startup/zone-crypto-bootstrap.ts`)
+### 1c. Zone controller zone-crypto bootstrap (`apps/zctrl/src/startup/zone-crypto-bootstrap.ts`)
 
 Uses `node:crypto` **directly** (not via `@repo/crypto`) for enrollment-handshake integrity and
-local key generation. The AEAD seal/open in `apps/bridge/src/zone-crypto/sealed-envelope.service.ts`
+local key generation. The AEAD seal/open in `apps/zctrl/src/zone-crypto/sealed-envelope.service.ts`
 is a **consumer** of `@repo/crypto` (calls `seal`/`open`), not an independent implementation.
 
 | Primitive        | Algorithm   | `node:crypto` API               | Location                       |
@@ -62,15 +62,15 @@ is a **consumer** of `@repo/crypto` (calls `seal`/`open`), not an independent im
 
 ### How `@repo/crypto` is used
 
-- **Device-token / bridge↔hub auth sealing.** The seal/open envelope authenticates and
-  encrypts payloads exchanged between the hub and bridge agents.
+- **Device-token / zone controller↔hub auth sealing.** The seal/open envelope authenticates and
+  encrypts payloads exchanged between the hub and zone controller agents.
   - API side: `apps/api/src/zone-crypto/zone-crypto.config.ts`
-  - Bridge side: `apps/bridge/src/zone-crypto/sealed-envelope.service.ts`,
-    `apps/bridge/src/bullmq/seal-outbound-payload.ts`, `.../results.service.ts`
+  - Zone controller side: `apps/zctrl/src/zone-crypto/sealed-envelope.service.ts`,
+    `apps/zctrl/src/bullmq/seal-outbound-payload.ts`, `.../results.service.ts`
 
 `@repo/crypto` is marked `"private": true`, which only blocks `npm publish` to a registry. Its
-**source files still ship in the public OSS repository tree** — as do the §1b/§1c bridge sources,
-which are not a separately published package at all — which is what raises the
+**source files still ship in the public OSS repository tree** — as do the §1b/§1c zone controller
+sources, which are not a separately published package at all — which is what raises the
 publicly-available-encryption-source question. `private` does not change the analysis.
 
 ## 2. Likely classification path (DRAFT — requires legal sign-off)
@@ -80,7 +80,7 @@ code. It is **not** a determination.
 
 1. **ECCN 5D002** — Encryption "software" under EAR Category 5, Part 2 (Information Security).
    Encryption source code is generally classified here. This applies to both implementing
-   inventory entries (§1a `@repo/crypto`, §1c bridge enrollment HMAC/keygen); §1b is now a
+   inventory entries (§1a `@repo/crypto`, §1c zone controller enrollment HMAC/keygen); §1b is now a
    consumer of §1a rather than an independent implementation.
 2. **EAR §740.13(e) — "TSU" license exception (publicly available encryption source code).**
    Publicly available open-source encryption source code is typically eligible for the TSU
@@ -96,9 +96,9 @@ Open questions for legal:
 - Does the release jurisdiction actually require the TSU notification for these standard
   primitives, or is the code "publicly available" in a way that needs no notification?
 - `@repo/crypto` is **not** the sole implementer. The inventory above identifies one additional
-  independent `node:crypto` use in the public tree: bridge enrollment HMAC-SHA256 / x25519 keygen
-  (§1c). (The former second AES-256-GCM implementation — the bridge Redis at-rest encryptor,
-  §1b — has been deleted in favor of consuming §1a.) Both implementers use only standard
+  independent `node:crypto` use in the public tree: zone controller enrollment HMAC-SHA256 / x25519
+  keygen (§1c). (The former second AES-256-GCM implementation — the zone controller Redis at-rest
+  encryptor, §1b — has been deleted in favor of consuming §1a.) Both implementers use only standard
   `node:crypto` primitives, so they are expected to fall under the same 5D002 /
   publicly-available classification — but each must be classified explicitly rather than
   assumed to be a mere consumer of `@repo/crypto`.
@@ -144,7 +144,7 @@ Add to the release gate (alongside `release/public-sync-exclude.txt` and the pub
 checks). Each item is a hard gate before the OSS publication:
 
 - [ ] **ECCN determination recorded.** Legal/compliance has classified both implementing
-      inventory entries (§1a `@repo/crypto`, §1c bridge enrollment HMAC/keygen)
+      inventory entries (§1a `@repo/crypto`, §1c zone controller enrollment HMAC/keygen)
       (expected 5D002 / publicly-available encryption source) and recorded the determination.
 - [ ] **TSU notification, if required.** If legal determines a TSU notification is required,
       the §740.13(e) email (Section 3 above, with `{{REPO_URL}}` filled in) has been sent to

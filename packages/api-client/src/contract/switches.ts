@@ -41,9 +41,16 @@ export const switchRoutes = c.router({
     path: '/switches/:deviceId',
     pathParams: DeviceIdParamSchema,
     body: UpdateSwitchRequestSchema,
-    responses: { ...authedErrorResponses, 200: SwitchSchema, 400: ErrorResponseSchema, 404: ErrorResponseSchema },
+    responses: {
+      ...authedErrorResponses,
+      200: SwitchSchema,
+      400: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+    },
     summary: 'Update switch',
-    description: 'Updates the editable fields of a switch-role device by its Device UUID.',
+    description:
+      'Updates the editable fields of a switch-role device by its Device UUID. Accepts the shared device fields (name, serials, asset tag, status, model, zone) alongside the role fields; a serial or asset tag already on another live device returns 409.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   decommissionSwitch: {

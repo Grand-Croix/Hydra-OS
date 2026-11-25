@@ -13,7 +13,7 @@ import {
   softDeleteDeviceCables,
 } from '@repo/device-domain';
 import { taggedWhereClause } from '@repo/tags';
-import { buildDeviceCorePatch } from 'src/common/device-core-patch.util';
+import { buildDeviceCorePatch, type DeviceUpdateResult, saveDeviceCoreUpdate } from 'src/common/device-core-patch.util';
 import { z } from 'zod';
 
 const routerAggregateInclude = {
@@ -80,12 +80,13 @@ export class RouterRecord extends createActiveRecord(RouterPersistenceSchema, 'd
     );
   }
 
-  static async updateByDeviceId(deviceId: string, input: UpdateRouterRequest): Promise<RouterRecord> {
+  static async updateByDeviceId(
+    deviceId: string,
+    input: UpdateRouterRequest,
+  ): Promise<DeviceUpdateResult<RouterRecord>> {
     this.requireAction('update');
     const record = await this.findByDeviceIdOrThrow(deviceId);
-    record.applyPatch(input);
-    await record.save();
-    return record;
+    return saveDeviceCoreUpdate(record, input, () => record.applyPatch(input));
   }
 
   static async decommissionByDeviceId(deviceId: string): Promise<void> {

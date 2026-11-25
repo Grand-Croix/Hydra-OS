@@ -8,19 +8,22 @@ const REASONS = {
   discovery_timeout: {
     title: 'Host discovery timed out',
     remedy:
-      'The bridge could not finish host discovery within its budget. Unreachable addresses slow it down: scan a narrower range, or add a reject route on the bridge host for the unused part of the subnet.',
+      'The zone controller could not finish host discovery within its budget. Unreachable addresses slow it down: scan a narrower range, or add a reject route on the zone controller host for the unused part of the subnet.',
   },
   nmap_failed: {
-    title: 'nmap failed on the bridge',
-    remedy: "nmap exited with an error. The bridge's message is shown below; check the bridge logs for this scan.",
+    title: 'nmap failed on the zone controller',
+    remedy:
+      "nmap exited with an error. The zone controller's message is shown below; check the zone controller logs for this scan.",
   },
   subnet_too_broad: {
     title: 'Subnet too broad',
-    remedy: 'The bridge refuses masks of /16 or wider. Split the range into /17 or narrower subnets and scan those.',
+    remedy:
+      'The zone controller refuses masks of /16 or wider. Split the range into /17 or narrower subnets and scan those.',
   },
   bridge_failed: {
-    title: 'The bridge did not finish the scan',
-    remedy: "The scan failed before it produced a result. Check that the zone's bridge is online, then rescan.",
+    title: 'The zone controller did not finish the scan',
+    remedy:
+      "The scan failed before it produced a result. Check that the zone's zone controller is online, then rescan.",
   },
   expired: {
     title: 'Result expired',
@@ -28,7 +31,7 @@ const REASONS = {
   },
   unknown: {
     title: 'Scan failed',
-    remedy: 'The bridge reported a failure it did not classify. Its message is shown below.',
+    remedy: 'The zone controller reported a failure it did not classify. Its message is shown below.',
   },
 } satisfies Record<string, ScanFailureReasonSpec>;
 

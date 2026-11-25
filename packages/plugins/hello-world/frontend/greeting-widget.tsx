@@ -1,9 +1,6 @@
-import { initClient } from '@ts-rest/core';
 import { useEffect, useState } from 'react';
 
-import { contractFragment } from '../contract';
-
-const client = initClient(contractFragment, { baseUrl: '', baseHeaders: {} });
+import { pluginClient } from './client';
 
 type Greeting = { id?: string; message?: string; createdAt?: Date };
 
@@ -13,7 +10,7 @@ export function GreetingWidget({ pluginId }: { pluginId: string }) {
 
   useEffect(() => {
     let cancelled = false;
-    client
+    pluginClient
       .helloWorldListGreetings()
       .then((res) => {
         if (cancelled) return;

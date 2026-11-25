@@ -5,7 +5,7 @@ export type DbLayerKind = 'BASE' | 'COMPONENT' | 'LEGACY' | 'LIVE';
 // layer-forge's layer-groups.json values; the seed creates the group with them only when the manifest omits it
 export const LIVE_OS_GROUP = { slug: 'liveOS', name: 'Live OS Image', selectionType: 'MULTI_SELECT' } as const;
 
-// liveOS entries are bootable images the bridge serves, not components a provision installs
+// liveOS entries are bootable images the zone controller serves, not components a provision installs
 export function manifestEntryToDbKind(entry: { kind: 'base' | 'component' | 'legacy'; group: string }): DbLayerKind {
   if (entry.group === LIVE_OS_GROUP.slug) return 'LIVE';
   return entry.kind === 'base' ? 'BASE' : entry.kind === 'legacy' ? 'LEGACY' : 'COMPONENT';

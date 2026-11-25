@@ -28,11 +28,11 @@ Interruptible-capable listings also show their lower interruptible rate alongsid
 
 ## Contract types
 
-| Contract               | Pricing            | Terms                                                                                                |
-| ---------------------- | ------------------ | ---------------------------------------------------------------------------------------------------- |
-| **On demand**          | Listed hourly rate | Cancel any time; the unused portion of the billing cycle is refunded.                                |
-| **Interruptible**      | Lower floor rate   | The server can be reclaimed after a notice period (5 minutes by default). Unused time is refunded.   |
-| **Reservation invite** | Negotiated price   | Price, billing interval (hourly, weekly, or monthly), and any notice period are fixed by the invite. |
+| Contract               | Pricing            | Terms                                                                                              |
+| ---------------------- | ------------------ | -------------------------------------------------------------------------------------------------- |
+| **On demand**          | Listed hourly rate | Cancel any time; the unused portion of the billing cycle is refunded.                              |
+| **Interruptible**      | Lower floor rate   | The server can be reclaimed after a notice period (5 minutes by default). Unused time is refunded. |
+| **Reservation invite** | Negotiated price   | Price and billing interval (hourly, weekly, or monthly) are fixed by the invite.                   |
 
 Some listings are interruptible-only, and the rent form locks the Interruptible option on for them. If a host currently runs another customer's interruptible deployment, taking it over requires an interruptible request. In that case the form shows a **Provision Delay** equal to the incumbent deployment's notice period.
 
@@ -60,7 +60,7 @@ Suppliers can offer you a specific server at negotiated terms by issuing a reser
 2. Click **Redeem Invite**. This opens the listing's rent form with the invite's price and billing interval in place of the public rate.
 3. Complete the form and provision as usual.
 
-The invite is matched to you by invitee email or invitee organization. Renting the server consumes the invite: the reservation takes its price, billing frequency, and notice period from the invite, and the invite is marked accepted. Invites expire on their end date. An expired or already-accepted invite no longer applies.
+The invite is matched to you by invitee email or invitee organization. Renting the server consumes the invite: the reservation takes its price and billing frequency from the invite, and the invite is marked accepted. Invites expire on their end date. An expired or already-accepted invite no longer applies.
 
 ## Rent from the CLI
 

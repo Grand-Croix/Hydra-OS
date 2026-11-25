@@ -3,7 +3,7 @@ import { isForbiddenError } from '../hooks/api-errors';
 import { useDiagnosticsApi } from '../hooks/use-diagnostics-api';
 import { BootFindingList } from './boot-finding-list';
 
-// hub-prefix findings are the bridge's DHCP preconditions, which a boot that never asked the bridge did not need
+// hub-prefix findings are the zone controller's DHCP preconditions, which a boot that never asked it did not need
 export function partitionReadinessFindings(
   findings: BootReadinessFinding[],
   bootedWithoutDhcp: boolean,
@@ -60,7 +60,7 @@ export function BootReadinessFindings({
       {notBlocking.length > 0 && (
         <>
           <p className="text-muted-foreground text-sm">
-            This machine reached iPXE without the bridge&apos;s DHCP; these did not block its last boot.
+            This machine reached iPXE without the zone controller&apos;s DHCP; these did not block its last boot.
           </p>
           {/* these did not block the last boot, so they take the dormant style whatever bootExpected says */}
           <BootFindingList

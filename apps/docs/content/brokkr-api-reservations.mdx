@@ -31,7 +31,7 @@ Each reservation records:
 
 When a provision starts, {BRAND_NAME} resolves the reservation's terms in strict order:
 
-1. **An open reservation invite on the device, addressed to the provisioning identity.** Matching checks the invitee organization first, then the invitee email. The invite's price, billing frequency, notice period, and notes are copied onto the reservation, and the invite is linked and marked accepted.
+1. **An open reservation invite on the device, addressed to the provisioning identity.** Matching checks the invitee organization first, then the invitee email. The invite's price, billing frequency, and notes are copied onto the reservation, and the invite is linked and marked accepted.
 2. **No invite, internal provision.** Price `0`, billed weekly.
 3. **No invite, direct rental.** The server's hourly rate × 168, rounded, billed weekly. Interruptible provisions use the server's floor hourly rate when one is set. Provisioning a server that has no hourly rate and no invite fails.
 
@@ -43,7 +43,7 @@ When a provision starts, {BRAND_NAME} resolves the reservation's terms in strict
 
 ## Reservation invites
 
-An **invite** is a priced offer on specific devices, addressed to a buyer. Suppliers use invites to sell capacity at negotiated terms instead of the listed rate. See [Selling capacity](/deployments/selling-capacity).
+An **invite** is a priced offer on one device, addressed to a buyer. Suppliers use invites to sell capacity at negotiated terms instead of the listed rate. See [Selling capacity](/deployments/selling-capacity).
 
 ### Supplier endpoints
 
@@ -51,33 +51,33 @@ An **invite** is a priced offer on specific devices, addressed to a buyer. Suppl
 | -------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET`    | `/servers/:deviceId/reservation-invites` | Paginated open invites on a device you supply, including platform-issued ones. Accepted, expired, and deleted invites are not returned. |
 | `POST`   | `/servers/:deviceId/reservation-invites` | Creates an invite. Requires `reservation-invite:create`.                                                                                |
-| `PATCH`  | `/reservation-invites/:inviteId`         | Updates price, terms, expiry, or device list. Requires `reservation-invite:update`.                                                     |
+| `PATCH`  | `/reservation-invites/:inviteId`         | Updates price, terms, expiry, or device. Requires `reservation-invite:update`.                                                          |
 | `DELETE` | `/reservation-invites/:inviteId`         | Soft-deletes the invite. Requires `reservation-invite:delete`.                                                                          |
 
 Creating an invite takes:
 
-| Field                       | Required | Description                                                            |
-| --------------------------- | -------- | ---------------------------------------------------------------------- |
-| `inviterEmail`              | yes      | Must be the authenticated user's own email.                            |
-| `inviteeEmail`              | yes      | The buyer being invited. An email notification is sent on creation.    |
-| `organizationId`            | yes      | Overwritten with the authenticated supplier organization.              |
-| `price`                     | yes      | Non-negative price per billing period.                                 |
-| `billingFrequency`          | yes      | `HOURLY`, `WEEKLY`, or `MONTHLY`.                                      |
-| `dateExpires`               | yes      | Must be in the future.                                                 |
-| `deviceIds`                 | yes      | Devices covered. Every device must belong to your supply organization. |
-| `interruptibleNoticePeriod` | no       | Notice window in milliseconds, capped at 7 days.                       |
-| `notes`                     | no       | Internal notes, copied onto the resulting reservation.                 |
+| Field                       | Required | Description                                                                                                                 |
+| --------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `inviterEmail`              | yes      | Must be the authenticated user's own email.                                                                                 |
+| `inviteeEmail`              | yes      | The buyer being invited. An email notification is sent on creation.                                                         |
+| `organizationId`            | yes      | Overwritten with the authenticated supplier organization.                                                                   |
+| `price`                     | yes      | Non-negative price per billing period.                                                                                      |
+| `billingFrequency`          | yes      | `HOURLY`, `WEEKLY`, or `MONTHLY`.                                                                                           |
+| `dateExpires`               | yes      | Must be in the future.                                                                                                      |
+| `deviceIds`                 | yes      | Exactly one device UUID. It must match the `:deviceId` in the path, and the device must belong to your supply organization. |
+| `interruptibleNoticePeriod` | no       | Leave unset. A request that sets a notice period is refused with `400`.                                                     |
+| `notes`                     | no       | Internal notes, copied onto the resulting reservation.                                                                      |
 
 <Note>
-  Validation checks the first device in `deviceIds` only. That device must be listed as available for invites. If it is
-  flagged interruptible-only, the invite must set a notice period. The request fails with `400` without one.
+  The device must be listed as available for invites. Supplier invites cannot set a notice period yet: a request that
+  sets `interruptibleNoticePeriod` fails with `400`.
 </Note>
 
 ### Invite lifecycle
 
 An invite is **active** while it is unaccepted, undeleted, and unexpired. Only active invites can be edited or deleted. Deletion is a soft delete, and accepted invites cannot be deleted. Expiry needs no cleanup call. An invite past `dateExpires` stops matching.
 
-Acceptance happens through provisioning. When the invited customer provisions a covered device, the invite's terms become the reservation and `dateAccepted` is stamped. The invite's `reservationId` then points at the reservation it produced.
+Acceptance happens through provisioning. When the invited customer provisions the invite's device, the invite's terms become the reservation and `dateAccepted` is stamped. The invite's `reservationId` then points at the reservation it produced.
 
 ### Customer endpoints
 
@@ -93,8 +93,8 @@ Both routes return only invites addressed to the authenticated identity. To act 
 A deployment provisioned as interruptible can be claimed by another customer. The sitting tenant gets the deployment's own `interruptibleNoticePeriod` as a notice window before eviction. Today that window is always the 5-minute default.
 
 <Note>
-  Invites accept a notice period of up to 7 days and record it on the reservation for billing. Enforcement of the
-  invite's window at eviction is in development.
+  Invites do not accept a notice period yet. A request that sets one is refused with `400`. Support for a notice window
+  set on the invite, and its enforcement at eviction, is in development.
 </Note>
 
 Claims surface on the deployments API. `GET /deployments/interruptible-claims` lists your organization's claims with a `Pending` or `Complete` status and the scheduled `interruptAt` time. By default, evicting an active tenant requires instance operator authorization before the claim arms. Operators can disable the approval gate with `INTERRUPTIBLE_EVICTION_REQUIRES_APPROVAL=false`. See [Deployments API](/brokkr-api-deployments) for the claim endpoint and [Renting servers](/deployments/renting) for the tenant-side behavior.

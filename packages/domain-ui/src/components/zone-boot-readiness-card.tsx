@@ -1,4 +1,4 @@
-import type { BootReadinessFinding, ZoneBootReadiness, ZoneBridgeDhcpHealth } from '@repo/api-client';
+import type { BootReadinessFinding, ZoneBootReadiness, ZoneControllerDhcpHealth } from '@repo/api-client';
 import { Badge } from '@repo/ui/components/badge';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
@@ -16,7 +16,10 @@ import { BootFindingList } from './boot-finding-list';
 
 export const PREFIX_CHECKS_FORBIDDEN_MESSAGE =
   'Not permitted to evaluate the prefix. The prefix checks need ipam:read.';
-export const NO_BRIDGE_MESSAGE = 'No bridge is assigned to this zone, so nothing can answer a network boot.';
+export const NO_ZONE_CONTROLLER_MESSAGE =
+  'No zone controller is assigned to this zone, so nothing can answer a network boot.';
+/** @deprecated Use `NO_ZONE_CONTROLLER_MESSAGE`. */
+export const NO_BRIDGE_MESSAGE = NO_ZONE_CONTROLLER_MESSAGE;
 export const READINESS_UNAVAILABLE_MESSAGE = 'Readiness could not be evaluated.';
 
 export type ZoneReadinessVerdict =
@@ -24,18 +27,18 @@ export type ZoneReadinessVerdict =
   | { kind: 'blocked'; first: BootReadinessFinding }
   | { kind: 'warnings' }
   | { kind: 'unknown'; reason: string }
-  | { kind: 'noBridge' };
+  | { kind: 'noZctrl' };
 
 // a check that did not run is a reason, never an empty findings list
 export function zoneReadinessVerdict(readiness: ZoneBootReadiness): ZoneReadinessVerdict {
   const first = readiness.findings.find((finding) => finding.severity === 'error');
   if (first !== undefined) return { kind: 'blocked', first };
   if (!readiness.evaluated.bridgeHealth) {
-    return { kind: 'unknown', reason: 'the bridge presence hash could not be read' };
+    return { kind: 'unknown', reason: 'the zone controller presence hash could not be read' };
   }
-  if (readiness.bridges.length === 0) return { kind: 'noBridge' };
+  if (readiness.bridges.length === 0) return { kind: 'noZctrl' };
   if (readiness.zoneServesDhcp === null) {
-    return { kind: 'unknown', reason: 'no online bridge has reported whether it answers DHCP' };
+    return { kind: 'unknown', reason: 'no online zone controller has reported whether it answers DHCP' };
   }
   if (!readiness.evaluated.gateway) return { kind: 'unknown', reason: 'the prefix checks did not run' };
   if (!readiness.ready) return { kind: 'unknown', reason: 'a readiness check did not pass' };
@@ -53,22 +56,25 @@ export function verdictLine(verdict: ZoneReadinessVerdict): string {
       return 'This zone can network boot with warnings.';
     case 'unknown':
       return `Readiness is unknown: ${verdict.reason}.`;
-    case 'noBridge':
-      return NO_BRIDGE_MESSAGE;
+    case 'noZctrl':
+      return NO_ZONE_CONTROLLER_MESSAGE;
   }
 }
 
-export function bridgeChipLabel(bridge: ZoneBridgeDhcpHealth): string {
-  const role = bridge.isLeader ? 'leader' : 'standby';
-  const dhcp = !bridge.online
+export function zoneControllerChipLabel(zctrl: ZoneControllerDhcpHealth): string {
+  const role = zctrl.isLeader ? 'leader' : 'standby';
+  const dhcp = !zctrl.online
     ? 'offline'
-    : bridge.dhcp === null
+    : zctrl.dhcp === null
       ? 'health unknown'
-      : bridge.dhcp.answering
+      : zctrl.dhcp.answering
         ? 'answering'
         : 'idle';
-  return `${bridge.instanceId} · ${role} · ${dhcp}`;
+  return `${zctrl.instanceId} · ${role} · ${dhcp}`;
 }
+
+/** @deprecated Use `zoneControllerChipLabel`. */
+export const bridgeChipLabel = zoneControllerChipLabel;
 
 interface FindingLinkContext {
   finding: BootReadinessFinding;
@@ -87,7 +93,7 @@ export const FINDING_LINKS: Partial<
   },
   [BOOT_CODE.bridgeNotAnswering]: ({ zoneId, api }) => {
     const href = api.hrefs.zone(zoneId);
-    return href === null ? null : { href, label: "Open the zone's bridges" };
+    return href === null ? null : { href, label: "Open the zone's zone controllers" };
   },
 };
 
@@ -174,16 +180,16 @@ function ZoneReadinessBody({ zoneId, readiness }: { zoneId: string; readiness: Z
   return (
     <>
       <p className="font-medium">{verdictLine(verdict)}</p>
-      {verdict.kind === 'noBridge' && zoneHref !== null && (
+      {verdict.kind === 'noZctrl' && zoneHref !== null && (
         <Link to={zoneHref} className="underline">
-          Open the zone&apos;s bridges
+          Open the zone&apos;s zone controllers
         </Link>
       )}
       {readiness.bridges.length > 0 && (
         <ul className="flex flex-wrap gap-1">
-          {readiness.bridges.map((bridge) => (
-            <li key={bridge.instanceId}>
-              <Badge variant="outline">{bridgeChipLabel(bridge)}</Badge>
+          {readiness.bridges.map((zctrl) => (
+            <li key={zctrl.instanceId}>
+              <Badge variant="outline">{zoneControllerChipLabel(zctrl)}</Badge>
             </li>
           ))}
         </ul>
@@ -201,7 +207,7 @@ function ZoneReadinessBody({ zoneId, readiness }: { zoneId: string; readiness: Z
         </Collapsible>
       ) : null}
       <p className="text-muted-foreground text-xs">
-        {`Evaluated: bridge presence ${online} of ${readiness.bridges.length} · prefix checks ${prefixChecks} of ${readiness.prefixes.length}`}
+        {`Evaluated: zone controller presence ${online} of ${readiness.bridges.length} · prefix checks ${prefixChecks} of ${readiness.prefixes.length}`}
       </p>
     </>
   );

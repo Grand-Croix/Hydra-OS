@@ -34,6 +34,7 @@ describe.skipIf(!connectionString)('PrefixService.createPrefix with a parentId (
     contextService = new ContextService(new DesignationOperatorPolicy());
     service = new PrefixService(
       new PrefixRepository(prisma, contextService),
+      {} as never,
       contextService,
       {} as never,
       {} as never,

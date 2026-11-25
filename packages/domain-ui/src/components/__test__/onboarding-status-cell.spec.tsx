@@ -11,7 +11,7 @@ const DEADLINE = NOW + 161_000;
 const enrich = (attempt: OnboardingState): OnboardingRowState => ({ kind: 'enrich', attempt });
 
 const failing: OnboardingRowState[] = [
-  enrich({ kind: 'failed', code: 'PXE-110', message: 'The bridge heard the machine and refused it.' }),
+  enrich({ kind: 'failed', code: 'PXE-110', message: 'The zone controller heard the machine and refused it.' }),
   enrich({ kind: 'failed', code: null, message: 'Wait for a DHCP request: no DHCP request in 180 s' }),
   enrich({ kind: 'gaveUp', message: 'iPXE gave up' }),
   { kind: 'commissionFailed', code: 'PXE-117', operation: 'Wait for Brokkr Live OS', error: null },
@@ -81,7 +81,9 @@ describe('rowStatus', () => {
       'Discovery facts 1 h ago',
     );
     expect(rowStatus({ kind: 'ready', validatedAt: new Date(NOW).toISOString() }, NOW).line).toBe('Validated just now');
-    expect(rowStatus(enrich({ kind: 'starting' }), NOW).line).toBe('Asking the bridge to reboot into discovery');
+    expect(rowStatus(enrich({ kind: 'starting' }), NOW).line).toBe(
+      'Asking the zone controller to reboot into discovery',
+    );
     expect(rowStatus({ kind: 'stalled', operation: 'Wait for Brokkr Live OS' }, NOW).line).toBe(
       'Past the Wait for Brokkr Live OS deadline with no step activity',
     );
@@ -206,7 +208,7 @@ describe('OnboardingStatusCell', () => {
 
   it('adds the attempt ordinal after a cancelled attempt', () => {
     render(<OnboardingStatusCell state={enrich({ kind: 'starting' })} attempt={2} />);
-    expect(screen.getByText(/Asking the bridge to reboot into discovery · attempt 2$/)).toBeInTheDocument();
+    expect(screen.getByText(/Asking the zone controller to reboot into discovery · attempt 2$/)).toBeInTheDocument();
   });
 
   it('pulses only when motion is allowed and the state is active', () => {

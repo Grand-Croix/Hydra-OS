@@ -19,7 +19,7 @@ export const zoneDnsRoutes = c.router({
     },
     summary: 'Get zone DNS configuration',
     description:
-      'Returns the zone-level DNS configuration that the bridge DNS server uses as its baseline. Per-prefix overrides are read separately.',
+      'Returns the zone-level DNS configuration that the zone controller DNS server uses as its baseline. Per-prefix overrides are read separately.',
     metadata: { visibility: 'public' } as RouteMetadata,
   },
 
@@ -35,7 +35,8 @@ export const zoneDnsRoutes = c.router({
       404: ErrorResponseSchema,
     },
     summary: 'Update zone DNS configuration',
-    description: 'Replaces the zone-level DNS configuration and triggers republication of DNS atoms to the bridge.',
+    description:
+      'Replaces the zone-level DNS configuration and triggers republication of DNS atoms to the zone controller.',
     metadata: { visibility: 'public' } as RouteMetadata,
   },
 });
@@ -68,7 +69,7 @@ export const prefixDnsRoutes = c.router({
     },
     summary: 'Update prefix DNS override',
     description:
-      'Replaces the per-prefix DNS override settings and triggers republication of DNS atoms to the bridge. Enabling serveDns requires an IPv4 prefix.',
+      'Replaces the per-prefix DNS override settings and triggers republication of DNS atoms to the zone controller. Enabling serveDns requires an IPv4 prefix.',
     metadata: { visibility: 'public' } as RouteMetadata,
   },
 });

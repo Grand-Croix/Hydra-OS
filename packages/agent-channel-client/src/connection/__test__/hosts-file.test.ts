@@ -4,14 +4,14 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { mergeHostsEntries, parseHostsFileContent, writeBridgeHostsBlock } from '../hosts-file';
+import { mergeHostsEntries, parseHostsFileContent, writeZctrlHostsBlock } from '../hosts-file';
 
-describe('writeBridgeHostsBlock', () => {
+describe('writeZctrlHostsBlock', () => {
   let dir: string;
   let hostsPath: string;
 
-  function write(entries: Parameters<typeof writeBridgeHostsBlock>[2]): Promise<void> {
-    return writeBridgeHostsBlock(hostsPath, readFileSync(hostsPath, 'utf8'), entries);
+  function write(entries: Parameters<typeof writeZctrlHostsBlock>[2]): Promise<void> {
+    return writeZctrlHostsBlock(hostsPath, readFileSync(hostsPath, 'utf8'), entries);
   }
 
   beforeEach(() => {
@@ -137,7 +137,7 @@ describe('writeBridgeHostsBlock', () => {
     writeFileSync(hostsPath, '127.0.0.1\tlocalhost\n');
     const unwritable = join(dir, 'nonexistent-subdir', 'hosts');
     await expect(
-      writeBridgeHostsBlock(unwritable, '127.0.0.1\tlocalhost\n', [{ ip: '10.0.0.231', hostname: 'bridge-1' }]),
+      writeZctrlHostsBlock(unwritable, '127.0.0.1\tlocalhost\n', [{ ip: '10.0.0.231', hostname: 'bridge-1' }]),
     ).rejects.toThrow();
     const leftovers = readdirSync(dir).filter((f) => f.startsWith('.brokkr-hosts.'));
     expect(leftovers).toEqual([]);
@@ -149,7 +149,7 @@ describe('writeBridgeHostsBlock', () => {
     mkdirSync(dirTarget);
     writeFileSync(join(dirTarget, 'occupant'), '');
     await expect(
-      writeBridgeHostsBlock(dirTarget, '127.0.0.1\tlocalhost\n', [{ ip: '10.0.0.231', hostname: 'bridge-1' }]),
+      writeZctrlHostsBlock(dirTarget, '127.0.0.1\tlocalhost\n', [{ ip: '10.0.0.231', hostname: 'bridge-1' }]),
     ).rejects.toThrow();
     const leftovers = readdirSync(dir).filter((f) => f.startsWith('.brokkr-hosts.'));
     expect(leftovers).toEqual([]);
@@ -166,7 +166,7 @@ describe('writeBridgeHostsBlock', () => {
 });
 
 describe('parseHostsFileContent', () => {
-  it('returns bridge entries and preserves all surrounding lines', () => {
+  it('returns zone controller entries and preserves all surrounding lines', () => {
     const parsed = parseHostsFileContent(
       [
         '127.0.0.1\tlocalhost',

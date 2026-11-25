@@ -1,7 +1,8 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import type { DnsConfigPublisherService } from 'src/brokkr-bridge/dns/dns-config-publisher.service';
 import type { ContextService } from 'src/common/context/context.service';
+import type { GatewayRepository } from 'src/ipam/gateway/gateway.repository';
 import type { LoggerService } from 'src/logger/logger.service';
+import type { DnsConfigPublisherService } from 'src/zctrl/dns/dns-config-publisher.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrefixRepository } from '../prefix.repository';
 import { PrefixService } from '../prefix.service';
@@ -27,6 +28,7 @@ function makeService(overrides: { requirePermission?: ReturnType<typeof vi.fn> }
   const logger = { log: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const service = new PrefixService(
     repo as unknown as PrefixRepository,
+    {} as GatewayRepository,
     contextService as unknown as ContextService,
     {} as never,
     {} as never,

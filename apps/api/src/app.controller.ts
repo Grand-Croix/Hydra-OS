@@ -1,13 +1,14 @@
-import { Controller, Get, Req, Res, Version, VERSION_NEUTRAL } from '@nestjs/common';
+import { Controller, Get, Header, Req, Res, Version, VERSION_NEUTRAL } from '@nestjs/common';
 import { contract } from '@repo/api-client';
 import { TsRestHandler, tsRestHandler } from '@ts-rest/nest';
 import { Request, Response } from 'express';
 import { API_VERSION } from 'src/constants';
 import { Public } from './auth/decorators/public.decorator';
+import { HUB_READINESS_PATH, HubReadinessService } from './common/hub-readiness.service';
 
 @Controller()
 export class AppController {
-  constructor() {}
+  constructor(private readonly readiness: HubReadinessService) {}
 
   @Public()
   @TsRestHandler(contract.getHello)
@@ -19,6 +20,14 @@ export class AppController {
   @Public()
   getHealthcheck(@Res() res: Response) {
     return res.status(200).send('OK');
+  }
+
+  @Get(HUB_READINESS_PATH)
+  @Public()
+  @Header('Cache-Control', 'no-store')
+  async getReadiness(@Res() res: Response) {
+    const { httpStatus, body } = await this.readiness.check();
+    return res.status(httpStatus).json(body);
   }
 
   @Get('/version')

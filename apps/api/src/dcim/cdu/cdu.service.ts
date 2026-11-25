@@ -4,6 +4,7 @@ import type { Cdu, CduListResponse, CdusQuery, UpdateCduRequest } from '@repo/ap
 import { loadDeviceCoreExtras } from '@repo/device-domain';
 import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { TagAssignmentRepository } from '@repo/tags';
+import { DeviceCoreUpdateEffects } from 'src/device-telemetry/device-core-update-effects.service';
 import { CduPresenter } from './cdu.presenter';
 import { CduRecord } from './cdu.record';
 
@@ -12,6 +13,7 @@ export class CduService {
   constructor(
     private readonly tagAssignments: TagAssignmentRepository,
     private readonly deviceTelemetrySync: DeviceTelemetrySync,
+    private readonly deviceCoreEffects: DeviceCoreUpdateEffects,
   ) {}
 
   async list(query: CdusQuery): Promise<CduListResponse> {
@@ -25,7 +27,9 @@ export class CduService {
   }
 
   async update(deviceId: string, body: UpdateCduRequest): Promise<Cdu> {
-    return this.present(CduRecord.updateByDeviceId(deviceId, body), deviceId);
+    const { record, change } = await CduRecord.updateByDeviceId(deviceId, body);
+    this.deviceCoreEffects.applied(change);
+    return this.present(record, deviceId);
   }
 
   async decommission(deviceId: string): Promise<void> {
@@ -37,7 +41,7 @@ export class CduService {
     return loadDeviceCoreExtras(ActiveRecordRegistry.client, this.tagAssignments, deviceIds);
   }
 
-  private async present(pending: Promise<CduRecord>, deviceId: string): Promise<Cdu> {
+  private async present(pending: CduRecord | Promise<CduRecord>, deviceId: string): Promise<Cdu> {
     const [record, extras] = await Promise.all([pending, this.extras([deviceId])]);
     return CduPresenter.toResponse(record.data, extras(deviceId));
   }

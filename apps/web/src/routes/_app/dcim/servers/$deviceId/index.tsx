@@ -1,14 +1,18 @@
-import { createFileRoute, getRouteApi, Link } from '@tanstack/react-router';
+import { createFileRoute, getRouteApi, Link, linkOptions } from '@tanstack/react-router';
 import { Cpu, HardDrive, Layers, MemoryStick, Network, Server as ServerIcon, Zap } from 'lucide-react';
 
 import type { Server } from '@repo/api-client';
 import { Badge } from '@repo/ui/components/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
+import { SummaryRow } from '@repo/ui/components/detail-section';
+import { FactGrid } from '@repo/ui/components/fact-grid';
 import { Separator } from '@repo/ui/components/separator';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { formatSize, perDriveSizeGb } from '@repo/utils';
 import { Fragment, type ReactNode } from 'react';
 import { ActiveDeploymentDiagnostics } from '~/components/active-deployment-diagnostics';
+import { DeviceLocationCard } from '~/components/devices/device-chips';
+import { DeviceIdentityCard } from '~/components/devices/device-identity-card';
 
 const parentRoute = getRouteApi('/_app/dcim/servers/$deviceId');
 
@@ -19,12 +23,7 @@ export const Route = createFileRoute('/_app/dcim/servers/$deviceId/')({
 
 function SpecRow({ label, value }: { label: string; value: string | number | null | undefined }) {
   if (value === null || value === undefined) return null;
-  return (
-    <div className="flex items-center justify-between py-1.5">
-      <span className="text-muted-foreground text-sm">{label}</span>
-      <span className="text-sm font-medium">{value}</span>
-    </div>
-  );
+  return <SummaryRow label={label}>{value}</SummaryRow>;
 }
 
 function formatStorage(count: number | null | undefined, size: number | null | undefined, type: string) {
@@ -64,8 +63,10 @@ export function ComputeCardBody({ specs, deviceId }: { specs: Specs; deviceId: s
           <Zap className="text-muted-foreground h-3.5 w-3.5" />
           <span className="text-muted-foreground text-xs font-medium tracking-wider uppercase">GPU</span>
         </div>
-        <SpecRow label="Model" value={gpu.model} />
-        <SpecRow label="Count" value={gpu.count} />
+        <div>
+          <SpecRow label="Model" value={gpu.model} />
+          <SpecRow label="Count" value={gpu.count} />
+        </div>
       </>,
     );
   }
@@ -76,10 +77,12 @@ export function ComputeCardBody({ specs, deviceId }: { specs: Specs; deviceId: s
           <Cpu className="text-muted-foreground h-3.5 w-3.5" />
           <span className="text-muted-foreground text-xs font-medium tracking-wider uppercase">CPU</span>
         </div>
-        <SpecRow label="Model" value={cpu.model} />
-        <SpecRow label="Physical CPUs" value={cpu.count} />
-        <SpecRow label="Total Cores" value={cpu.totalCores} />
-        <SpecRow label="Total Threads" value={cpu.totalThreads} />
+        <div>
+          <SpecRow label="Model" value={cpu.model} />
+          <SpecRow label="Physical CPUs" value={cpu.count} />
+          <SpecRow label="Total Cores" value={cpu.totalCores} />
+          <SpecRow label="Total Threads" value={cpu.totalThreads} />
+        </div>
       </>,
     );
   }
@@ -90,7 +93,9 @@ export function ComputeCardBody({ specs, deviceId }: { specs: Specs; deviceId: s
           <MemoryStick className="text-muted-foreground h-3.5 w-3.5" />
           <span className="text-muted-foreground text-xs font-medium tracking-wider uppercase">Memory</span>
         </div>
-        <SpecRow label="Total" value={formatSize(memory.total, 'GB', 2)} />
+        <div>
+          <SpecRow label="Total" value={formatSize(memory.total, 'GB', 2)} />
+        </div>
       </>,
     );
   }
@@ -125,102 +130,114 @@ function ServerOverview() {
   const totalStorage = formatSize(storage.total, 'GB', 2);
 
   return (
-    <div className="grid gap-4 md:grid-cols-2">
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-sm">
-            <ServerIcon className="h-4 w-4" />
-            Compute
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-1">
-          <ComputeCardBody specs={device.specs} deviceId={device.id} />
-        </CardContent>
-      </Card>
+    <div className="space-y-4">
+      <FactGrid>
+        <DeviceIdentityCard
+          device={device}
+          nickname={device.dcim?.nickname}
+          edit={
+            device.deletedAt
+              ? null
+              : linkOptions({ to: '/dcim/servers/$deviceId/settings', params: { deviceId: device.id } })
+          }
+        />
+        <DeviceLocationCard device={device} />
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-sm">
-            <HardDrive className="h-4 w-4" />
-            Storage
-          </CardTitle>
-          {totalStorage && <CardDescription>Total: {totalStorage}</CardDescription>}
-        </CardHeader>
-        <CardContent>
-          {storageLines.length > 0 ? (
-            <div className="space-y-1">
-              {storageLines.map((line, i) => (
-                <div key={i} className="flex items-center justify-between py-1.5">
-                  <span className="text-sm">{line}</span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-muted-foreground text-sm">No storage information available.</p>
-          )}
-        </CardContent>
-      </Card>
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-sm">
+              <ServerIcon className="h-4 w-4" />
+              Compute
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ComputeCardBody specs={device.specs} deviceId={device.id} />
+          </CardContent>
+        </Card>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-sm">
-            <Network className="h-4 w-4" />
-            Networking
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-1">
-          <SpecRow label="IPv4" value={networking.ipv4 || undefined} />
-          <SpecRow label="IPv6" value={networking.ipv6 || undefined} />
-          <SpecRow label="MAC Address" value={networking.mac || undefined} />
-          <SpecRow label="IPMI IP" value={networking.ipmiIp || undefined} />
-          {networking.vpcCapable && (
-            <div className="flex items-center justify-between py-1.5">
-              <span className="text-muted-foreground text-sm">VPC Capable</span>
-              <Badge variant="success" className="text-xs">
-                Yes
-              </Badge>
-            </div>
-          )}
-          {!networking.ipv4 && !networking.ipv6 && !networking.mac && (
-            <p className="text-muted-foreground text-sm">No networking information available.</p>
-          )}
-        </CardContent>
-      </Card>
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-sm">
+              <HardDrive className="h-4 w-4" />
+              Storage
+            </CardTitle>
+            {totalStorage && <CardDescription>Total: {totalStorage}</CardDescription>}
+          </CardHeader>
+          <CardContent>
+            {storageLines.length > 0 ? (
+              <div className="space-y-1">
+                {storageLines.map((line, i) => (
+                  <p key={i} className="py-1.5 text-sm">
+                    {line}
+                  </p>
+                ))}
+              </div>
+            ) : (
+              <p className="text-muted-foreground text-sm">No storage information available.</p>
+            )}
+          </CardContent>
+        </Card>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-sm">
-            <Zap className="h-4 w-4" />
-            Deployment
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {device.deployment ? (
-            <div className="space-y-1">
-              <SpecRow label="Deployer" value={device.deployment.deployerEmail || undefined} />
-              {device.deployment.reservation && (
-                <>
-                  <SpecRow label="Billing" value={device.deployment.reservation.billingFrequency} />
-                  <SpecRow
-                    label="$/hr"
-                    value={
-                      device.deployment.reservation.pricePerDeviceHour != null
-                        ? `$${device.deployment.reservation.pricePerDeviceHour.toFixed(2)}`
-                        : undefined
-                    }
-                  />
-                </>
-              )}
-            </div>
-          ) : (
-            <p className="text-muted-foreground text-sm">No active deployment.</p>
-          )}
-        </CardContent>
-      </Card>
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-sm">
+              <Network className="h-4 w-4" />
+              Networking
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <SpecRow label="IPv4" value={networking.ipv4 || undefined} />
+            <SpecRow label="IPv6" value={networking.ipv6 || undefined} />
+            <SpecRow label="MAC Address" value={networking.mac || undefined} />
+            <SpecRow label="IPMI IP" value={networking.ipmiIp || undefined} />
+            {networking.vpcCapable && (
+              <SummaryRow label="VPC Capable">
+                <Badge variant="success" className="text-xs">
+                  Yes
+                </Badge>
+              </SummaryRow>
+            )}
+            {!networking.ipv4 && !networking.ipv6 && !networking.mac && (
+              <p className="text-muted-foreground text-sm">No networking information available.</p>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-sm">
+              <Zap className="h-4 w-4" />
+              Deployment
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {device.deployment ? (
+              <>
+                <SpecRow label="Deployer" value={device.deployment.deployerEmail || undefined} />
+                {device.deployment.reservation && (
+                  <>
+                    <SpecRow label="Billing" value={device.deployment.reservation.billingFrequency} />
+                    <SpecRow
+                      label="$/hr"
+                      value={
+                        device.deployment.reservation.pricePerDeviceHour != null
+                          ? `$${device.deployment.reservation.pricePerDeviceHour.toFixed(2)}`
+                          : undefined
+                      }
+                    />
+                  </>
+                )}
+              </>
+            ) : (
+              <p className="text-muted-foreground text-sm">No active deployment.</p>
+            )}
+          </CardContent>
+        </Card>
+      </FactGrid>
       {device.deployment?.id && <ActiveDeploymentDiagnostics deploymentId={device.deployment.id} />}
 
       {device.availableBaseLayers.length > 0 && (
-        <Card className="md:col-span-2">
+        <Card>
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2">
               <Layers className="h-5 w-5" />

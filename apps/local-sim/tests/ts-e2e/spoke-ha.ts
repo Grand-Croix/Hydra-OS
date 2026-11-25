@@ -50,7 +50,7 @@ import { pollUntil } from './helpers';
 /** Bridge zone ID -- mirrors `get_settings().bridge.zone_id`. */
 const BRIDGE_ZONE_ID = process.env.BRIDGE_ZONE_ID ?? '';
 
-// Mirror the bridge's job-key composition (apps/bridge/src/bullmq/bullmq.config.ts):
+// Mirror the bridge's job-key composition (apps/zctrl/src/bullmq/bullmq.config.ts):
 //   redisKeyPrefix = zone ? `${zone}:${jobPrefix}` : jobPrefix
 // jobPrefix is configurable via JOB_REDIS_KEY_PREFIX (default 'bridge:jobs'); the
 // zone segment appears exactly once, and is dropped entirely when unset (no leading colon).

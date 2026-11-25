@@ -2,27 +2,12 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { Cable, EthernetPort, Server } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { CableTracePath, CableTraceSummary } from '../cable-trace';
+import { CableTracePath } from '../cable-trace';
 import { Chip, ChipButton } from '../link-chip';
 
 const end = (device: string, port: string) => ({
   device: <Chip icon={Server} label={device} />,
   port: <Chip icon={EthernetPort} label={port} />,
-});
-
-describe('CableTraceSummary', () => {
-  it('shows completion, segment count and length', () => {
-    render(<CableTraceSummary complete segmentCount={2} length="1 m / 3.28 ft" />);
-    expect(screen.getByText('Trace completed')).toBeInTheDocument();
-    expect(screen.getByText('2')).toBeInTheDocument();
-    expect(screen.getByText('1 m / 3.28 ft')).toBeInTheDocument();
-  });
-
-  it('marks an incomplete trace and an unknown length', () => {
-    render(<CableTraceSummary complete={false} segmentCount={0} length={null} />);
-    expect(screen.getByText('Incomplete')).toBeInTheDocument();
-    expect(screen.getByText('—')).toBeInTheDocument();
-  });
 });
 
 describe('CableTracePath', () => {

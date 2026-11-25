@@ -29,7 +29,7 @@ const telemetryFormSchema = ZoneTelemetrySettingsSchema.partial()
 
 type TelemetryFormData = z.infer<typeof telemetryFormSchema>;
 type NumberField = Exclude<keyof ZoneTelemetrySettings, 'addendum' | 'disabledSources'>;
-type FieldGroup = 'interval' | 'timeout' | 'bridge' | 'throttle';
+type FieldGroup = 'interval' | 'timeout' | 'zctrl' | 'throttle';
 
 // keyed by every contract number, so a new setting cannot be left off the panel
 const NUMBER_FIELDS: Record<NumberField, { group: FieldGroup; label: string; description: string }> = {
@@ -80,39 +80,40 @@ const NUMBER_FIELDS: Record<NumberField, { group: FieldGroup; label: string; des
   },
   pingCount: { group: 'timeout', label: 'Ping count', description: 'ICMP packets per probe.' },
   activeDeviceRescanSeconds: {
-    group: 'bridge',
+    group: 'zctrl',
     label: 'Device rescan (s)',
-    description: 'How often bridges pick up added or removed devices.',
+    description: 'How often zone controllers pick up added or removed devices.',
   },
   unresolvedRetrySeconds: {
-    group: 'bridge',
+    group: 'zctrl',
     label: 'Unresolved retry (s)',
     description: 'Retry for devices missing credentials or an address.',
   },
   snmpProbeSeconds: {
-    group: 'bridge',
+    group: 'zctrl',
     label: 'SNMP health probe (s)',
     description: 'Reachability and credential check of each PDU and switch; sets its collection state.',
   },
   stateRefreshSeconds: {
-    group: 'bridge',
+    group: 'zctrl',
     label: 'State refresh (s)',
     description: 'Rewrite of unchanged device states. Must be below the state TTL.',
   },
   stateTtlSeconds: {
-    group: 'bridge',
+    group: 'zctrl',
     label: 'State TTL (s)',
     description: 'A device with no state refresh for this long shows as no data.',
   },
   halfOpenCooldownSeconds: {
-    group: 'bridge',
+    group: 'zctrl',
     label: 'Throttle cooldown (s)',
     description: 'Wait before a throttled device is retried one tier less severe.',
   },
   targetRefreshSeconds: {
-    group: 'bridge',
+    group: 'zctrl',
     label: 'Target refresh (s)',
-    description: 'Reuse of a resolved device role, address and credentials.',
+    description:
+      'Backstop re-read of a device role, address and credentials; a change is pushed to the zone controllers at once.',
   },
   degradeAfter: {
     group: 'throttle',
@@ -265,13 +266,13 @@ export function ZoneTelemetrySettingsForm({ response, isSaving, onSave }: ZoneTe
     },
     { title: 'Timeouts', note: null, fields: fieldsIn('timeout').map((name) => ({ name, ...NUMBER_FIELDS[name] })) },
     {
-      title: 'Bridge discovery',
-      note: "A blank value falls back to the bridge's environment variable, then the default.",
-      fields: fieldsIn('bridge').map((name) => ({ name, ...NUMBER_FIELDS[name] })),
+      title: 'Zone controller discovery',
+      note: "A blank value falls back to the zone controller's environment variable, then the default.",
+      fields: fieldsIn('zctrl').map((name) => ({ name, ...NUMBER_FIELDS[name] })),
     },
     {
       title: 'Throttling and BMC load',
-      note: "A blank value falls back to the bridge's and telegraf-manager's environment variables, then the default.",
+      note: "A blank value falls back to the zone controller's and telegraf-manager's environment variables, then the default.",
       fields: fieldsIn('throttle').map((name) => ({ name, ...NUMBER_FIELDS[name] })),
     },
   ];
@@ -286,7 +287,7 @@ export function ZoneTelemetrySettingsForm({ response, isSaving, onSave }: ZoneTe
           </CardTitle>
           <CardDescription>
             Collection sources, intervals and timeouts for this zone. Leave a value blank to use the default. Changes
-            reach the zone&apos;s bridges within about two minutes, without a redeploy.
+            reach the zone&apos;s zone controllers within about two minutes, without a redeploy.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-6">
@@ -370,8 +371,8 @@ export function ZoneTelemetrySettingsForm({ response, isSaving, onSave }: ZoneTe
           <CardDescription>
             Extra Telegraf inputs for prototyping a collection without a deploy. Only{' '}
             {response.allowedAddendumInputs.map((name) => `[[inputs.${name}]]`).join(', ')} tables are accepted;
-            outputs, processors, environment variables, file paths and addresses of the bridge host are rejected. Every
-            series is tagged <code>origin=&quot;addendum&quot;</code>.
+            outputs, processors, environment variables, file paths and addresses of the zone controller host are
+            rejected. Every series is tagged <code>origin=&quot;addendum&quot;</code>.
           </CardDescription>
         </CardHeader>
         <CardContent>

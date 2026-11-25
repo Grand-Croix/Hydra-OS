@@ -66,6 +66,7 @@ An explicit scope is capped twice. At grant time, the API accepts only permissio
 Some permissions are never delegable to an explicit scope, because a leaked key holding them would be a standing escalation path:
 
 - `api-key:create`, `api-key:update`, `api-key:delete` (`api-key:read` is delegable)
+- `service-user:manage` (`service-user:read` is delegable)
 - Any permission ending in `:manage-owners`
 - Any permission ending in `-api-keys`
 
@@ -78,11 +79,64 @@ Viewing keys requires `api-key:read`. The list and detail views show only the pr
 - **Update the scope**: `PATCH /api/v1/organizations/api-keys/:apiKeyId` sets a new explicit scope or, with `permissions: null`, restores inheritance. An empty array is rejected, so a restricted key can never silently widen to the owner's full permission set. Updating never rotates the key's secret. The new scope is validated against the key owner's live permissions.
 - **Delete a key**: deletion is permanent. Requests using the key fail immediately.
 
-You can always update or delete your own keys. Managing another member's key requires `api-key:update` or `api-key:delete`. Creating a key, changing its scope, and deleting it are recorded in the event log with the acting identity (`api-key.created`, `api-key.scope-changed`, `api-key.revoked`), whether the key is yours or another member's. The key value itself is never logged. See [Audit and event log](/security/audit-and-event-log).
+You can always update or delete your own keys. Managing another member's key requires `api-key:update` or `api-key:delete`. A service user's keys follow the service user rules below instead. Creating a key, changing its scope, and deleting it are recorded in the event log with the acting identity (`api-key.created`, `api-key.scope-changed`, `api-key.revoked`), whether the key is yours or another member's. The key value itself is never logged. See [Audit and event log](/security/audit-and-event-log).
+
+### Service users
+
+A service user is a non-interactive identity for automation. It has no password, two-factor enrollment, or session, and it authenticates only with API keys minted for it. Use one when an integration should not depend on any one member's role or membership.
+
+Open the Service Users page under your organization to manage them. Viewing service users requires `service-user:read`. Every change requires `service-user:manage` and a browser session, and API keys are rejected.
+
+- **Create**: enter a name and pick a role. The page offers only roles whose permissions you hold, so an owner-capable role needs an owner-capable actor.
+- **Mint a key**: enter a name, an expiration between 1 and 365 days, and at least one permission. A service user's key always has an explicit scope. Each permission must be one you hold, one the service user's role holds, and delegable. The key value appears once. Editing the key's scope or deleting it on the API Keys page follows the same rules and also needs `service-user:manage` and a browser session, so a service user's own keys cannot edit or delete one another. The key cannot be switched to inherit its role.
+- **Revoke a key**: requests using the key fail immediately.
+- **Disable**: requests made with any of the service user's keys fail until the service user is enabled again.
+- **Enable**: reverses a disable made from the organization. Every key the service user holds that has not expired authenticates again, including keys from before the disable. You must hold every permission of the service user's role. A service user disabled by the platform, or disabled before enabling existed, cannot be enabled from the organization.
+- **Remove**: ends the service user's membership, disables it and deletes its keys. The record stays for the audit trail and cannot be restored. The service user the platform manages for deployment automation cannot be removed.
+
+Service users do not appear on the Members page, and a service user never counts as the organization's last owner. Each change is recorded in the event log (`service-user.created`, `service-user.key-minted`, `service-user.key-revoked`, `service-user.disabled`, `service-user.enabled`, `service-user.removed`). The key value is never logged.
 
 ### Rate limits
 
 Each key is limited to 100 requests per minute. Beyond that, the API responds `429 Too Many Requests`. Back off and retry after the window resets. The limit is per key, so separate integrations should use separate keys.
+
+### Automation API key from the environment
+
+A self-hosted hub can take one API key for automation from its environment, so that a tool such as Terraform can call the API before any person signs in. The hub reads the variables on each start, directly after it prepares the operator organization.
+
+| Variable                                | Required          | Meaning                                                                                                     |
+| --------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------- |
+| `HYDRAOS_BOOTSTRAP_API_KEY`             | turns the seed on | The key. It must start with `brk_`, hold only letters, digits, `-` and `_`, and have 40 or more characters. |
+| `HYDRAOS_BOOTSTRAP_API_KEY_PERMISSIONS` | with the key      | The explicit scope of the key: permissions separated by commas, for example `organization:configure-sso`.   |
+| `HYDRAOS_BOOTSTRAP_API_KEY_ROLE`        | no                | The slug of a role for the service user. If it is unset, the hub manages the role (see below).              |
+
+The organization is the one that `HYDRAOS_OPERATOR_ORG_ID` names. That variable is also required when the key is set.
+
+If `HYDRAOS_BOOTSTRAP_API_KEY` is unset or empty, the hub does nothing. If it is set, the hub does this on each start:
+
+- **Role.** If `HYDRAOS_BOOTSTRAP_API_KEY_ROLE` is unset, it makes sure that the operator organization has one role with the slug `hub-automation` that holds exactly the listed permissions. It adds each missing permission and removes each permission that the list does not name, so a change that a person made to this role does not survive a start. If the variable is set, the hub uses the role with that slug and does not change it.
+- **Service user.** It creates one service user in the operator organization, with the address `operator-automation@internal.brokkr`, no password, and one membership with that role. If the user holds a different role, the hub sets that role.
+- **Key.** It stores the hash of the key for that service user, enabled, with the listed permissions as an explicit scope. The key is named `operator automation (environment)`. The hub never stores the key itself.
+- **Rotation.** If the value or the permission list changed, the hub updates the stored key. The old value stops working when the hub restarts with the new value. If the hub runs as several instances, give every instance the new value and restart all of them: an instance that starts with the old value writes the old key back.
+- **No change.** If nothing changed, the hub writes nothing.
+
+The hub refuses a configuration that gives the key too much access. Each permission must be one that the hub knows and that an explicit scope can hold. A set of permissions that is owner-capable is refused. A role that you name must hold each listed permission, and an owner-capable role is refused. The usual rules for an explicit scope apply at request time, so the key never exceeds the role of the service user.
+
+The role `hub-automation` belongs to the hub and is for the service user alone. If the organization has a role with that slug that the hub did not create, the hub writes nothing and logs an error: archive that role, or name a role in `HYDRAOS_BOOTSTRAP_API_KEY_ROLE`. At each start the hub also counts each other holder of its role (a member, a pending invitation, an SSO role mapping). If it finds one, it logs a warning with the number of each. It then adds no permission to the role: a start that would add one writes nothing and logs an error. Move each of these holders to another role and restart the hub.
+
+In earlier versions the service user held the Admin role when the variable was unset. After an upgrade, the first start moves the service user to `hub-automation`. The key keeps working with its listed permissions. With the variable unset, the service user holds only the listed permissions, so each other key of that service user is capped by the same list. To keep the Admin role, set `HYDRAOS_BOOTSTRAP_API_KEY_ROLE=admin`. A permission that only the Owner role holds, such as `organization:manage-identity-provider`, needs the role of the hub: the Admin role does not hold it.
+
+A refused or failed configuration does not stop the hub. The hub logs one error line, continues to start, and tries again at the next start. The step has a time limit of 15 seconds. If two replicas start at the same time, one creates the rows and the other one logs that. No log line contains the key.
+
+The hub never deletes the service user or the key. If you remove the variables, the stored key continues to work. To revoke it:
+
+1. Remove `HYDRAOS_BOOTSTRAP_API_KEY` from the environment of every hub instance and restart each one. An instance that still has the variable stores the key again at its next start.
+2. Sign in to the web UI as a member whose role holds `service-user:manage`. The Owner and Admin roles hold it. An API key cannot do the next step.
+3. Delete the key named `operator automation (environment)` on the API Keys page, or revoke it under its service user on the Service Users page. Requests with the key then fail.
+
+The service user and the role `hub-automation` stay, and the service user cannot be removed. Delete each other key of that service user in the same way.
+
+Give the environment of the hub the same protection as a secret store. A person who can read `HYDRAOS_BOOTSTRAP_API_KEY` can call the API with the listed permissions. A key that lists `organization:manage-identity-provider` can set the identity provider of the operator organization, so its holder can sign in as any member of the SSO domain. Treat that key as an Owner credential.
 
 ## Session authentication
 
@@ -96,6 +150,7 @@ Endpoints that change your identity or your organization's ownership reject API 
 - Accepting or rejecting an invitation through the `/users/invitations` endpoints fails with `401`. Accepting one through `/organizations/invitations` fails with `403`.
 - Inviting members fails with `403` under API-key authentication.
 - Managing organization owners fails with `403`. Owner management requires a browser session.
+- Creating or disabling a service user and minting or revoking its keys fail with `403`.
 - Two-factor enrollment and password changes are session-only.
 
 Use a browser session for these operations. Use API keys for everything else.

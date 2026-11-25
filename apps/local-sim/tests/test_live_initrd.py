@@ -41,8 +41,8 @@ def _redirect_paths(monkeypatch, hub_repo, builds_dir):
 @pytest.fixture
 def live_layout(tmp_path, monkeypatch):
     hub_repo = tmp_path / "hub-repo"
-    (hub_repo / "apps" / "bridge" / "boot" / "initrd-live").mkdir(parents=True)
-    (hub_repo / "apps" / "bridge" / "boot" / "initrd-live" / "hello.sh").write_text("#!/bin/sh\necho hi\n")
+    (hub_repo / "apps" / "zctrl" / "boot" / "initrd-live").mkdir(parents=True)
+    (hub_repo / "apps" / "zctrl" / "boot" / "initrd-live" / "hello.sh").write_text("#!/bin/sh\necho hi\n")
 
     builds_dir = tmp_path / "initrd-builds"
     builds_dir.mkdir()

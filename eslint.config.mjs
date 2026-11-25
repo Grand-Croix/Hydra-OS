@@ -6,11 +6,14 @@ import { reactConfig } from '@repo/eslint-config/react';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { scanBridgeFiles } = require('./apps/bridge/tools/tiers.cjs');
+const { scanZctrlFiles } = require('./apps/zctrl/tools/tiers.cjs');
 
-const coreFiles = scanBridgeFiles({ skipUnclassified: true })
+// the core block sets rules only: without this parser eslint cannot read its .ts files
+const typescriptLanguageOptions = baseConfig.find((config) => config.languageOptions?.parser)?.languageOptions;
+
+const coreFiles = scanZctrlFiles({ skipUnclassified: true })
   .filter((file) => file.category === 'core')
-  .map((file) => `apps/bridge/src/${file.path}`);
+  .map((file) => `apps/zctrl/src/${file.path}`);
 
 export default [
   ...nestJsConfig.map((config) => ({
@@ -79,7 +82,8 @@ export default [
   },
   pluginFrontendImports,
   {
-    files: coreFiles.length ? coreFiles : ['apps/bridge/src/constants.ts'],
+    files: coreFiles.length ? coreFiles : ['apps/zctrl/src/constants.ts'],
+    languageOptions: typescriptLanguageOptions,
     rules: {
       'no-restricted-properties': [
         'error',

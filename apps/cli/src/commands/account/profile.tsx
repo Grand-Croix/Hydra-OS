@@ -24,7 +24,7 @@ Examples:
   brokkr account profile                                    Show profile
   brokkr account profile --json                            Show profile as JSON
   brokkr account profile update                            Update profile (interactive)
-  brokkr account profile update --first-name Augusto       Update first name
+  brokkr account profile update --first-name Alex          Update first name
   brokkr account profile update --first-name A --last-name B  Update name`,
     )
     .action(async (flags: { json: boolean }) => {

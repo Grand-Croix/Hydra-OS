@@ -13,12 +13,12 @@ import {
 } from '@repo/database';
 import { LIFECYCLE_LIVE_BOOT_SLUG } from '@repo/utils';
 import { randomUUID } from 'node:crypto';
-import { DeviceRecordPublisher } from 'src/brokkr-bridge/device-record/device-record-publisher.service';
-import { LifecyclePreparationService } from 'src/brokkr-bridge/lifecycle/lifecycle-preparation.service';
-import { BridgeProvisionService } from 'src/brokkr-bridge/lifecycle/provision.service';
-import { NetplanRedisWriterService } from 'src/brokkr-bridge/netplan/netplan-redis-writer.service';
 import { ConfigAtomWriter } from 'src/common/redis/config-atom-writer.service';
 import { PrismaClient as InjectedPrismaClient } from 'src/prisma/prisma.client';
+import { DeviceRecordPublisher } from 'src/zctrl/device-record/device-record-publisher.service';
+import { LifecyclePreparationService } from 'src/zctrl/lifecycle/lifecycle-preparation.service';
+import { ZctrlProvisionService } from 'src/zctrl/lifecycle/provision.service';
+import { NetplanRedisWriterService } from 'src/zctrl/netplan/netplan-redis-writer.service';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProvisionDispatcher, type ProvisionDispatchParams } from '../operations/provision-dispatch';
 
@@ -128,7 +128,7 @@ beforeAll(async () => {
       ProvisionDispatcher,
       LifecyclePreparationService,
       { provide: InjectedPrismaClient, useValue: prisma },
-      { provide: BridgeProvisionService, useValue: { provisionDevice } },
+      { provide: ZctrlProvisionService, useValue: { provisionDevice } },
       { provide: NetplanRedisWriterService, useValue: { deleteDeploy: vi.fn() } },
       { provide: DeviceRecordPublisher, useValue: { writeForDevice } },
       { provide: ConfigAtomWriter, useValue: { delKey: vi.fn() } },

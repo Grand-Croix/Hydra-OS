@@ -12,9 +12,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function makePool(bridges: string[], handlers: Record<string, ReturnType<typeof vi.fn>>): TransportPool {
+function makePool(addresses: string[], handlers: Record<string, ReturnType<typeof vi.fn>>): TransportPool {
   return {
-    listAddresses: () => bridges,
+    listAddresses: () => addresses,
     getClient: (addr: string) => {
       const h = handlers[addr];
       if (!h) throw new Error(`no handler for ${addr}`);
@@ -26,7 +26,7 @@ function makePool(bridges: string[], handlers: Record<string, ReturnType<typeof 
 const samplePartial = {} as PartialResult;
 
 describe('createResultReporter', () => {
-  it('retries on retryable ConnectError and eventually succeeds on the same bridge', async () => {
+  it('retries on retryable ConnectError and eventually succeeds on the same zone controller', async () => {
     const handler = vi
       .fn()
       .mockRejectedValueOnce(new ConnectError('refused', Code.Internal))
@@ -50,18 +50,18 @@ describe('createResultReporter', () => {
   it('does NOT retry on non-retryable codes (e.g. Unauthenticated)', async () => {
     const handler = vi.fn().mockRejectedValue(new ConnectError('bad token', Code.Unauthenticated));
     const reporter = createResultReporter(makePool(['a'], { a: handler }));
-    await expect(reporter.reportPartialResult(samplePartial)).rejects.toThrow(/all 1 bridges failed/);
+    await expect(reporter.reportPartialResult(samplePartial)).rejects.toThrow(/all 1 zone controllers failed/);
     expect(handler).toHaveBeenCalledTimes(1);
   });
 
   it('does NOT retry a non-retryable ConnectError even if its message matches the transient regex', async () => {
     const handler = vi.fn().mockRejectedValue(new ConnectError('upstream unavailable', Code.Unauthenticated));
     const reporter = createResultReporter(makePool(['a'], { a: handler }));
-    await expect(reporter.reportPartialResult(samplePartial)).rejects.toThrow(/all 1 bridges failed/);
+    await expect(reporter.reportPartialResult(samplePartial)).rejects.toThrow(/all 1 zone controllers failed/);
     expect(handler).toHaveBeenCalledTimes(1);
   });
 
-  it('exhausts retries on one bridge then falls through to the next', async () => {
+  it('exhausts retries on one zone controller then falls through to the next', async () => {
     const a = vi.fn().mockRejectedValue(new ConnectError('overloaded', Code.Unavailable));
     const b = vi.fn().mockResolvedValue(undefined);
     const reporter = createResultReporter(makePool(['a', 'b'], { a, b }));
@@ -70,11 +70,11 @@ describe('createResultReporter', () => {
     expect(b).toHaveBeenCalledTimes(1);
   });
 
-  it('all bridges + all retries exhausted → throws', async () => {
+  it('all zone controllers + all retries exhausted → throws', async () => {
     const a = vi.fn().mockRejectedValue(new ConnectError('refused', Code.Internal));
     const b = vi.fn().mockRejectedValue(new ConnectError('refused', Code.Internal));
     const reporter = createResultReporter(makePool(['a', 'b'], { a, b }));
-    await expect(reporter.reportPartialResult(samplePartial)).rejects.toThrow(/all 2 bridges failed/);
+    await expect(reporter.reportPartialResult(samplePartial)).rejects.toThrow(/all 2 zone controllers failed/);
     expect(a).toHaveBeenCalledTimes(9);
     expect(b).toHaveBeenCalledTimes(9);
   });
@@ -127,14 +127,50 @@ describe('createResultReporter', () => {
       expect(handler).toHaveBeenCalledWith(expect.anything(), { timeoutMs: 2_500 });
     });
 
-    it('does not retry a DeadlineExceeded on the same bridge: falls through to the next, then throws', async () => {
-      // A dead link already cost one full deadline per bridge; retrying would multiply the hang.
+    it('does not retry a DeadlineExceeded on the same zone controller: falls through to the next, then throws', async () => {
+      // A dead link already cost one full deadline per zone controller; a retry multiplies the hang.
       const a = vi.fn().mockRejectedValue(new ConnectError('deadline', Code.DeadlineExceeded));
       const b = vi.fn().mockRejectedValue(new ConnectError('deadline', Code.DeadlineExceeded));
       const reporter = createResultReporter(makePool(['a', 'b'], { a, b }));
-      await expect(reporter.reportResult({ workId: 'w' } as never)).rejects.toThrow(/all 2 bridges failed/);
+      await expect(reporter.reportResult({ workId: 'w' } as never)).rejects.toThrow(/all 2 zone controllers failed/);
       expect(a).toHaveBeenCalledTimes(1);
       expect(b).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('abort signal', () => {
+    it('abandons a progress report sleeping in backoff: no further attempt on any zone controller', async () => {
+      vi.mocked(Math.random).mockReturnValue(0.99);
+      const a = vi.fn().mockRejectedValue(new ConnectError('down', Code.Unavailable));
+      const b = vi.fn().mockResolvedValue(undefined);
+      const reporter = createResultReporter(makePool(['a', 'b'], { a, b }));
+      const ctrl = new AbortController();
+
+      const pending = reporter.reportProgress({ workId: 'w' } as never, {
+        retryInitialMs: 60_000,
+        signal: ctrl.signal,
+      });
+      await vi.waitFor(() => expect(a).toHaveBeenCalledTimes(1));
+      ctrl.abort();
+
+      await expect(pending).resolves.toBeUndefined();
+      expect(a).toHaveBeenCalledTimes(1);
+      expect(b).not.toHaveBeenCalled();
+    });
+
+    it('never sends a progress report whose signal is already aborted', async () => {
+      const handler = vi.fn().mockResolvedValue(undefined);
+      const reporter = createResultReporter(makePool(['a'], { a: handler }));
+      await reporter.reportProgress({ workId: 'w' } as never, { signal: AbortSignal.abort() });
+      expect(handler).not.toHaveBeenCalled();
+    });
+
+    it('hands the signal to the RPC so an in-flight attempt is cancelled too', async () => {
+      const handler = vi.fn().mockResolvedValue(undefined);
+      const reporter = createResultReporter(makePool(['a'], { a: handler }));
+      const ctrl = new AbortController();
+      await reporter.reportProgress({ workId: 'w' } as never, { signal: ctrl.signal });
+      expect(handler).toHaveBeenCalledWith(expect.anything(), { timeoutMs: 10_000, signal: ctrl.signal });
     });
   });
 });

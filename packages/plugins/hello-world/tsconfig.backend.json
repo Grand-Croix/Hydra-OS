@@ -10,5 +10,5 @@
     "moduleResolution": "node"
   },
   "include": ["manifest.ts", "plugin.ts", "contract.ts", "schemas.ts", "backend/**/*.ts"],
-  "exclude": ["node_modules", "dist", "database"]
+  "exclude": ["node_modules", "dist", "database", "**/__test__/**"]
 }

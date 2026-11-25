@@ -177,12 +177,12 @@ describe('ScanSubnetStateSchema', () => {
   });
 
   it.each(SCAN_FAILURE_REASON_LIST)('accepts the registry reason %s on a failed subnet', (reason) => {
-    const state = { ...FAILED_SUBNET, error: { reason, message: 'bridge text' } };
+    const state = { ...FAILED_SUBNET, error: { reason, message: 'zone controller text' } };
     expect(ScanSubnetStateSchema.safeParse(state).success).toBe(true);
   });
 
   it('rejects a failure reason outside the registry', () => {
-    const state = { ...FAILED_SUBNET, error: { reason: 'scan_failed', message: 'bridge text' } };
+    const state = { ...FAILED_SUBNET, error: { reason: 'scan_failed', message: 'zone controller text' } };
     expect(ScanSubnetStateSchema.safeParse(state).success).toBe(false);
   });
 

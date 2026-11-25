@@ -200,6 +200,38 @@ describe('EventLogInterceptor', () => {
     expect(recordBestEffort).toHaveBeenCalledWith(expect.objectContaining({ actionKey: 'member.invited' }));
   });
 
+  it('derives the action key from the request when the AuditAction passes a function', async () => {
+    const actionKey = vi.fn().mockReturnValue('role.updated');
+    const options: AuditActionOptions = { actionKey, resource: 'role', action: 'update' };
+    const { interceptor, executionContext, recordBestEffort } = buildHarness(
+      [intent({ resource: 'member', action: 'change-role' })],
+      options,
+      { body: { name: 'Renamed' } },
+    );
+
+    await runFailure(interceptor, executionContext, new ForbiddenException('System roles cannot be modified'));
+
+    expect(actionKey).toHaveBeenCalledWith(expect.objectContaining({ body: { name: 'Renamed' } }));
+    expect(recordBestEffort).toHaveBeenCalledWith(
+      expect.objectContaining({ actionKey: 'role.updated', resource: 'member', action: 'change-role', outcome: 'FAILED' }),
+    );
+  });
+
+  it('never rejects when an action key function throws', async () => {
+    const options: AuditActionOptions = {
+      actionKey: () => {
+        throw new Error('action key blew up');
+      },
+      resource: 'role',
+      action: 'update',
+    };
+    const { interceptor, executionContext, logger } = buildHarness([intent()], options);
+
+    await runSuccess(interceptor, executionContext);
+
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('action key blew up'));
+  });
+
   it('mints a synthetic intent for a decorated endpoint whose gate records nothing', async () => {
     const options: AuditActionOptions = {
       actionKey: 'circuit-type.created',

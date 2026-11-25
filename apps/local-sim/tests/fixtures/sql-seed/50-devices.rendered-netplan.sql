@@ -17,13 +17,13 @@ WHERE "deviceId" = '00000000-0000-0000-0000-000000000001' AND "zoneId" <> '00000
 INSERT INTO "Device" (
     id, name, status, role,
     serial, "systemSerial", "chassisSerial", "baseboardSerial",
-    "zoneId", "networkType",
+    "zoneId", "egressType",
     "supplierId",
     architecture, "updatedAt"
 ) VALUES (
     '00000000-0000-0000-0000-000000000001', 'cpu-1', 'ACTIVE'::"DeviceStatus", 'Server'::"DeviceRole",
     'SIM525400BC0001', 'SIM525400BC0001', 'SIM525400BC0001', 'SIM525400BC0001',
-    '00000000-0000-0000-0000-111111111111', 'Public'::"DeviceNetworkType",
+    '00000000-0000-0000-0000-111111111111', 'Public'::"EgressType",
     (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111'),
     'amd64', NOW()
 )
@@ -32,7 +32,7 @@ ON CONFLICT (id) DO UPDATE SET
     serial = EXCLUDED.serial,
     "systemSerial" = EXCLUDED."systemSerial", "chassisSerial" = EXCLUDED."chassisSerial",
     "baseboardSerial" = EXCLUDED."baseboardSerial",
-    "zoneId" = EXCLUDED."zoneId", "networkType" = EXCLUDED."networkType",
+    "zoneId" = EXCLUDED."zoneId", "egressType" = EXCLUDED."egressType",
     "supplierId" = EXCLUDED."supplierId",
     architecture = EXCLUDED.architecture,
     "deletedAt" = NULL, "updatedAt" = NOW();
@@ -297,9 +297,9 @@ DELETE FROM "IpAddress"
 WHERE address = '192.168.105.10'::inet AND "organizationId" = (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111')
     AND "vrfId" IS NULL AND "deletedAt" IS NULL;
 INSERT INTO "IpAddress"
-    (id, address, status, "organizationId", "interfaceId", "assignedObjectType", "assignedObjectId", "updatedAt")
+    (id, address, status, "organizationId", "interfaceId", "updatedAt")
 SELECT gen_random_uuid(), '192.168.105.10'::inet, 'ACTIVE'::"IpStatus", (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111'),
-    id, 'Interface'::"AssignedObjectType", id, NOW()
+    id, NOW()
 FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000001' AND name = 'IPMI' AND "deletedAt" IS NULL;
 DELETE FROM "IpAddress" WHERE "interfaceId" IN
     (SELECT id FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000001' AND lower("macAddress") = '52:54:00:da:00:01' AND "deletedAt" IS NULL);
@@ -307,9 +307,9 @@ DELETE FROM "IpAddress"
 WHERE address = '192.168.200.10/24'::inet AND "organizationId" = (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111')
     AND "vrfId" IS NULL AND "deletedAt" IS NULL;
 INSERT INTO "IpAddress"
-    (id, address, status, "organizationId", "interfaceId", "assignedObjectType", "assignedObjectId", "updatedAt")
+    (id, address, status, "organizationId", "interfaceId", "updatedAt")
 SELECT gen_random_uuid(), '192.168.200.10/24'::inet, 'ACTIVE'::"IpStatus", (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111'),
-    id, 'Interface'::"AssignedObjectType", id, NOW()
+    id, NOW()
 FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000000001' AND lower("macAddress") = '52:54:00:da:00:01' AND "deletedAt" IS NULL;
 DELETE FROM "IpAddress"
 WHERE address = '198.51.100.10/32'::inet AND "organizationId" = (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111');

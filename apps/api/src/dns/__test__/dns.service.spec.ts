@@ -282,7 +282,7 @@ describe('DnsService', () => {
     it('maps the linked device role onto each record', async () => {
       svc.prisma.dnsRecord.findMany.mockResolvedValueOnce([
         { id: 'rec-auto', source: 'AUTO', deviceId: 'dev-1', device: { role: 'Server' } },
-        { id: 'rec-bridge', source: 'AUTO', deviceId: 'dev-2', device: { role: 'Bridge' } },
+        { id: 'rec-zctrl', source: 'AUTO', deviceId: 'dev-2', device: { role: 'Bridge' } },
         { id: 'rec-manual', source: 'MANUAL', deviceId: null, device: null },
       ]);
       const result = await svc.service.listRecords('zone-1', 'dom-1', {});

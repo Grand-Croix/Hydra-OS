@@ -32,16 +32,16 @@ mechanical rules below.
 These are the tells that make prose read as machine-written. The linter flags
 most of them.
 
-| Pattern                 | Example (from our own docs)                                     | Fix                                                                                                       |
-| ----------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Em-dash aside           | "pulls jobs from the hub — outbound only — over Redis"          | Own sentence: "The bridge pulls jobs from the hub over Redis. It makes only outbound connections."        |
-| Contrastive punchline   | "phone-home proves it booted — not the saga claiming success"   | "The phone-home call is the proof of success. A completed saga alone does not change the status."         |
-| Padded triplet          | "rentable, API-driven, multi-tenant platform"                   | Only enumerate real, complete lists. Two items are fine. Attributes usually belong in separate sentences. |
-| Negative litany         | "no key escrow, no recovery backdoor, and nothing to hand over" | "There is no key escrow and no recovery mechanism." Stop at what is true and necessary.                   |
-| Counting headings       | "Five product surfaces", "Three ways to start"                  | "Product surfaces", "Where to start". The count is trivia.                                                |
-| Decoder-ring cleverness | "or nothing at all — rent from an operator who already runs it" | "If you prefer not to operate the platform, rent servers from an operator who does."                      |
-| Benefit-selling         | "your hardware becomes a rentable platform you own"             | Describe the mechanism, not the aspiration.                                                               |
-| Uniform emphasis        | every sentence lands a punchline                                | Write flat sentences by default. One deliberate emphasis per page is worth more than thirty.              |
+| Pattern                 | Example (from our own docs)                                     | Fix                                                                                                         |
+| ----------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Em-dash aside           | "pulls jobs from the hub — outbound only — over Redis"          | Own sentence: "The zone controller pulls jobs from the hub over Redis. It makes only outbound connections." |
+| Contrastive punchline   | "phone-home proves it booted — not the saga claiming success"   | "The phone-home call is the proof of success. A completed saga alone does not change the status."           |
+| Padded triplet          | "rentable, API-driven, multi-tenant platform"                   | Only enumerate real, complete lists. Two items are fine. Attributes usually belong in separate sentences.   |
+| Negative litany         | "no key escrow, no recovery backdoor, and nothing to hand over" | "There is no key escrow and no recovery mechanism." Stop at what is true and necessary.                     |
+| Counting headings       | "Five product surfaces", "Three ways to start"                  | "Product surfaces", "Where to start". The count is trivia.                                                  |
+| Decoder-ring cleverness | "or nothing at all — rent from an operator who already runs it" | "If you prefer not to operate the platform, rent servers from an operator who does."                        |
+| Benefit-selling         | "your hardware becomes a rentable platform you own"             | Describe the mechanism, not the aspiration.                                                                 |
+| Uniform emphasis        | every sentence lands a punchline                                | Write flat sentences by default. One deliberate emphasis per page is worth more than thirty.                |
 
 Banned words and phrases: "seamless", "seamlessly", "robust", "powerful",
 "simply", "just works", "under the hood", "think of it as", "isn't just",
@@ -54,21 +54,23 @@ Banned words and phrases: "seamless", "seamlessly", "robust", "powerful",
 Each component has a product name and an architectural name. They are not
 interchangeable.
 
-| Component             | Product name          | Architectural name |
-| --------------------- | --------------------- | ------------------ |
-| Central control plane | **Brokkr**            | hub                |
-| Zone service          | **the Bridge**        | spoke              |
-| Device-side service   | **Brokkr Live Agent** | agent              |
+| Component             | Product name            | Architectural name |
+| --------------------- | ----------------------- | ------------------ |
+| Central control plane | **Brokkr**              | hub                |
+| Zone service          | **the zone controller** | spoke              |
+| Device-side service   | **Brokkr Live Agent**   | agent              |
 
 - Use the product name when naming the component as an actor: "Brokkr
-  publishes the DHCP configuration", "the Bridge serves TFTP", "the Brokkr
-  Live Agent wipes the disks".
+  publishes the DHCP configuration", "the zone controller serves TFTP", "the
+  Brokkr Live Agent wipes the disks".
 - Use the architectural name when describing topology or roles: "a
-  hub-and-spoke architecture", "the Bridge is the zone's spoke", "one hub,
-  many spokes".
+  hub-and-spoke architecture", "the zone controller is the zone's spoke", "one
+  hub, many spokes".
 - Pair them once per page at first mention when the page discusses
-  architecture: "Brokkr (the hub)", "the Bridge (the spoke)".
-- Product names are capitalized. Architectural names are lowercase.
+  architecture: "Brokkr (the hub)", "the zone controller (the spoke)".
+- Product names keep their own capitals: "Brokkr" and "Brokkr Live Agent" are
+  capitalized, "zone controller" is lowercase inside a sentence. Architectural
+  names are lowercase.
 - Code identifiers, image names, and env vars stay as written in code
   (`hydrahost/hydra-os-hub`, `BRIDGE_HOSTNAME`).
 

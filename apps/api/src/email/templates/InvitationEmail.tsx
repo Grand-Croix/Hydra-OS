@@ -3,6 +3,8 @@ import { BRAND_NAME } from '../branding';
 
 interface InvitationEmailProps {
   baseUrl: string;
+  invitationId: string;
+  email: string;
   inviterName: string;
   organizationName: string;
 }
@@ -51,7 +53,9 @@ const styles = {
   },
 };
 
-export function InvitationEmail({ baseUrl, inviterName, organizationName }: InvitationEmailProps) {
+export function InvitationEmail({ baseUrl, invitationId, email, inviterName, organizationName }: InvitationEmailProps) {
+  const acceptUrl = `${baseUrl}/accept-invitation/${encodeURIComponent(invitationId)}?email=${encodeURIComponent(email)}`;
+
   return (
     <Html>
       <Head>
@@ -75,10 +79,15 @@ export function InvitationEmail({ baseUrl, inviterName, organizationName }: Invi
             </Text>
 
             <div style={styles.buttonWrapper}>
-              <Link href={`${baseUrl}/auth/login`} style={styles.button}>
+              <Link href={acceptUrl} style={styles.button}>
                 Accept Invitation
               </Link>
             </div>
+
+            <Text style={styles.text}>
+              New to {BRAND_NAME}? The link above lets you create your account with {email} first. This invitation
+              expires in 48 hours.
+            </Text>
 
             <Text style={styles.text}>
               If you have any questions about this invitation, please contact {inviterName} or reach out to our support
@@ -94,5 +103,13 @@ export function InvitationEmail({ baseUrl, inviterName, organizationName }: Invi
 }
 
 export default function InvitationEmailPreview() {
-  return <InvitationEmail baseUrl="http://localhost:3000" inviterName="Alice" organizationName="Acme Corp" />;
+  return (
+    <InvitationEmail
+      baseUrl="http://localhost:3000"
+      invitationId="inv_123"
+      email="bob@example.com"
+      inviterName="Alice"
+      organizationName="Acme Corp"
+    />
+  );
 }

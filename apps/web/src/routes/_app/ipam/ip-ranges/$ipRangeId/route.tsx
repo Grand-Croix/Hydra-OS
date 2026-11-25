@@ -7,8 +7,8 @@ import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { ipRangeBreadcrumb, ipRangeLabel } from '@repo/utils';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
 import { Pencil, Trash2 } from 'lucide-react';
+import { EntityFact } from '~/components/entity-chip';
 import { PermittedAction } from '~/components/permitted-action';
-import { SummaryChip } from '~/components/summary-chips';
 import { TagsEditor } from '~/components/tags-editor';
 import { IpamStatusBadge } from '~/components/vlans/vlan-cells';
 import { tsr } from '~/lib/api';
@@ -47,14 +47,11 @@ function IpRangeLayout() {
       {!isPending && !ipRange && <p className="text-text-muted py-8 text-center">IP range not found.</p>}
       {ipRange && (
         <PageHeader
+          variant="detail"
           title={<TypewriterText text={ipRangeLabel(ipRange)} />}
           description={ipRange.purpose ?? undefined}
-          meta={
-            <>
-              <IpamStatusBadge status={ipRange.status} />
-              <SummaryChip kind="vrf" summary={ipRange.vrf} empty={null} />
-            </>
-          }
+          meta={<IpamStatusBadge status={ipRange.status} />}
+          facts={<EntityFact label="VRF" kind="vrf" target={ipRange.vrf} />}
           tags={<TagsEditor key={ipRangeId} objectType="IP_RANGE" objectId={ipRangeId} />}
           actions={
             <>

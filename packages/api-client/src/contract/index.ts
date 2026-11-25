@@ -13,7 +13,7 @@ import { circuitsRoutes } from './circuits';
 import { cloudInitTemplatesRoutes } from './cloud-init-templates';
 import { commissioningRoutes } from './commissioning';
 import { dcimRoutes } from './dcim';
-import { dcimBridgesRoutes } from './dcim-bridges';
+import { dcimZctrlsRoutes } from './dcim-zctrls';
 import { deploymentsRoutes } from './deployments';
 import { deploymentsProjectsRoutes } from './deployments-projects';
 import { deviceModelsRoutes } from './device-models';
@@ -48,6 +48,7 @@ import { rackRolesRoutes } from './rack-roles';
 import { regionsRoutes } from './regions';
 import { reservationInvitesRoutes } from './reservation-invites';
 import { routerRoutes } from './routers';
+import { serviceUsersRoutes } from './service-users';
 import { sshkeysRoutes } from './sshkeys';
 import { stackRoutes } from './stack';
 import { switchRoutes } from './switches';
@@ -82,7 +83,7 @@ const coreContract = c.router(
 const dcimContract = c.router(
   {
     ...dcimRoutes,
-    ...dcimBridgesRoutes,
+    ...dcimZctrlsRoutes,
     ...cduRoutes,
     ...pduRoutes,
     ...switchRoutes,
@@ -109,6 +110,7 @@ const infraContract = c.router(
     ...commissioningRoutes,
     ...organizationRoutes,
     ...organizationSsoRoutes,
+    ...serviceUsersRoutes,
   },
   options,
 );
@@ -178,4 +180,5 @@ export const MAINTENANCE_GATED_ROUTES = {
   powerServer: [JobType.PowerOn, JobType.PowerOff, JobType.Reboot],
 } as const satisfies MaintenanceGatedRouteMap<keyof AppContract>;
 
+export { commissioningRoutes } from './commissioning';
 export type { RouteMetadata, RouteVisibility } from './metadata';

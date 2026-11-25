@@ -1,6 +1,6 @@
 import { PLUGIN_EVENT_BUS } from '@hydrahost/plugin-sdk';
-import { BillingFrequency, JobType } from '@repo/database';
 import { Test } from '@nestjs/testing';
+import { BillingFrequency, JobType } from '@repo/database';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { NotificationService } from 'src/notifications/notification.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -80,7 +80,7 @@ describe('ProvisionOutcomeNotificationObserver', () => {
       deviceId: 'device-1',
       deploymentId: 'dep-1',
       organizationId: 'org-1',
-      error: 'bridge timed out',
+      error: 'zone controller timed out',
     });
 
     expect(notifications.publish).toHaveBeenCalledTimes(1);
@@ -90,7 +90,7 @@ describe('ProvisionOutcomeNotificationObserver', () => {
       userIds: ['user-1'],
       organizationId: 'org-1',
       title: 'Provisioning failed',
-      body: 'Provisioning of host-1 failed: bridge timed out',
+      body: 'Provisioning of host-1 failed: zone controller timed out',
       href: '/deployments/dep-1',
       channels: { inApp: true, email: true },
     });

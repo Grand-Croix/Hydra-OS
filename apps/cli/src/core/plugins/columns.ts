@@ -1,4 +1,4 @@
-import type { PluginConfigLayer, PluginContractBinding, PluginStatusRow } from '@repo/api-client';
+import type { PluginConfigLayer, PluginContractBinding, PluginGrantRow, PluginStatusRow } from '@repo/api-client';
 import type { TableColumn } from '../../tui/components/table-renderer.js';
 
 // an operator file label is a path, so the doctor names its kind instead
@@ -87,6 +87,19 @@ export function contractColumns(layers: readonly PluginConfigLayer[]): TableColu
     { header: 'KIND', accessor: (row) => row.cardinality },
     { header: 'BOUND', accessor: bindingBound },
     { header: 'WHY', accessor: (row) => bindingWhy(row, layers) },
+  ];
+}
+
+function grantedFrom(row: PluginGrantRow, layers: readonly PluginConfigLayer[]): string {
+  const labels = row.granted.map((item) => layerText(row.sources[item] ?? '', layers));
+  return [...new Set(labels)].join(', ');
+}
+
+export function grantColumns(layers: readonly PluginConfigLayer[]): TableColumn<PluginGrantRow>[] {
+  return [
+    { header: 'PLUGIN', accessor: (row) => row.pluginId, noShrink: true },
+    { header: 'GRANTED', accessor: (row) => row.granted.join(', ') },
+    { header: 'FROM', accessor: (row) => grantedFrom(row, layers), noShrink: true },
   ];
 }
 

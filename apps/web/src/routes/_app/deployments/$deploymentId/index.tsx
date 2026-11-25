@@ -12,6 +12,7 @@ import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { ClickToCopyString } from '@repo/ui/components/click-to-copy-string';
 import { DataTable, DataTableSortHeader } from '@repo/ui/components/data-table';
+import { SummaryRow } from '@repo/ui/components/detail-section';
 import { JobTypeBadge } from '@repo/ui/components/job-type-badge';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@repo/ui/components/tooltip';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
@@ -151,15 +152,15 @@ function DeploymentOverview() {
             <div className="flex flex-col gap-6">
               <div className="flex flex-col gap-6 sm:flex-row">
                 <SpecSection title="CPU">
-                  <SpecRow label="Model" value={deployment.specs?.cpu?.model || '-'} />
-                  <SpecRow label="Cores" value={deployment.specs?.cpu?.totalCores || '-'} />
-                  <SpecRow label="Threads" value={deployment.specs?.cpu?.totalThreads || '-'} />
-                  <SpecRow label="Quantity" value={deployment.specs?.cpu?.count || '-'} />
+                  <SummaryRow label="Model">{deployment.specs?.cpu?.model}</SummaryRow>
+                  <SummaryRow label="Cores">{deployment.specs?.cpu?.totalCores || null}</SummaryRow>
+                  <SummaryRow label="Threads">{deployment.specs?.cpu?.totalThreads || null}</SummaryRow>
+                  <SummaryRow label="Quantity">{deployment.specs?.cpu?.count || null}</SummaryRow>
                 </SpecSection>
                 <div className="border-border-dim sm:border-l" />
                 <SpecSection title="GPU">
-                  <SpecRow label="Model" value={deployment.specs?.gpu?.model || '-'} />
-                  <SpecRow label="Quantity" value={deployment.specs?.gpu?.count || '-'} />
+                  <SummaryRow label="Model">{deployment.specs?.gpu?.model}</SummaryRow>
+                  <SummaryRow label="Quantity">{deployment.specs?.gpu?.count || null}</SummaryRow>
                 </SpecSection>
               </div>
 
@@ -168,46 +169,37 @@ function DeploymentOverview() {
               <div className="flex flex-col gap-6 sm:flex-row">
                 <SpecSection title="Storage">
                   {(deployment.specs?.storage?.nvmeCount ?? 0) > 0 && (
-                    <SpecRow
-                      label={`NVMe (x${deployment.specs.storage.nvmeCount ?? 0})`}
-                      value={
-                        formatSize(
-                          (deployment.specs.storage.nvmeSize ?? 0) / (deployment.specs.storage.nvmeCount ?? 1),
-                          'GB',
-                          2,
-                        ) || '-'
-                      }
-                    />
+                    <SummaryRow label={`NVMe (x${deployment.specs.storage.nvmeCount ?? 0})`}>
+                      {formatSize(
+                        (deployment.specs.storage.nvmeSize ?? 0) / (deployment.specs.storage.nvmeCount ?? 1),
+                        'GB',
+                        2,
+                      )}
+                    </SummaryRow>
                   )}
                   {(deployment.specs?.storage?.ssdCount ?? 0) > 0 && (
-                    <SpecRow
-                      label={`SSD (x${deployment.specs.storage.ssdCount ?? 0})`}
-                      value={
-                        formatSize(
-                          (deployment.specs.storage.ssdSize ?? 0) / (deployment.specs.storage.ssdCount ?? 1),
-                          'GB',
-                          2,
-                        ) || '-'
-                      }
-                    />
+                    <SummaryRow label={`SSD (x${deployment.specs.storage.ssdCount ?? 0})`}>
+                      {formatSize(
+                        (deployment.specs.storage.ssdSize ?? 0) / (deployment.specs.storage.ssdCount ?? 1),
+                        'GB',
+                        2,
+                      )}
+                    </SummaryRow>
                   )}
                   {(deployment.specs?.storage?.hddCount ?? 0) > 0 && (
-                    <SpecRow
-                      label={`HDD (x${deployment.specs.storage.hddCount ?? 0})`}
-                      value={
-                        formatSize(
-                          (deployment.specs.storage.hddSize ?? 0) / (deployment.specs.storage.hddCount ?? 1),
-                          'GB',
-                          2,
-                        ) || '-'
-                      }
-                    />
+                    <SummaryRow label={`HDD (x${deployment.specs.storage.hddCount ?? 0})`}>
+                      {formatSize(
+                        (deployment.specs.storage.hddSize ?? 0) / (deployment.specs.storage.hddCount ?? 1),
+                        'GB',
+                        2,
+                      )}
+                    </SummaryRow>
                   )}
-                  <SpecRow label="Total Storage" value={formatSize(deployment.specs?.storage?.total, 'GB', 2) || '-'} />
+                  <SummaryRow label="Total Storage">{formatSize(deployment.specs?.storage?.total, 'GB', 2)}</SummaryRow>
                 </SpecSection>
                 <div className="border-border-dim sm:border-l" />
                 <SpecSection title="Memory">
-                  <SpecRow label="Total RAM" value={formatSize(deployment.specs?.memory?.total, 'GB', 2) || '-'} />
+                  <SummaryRow label="Total RAM">{formatSize(deployment.specs?.memory?.total, 'GB', 2)}</SummaryRow>
                 </SpecSection>
               </div>
 
@@ -216,7 +208,9 @@ function DeploymentOverview() {
                   <div className="border-border-dim border-t" />
                   <SpecSection title="OS Customizations">
                     {appliedComponents.map((l) => (
-                      <SpecRow key={l.slug} label={l.group.name} value={l.name} />
+                      <SummaryRow key={l.slug} label={l.group.name}>
+                        {l.name}
+                      </SummaryRow>
                     ))}
                   </SpecSection>
                 </>
@@ -234,16 +228,14 @@ function DeploymentOverview() {
             <div className="flex flex-col gap-6">
               <SpecSection title="IP Addresses">
                 {deployment.networking?.ipv4 && (
-                  <div className="flex items-center justify-between py-1">
-                    <span className="text-muted-foreground text-sm">IPv4</span>
+                  <SummaryRow label="IPv4">
                     <ClickToCopyString value={deployment.networking.ipv4} />
-                  </div>
+                  </SummaryRow>
                 )}
                 {deployment.networking?.ipv6 && (
-                  <div className="flex items-center justify-between py-1">
-                    <span className="text-muted-foreground text-sm">IPv6</span>
+                  <SummaryRow label="IPv6">
                     <ClickToCopyString value={deployment.networking.ipv6} truncate />
-                  </div>
+                  </SummaryRow>
                 )}
               </SpecSection>
 
@@ -349,7 +341,7 @@ function CustomerProvisioningProgress({ deployment }: { deployment: Deployment }
     <LifecycleProgressCard
       scope={{ deploymentId: deployment.id }}
       title="Provisioning progress"
-      description="Steps the bridge ran for this deployment's lifecycle jobs."
+      description="Steps the zone controller ran for this deployment's lifecycle jobs."
       emptyText="No lifecycle job has run for this deployment yet."
       redact
     />
@@ -462,20 +454,11 @@ function PendingLifecycleRequests({ deployment }: { deployment: Deployment }) {
   );
 }
 
-function SpecRow({ label, value }: { label: string; value: string | number }) {
-  return (
-    <div className="flex justify-between py-1">
-      <span className="text-muted-foreground text-sm">{label}</span>
-      <span className="text-sm">{value}</span>
-    </div>
-  );
-}
-
 function SpecSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-2">
       <h3 className="text-base font-medium">{title}</h3>
-      <div className="flex flex-col gap-1">{children}</div>
+      <div>{children}</div>
     </div>
   );
 }

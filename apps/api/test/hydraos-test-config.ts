@@ -8,7 +8,7 @@ const fromPluginsConfig = createRequire(
   createRequire(join(API_ROOT, 'package.json')).resolve('@hydrahost/plugins-config'),
 );
 
-function managedEditionInstalled(): boolean {
+export function managedEditionInstalled(): boolean {
   try {
     fromPluginsConfig.resolve('@hydrahost/managed-edition/package.json');
     return true;

@@ -5,9 +5,13 @@ import {
   VLAN_VID_RANGE_MESSAGE,
   VlanNameSchema,
   VlanStatusSchema,
+  isUnchangedPlainText,
+  vlanDescriptionInputSchema,
   type CreateVlanRequest,
+  type UpdateVlanRequest,
   type Vlan,
 } from '@repo/api-client';
+import { enumOptions } from '@repo/domain-ui/enum-options';
 import { FormCheckbox } from '@repo/ui/form/form-checkbox';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormSelect } from '@repo/ui/form/form-select';
@@ -15,20 +19,23 @@ import { FormTextarea } from '@repo/ui/form/form-textarea';
 import type { Control } from 'react-hook-form';
 import { z } from 'zod';
 import { VlanGroupCombobox, VrfCombobox, ZoneCombobox } from '~/components/fk-comboboxes';
-import { enumOptions } from '~/lib/enum-options';
 
-export const vlanFormSchema = z.object({
-  name: VlanNameSchema,
-  vid: z.coerce.number().int().min(VLAN_VID_MIN, VLAN_VID_RANGE_MESSAGE).max(VLAN_VID_MAX, VLAN_VID_RANGE_MESSAGE),
-  status: VlanStatusSchema,
-  role: IpamRoleSchema.or(z.literal('')),
-  description: z.string(),
-  vrfId: z.string(),
-  zoneId: z.string(),
-  vlanGroupId: z.string(),
-  tagServers: z.boolean(),
-  tagBridges: z.boolean(),
-});
+export function vlanFormSchemaFor(storedDescription: string | null = null) {
+  return z.object({
+    name: VlanNameSchema,
+    vid: z.coerce.number().int().min(VLAN_VID_MIN, VLAN_VID_RANGE_MESSAGE).max(VLAN_VID_MAX, VLAN_VID_RANGE_MESSAGE),
+    status: VlanStatusSchema,
+    role: IpamRoleSchema.or(z.literal('')),
+    description: vlanDescriptionInputSchema(storedDescription),
+    vrfId: z.string(),
+    zoneId: z.string(),
+    vlanGroupId: z.string(),
+    tagServers: z.boolean(),
+    tagBridges: z.boolean(),
+  });
+}
+
+export const vlanFormSchema = vlanFormSchemaFor();
 
 export type VlanFormData = z.infer<typeof vlanFormSchema>;
 
@@ -75,6 +82,13 @@ export function vlanRequestBody(data: VlanFormData) {
   } satisfies CreateVlanRequest;
 }
 
+/** Update body; the description is only sent when it differs from the stored one, so a legacy value is never resent. */
+export function vlanEditRequestBody(data: VlanFormData, storedDescription: string | null): UpdateVlanRequest {
+  const body: UpdateVlanRequest = vlanRequestBody(data);
+  if (!isUnchangedPlainText(storedDescription)(data.description)) body.description = data.description || null;
+  return body;
+}
+
 const STATUS_OPTIONS = enumOptions(VlanStatusSchema);
 const ROLE_OPTIONS = enumOptions(IpamRoleSchema);
 
@@ -108,8 +122,8 @@ export function VlanFormFields({ control, vlan }: { control: Control<VlanFormDat
       <FormCheckbox
         control={control}
         name="tagBridges"
-        label="Tag on bridges"
-        description="Bridges render this VLAN as a tagged sub-interface. Clear it when their switch ports untag it."
+        label="Tag on zone controllers"
+        description="Zone controllers render this VLAN as a tagged sub-interface. Clear it when their switch ports untag it."
       />
       <div className="sm:col-span-2">
         <FormTextarea control={control} name="description" label="Description" />

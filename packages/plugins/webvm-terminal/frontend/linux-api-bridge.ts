@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-// Bridge protocol markers — null-delimited JSON payloads in the VM console's output/input.
-// BROKKR_CMD runs the full CLI in the browser; BROKKR_REQ makes a single API call.
+// Protocol markers for the browser-to-host API transport: null-delimited JSON payloads in the VM
+// console's output/input. BROKKR_CMD runs the full CLI in the browser; BROKKR_REQ makes one API call.
 export const REQUEST_START = '\x00BROKKR_REQ:';
 export const REQUEST_END = '\x00';
 export const COMMAND_START = '\x00BROKKR_CMD:';

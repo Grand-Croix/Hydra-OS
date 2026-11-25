@@ -1,9 +1,11 @@
-import { Inject, Injectable, forwardRef } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
+import { SNMP_DEVICE_SECRET_KINDS } from '@repo/api-client';
 import { DeviceSecretKind, DeviceSecretPurpose } from '@repo/database';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { ConfigAtomWriter, TTL_DEVICE_SECRET_SECONDS, deviceSecret, type AtomWriteResult } from 'src/common/redis';
 import { LoggerService } from 'src/logger/logger.service';
-import { ZoneSecretService } from 'src/zone-secret/zone-secret.service';
+import { MonitoringEventsService } from 'src/zctrl/telegraf/monitoring-events.service';
 import { DeviceSecretAtomSchema, type DeviceSecretAtom } from './device-secret-atom.schema';
 import { type DeviceSecretActor } from './device-secret-audit.service';
 import { DeviceSecretService } from './device-secret.service';
@@ -15,7 +17,8 @@ export class DeviceSecretAtomPublisher {
   constructor(
     private readonly deviceSecretService: DeviceSecretService,
     private readonly atomWriter: ConfigAtomWriter,
-    @Inject(forwardRef(() => ZoneSecretService)) private readonly zoneSecretService: ZoneSecretService,
+    private readonly events: MonitoringEventsService,
+    private readonly telemetrySync: DeviceTelemetrySync,
     @Logger(DeviceSecretAtomPublisher.name) private readonly logger: LoggerService,
   ) {}
 
@@ -24,14 +27,11 @@ export class DeviceSecretAtomPublisher {
     purpose: DeviceSecretPurpose,
     kind: DeviceSecretKind,
     actor: DeviceSecretActor,
-    opts: { requestId?: string | null } = {},
+    // `announce: false` when the caller publishes a batch and announces it once through announceChanged
+    opts: { requestId?: string | null; announce?: boolean } = {},
   ): Promise<DeviceSecretAtomWriteResult> {
-    // a device's own SNMP secret of either kind wins; only a device with none falls back to the zone default
-    const sealed =
-      (await this.deviceSecretService.getCurrentSealedByKind(deviceId, purpose, kind, actor)) ??
-      (purpose === DeviceSecretPurpose.SNMP && !(await this.deviceSecretService.hasLiveSecret(deviceId, purpose))
-        ? await this.zoneSecretService.getSnmpDefaultFor(deviceId, kind, actor)
-        : null);
+    // only the device's own secret lands here; one without an SNMP secret reads the zone default atom instead
+    const sealed = await this.deviceSecretService.getCurrentSealedByKind(deviceId, purpose, kind, actor);
     if (sealed === null) {
       this.logger.log(
         `Skipping sealed-secret atom publish for device ${deviceId} ${purpose}/${kind}: ` +
@@ -68,7 +68,7 @@ export class DeviceSecretAtomPublisher {
       );
       return { written: false, reason: result.reason };
     }
-    // the bridge prefers v3 over v2c, so the superseded kind's atom must go or a downgrade to v2c never lands
+    // the zone controller prefers v3 over v2c, so the superseded kind's atom must go or a downgrade to v2c never lands
     if (purpose === DeviceSecretPurpose.SNMP) {
       const other = kind === DeviceSecretKind.SNMP_V3 ? DeviceSecretKind.SNMP_V2C : DeviceSecretKind.SNMP_V3;
       await this.atomWriter.delKey(sealed.zoneId, deviceSecret(deviceId, purpose, other));
@@ -77,6 +77,25 @@ export class DeviceSecretAtomPublisher {
       `Published sealed-secret atom for device ${deviceId} ${purpose}/${kind} ` +
         `(key=${key}, zone=${sealed.zoneId}, keyGen=${sealed.keyGen})`,
     );
+    // a render reply answers the zone controller that asked; any other write is news to zone controllers holding the old secret
+    if (!opts.requestId && opts.announce !== false) await this.events.devicesChanged(sealed.zoneId, [deviceId]);
+    // the telemetry atom tells the zone controller whether the device has its own SNMP secret, which this write may change
+    if (purpose === DeviceSecretPurpose.SNMP && !opts.requestId) this.telemetrySync.markDirty([deviceId]);
     return { written: true };
+  }
+
+  /** Removes the copies of a zone default that the hub used to write under each device's own SNMP keys. */
+  async withdrawSnmp(zoneId: string, deviceIds: readonly string[]): Promise<void> {
+    await this.atomWriter.deleteKeys(
+      zoneId,
+      deviceIds.flatMap((deviceId) =>
+        SNMP_DEVICE_SECRET_KINDS.map((kind) => deviceSecret(deviceId, DeviceSecretPurpose.SNMP, kind)),
+      ),
+    );
+  }
+
+  /** Tells the zone's zone controllers to drop what they resolved for these devices, after a batch of publishes. */
+  async announceChanged(zoneId: string, deviceIds: readonly string[]): Promise<void> {
+    await this.events.devicesChanged(zoneId, deviceIds);
   }
 }

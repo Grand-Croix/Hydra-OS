@@ -127,7 +127,7 @@ async function removeLab(organizationId: string, zoneId: string, namePattern: st
       await client.query(`DELETE FROM "BgpSession" WHERE "organizationId" = $1`, [organizationId]);
       await client.query(`DELETE FROM "Asn" WHERE "organizationId" = $1`, [organizationId]);
       await client.query(
-        `UPDATE "Prefix" SET "gatewayIpId" = NULL, "vrrpVipId" = NULL, "parentId" = NULL, "associatedPrefixId" = NULL
+        `UPDATE "Prefix" SET "vrrpVipId" = NULL, "parentId" = NULL, "associatedPrefixId" = NULL
          WHERE "organizationId" = $1`,
         [organizationId],
       );

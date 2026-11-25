@@ -102,7 +102,7 @@ function makeRealPool(baseUrl: string): TransportPool {
   return {
     listAddresses: () => [baseUrl],
     getClient: () => client,
-    removeBridge: () => {},
+    removeZctrl: () => {},
   };
 }
 
@@ -153,10 +153,10 @@ describe('result-reporter e2e against real RST_STREAM', () => {
     const reporter = createResultReporter(pool, { deadlineMs: 500 });
     const started = Date.now();
     await expect(reporter.reportPartialResult(makePartial('w-stall'), FAST_BACKOFF)).rejects.toThrow(
-      /all 1 bridges failed.*deadline/i,
+      /all 1 zone controllers failed.*deadline/i,
     );
     const elapsed = Date.now() - started;
-    // One deadline, no per-bridge retries: a dead link must not multiply the wait.
+    // One deadline, no per-zone-controller retries: a dead link must not multiply the wait.
     expect(elapsed).toBeLessThan(2_000);
     expect(stub.stalled).toBe(1);
     expect(stub.accepted).toBe(0);

@@ -17,11 +17,11 @@ export class ZoneCryptoConfig implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
-    const raw = this.configService.get<string>('BROKKR_HUB_PRIVATE_KEY')?.trim() ?? '';
+    const raw = this.configService.get<string>('HYDRAOS_HUB_PRIVATE_KEY')?.trim() ?? '';
     if (raw === '') {
       this.logger.warn(
-        'BROKKR_HUB_PRIVATE_KEY not set; zone enrollment endpoint is dormant. ' +
-          'Set this to a base64-encoded 32-byte X25519 private key to enable bridges to enroll.',
+        'HYDRAOS_HUB_PRIVATE_KEY not set; zone enrollment endpoint is dormant. ' +
+          'Set this to a base64-encoded 32-byte X25519 private key to enable zone controllers to enroll.',
       );
       return;
     }
@@ -29,7 +29,7 @@ export class ZoneCryptoConfig implements OnModuleInit {
     const decoded = Buffer.from(raw, 'base64');
     if (decoded.length !== KEY_SIZE) {
       throw new Error(
-        `BROKKR_HUB_PRIVATE_KEY must decode to ${KEY_SIZE} bytes from base64, got ${decoded.length}. ` +
+        `HYDRAOS_HUB_PRIVATE_KEY must decode to ${KEY_SIZE} bytes from base64, got ${decoded.length}. ` +
           'Verify the env var holds a base64-encoded 32-byte X25519 private key.',
       );
     }

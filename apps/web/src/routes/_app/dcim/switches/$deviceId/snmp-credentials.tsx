@@ -14,7 +14,7 @@ function SwitchSnmpCredentialsPage() {
   return (
     <DeviceSnmpCredentialsCard
       deviceId={deviceId}
-      description="The bridge polls this switch over SNMP only with its own v3 credentials or v2c community; without them it is pinged but not polled. Secrets are sealed to the zone and only its bridge can open them."
+      description="The zone controller polls this switch over SNMP only with its own v3 credentials or v2c community; without them it is pinged but not polled. Secrets are sealed to the zone and only its zone controller can open them."
       emptyText="No SNMP credentials stored; this switch is pinged but not polled."
     />
   );

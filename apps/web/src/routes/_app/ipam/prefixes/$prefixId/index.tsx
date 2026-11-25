@@ -1,5 +1,6 @@
 import { CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { SummaryRow } from '@repo/ui/components/detail-section';
+import { FactGrid } from '@repo/ui/components/fact-grid';
 import { UtilizationBar } from '@repo/ui/components/utilization-bar';
 import { ipRangeUtilization } from '@repo/utils';
 import { createFileRoute } from '@tanstack/react-router';
@@ -26,7 +27,7 @@ function PrefixOverview() {
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 sm:grid-cols-2">
+      <FactGrid>
         <FactCard icon={PrefixIcon} title="Prefix" description="Network, lifecycle, usage and what it is used for.">
           <SummaryRow label="Prefix">
             <span className="font-mono">{prefix.prefix}</span>
@@ -69,7 +70,7 @@ function PrefixOverview() {
             <AddressChip summary={prefix.gatewayIp} />
           </SummaryRow>
         </FactCard>
-      </div>
+      </FactGrid>
       <PrefixTreeCard
         scope={{ rootId: prefix.parent?.id ?? prefix.id }}
         activeId={prefix.id}

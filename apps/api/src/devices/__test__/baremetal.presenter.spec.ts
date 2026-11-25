@@ -34,7 +34,7 @@ function createMinimalAggregate(overrides: Partial<ServerRow> = {}, deployments:
     },
     status: 'ACTIVE' as any,
     role: DeviceRole.Server,
-    networkType: 'Public' as any,
+    egressType: 'Public' as any,
     zoneId: null,
     supplierId: 'supplier-1',
     skuId: null,
@@ -60,7 +60,6 @@ function createMinimalAggregate(overrides: Partial<ServerRow> = {}, deployments:
       metadata: null,
       createdAt: new Date(),
       updatedAt: new Date(),
-      auth0OrganizationId: null,
       email: null,
       country: null,
       deletedAt: null,
@@ -205,6 +204,7 @@ describe('BaremetalPresenter', () => {
             portState: null,
             maxSpeedGbps: null,
             pciDeviceId: null,
+            deviceComponentId: null,
             lldpNeighborName: null,
             lldpNeighborPort: null,
             lldpNeighborDescr: null,
@@ -230,8 +230,6 @@ describe('BaremetalPresenter', () => {
                 deletedAt: null,
                 organizationId: 'supplier-1',
                 vrfId: null,
-                assignedObjectType: null,
-                assignedObjectId: null,
                 interfaceId: 'iface-1',
                 natInsideId: null,
                 routingPrefixId: null,
@@ -258,7 +256,7 @@ describe('BaremetalPresenter', () => {
 
     it('pairs the public and private IPv4 for a NAT-networked device', () => {
       const aggregate = createMinimalAggregate({
-        networkType: 'NAT' as any,
+        egressType: 'NAT' as any,
         interfaces: [
           {
             id: 'iface-nat',
@@ -276,6 +274,7 @@ describe('BaremetalPresenter', () => {
             portState: null,
             maxSpeedGbps: null,
             pciDeviceId: null,
+            deviceComponentId: null,
             lldpNeighborName: null,
             lldpNeighborPort: null,
             lldpNeighborDescr: null,
@@ -297,8 +296,6 @@ describe('BaremetalPresenter', () => {
                 deletedAt: null,
                 organizationId: 'supplier-1',
                 vrfId: null,
-                assignedObjectType: null,
-                assignedObjectId: null,
                 interfaceId: 'iface-nat',
                 natOutside: [{ address: '203.0.113.5/32' }],
               },
@@ -315,7 +312,7 @@ describe('BaremetalPresenter', () => {
 
     it('pairs privateIpv4 with the public address the primaryIp4 slot shows on a NAT device', () => {
       const aggregate = createMinimalAggregate({
-        networkType: 'NAT' as any,
+        egressType: 'NAT' as any,
         primaryIp4: { id: 'ip-nat2', address: '203.0.113.6/32', deletedAt: null, vrf: null },
         interfaces: [
           {
@@ -334,6 +331,7 @@ describe('BaremetalPresenter', () => {
             portState: null,
             maxSpeedGbps: null,
             pciDeviceId: null,
+            deviceComponentId: null,
             lldpNeighborName: null,
             lldpNeighborMgmtIp: null,
             deviceId: 'device-1',
@@ -353,8 +351,6 @@ describe('BaremetalPresenter', () => {
                 deletedAt: null,
                 organizationId: 'supplier-1',
                 vrfId: null,
-                assignedObjectType: null,
-                assignedObjectId: null,
                 interfaceId: 'iface-nat',
                 natOutside: [{ address: '203.0.113.5/32' }],
               },
@@ -368,8 +364,6 @@ describe('BaremetalPresenter', () => {
                 deletedAt: null,
                 organizationId: 'supplier-1',
                 vrfId: null,
-                assignedObjectType: null,
-                assignedObjectId: null,
                 interfaceId: 'iface-nat',
                 natOutside: [{ address: '203.0.113.6/32' }],
               },

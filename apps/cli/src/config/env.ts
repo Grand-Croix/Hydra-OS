@@ -159,10 +159,9 @@ export function getEnvApiKey(): string | undefined {
   return config.environments[config.activeEnv]?.apiKey;
 }
 
-/** All BROKKR_API_KEY reads must go through this trim: `login` trims before saving, so a padded value would log in fine then fail auth in commands that prefer the raw env var. */
+/** Reads `HYDRAOS_API_KEY`. All reads must go through this trim: `login` trims before saving, so a padded value would log in fine then fail auth in commands that prefer the raw env var. */
 export function getProcessApiKey(): string | undefined {
-  const v = process.env.BROKKR_API_KEY?.trim();
-  return v ? v : undefined;
+  return process.env.HYDRAOS_API_KEY?.trim() || undefined;
 }
 
 export function setEnvApiKey(apiKey: string): void {

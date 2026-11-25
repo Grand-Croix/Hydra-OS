@@ -67,7 +67,7 @@ async function main(): Promise<void> {
     const minted = await tokens.mintRegistrationTokenForSim(zone.id, owner.id);
     process.stderr.write(
       `[mint-sim] minted token ${minted.tokenId} for zone ${zone.name} (${zone.id})` +
-        `${existing ? ` (already enrolled gen ${existing.generation}; token is a no-op unless the bridge cache-misses and re-enrolls)` : ''}.\n`,
+        `${existing ? ` (already enrolled gen ${existing.generation}; token is a no-op unless the zone controller cache-misses and re-enrolls)` : ''}.\n`,
     );
     process.stdout.write(minted.token);
   } finally {

@@ -5,7 +5,7 @@ import { useJobLogTail } from '../hooks/use-job-log-tail';
 import { LogStreamView, type LogFocus } from './log-stream-view';
 
 export const NO_JOB_LOG_ACCESS_MESSAGE = 'You do not have access to job logs.';
-const NO_STREAM_MESSAGE = 'No log stream is retained for this job.';
+const NO_STREAM_MESSAGE = 'No log stream is retained for this job. Job logs expire 30 days after their last line.';
 
 interface JobLogViewerProps {
   jobId: string;

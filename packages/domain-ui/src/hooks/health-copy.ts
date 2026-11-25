@@ -21,7 +21,7 @@ export const HEALTH_REQUESTED_MESSAGE =
   'Check requested. A new row appears only if a result changed; the snapshot updates within 10 minutes.';
 
 const FALLBACK_BY_STATUS: Record<number, string> = {
-  400: 'The bridge cannot probe this device.',
+  400: 'The zone controller cannot probe this device.',
   403: 'You do not have permission to perform this action.',
   409: 'The stored BMC credential was rejected. Update the credential before requesting another check, because each check logs in again.',
   429: 'A check was requested less than five minutes ago. The scheduled check runs every five minutes.',

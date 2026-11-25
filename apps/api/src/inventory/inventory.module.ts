@@ -2,7 +2,6 @@ import { BullModule, InjectQueue } from '@nestjs/bullmq';
 import { forwardRef, Module, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
-import { BrokkrBridgeModule } from 'src/brokkr-bridge/brokkr-bridge.module';
 import { CloudInitTemplatesModule } from 'src/cloud-init-templates/cloud-init-templates.module';
 import { CommonModule } from 'src/common/common.module';
 import { ContextModule } from 'src/common/context/context.module';
@@ -10,6 +9,7 @@ import { LifecycleModule } from 'src/lifecycle/lifecycle.module';
 import { PrismaModule } from 'src/prisma/prisma.module';
 import { ProvisionModule } from 'src/provision/provision.module';
 import { WebhookModule } from 'src/webhook/webhook.module';
+import { ZctrlModule } from 'src/zctrl/zctrl.module';
 import { DeviceHealthChecksController } from './device-health-checks.controller';
 import { DeviceHealthChecksService } from './device-health-checks.service';
 import { InventoryCollectionCron } from './inventory-collection.cron';
@@ -28,7 +28,7 @@ import { InventoryService } from './inventory.service';
     forwardRef(() => ProvisionModule),
     PrismaModule,
     WebhookModule,
-    forwardRef(() => BrokkrBridgeModule),
+    forwardRef(() => ZctrlModule),
     forwardRef(() => LifecycleModule),
     CloudInitTemplatesModule,
     BullModule.registerQueue({ name: INVENTORY_COLLECTION_QUEUE }),

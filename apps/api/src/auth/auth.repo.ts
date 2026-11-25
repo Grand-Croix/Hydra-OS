@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
+import { strictSsoProviderWhere } from '@repo/sso';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import type { StrictSsoGate } from './identity-guards';
 
 @Injectable()
 export class AuthRepository {
@@ -20,6 +22,13 @@ export class AuthRepository {
           },
         },
       },
+    });
+  }
+
+  findStrictSsoGate(organizationId: string): Promise<StrictSsoGate | null> {
+    return this.prismaService.ssoProvider.findFirst({
+      where: { organizationId, ...strictSsoProviderWhere },
+      select: { providerId: true, breakGlassUserId: true, sessionsValidFrom: true },
     });
   }
 }

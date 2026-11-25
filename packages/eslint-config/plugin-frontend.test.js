@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 
+import { ALLOWED_IMPORTS, REJECTED_IMPORTS } from './plugin-frontend-specimens.js';
 import { pluginFrontendImports } from './plugin-frontend.js';
 import { reactConfig } from './react.js';
 
@@ -55,9 +56,32 @@ describe('plugin frontend imports', () => {
     assert.equal(await restrictedImports(blockOnly, join(HERE, 'frontend/widget.tsx'), code), 0);
   });
 
+  it('flags a host alias import in plugin frontend code', async () => {
+    const atAlias = "import x from '@/lib/api';\nexport { x };\n";
+    const tildeAlias = "import y from '~/lib/api';\nexport { y };\n";
+    assert.equal(await restrictedImports(blockOnly, join(HERE, 'frontend/widget.tsx'), atAlias), 1);
+    assert.equal(await restrictedImports(blockOnly, join(HERE, 'plugin-frontend.ts'), tildeAlias), 1);
+  });
+
+  it('allows a scoped package that starts with @', async () => {
+    const code = "import { Button } from '@repo/ui/components/button';\nexport { Button };\n";
+    assert.equal(await restrictedImports(blockOnly, join(HERE, 'frontend/widget.tsx'), code), 0);
+  });
+
   it('skips test files and backend code', async () => {
     assert.equal(await restrictedImports(blockOnly, join(HERE, 'frontend/__test__/widget.spec.ts'), NODE_FS), 0);
     assert.equal(await restrictedImports(blockOnly, join(HERE, 'backend/service.ts'), NODE_FS), 0);
+  });
+
+  it('reports every rejected specimen and none of the allowed ones', async () => {
+    const filePath = join(HERE, 'frontend/widget.tsx');
+    const statement = (source) => `import x from '${source}';\nexport { x };\n`;
+    for (const source of REJECTED_IMPORTS) {
+      assert.equal(await restrictedImports(blockOnly, filePath, statement(source)), 1, `${source} was not reported`);
+    }
+    for (const source of ALLOWED_IMPORTS) {
+      assert.equal(await restrictedImports(blockOnly, filePath, statement(source)), 0, `${source} was reported`);
+    }
   });
 
   it('ships the block in the react config', () => {

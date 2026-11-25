@@ -45,7 +45,7 @@ describe('VlanEntity', () => {
   });
 
   // the db default tags everywhere; a create that omits the flags must not untag the vlan
-  it('tags on servers and bridges unless told otherwise', () => {
+  it('tags on servers and zctrls unless told otherwise', () => {
     const entity = VlanEntity.create(
       { name: 'core', vid: 200, tagServers: false },
       '44444444-4444-4444-4444-444444444444',

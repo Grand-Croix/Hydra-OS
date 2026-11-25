@@ -10,7 +10,9 @@ export const CommissioningScanRequestSchema = z.object({
     .min(1)
     .max(50)
     .optional()
-    .describe('Optional CIDR override; when omitted, every MANAGEMENT prefix of the zone is scanned'),
+    .describe(
+      'Optional CIDR override, each within a MANAGEMENT prefix of the zone; when omitted, every MANAGEMENT prefix of the zone is scanned',
+    ),
 });
 export type CommissioningScanRequest = z.infer<typeof CommissioningScanRequestSchema>;
 
@@ -61,7 +63,7 @@ export const ScanSubnetStateSchema = z.object({
   status: z
     .enum(['queued', 'discovering', 'probing', 'complete', 'failed'])
     .describe(
-      "Where the subnet scan is: 'queued' until the bridge picks the job up, 'discovering' while it finds hosts, 'probing' while it checks the hosts for IPMI and Redfish (reserved; not reported yet), then 'complete' or 'failed'",
+      "Where the subnet scan is: 'queued' until the zone controller picks the job up, 'discovering' while it finds hosts, 'probing' while it checks the hosts for IPMI and Redfish (reserved; not reported yet), then 'complete' or 'failed'",
     ),
   startedAtMs: z
     .number()
@@ -74,20 +76,22 @@ export const ScanSubnetStateSchema = z.object({
     .number()
     .int()
     .nullable()
-    .describe('Hub clock, epoch milliseconds, when the bridge first reported the scan step running; null until then'),
+    .describe(
+      'Hub clock, epoch milliseconds, when the zone controller first reported the scan step running; null until then',
+    ),
   deadlineAtMs: z
     .number()
     .int()
     .nullable()
     .describe(
-      'Bridge clock, epoch milliseconds, by which the bridge expects to finish the subnet; null when it published none',
+      'Zone controller clock, epoch milliseconds, by which the zone controller expects to finish the subnet; null when it published none',
     ),
   budgetMs: z
     .number()
     .int()
     .nullable()
     .describe(
-      'Milliseconds the bridge budgeted for the subnet when it published the deadline; null when it published none',
+      'Milliseconds the zone controller budgeted for the subnet when it published the deadline; null when it published none',
     ),
   completedAtMs: z
     .number()
@@ -116,7 +120,9 @@ export const ScanSubnetStateSchema = z.object({
       reason: ScanFailureReasonSchema,
       message: z
         .string()
-        .describe("The bridge's failure text verbatim, or the hub's own when the plan never produced a result"),
+        .describe(
+          "The zone controller's failure text verbatim, or the hub's own when the plan never produced a result",
+        ),
     })
     .nullable()
     .describe("Why the subnet failed; null unless status is 'failed'"),
@@ -156,12 +162,16 @@ export const CommissioningScanPollResponseSchema = z.object({
       subnetsTotal: z.number().describe('Number of subnets the session attempted to scan'),
       subnetsFailed: z
         .number()
-        .describe('Number of subnets whose scan failed or errored on the bridge and were omitted from the results'),
+        .describe(
+          'Number of subnets whose scan failed or errored on the zone controller and were omitted from the results',
+        ),
       failedSubnets: z
         .array(
           z.object({
             subnet: z.string().describe('CIDR of the subnet whose scan failed'),
-            error: z.string().describe("The bridge's reason for the failure when it gave one, else 'scan failed'"),
+            error: z
+              .string()
+              .describe("The zone controller's reason for the failure when it gave one, else 'scan failed'"),
           }),
         )
         .describe(
@@ -186,7 +196,7 @@ export const CommissioningEnrichRequestSchema = z.object({
     .enum(LIVE_OS_SLUGS)
     .optional()
     .describe(
-      'Live OS layer the bridge boots for this enrich; omit to boot the zone live OS (the zone setting, else the platform default, else brokkr-live)',
+      'Live OS layer the zone controller boots for this enrich; omit to boot the zone live OS (the zone setting, else the platform default, else brokkr-live)',
     ),
 });
 export type CommissioningEnrichRequest = z.infer<typeof CommissioningEnrichRequestSchema>;
@@ -205,7 +215,7 @@ export const CommissioningEnrichStatusResponseSchema = z.object({
   status: z
     .enum(['pending', 'complete', 'failed', 'expired', 'unknown'])
     .describe(
-      'Enrich saga status from the bridge plan, or from the lifecycle job when the plan is gone: pending (in flight), complete, failed, expired ' +
+      'Enrich saga status from the zone controller plan, or from the lifecycle job when the plan is gone: pending (in flight), complete, failed, expired ' +
         '(the plan is gone past its grace window or was cancelled — the device never booted brokkr-live), or unknown ' +
         '(a plan exists that this hub could not read; poll again rather than treat it as pending).',
     ),
@@ -228,7 +238,7 @@ export type CommissioningRefreshEnrichmentResponse = z.infer<typeof Commissionin
 export const CommissioningBootDeviceSchema = z
   .enum(['pxe', 'cdrom'])
   .describe(
-    "Device the bridge boots the box from on each lifecycle reboot: 'cdrom' boots the BMC virtual media, 'pxe' the network",
+    "Device the zone controller boots the box from on each lifecycle reboot: 'cdrom' boots the BMC virtual media, 'pxe' the network",
   );
 
 export const CommissioningDeviceInputSchema = z.object({
@@ -317,7 +327,7 @@ export const StepReasonSchema = z.object({
   stage: z
     .string()
     .nullable()
-    .describe('Boot stage the bridge blamed (chain, network, image or agent); null for a hub-owned wait'),
+    .describe('Boot stage the zone controller blamed (chain, network, image or agent); null for a hub-owned wait'),
   detail: z.string().describe('Operator-facing sentence describing the evidence, without the code prefix'),
 });
 export type StepReason = z.infer<typeof StepReasonSchema>;
@@ -335,7 +345,7 @@ export const SagaStepSchema = z.object({
     .int()
     .nullable()
     .describe(
-      'Epoch milliseconds by which the bridge expects a running wait step to finish, from the deadline it published in the step result; null when the step carries none',
+      'Epoch milliseconds by which the zone controller expects a running wait step to finish, from the deadline it published in the step result; null when the step carries none',
     ),
   reason: StepReasonSchema.nullable()
     .optional()
@@ -352,7 +362,7 @@ export const CommissioningProgressItemSchema = z.object({
   serial: z.string().nullable().describe('Device system serial'),
   deviceStatus: z.string().describe('Device.status (PLANNED/ACTIVE/…)'),
   zoneId: z.string().nullable().describe('Zone the device is being commissioned into'),
-  zoneOnline: z.boolean().describe('Whether the zone bridge is currently online (ZoneStatus.isOnline)'),
+  zoneOnline: z.boolean().describe('Whether the zone controller is currently online (ZoneStatus.isOnline)'),
   lifecycleFailed: z
     .boolean()
     .describe('Durable terminal-failure marker (Server.lifecycleStatus === FAILED and no commission Job is active)'),
@@ -361,7 +371,7 @@ export const CommissioningProgressItemSchema = z.object({
     .describe(
       'Durable qualified marker (Server.lifecycleStatus === INVENTORY and no commission Job is active); drives Done independent of Redis saga steps',
     ),
-  sagaSteps: z.array(SagaStepSchema).describe('Per-step saga progress from the bridge (Redis plan steps)'),
+  sagaSteps: z.array(SagaStepSchema).describe('Per-step saga progress from the zone controller (Redis plan steps)'),
   cancelledAttempts: z
     .number()
     .int()
@@ -407,18 +417,18 @@ export const CommissioningBootTrailQuerySchema = z.object({
 export type CommissioningBootTrailQuery = z.infer<typeof CommissioningBootTrailQuerySchema>;
 
 export const CommissioningBootTrailResponseSchema = z.object({
-  zoneId: z.string().uuid().describe('Zone whose bridge Redis was read'),
+  zoneId: z.string().uuid().describe('Zone whose zone controller Redis was read'),
   bmcIp: z.string().nullable().describe('BMC address the trail was asked for; null when the query named none'),
   pxeMac: z.string().nullable().describe('Canonical MAC the trail was read for; null when no candidate remained'),
   pxeMacSource: PxeMacSourceSchema.describe(
-    "Why that MAC: 'marker' when the bridge recorded a boot for it, 'address' when the iPXE pending record named it, 'name-order' when only the query did",
+    "Why that MAC: 'marker' when the zone controller recorded a boot for it, 'address' when the iPXE pending record named it, 'name-order' when only the query did",
   ),
   candidateMacs: z.array(z.string()).describe('The other candidate MACs, in the order they were tried'),
   trail: BootTrailSchema,
   bootExpected: BootExpectedSchema.describe('The expectation the query stated; drives whether silence is a finding'),
   evaluated: z
     .object({
-      bootTrail: z.boolean().describe('False when the bridge Redis was unreadable'),
+      bootTrail: z.boolean().describe('False when the zone controller Redis was unreadable'),
       gateway: z
         .boolean()
         .describe(

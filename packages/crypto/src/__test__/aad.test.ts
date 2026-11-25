@@ -39,7 +39,7 @@ describe('canonicalizeAad — encoding', () => {
     expect(out).not.toContain('"created_at":"42"');
   });
 
-  it('emits non-ASCII as raw UTF-8 (matches bridge ensure_ascii=False)', () => {
+  it('emits non-ASCII as raw UTF-8 (matches the frozen Python form, ensure_ascii=False)', () => {
     const out = canonicalizeAad(baseAad({ zone_id: 'zöne-üñîçødé' }));
     expect(out.includes(Buffer.from('zöne-üñîçødé', 'utf8'))).toBe(true);
     expect(out.toString('utf8')).not.toContain('\\u00');

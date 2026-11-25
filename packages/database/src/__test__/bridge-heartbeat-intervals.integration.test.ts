@@ -77,7 +77,6 @@ describe.skipIf(!connectionString)('bridge heartbeat intervals migration (shippe
         zoneId,
         instanceId: `bridge-${runId}`,
         isLeader: true,
-        netbirdIp: '100.64.0.1',
         brokkrWorkerVersion: '1.4.2',
         brokkrLiveVersion: '26.04',
         osImageVersion: 'img-1',
@@ -100,8 +99,8 @@ describe.skipIf(!connectionString)('bridge heartbeat intervals migration (shippe
     const id = randomUUID();
     await prisma.$executeRaw`
       INSERT INTO "BridgeHeartbeat"
-        ("id", "zoneId", "instanceId", "isLeader", "netbirdIp", "brokkrWorkerVersion", "brokkrLiveVersion", "osImageVersion")
-      VALUES (${id}, ${zoneId}, ${`bridge-default-${runId}`}, false, '', 'v', 'v', 'v')
+        ("id", "zoneId", "instanceId", "isLeader", "brokkrWorkerVersion", "brokkrLiveVersion", "osImageVersion")
+      VALUES (${id}, ${zoneId}, ${`bridge-default-${runId}`}, false, 'v', 'v', 'v')
     `;
 
     const row = await prisma.bridgeHeartbeat.findUniqueOrThrow({

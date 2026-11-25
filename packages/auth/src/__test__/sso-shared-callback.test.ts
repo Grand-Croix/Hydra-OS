@@ -76,6 +76,13 @@ describe('shared sso callback across multiple organizations', () => {
     expect(betaAccount).toMatchObject({ providerId: 'org-beta', userId: betaUser?.['id'] });
     expect(tables['account'].filter((account) => account['providerId'] === 'org-alpha')).toHaveLength(1);
     expect(tables['account'].filter((account) => account['providerId'] === 'org-beta')).toHaveLength(1);
+    expect(tables['session']).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ userId: alphaUser?.['id'], ssoProviderId: 'org-alpha' }),
+        expect.objectContaining({ userId: betaUser?.['id'], ssoProviderId: 'org-beta' }),
+      ]),
+    );
+    expect(tables['session']).toHaveLength(2);
   });
 
   it('rejects org beta sign-in through the shared callback once its provider is disabled, without affecting org alpha', async () => {

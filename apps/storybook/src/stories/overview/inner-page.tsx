@@ -2,6 +2,10 @@ import { Alert, AlertDescription, AlertTitle } from '@repo/ui/components/alert';
 import { Badge } from '@repo/ui/components/badge';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
+import { SummaryRow } from '@repo/ui/components/detail-section';
+import { FactCard } from '@repo/ui/components/fact-card';
+import { FactGrid } from '@repo/ui/components/fact-grid';
+import { HeaderFact, HeaderFactCopy, HeaderFactLink } from '@repo/ui/components/header-fact';
 import { Label } from '@repo/ui/components/label';
 import { LinkChip } from '@repo/ui/components/link-chip';
 import { MetadataFacts } from '@repo/ui/components/metadata-facts';
@@ -17,6 +21,8 @@ import { FormSelect } from '@repo/ui/form/form-select';
 import { FormSubmitButton } from '@repo/ui/form/form-submit-button';
 import {
   FileText,
+  Fingerprint,
+  Hash,
   Info,
   MapPin,
   Network,
@@ -26,7 +32,6 @@ import {
   Sliders,
   Trash2,
   Warehouse,
-  type LucideIcon,
 } from 'lucide-react';
 import { useState, type ComponentType } from 'react';
 
@@ -53,17 +58,30 @@ const YAML = `network:
 function InnerHeader({ tab, onTabChange }: { tab: Tab; onTabChange: (tab: Tab) => void }) {
   return (
     <PageHeader
+      variant="detail"
       title={<TypewriterText text="Title 1" />}
+      description="Optional one-line description of the record."
       meta={
         <>
           <Badge variant="info">Status</Badge>
-          <Badge variant="secondary">
-            <MapPin className="mr-1.5 h-3 w-3" />
+          <Badge variant="purple">Type</Badge>
+        </>
+      }
+      facts={
+        <>
+          <HeaderFactLink to="/" label="Linked entity" icon={Warehouse}>
+            Entity name
+          </HeaderFactLink>
+          <HeaderFactLink to="/" label="Location" icon={MapPin}>
             Location
-          </Badge>
-          <LinkChip to="/" icon={Warehouse} label="Linked entity" />
-          <span>Key: value</span>
-          <span>Other key: value</span>
+          </HeaderFactLink>
+          <HeaderFactLink to="/" label="Related items" icon={Network}>
+            12
+          </HeaderFactLink>
+          <HeaderFact label="Key" icon={Hash}>
+            Value
+          </HeaderFact>
+          <HeaderFactCopy label="Copyable key" icon={Fingerprint} value="copy-me-01" />
         </>
       }
       tags={<StagedTagList assigned={assignedTags} available={tagOptions} onSave={async () => undefined} />}
@@ -93,25 +111,12 @@ function InnerHeader({ tab, onTabChange }: { tab: Tab; onTabChange: (tab: Tab) =
   );
 }
 
-function FactCard({ icon: Icon, title, children }: { icon: LucideIcon; title: string; children: string }) {
-  return (
-    <Card>
-      <CardHeader className="flex flex-row items-center justify-between space-y-0">
-        <CardTitle className="flex items-center gap-2 text-sm">
-          <Icon className="h-4 w-4" />
-          {title}
-        </CardTitle>
-        <Button variant="ghost" size="sm" className="h-7 px-2">
-          <Pencil className="mr-1 h-3 w-3" />
-          Edit
-        </Button>
-      </CardHeader>
-      <CardContent>
-        <p className="text-text-muted text-sm">{children}</p>
-      </CardContent>
-    </Card>
-  );
-}
+const editAction = (
+  <Button variant="ghost" size="sm" className="h-7 px-2">
+    <Pencil className="mr-1 h-3 w-3" />
+    Edit
+  </Button>
+);
 
 function ItemsTableCard({ title, description }: { title: string; description: string }) {
   return (
@@ -149,18 +154,31 @@ function ItemsTableCard({ title, description }: { title: string; description: st
   );
 }
 
-/** Small facts side by side (stacks on phones), then full-width blocks. */
+/** Small fact cards side by side (two columns, three on 2xl, one on phones), then full-width blocks. */
 function OverviewTab() {
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 sm:grid-cols-2">
-        <FactCard icon={MapPin} title="Card of this">
-          Small things that fit side by side go side by side. Every card title has an icon.
+      <FactGrid>
+        <FactCard icon={FileText} title="Card of this" action={editAction}>
+          <SummaryRow label="Name">alpha-01</SummaryRow>
+          <SummaryRow label="Serial">C4030BO32A50889</SummaryRow>
+          <SummaryRow label="Asset tag">{null}</SummaryRow>
         </FactCard>
-        <FactCard icon={FileText} title="Card of that">
-          Same shape as the sibling so the row stays aligned. Big page titles take no icon.
+        <FactCard icon={MapPin} title="Card of that" action={editAction}>
+          <SummaryRow label="Zone">
+            <LinkChip to="/" icon={Warehouse} label="us-east-1" />
+          </SummaryRow>
+          <SummaryRow label="Rack">
+            <LinkChip to="/" icon={Network} label="R12" secondary="U36 Front" />
+          </SummaryRow>
+          <SummaryRow label="Face">Front</SummaryRow>
         </FactCard>
-      </div>
+        <FactCard icon={Hash} title="Card of counts" action={editAction}>
+          <SummaryRow label="Interfaces">52</SummaryRow>
+          <SummaryRow label="Cables">48</SummaryRow>
+          <SummaryRow label="Prefixes">3</SummaryRow>
+        </FactCard>
+      </FactGrid>
       <ItemsTableCard
         title="Related items"
         description="Tables take the full width. Title with icon, one-sentence description."
@@ -321,7 +339,7 @@ export function InnerPage() {
   const TabBody = TAB_BODY[tab];
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="space-y-6 p-4">
       <InnerHeader tab={tab} onTabChange={setTab} />
       <TabBody />
     </div>
@@ -330,7 +348,7 @@ export function InnerPage() {
 
 export function LoadingInnerPage() {
   return (
-    <div className="space-y-6 p-6">
+    <div className="space-y-6 p-4">
       <div className="space-y-3">
         <Skeleton className="h-8 w-48" />
         <Skeleton className="h-4 w-96" />

@@ -12,7 +12,7 @@ import {
   Server,
   ServersInReservationInvite,
 } from '@repo/database';
-import { devicePrimaryIpsInclude, hardwareSummaryInclude } from '@repo/device-domain';
+import { devicePrimaryIpsInclude, deviceZoneSelect, hardwareSummaryInclude } from '@repo/device-domain';
 
 export type UpdateDeploymentRecordDTO = UpdateDeploymentRequest;
 
@@ -69,7 +69,9 @@ const deploymentServerInclude = () =>
     device: {
       include: {
         supplier: true,
-        zone: { select: { name: true, layerBuildId: true, region: { select: { name: true } } } },
+        zone: {
+          select: { ...deviceZoneSelect, layerBuildId: true, region: { select: { name: true } } },
+        },
         interfaces: {
           where: { deletedAt: null },
           include: {

@@ -2,10 +2,10 @@ import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { JobType, LifecycleJobPhase, RequestSource } from '@repo/database';
 import { LifecycleJobRecord } from '@repo/lifecycle';
 import { type Redis } from 'ioredis';
-import { type DeviceContextService } from 'src/brokkr-bridge/device-context.service';
 import { type ContextService } from 'src/common/context/context.service';
 import { type LoggerService } from 'src/logger/logger.service';
 import { type PrismaClient } from 'src/prisma/prisma.client';
+import { type DeviceContextService } from 'src/zctrl/device-context.service';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { JobLogsService } from '../job-logs.service';
 
@@ -29,7 +29,7 @@ function entryFields(over: Partial<Record<string, string>> = {}): string[] {
     log_level: 'info',
     message: 'step complete',
     app_name: 'brokkr-hub',
-    app_class_name: 'BridgeResultsConsumer',
+    app_class_name: 'ZctrlResultsConsumer',
     ...over,
   };
   return Object.entries(base).flat();
@@ -209,7 +209,7 @@ describe('JobLogsService', () => {
         logLevel: 'info',
         message: 'step complete',
         appName: 'brokkr-hub',
-        appClassName: 'BridgeResultsConsumer',
+        appClassName: 'ZctrlResultsConsumer',
       },
       {
         id: '1-3',
@@ -217,7 +217,7 @@ describe('JobLogsService', () => {
         logLevel: 'info',
         message: 'third',
         appName: 'brokkr-hub',
-        appClassName: 'BridgeResultsConsumer',
+        appClassName: 'ZctrlResultsConsumer',
       },
     ]);
     expect(result.nextCursor).toBe('1-3');

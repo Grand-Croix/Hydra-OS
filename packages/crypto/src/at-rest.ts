@@ -1,5 +1,5 @@
 // AES-256-GCM at-rest column encryption; envelope base64(nonce(12)|ciphertext|tag(16))
-// mirrors the bridge's redis-encryptor byte-for-byte. Only tests may fix the nonce factory.
+// mirrors the zone controller's redis-encryptor byte-for-byte. Only tests may fix the nonce factory.
 
 import { Buffer } from 'node:buffer';
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';

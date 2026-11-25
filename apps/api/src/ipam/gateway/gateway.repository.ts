@@ -141,6 +141,45 @@ export class GatewayRepository {
     await this.prisma.gateway.delete({ where: { id } });
   }
 
+  // Set, clear and the reads (DHCP option 3, LATERAL joins) must agree on the "primary" row.
+  // Prisma cannot order NULLS LAST, so the id is picked with the reads' raw-SQL order.
+  private async findPrimaryIdForPrefix(prefixId: string, organizationId: string | null): Promise<string | null> {
+    const rows = await this.prisma.$queryRaw<Array<{ id: string }>>`
+      SELECT g.id
+      FROM "Gateway" g
+      JOIN "IpAddress" ip ON ip.id = g."gatewayIpId" AND ip."deletedAt" IS NULL
+      JOIN "Prefix" p ON p.id = g."prefixId"
+      WHERE g."prefixId" = ${prefixId}
+        ${organizationId !== null ? Prisma.sql`AND p."organizationId" = ${organizationId}` : Prisma.empty}
+      ORDER BY g."routingPriority" ASC NULLS LAST, ip.address ASC, g."createdAt" ASC
+      LIMIT 1
+    `;
+    return rows[0]?.id ?? null;
+  }
+
+  async upsertForPrefix(prefixId: string, gatewayIpId: string, organizationId: string | null) {
+    const prefix = await this.prisma.prefix.findFirst({
+      where: { id: prefixId, ...(organizationId !== null ? { organizationId } : {}) },
+      select: { id: true, vrfId: true },
+    });
+    if (!prefix) {
+      throw new NotFoundException('Prefix not found');
+    }
+    const existingId = await this.findPrimaryIdForPrefix(prefixId, organizationId);
+    if (existingId) {
+      return this.update(existingId, { gatewayIpId, vrfId: prefix.vrfId }, organizationId);
+    }
+    return this.create({ prefixId, gatewayIpId, vrfId: prefix.vrfId }, organizationId);
+  }
+
+  // Same primary selection as upsertForPrefix: a clear never sweeps away secondary rows.
+  async deletePrimaryForPrefix(prefixId: string, organizationId: string | null): Promise<void> {
+    const existingId = await this.findPrimaryIdForPrefix(prefixId, organizationId);
+    if (existingId) {
+      await this.delete(existingId, organizationId);
+    }
+  }
+
   // Prefix.prefix is Unsupported("cidr") — unreachable through a Prisma include, so the CIDR text is joined via raw SQL.
   private async attachPrefixSummaries(rows: GatewayRow[]) {
     if (rows.length === 0) {

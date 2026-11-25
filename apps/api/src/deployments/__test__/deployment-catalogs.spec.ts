@@ -1,4 +1,4 @@
-import { TeeCapability } from '@repo/database';
+import { EgressType, TeeCapability } from '@repo/database';
 import { emptyCustomizationCatalog, hydrateCustomizationCatalogs } from '@repo/layers';
 import { createLoggerMock } from 'src/common/logger-test-utils';
 import type { LoggerService } from 'src/logger/logger.service';
@@ -23,7 +23,16 @@ function aggregateInZone(id: string, zoneId: string | null): DeploymentAggregate
       device: {
         ...base.server.device,
         zoneId,
-        zone: zoneId ? { name: zoneId, layerBuildId: null, region: { name: 'North America' } } : null,
+        zone: zoneId
+          ? {
+              id: zoneId,
+              name: zoneId,
+              uuidSuffix: null,
+              layerBuildId: null,
+              defaultEgressType: EgressType.NAT,
+              region: { name: 'North America' },
+            }
+          : null,
       },
     },
   });

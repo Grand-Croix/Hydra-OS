@@ -1,5 +1,6 @@
 import { TagAssignmentRepository } from '@repo/tags';
 import type { ContextService } from 'src/common/context/context.service';
+import type { GatewayRepository } from 'src/ipam/gateway/gateway.repository';
 import { describe, expect, it, vi } from 'vitest';
 import type { PrefixRepository } from '../prefix.repository';
 import { PrefixService } from '../prefix.service';
@@ -41,6 +42,7 @@ function build() {
   const tagAssignments = { tagsByObject: vi.fn().mockResolvedValue(new Map([['prefix-1', [TAG]]])) };
   const service = new PrefixService(
     repository as unknown as PrefixRepository,
+    {} as GatewayRepository,
     contextService as unknown as ContextService,
     {} as never,
     {} as never,

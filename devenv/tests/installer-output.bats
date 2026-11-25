@@ -929,3 +929,100 @@ main --yes --stop-after deps --dir $BATS_TEST_TMPDIR/target"
   [[ "$output" == *"clone into : /example/boss"* ]]
   [[ "$output" != *"adopt"* ]]
 }
+
+@test "the plan and the no-up ending show the usage notice before launch" {
+  run env BROKKR_INSTALL_LIB=1 BROKKR_NO_LOG=1 NO_COLOR=1 sh -c '
+    . ./install.sh
+    TARGET_DIR=/example/boss
+    TARGET_STATE=clone
+    REPO_URL="$DEFAULT_REPO_URL"
+    HOST_OS=macos
+    print_plan
+    print_ready_but_stopped
+  '
+  [ "$status" -eq 0 ]
+  [ "$(grep -c "Your install helps shape Hydra OS" <<<"$output")" -eq 2 ]
+  [ "$(grep -c "Privacy Policy: https://hydrahost.com/legal/self-hosted-privacy-policy/" <<<"$output")" -eq 2 ]
+  [ "$(grep -c "Readme: https://github.com/Hydra-Host/Hydra-OS/blob/master/packages/plugins/hydra-connect/README.md" <<<"$output")" -eq 2 ]
+}
+
+@test "the installer, the web app and the docs page link the same privacy policy and readme URLs" {
+  client=packages/plugins/hydra-connect/frontend/client.ts
+  for name in PRIVACY_POLICY_URL HYDRA_CONNECT_README_URL; do
+    web=$(tr -d '\n' <"$client" | sed -n "s/.*export const $name = *'\([^']*\)';.*/\1/p")
+    cli=$(sed -n "s/^$name='\(.*\)'$/\1/p" install.sh)
+    [ -n "$web" ]
+    [ "$(grep -c "^$name='.*'$" install.sh)" -eq 1 ]
+    [ "$web" = "$cli" ]
+    grep -qF "]($web)" apps/docs/content/self-host/hydra-connect.mdx
+  done
+}
+
+@test "the installer prints the web banner's title and sentence" {
+  banner=packages/plugins/hydra-connect/frontend/usage-notice-banner.tsx
+  title=$(sed -n 's/.*<AlertTitle>\(.*\)<\/AlertTitle>.*/\1/p' "$banner")
+  body=$(sed -n '/<p>/,/<\/p>/p' "$banner" | sed '/<\/\{0,1\}p>/d' | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')
+  [ -n "$title" ]
+  [ -n "$body" ]
+  run env BROKKR_INSTALL_LIB=1 BROKKR_NO_LOG=1 NO_COLOR=1 sh -c '. ./install.sh; print_usage_notice'
+  [ "$status" -eq 0 ]
+  cli=$(tr -s '[:space:]' ' ' <<<"$output")
+  [[ "$cli" == *"$title"* ]]
+  [[ "$cli" == *"$body"* ]]
+}
+
+@test "devenv_run hands the stack the real terminal device, not the /dev/tty alias" {
+  mock_bin devenv 't=$(tty); [ "$t" = /dev/tty ] && echo "stdin=alias" || echo "stdin=device:$t"'
+  run pty_run env BROKKR_INSTALL_LIB=1 sh -c '
+    . ./install.sh
+    detect_tty
+    TARGET_DIR=$PWD
+    devenv_run true
+  '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"stdin=device:/dev/"* ]]
+  [[ "$output" != *"stdin=alias"* ]]
+}
+
+@test "detect_tty keeps /dev/tty and carries on when ps cannot name the terminal" {
+  mock_bin ps 'exit 1'
+  run pty_run env BROKKR_INSTALL_LIB=1 sh -c '
+    . ./install.sh
+    detect_tty
+    echo "HAVE_TTY=$HAVE_TTY TTY_DEV=$TTY_DEV."
+  '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"HAVE_TTY=1 TTY_DEV=/dev/tty."* ]]
+}
+
+@test "detect_tty keeps /dev/tty when ps names a terminal that is not a device" {
+  mock_bin ps 'echo ttys999'
+  run pty_run env BROKKR_INSTALL_LIB=1 sh -c '
+    . ./install.sh
+    detect_tty
+    echo "HAVE_TTY=$HAVE_TTY TTY_DEV=$TTY_DEV."
+  '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"HAVE_TTY=1 TTY_DEV=/dev/tty."* ]]
+}
+
+@test "run_stack hands the group re-exec the real terminal device, not the /dev/tty alias" {
+  mock_bin id '
+case "$1" in
+-un) echo installer-test ;;
+*) exit 0 ;;
+esac'
+  mock_bin sudo 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"'
+  mock_bin devenv 't=$(tty); [ "$t" = /dev/tty ] && echo "stdin=alias" || echo "stdin=device:$t"'
+  run pty_run env BROKKR_INSTALL_LIB=1 sh -c '
+    . ./install.sh
+    detect_tty
+    TARGET_DIR=$PWD
+    PENDING_GROUPS=libvirt
+    run_stack true && echo "rc=0" || echo "rc=$?"
+  '
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"stdin=device:/dev/"* ]]
+  [[ "$output" != *"stdin=alias"* ]]
+  [[ "$output" == *"rc=0"* ]]
+}

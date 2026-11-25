@@ -8,12 +8,16 @@ const {
   useDeleteMutation,
   useVerifyMutation,
   useRolesQuery,
+  useMembersQuery,
   useMappingsQuery,
   useUpsertMappingMutation,
   useDeleteMappingMutation,
   useTestConnectionMutation,
+  useOrganizationsQuery,
   toast,
 } = vi.hoisted(() => ({
+  useMembersQuery: vi.fn(),
+  useOrganizationsQuery: vi.fn(),
   useProviderQuery: vi.fn(),
   useUpsertMutation: vi.fn(),
   useDeleteMutation: vi.fn(),
@@ -35,12 +39,21 @@ vi.mock('~/lib/api', () => ({
     deleteOrganizationSsoProvider: { useMutation: useDeleteMutation },
     verifyOrganizationSsoDomain: { useMutation: useVerifyMutation },
     listOrganizationRoles: { useQuery: useRolesQuery },
+    getOrganizationMemberships: { useQuery: useMembersQuery },
+    listPermissions: { useQuery: () => ({ data: { status: 200, body: [] }, isLoading: false }) },
+    listOrganizations: { useQuery: useOrganizationsQuery },
     listSsoRoleMappings: { useQuery: useMappingsQuery },
     upsertSsoRoleMapping: { useMutation: useUpsertMappingMutation },
     deleteSsoRoleMapping: { useMutation: useDeleteMappingMutation },
     testOrganizationSsoConnection: { useMutation: useTestConnectionMutation },
   },
 }));
+
+vi.mock('@repo/auth/client', () => ({
+  useSession: () => ({ data: { user: { id: 'user-admin', email: 'admin@example.com' } } }),
+}));
+
+vi.mock('~/hooks/use-permissions', () => ({ usePermissions: () => ({ permissions: new Set<string>() }) }));
 
 import { SsoSettingsCard } from '../sso-settings-card';
 
@@ -55,10 +68,15 @@ const provider = {
   providerId: 'org-org-1',
   issuer: 'https://idp.example.com',
   domain: 'example.com',
+  exactDomain: false,
   clientId: 'brokkr-sso',
   enabled: true,
   required: false,
   rolesClaimName: null as string | null,
+  defaultRoleId: null as string | null,
+  strict: false,
+  breakGlassUserId: null as string | null,
+  demoteOnMissingClaim: false,
   domainVerification: verification,
   createdAt: new Date('2026-01-01'),
   updatedAt: new Date('2026-01-02'),
@@ -66,8 +84,14 @@ const provider = {
 
 const roles = [
   { id: 'role-member', name: 'Member', isOwnerCapable: false },
+  { id: 'role-member-plus', name: 'Member Plus', isOwnerCapable: false },
   { id: 'role-admin', name: 'Admin', isOwnerCapable: false },
   { id: 'role-owner', name: 'Owner', isOwnerCapable: true },
+];
+
+const members = [
+  { userId: 'user-owner', assignedRoleId: 'role-owner', user: { email: 'owner@example.com' } },
+  { userId: 'user-admin', assignedRoleId: 'role-admin', user: { email: 'admin@example.com' } },
 ];
 
 const mapping = {
@@ -93,13 +117,25 @@ function mockQuery(body: ProviderBody | null) {
   };
 }
 
-function renderCard(props: { organizationId: string; canConfigure: boolean }, queryClient = new QueryClient()) {
-  return render(
+function organizationsWithRole(organizationId: string, assignedRoleId: string | null) {
+  return { data: { status: 200, body: { data: [{ id: organizationId, assignedRoleId }] } } };
+}
+
+type CardProps = { organizationId: string; canConfigure: boolean; canManageIdentityProvider?: boolean };
+
+function cardElement({ canManageIdentityProvider = true, ...props }: CardProps, queryClient: QueryClient) {
+  return (
     <QueryClientProvider client={queryClient}>
-      <SsoSettingsCard {...props} />
-    </QueryClientProvider>,
+      <SsoSettingsCard {...props} canManageIdentityProvider={canManageIdentityProvider} />
+    </QueryClientProvider>
   );
 }
+
+function renderCard(props: CardProps, queryClient = new QueryClient()) {
+  return render(cardElement(props, queryClient));
+}
+
+const IDENTITY_INPUT_LABELS = ['Issuer URL', 'Email Domain', 'Client ID', 'Client Secret', 'Roles claim name'];
 
 function fillEmptyForm() {
   fireEvent.change(screen.getByLabelText('Issuer URL'), { target: { value: 'https://idp.example.com' } });
@@ -143,11 +179,15 @@ describe('SsoSettingsCard render', () => {
     useDeleteMutation.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
     useVerifyMutation.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
     useRolesQuery.mockReturnValue({ data: { status: 200, body: roles }, isLoading: false, isError: false });
+    useMembersQuery.mockReset();
+    useMembersQuery.mockReturnValue({ data: { status: 200, body: { data: members } }, isLoading: false });
     useMappingsQuery.mockReturnValue({ data: { status: 200, body: [] }, isLoading: false, isError: false });
     useUpsertMappingMutation.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
     useDeleteMappingMutation.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
     useTestConnectionMutation.mockReset();
     useTestConnectionMutation.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
+    useOrganizationsQuery.mockReset();
+    useOrganizationsQuery.mockReturnValue(organizationsWithRole('org-1', null));
   });
 
   it('renders nothing without the configure-sso permission', () => {
@@ -211,7 +251,7 @@ describe('SsoSettingsCard render', () => {
     renderCard({ organizationId: 'org-1', canConfigure: true });
     await screen.findByDisplayValue('example.com');
 
-    const [, requiredCheckbox] = screen.getAllByRole('checkbox');
+    const requiredCheckbox = screen.getByRole('checkbox', { name: 'Require SSO' });
     fireEvent.click(requiredCheckbox);
 
     expect(await screen.findByText('Require SSO sign-in?')).toBeInTheDocument();
@@ -226,7 +266,7 @@ describe('SsoSettingsCard render', () => {
     renderCard({ organizationId: 'org-1', canConfigure: true });
     await screen.findByDisplayValue('example.com');
 
-    const [, requiredCheckbox] = screen.getAllByRole('checkbox');
+    const requiredCheckbox = screen.getByRole('checkbox', { name: 'Require SSO' });
     fireEvent.click(requiredCheckbox);
 
     expect(await screen.findByText('Require SSO sign-in?')).toBeInTheDocument();
@@ -255,6 +295,11 @@ describe('SsoSettingsCard render', () => {
           enabled: false,
           required: false,
           rolesClaimName: null,
+          exactDomain: false,
+          defaultRoleId: null,
+          strict: false,
+          breakGlassUserId: null,
+          demoteOnMissingClaim: false,
         },
       }),
     );
@@ -280,6 +325,11 @@ describe('SsoSettingsCard render', () => {
           enabled: true,
           required: false,
           rolesClaimName: null,
+          exactDomain: false,
+          defaultRoleId: null,
+          strict: false,
+          breakGlassUserId: null,
+          demoteOnMissingClaim: false,
         },
       }),
     );
@@ -323,6 +373,211 @@ describe('SsoSettingsCard render', () => {
     expect(invalidateQueries).not.toHaveBeenCalled();
   });
 
+  describe('exact domain and default role', () => {
+    const saveButton = () => screen.getByRole('button', { name: /save sso settings/i });
+
+    it('shows the exact-domain checkbox and the default-role picker in the first-time form', () => {
+      renderCard({ organizationId: 'org-1', canConfigure: true });
+
+      expect(screen.getByRole('checkbox', { name: 'Match this domain only' })).toHaveAttribute('aria-checked', 'false');
+      expect(screen.getByLabelText('Default role')).toHaveTextContent('Member');
+      expect(useRolesQuery).toHaveBeenCalledWith(
+        expect.objectContaining({ queryKey: ['organization-roles', 'org-1'], enabled: true }),
+      );
+    });
+
+    it('populates both fields from the provider', async () => {
+      useProviderQuery.mockReturnValue(mockQuery({ ...provider, exactDomain: true, defaultRoleId: 'role-admin' }));
+      renderCard({ organizationId: 'org-1', canConfigure: true });
+      await screen.findByDisplayValue('example.com');
+
+      expect(screen.getByRole('checkbox', { name: 'Match this domain only' })).toHaveAttribute('aria-checked', 'true');
+      expect(screen.getByLabelText('Default role')).toHaveTextContent('Admin');
+    });
+
+    it('saves the three strict options in the upsert body', async () => {
+      useProviderQuery.mockReturnValue(
+        mockQuery({ ...provider, required: true, rolesClaimName: 'roles', defaultRoleId: 'role-admin' }),
+      );
+      const upsertMutateAsync = vi.fn().mockResolvedValue({ status: 200, body: provider });
+      useUpsertMutation.mockReturnValue({ mutateAsync: upsertMutateAsync, isPending: false });
+      renderCard({ organizationId: 'org-1', canConfigure: true });
+
+      await screen.findByDisplayValue('https://idp.example.com');
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Strict mode' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Turn on strict mode' }));
+      openSelect(screen.getByLabelText('Break-glass account'));
+      selectOption('owner@example.com');
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Demote when the role claim is missing' }));
+      fireEvent.click(saveButton());
+
+      await waitFor(() =>
+        expect(upsertMutateAsync).toHaveBeenCalledWith({
+          body: expect.objectContaining({
+            strict: true,
+            breakGlassUserId: 'user-owner',
+            demoteOnMissingClaim: true,
+          }),
+        }),
+      );
+    });
+
+    it('shows the break-glass message and sends no request for strict mode with no account', async () => {
+      useProviderQuery.mockReturnValue(mockQuery({ ...provider, required: true }));
+      const upsertMutateAsync = vi.fn();
+      useUpsertMutation.mockReturnValue({ mutateAsync: upsertMutateAsync, isPending: false });
+      renderCard({ organizationId: 'org-1', canConfigure: true });
+
+      await screen.findByDisplayValue('https://idp.example.com');
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Strict mode' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Turn on strict mode' }));
+      fireEvent.click(saveButton());
+
+      expect(await screen.findByText('Select a break-glass account')).toBeInTheDocument();
+      expect(upsertMutateAsync).not.toHaveBeenCalled();
+    });
+
+    it('shows the default role message and sends no request for demotion with no default role', async () => {
+      useProviderQuery.mockReturnValue(mockQuery({ ...provider, rolesClaimName: 'roles' }));
+      const upsertMutateAsync = vi.fn();
+      useUpsertMutation.mockReturnValue({ mutateAsync: upsertMutateAsync, isPending: false });
+      renderCard({ organizationId: 'org-1', canConfigure: true });
+
+      await screen.findByDisplayValue('https://idp.example.com');
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Demote when the role claim is missing' }));
+      fireEvent.click(saveButton());
+
+      expect(await screen.findByText('Select a default role to turn on demotion')).toBeInTheDocument();
+      expect(upsertMutateAsync).not.toHaveBeenCalled();
+    });
+
+    it('sends strict false while the domain is not verified', async () => {
+      useProviderQuery.mockReturnValue(
+        mockQuery({
+          ...provider,
+          required: true,
+          strict: true,
+          breakGlassUserId: 'user-owner',
+          domainVerification: { ...verification, status: 'pending', verifiedAt: null },
+        }),
+      );
+      const upsertMutateAsync = vi.fn().mockResolvedValue({ status: 200, body: provider });
+      useUpsertMutation.mockReturnValue({ mutateAsync: upsertMutateAsync, isPending: false });
+      renderCard({ organizationId: 'org-1', canConfigure: true });
+
+      await screen.findByDisplayValue('https://idp.example.com');
+      fireEvent.click(saveButton());
+
+      await waitFor(() =>
+        expect(upsertMutateAsync).toHaveBeenCalledWith({
+          body: expect.objectContaining({ strict: false, required: false, breakGlassUserId: 'user-owner' }),
+        }),
+      );
+    });
+
+    it('saves exactDomain true and the selected default role', async () => {
+      const upsertMutateAsync = vi.fn().mockResolvedValue({ status: 200, body: provider });
+      useUpsertMutation.mockReturnValue({ mutateAsync: upsertMutateAsync, isPending: false });
+      renderCard({ organizationId: 'org-1', canConfigure: true });
+
+      fillEmptyForm();
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Match this domain only' }));
+      openSelect(screen.getByLabelText('Default role'));
+      selectOption('Member Plus');
+      fireEvent.click(saveButton());
+
+      await waitFor(() =>
+        expect(upsertMutateAsync).toHaveBeenCalledWith({
+          body: expect.objectContaining({ exactDomain: true, defaultRoleId: 'role-member-plus' }),
+        }),
+      );
+    });
+
+    it('sends defaultRoleId null after the picker is cleared', async () => {
+      useProviderQuery.mockReturnValue(mockQuery({ ...provider, defaultRoleId: 'role-admin' }));
+      const upsertMutateAsync = vi.fn().mockResolvedValue({ status: 200, body: provider });
+      useUpsertMutation.mockReturnValue({ mutateAsync: upsertMutateAsync, isPending: false });
+      renderCard({ organizationId: 'org-1', canConfigure: true });
+      await screen.findByDisplayValue('example.com');
+
+      const picker = screen.getByLabelText('Default role');
+      expect(picker).toHaveTextContent('Admin');
+      fireEvent.pointerDown(within(picker).getByRole('button'));
+      await waitFor(() => expect(picker).toHaveTextContent('Member'));
+      fireEvent.click(saveButton());
+
+      await waitFor(() =>
+        expect(upsertMutateAsync).toHaveBeenCalledWith({
+          body: expect.objectContaining({ exactDomain: false, defaultRoleId: null }),
+        }),
+      );
+    });
+
+    it('keeps the stored default role on a save that does not touch the picker', async () => {
+      useProviderQuery.mockReturnValue(mockQuery({ ...provider, exactDomain: true, defaultRoleId: 'role-admin' }));
+      const upsertMutateAsync = vi.fn().mockResolvedValue({ status: 200, body: provider });
+      useUpsertMutation.mockReturnValue({ mutateAsync: upsertMutateAsync, isPending: false });
+      renderCard({ organizationId: 'org-1', canConfigure: true });
+      await screen.findByDisplayValue('example.com');
+
+      fireEvent.click(saveButton());
+
+      await waitFor(() =>
+        expect(upsertMutateAsync).toHaveBeenCalledWith({
+          body: expect.objectContaining({ exactDomain: true, defaultRoleId: 'role-admin' }),
+        }),
+      );
+    });
+
+    it('shows a loading label, not the role id, for a stored default role while the roles load', async () => {
+      useProviderQuery.mockReturnValue(mockQuery({ ...provider, defaultRoleId: 'role-admin' }));
+      useRolesQuery.mockReturnValue({ data: undefined, isLoading: true, isError: false });
+      renderCard({ organizationId: 'org-1', canConfigure: true });
+      await screen.findByDisplayValue('example.com');
+
+      expect(screen.getByLabelText('Default role')).toHaveTextContent('Loading roles...');
+      expect(screen.getByLabelText('Default role')).not.toHaveTextContent('role-admin');
+    });
+
+    it('shows that the role is not available, not the role id, when the roles request fails', async () => {
+      useProviderQuery.mockReturnValue(mockQuery({ ...provider, defaultRoleId: 'role-admin' }));
+      useRolesQuery.mockReturnValue({ data: undefined, isLoading: false, isError: true });
+      renderCard({ organizationId: 'org-1', canConfigure: true });
+      await screen.findByDisplayValue('example.com');
+
+      expect(screen.getByLabelText('Default role')).toHaveTextContent('Role not available');
+      expect(screen.getByLabelText('Default role')).not.toHaveTextContent('role-admin');
+    });
+
+    it('leaves owner-capable roles out of the default-role picker', () => {
+      renderCard({ organizationId: 'org-1', canConfigure: true });
+
+      openSelect(screen.getByLabelText('Default role'));
+
+      const optionLabels = screen.getAllByRole('option').map((option) => option.textContent);
+      expect(optionLabels).toEqual(['Member', 'Member Plus', 'Admin']);
+    });
+
+    it('renders the api message inline when the save answers 403', async () => {
+      const upsertMutateAsync = vi.fn().mockResolvedValue({
+        status: 403,
+        body: { message: 'Cannot grant permissions you do not hold: device:write' },
+      });
+      useUpsertMutation.mockReturnValue({ mutateAsync: upsertMutateAsync, isPending: false });
+      renderCard({ organizationId: 'org-1', canConfigure: true });
+
+      fillEmptyForm();
+      openSelect(screen.getByLabelText('Default role'));
+      selectOption('Admin');
+      fireEvent.click(saveButton());
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Cannot grant permissions you do not hold: device:write',
+      );
+      expect(screen.queryByText('SSO settings saved!')).not.toBeInTheDocument();
+    });
+  });
+
   it('deletes the provider after the alert dialog confirmation and shows the empty state', async () => {
     let deleted = false;
     const base = { isLoading: false, isPending: false, refetch: vi.fn() };
@@ -359,6 +614,120 @@ describe('SsoSettingsCard render', () => {
     expect(screen.getByLabelText('Issuer URL')).toHaveValue('');
   });
 
+  describe('owner lock', () => {
+    const strictProvider = {
+      ...provider,
+      required: true,
+      strict: true,
+      breakGlassUserId: 'user-owner',
+      rolesClaimName: 'roles',
+    };
+    const STRICT_PROVIDER_HINT = /While strict mode is on, only an owner can change the identity provider/;
+    const STRICT_OPTIONS_HINT = /Only an owner can change strict mode or the break-glass account\./;
+
+    const strictProviderInputs = () =>
+      ['Issuer URL', 'Email Domain', 'Client ID', 'Client Secret', 'Roles claim name'].map((label) =>
+        screen.getByLabelText(label),
+      );
+    const strictProviderCheckboxes = () =>
+      ['Match this domain only', 'Enable SSO sign-in', 'Require SSO'].map((name) =>
+        screen.getByRole('checkbox', { name }),
+      );
+    const strictOptionCheckbox = () => screen.getByRole('checkbox', { name: 'Strict mode' });
+    const removeButton = () => screen.getByRole('button', { name: 'Remove SSO provider' });
+
+    async function renderStored(stored: ProviderBody) {
+      useProviderQuery.mockReturnValue(mockQuery(stored));
+      renderCard({ organizationId: 'org-1', canConfigure: true });
+      await screen.findByDisplayValue('example.com');
+    }
+
+    async function renderCardAs(roleId: string | null, stored: ProviderBody) {
+      useOrganizationsQuery.mockReturnValue(organizationsWithRole('org-1', roleId));
+      await renderStored(stored);
+    }
+
+    function expectStrictProviderControlsEnabled() {
+      for (const input of strictProviderInputs()) expect(input).not.toBeDisabled();
+      for (const checkbox of strictProviderCheckboxes()) expect(checkbox).not.toHaveAttribute('aria-disabled', 'true');
+      expect(removeButton()).not.toBeDisabled();
+      expect(screen.queryByText(STRICT_PROVIDER_HINT)).not.toBeInTheDocument();
+    }
+
+    function expectStrictOptionsEnabled() {
+      expect(strictOptionCheckbox()).not.toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByLabelText('Break-glass account')).not.toBeDisabled();
+      expect(screen.queryByText(STRICT_OPTIONS_HINT)).not.toBeInTheDocument();
+    }
+
+    it('disables each change that the hub refuses for a role that is not owner-capable while strict mode is on', async () => {
+      await renderCardAs('role-admin', strictProvider);
+
+      for (const input of strictProviderInputs()) expect(input).toBeDisabled();
+      for (const checkbox of strictProviderCheckboxes()) expect(checkbox).toHaveAttribute('aria-disabled', 'true');
+      expect(removeButton()).toBeDisabled();
+      expect(strictOptionCheckbox()).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByLabelText('Break-glass account')).toBeDisabled();
+      expect(screen.getAllByText(STRICT_PROVIDER_HINT)).toHaveLength(1);
+      expect(screen.getByText(STRICT_OPTIONS_HINT)).toBeInTheDocument();
+    });
+
+    it('leaves each change that the hub allows for that role while strict mode is on', async () => {
+      await renderCardAs('role-admin', strictProvider);
+
+      expect(screen.getByLabelText('Default role')).not.toBeDisabled();
+      expect(screen.getByRole('checkbox', { name: 'Demote when the role claim is missing' })).not.toHaveAttribute(
+        'aria-disabled',
+        'true',
+      );
+      expect(screen.getByRole('button', { name: /save sso settings/i })).not.toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Add mapping' })).not.toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Test SSO Connection' })).not.toBeDisabled();
+    });
+
+    it('locks only the two strict options for a role that is not owner-capable while strict mode is off', async () => {
+      await renderCardAs('role-admin', { ...provider, required: true });
+
+      expectStrictProviderControlsEnabled();
+      expect(strictOptionCheckbox()).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByLabelText('Break-glass account')).toBeDisabled();
+      expect(screen.getByText(STRICT_OPTIONS_HINT)).toBeInTheDocument();
+    });
+
+    it('leaves each control enabled for an owner-capable role while strict mode is on', async () => {
+      await renderCardAs('role-owner', strictProvider);
+
+      expectStrictProviderControlsEnabled();
+      expectStrictOptionsEnabled();
+    });
+
+    it('leaves each control enabled for a managed role while strict mode is on', async () => {
+      await renderCardAs(null, strictProvider);
+
+      expectStrictProviderControlsEnabled();
+      expectStrictOptionsEnabled();
+    });
+
+    it.each([
+      ['the organization of the caller is not in the loaded rows', organizationsWithRole('org-2', 'role-admin')],
+      ['the organizations did not load', { data: undefined }],
+    ])('leaves each control enabled while strict mode is on when %s', async (_case, organizations) => {
+      useOrganizationsQuery.mockReturnValue(organizations);
+      await renderStored(strictProvider);
+
+      expectStrictProviderControlsEnabled();
+      expectStrictOptionsEnabled();
+    });
+
+    it('leaves each control enabled while strict mode is on when the roles did not load', async () => {
+      useRolesQuery.mockReturnValue({ data: undefined, isLoading: false, isError: true });
+      await renderCardAs('role-admin', strictProvider);
+
+      expectStrictProviderControlsEnabled();
+      expectStrictOptionsEnabled();
+    });
+  });
+
   describe('domain verification', () => {
     const pendingProvider = (overrides: Partial<typeof verification> = {}): ProviderBody => ({
       ...provider,
@@ -376,7 +745,8 @@ describe('SsoSettingsCard render', () => {
       expect(screen.getByRole('button', { name: 'Copy record name' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Copy record value' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Verify domain' })).toBeEnabled();
-      const [enabledBox, requiredBox] = screen.getAllByRole('checkbox');
+      const enabledBox = screen.getByRole('checkbox', { name: 'Enable SSO sign-in' });
+      const requiredBox = screen.getByRole('checkbox', { name: 'Require SSO' });
       expect(enabledBox).toHaveAttribute('aria-disabled', 'true');
       expect(requiredBox).toHaveAttribute('aria-disabled', 'true');
     });
@@ -387,7 +757,8 @@ describe('SsoSettingsCard render', () => {
 
       expect(await screen.findByText('Verified')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Verify domain' })).not.toBeInTheDocument();
-      const [enabledBox, requiredBox] = screen.getAllByRole('checkbox');
+      const enabledBox = screen.getByRole('checkbox', { name: 'Enable SSO sign-in' });
+      const requiredBox = screen.getByRole('checkbox', { name: 'Require SSO' });
       expect(enabledBox).not.toHaveAttribute('aria-disabled', 'true');
       expect(requiredBox).not.toHaveAttribute('aria-disabled', 'true');
     });
@@ -400,7 +771,7 @@ describe('SsoSettingsCard render', () => {
       fireEvent.change(screen.getByLabelText('Email Domain'), { target: { value: 'other.example.com' } });
 
       expect(await screen.findByText(/Changing the domain resets verification/)).toBeInTheDocument();
-      expect(screen.getAllByRole('checkbox')[0]).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByRole('checkbox', { name: 'Enable SSO sign-in' })).toHaveAttribute('aria-disabled', 'true');
     });
 
     it('saves with SSO off when the domain was edited', async () => {
@@ -469,7 +840,7 @@ describe('SsoSettingsCard render', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Verify domain' }));
 
       expect(await screen.findByRole('status')).toHaveTextContent('Too many attempts. Slow down.');
-      expect(toast.error).toHaveBeenCalledWith('Too many attempts. Slow down.');
+      expect(toast.error).not.toHaveBeenCalled();
     });
 
     it('locks the Verify button while a verification is in flight', async () => {
@@ -491,7 +862,7 @@ describe('SsoSettingsCard render', () => {
     it('tells a first-time user the record appears after saving', () => {
       renderCard({ organizationId: 'org-1', canConfigure: true });
       expect(screen.getByText(/Save these settings to get the DNS record/)).toBeInTheDocument();
-      expect(screen.getAllByRole('checkbox')[0]).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByRole('checkbox', { name: 'Enable SSO sign-in' })).toHaveAttribute('aria-disabled', 'true');
     });
   });
 
@@ -705,6 +1076,354 @@ describe('SsoSettingsCard render', () => {
       renderCard({ organizationId: 'org-1', canConfigure: true });
 
       expect(await screen.findByRole('button', { name: 'Testing...' })).toBeDisabled();
+    });
+  });
+
+  describe('identity provider permission', () => {
+    const lockedProps = { organizationId: 'org-1', canConfigure: true, canManageIdentityProvider: false };
+    const providerWithRolesClaim: ProviderBody = { ...provider, rolesClaimName: 'roles' };
+
+    it('enables each identity input and shows the remove button with the permission', async () => {
+      useProviderQuery.mockReturnValue(mockQuery(provider));
+      renderCard({ organizationId: 'org-1', canConfigure: true, canManageIdentityProvider: true });
+      await screen.findByDisplayValue('https://idp.example.com');
+
+      for (const label of IDENTITY_INPUT_LABELS) {
+        expect(screen.getByLabelText(label)).toBeEnabled();
+      }
+      expect(screen.getByRole('button', { name: 'Remove SSO provider' })).toBeInTheDocument();
+      expect(screen.queryByText(/with the identity provider permission/)).not.toBeInTheDocument();
+    });
+
+    it('disables each identity input and names who can change them without the permission', async () => {
+      useProviderQuery.mockReturnValue(mockQuery(provider));
+      renderCard(lockedProps);
+      await screen.findByDisplayValue('https://idp.example.com');
+
+      for (const label of IDENTITY_INPUT_LABELS) {
+        expect(screen.getByLabelText(label)).toBeDisabled();
+      }
+      expect(
+        screen.getByText(/Only an Owner, or a member with the identity provider permission, can change/),
+      ).toBeInTheDocument();
+    });
+
+    it('renders no remove button without the permission', async () => {
+      useProviderQuery.mockReturnValue(mockQuery(provider));
+      renderCard(lockedProps);
+      await screen.findByDisplayValue('https://idp.example.com');
+
+      expect(screen.queryByRole('button', { name: /remove sso provider/i })).not.toBeInTheDocument();
+    });
+
+    it('keeps the enable and require toggles usable without the permission while sign-in is stored on', async () => {
+      useProviderQuery.mockReturnValue(mockQuery(provider));
+      renderCard(lockedProps);
+      await screen.findByDisplayValue('https://idp.example.com');
+
+      const enabledBox = screen.getByRole('checkbox', { name: 'Enable SSO sign-in' });
+      const requiredBox = screen.getByRole('checkbox', { name: 'Require SSO' });
+      expect(enabledBox).not.toHaveAttribute('aria-disabled', 'true');
+      expect(requiredBox).not.toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByRole('button', { name: /save sso settings/i })).toBeEnabled();
+      expect(
+        screen.getByText('If you turn SSO sign-in off and save, you cannot turn it on again.'),
+      ).toBeInTheDocument();
+    });
+
+    it('disables the enable toggle and names who can turn sign-in on without the permission while sign-in is stored off', async () => {
+      useProviderQuery.mockReturnValue(mockQuery({ ...provider, enabled: false }));
+      renderCard(lockedProps);
+      await screen.findByDisplayValue('https://idp.example.com');
+
+      const enabledBox = screen.getByRole('checkbox', { name: 'Enable SSO sign-in' });
+      expect(enabledBox).toHaveAttribute('aria-disabled', 'true');
+      expect(enabledBox).toHaveAttribute('aria-checked', 'false');
+      expect(
+        screen.getByText(/can change .* verify the domain, turn SSO sign-in on, or remove the provider\./),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/you cannot turn it on again/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Verify domain' })).not.toBeInTheDocument();
+    });
+
+    it('lets a member with the permission turn sign-in on while it is stored off', async () => {
+      useProviderQuery.mockReturnValue(mockQuery({ ...provider, enabled: false }));
+      const upsertMutateAsync = vi.fn().mockResolvedValue({ status: 200, body: provider });
+      useUpsertMutation.mockReturnValue({ mutateAsync: upsertMutateAsync, isPending: false });
+      renderCard({ organizationId: 'org-1', canConfigure: true, canManageIdentityProvider: true });
+      await screen.findByDisplayValue('https://idp.example.com');
+
+      const enabledBox = screen.getByRole('checkbox', { name: 'Enable SSO sign-in' });
+      expect(enabledBox).not.toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(enabledBox);
+      await waitFor(() => expect(enabledBox).toHaveAttribute('aria-checked', 'true'));
+      fireEvent.click(screen.getByRole('button', { name: /save sso settings/i }));
+
+      await waitFor(() =>
+        expect(upsertMutateAsync).toHaveBeenCalledWith({ body: expect.objectContaining({ enabled: true }) }),
+      );
+    });
+
+    it('lets a member without the permission check the enable toggle again before the save while sign-in is stored on', async () => {
+      useProviderQuery.mockReturnValue(mockQuery(providerWithRolesClaim));
+      const upsertMutateAsync = vi.fn().mockResolvedValue({ status: 200, body: providerWithRolesClaim });
+      useUpsertMutation.mockReturnValue({ mutateAsync: upsertMutateAsync, isPending: false });
+      renderCard(lockedProps);
+      await screen.findByDisplayValue('https://idp.example.com');
+
+      const enabledBox = screen.getByRole('checkbox', { name: 'Enable SSO sign-in' });
+      fireEvent.click(enabledBox);
+      await waitFor(() => expect(enabledBox).toHaveAttribute('aria-checked', 'false'));
+      expect(enabledBox).not.toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(enabledBox);
+      await waitFor(() => expect(enabledBox).toHaveAttribute('aria-checked', 'true'));
+      fireEvent.click(screen.getByRole('button', { name: /save sso settings/i }));
+
+      await waitFor(() =>
+        expect(upsertMutateAsync).toHaveBeenCalledWith({
+          body: {
+            issuer: 'https://idp.example.com',
+            domain: 'example.com',
+            exactDomain: false,
+            clientId: 'brokkr-sso',
+            enabled: true,
+            required: false,
+            strict: false,
+            breakGlassUserId: null,
+            demoteOnMissingClaim: false,
+            rolesClaimName: 'roles',
+            defaultRoleId: null,
+          },
+        }),
+      );
+    });
+
+    it('saves a toggle change with the stored identity values and no client secret without the permission', async () => {
+      useProviderQuery.mockReturnValue(mockQuery(providerWithRolesClaim));
+      const upsertMutateAsync = vi.fn().mockResolvedValue({ status: 200, body: providerWithRolesClaim });
+      useUpsertMutation.mockReturnValue({ mutateAsync: upsertMutateAsync, isPending: false });
+      renderCard(lockedProps);
+      await screen.findByDisplayValue('https://idp.example.com');
+
+      const enabledBox = screen.getByRole('checkbox', { name: 'Enable SSO sign-in' });
+      fireEvent.click(enabledBox);
+      await waitFor(() => expect(enabledBox).toHaveAttribute('aria-checked', 'false'));
+      fireEvent.click(screen.getByRole('button', { name: /save sso settings/i }));
+
+      await waitFor(() =>
+        expect(upsertMutateAsync).toHaveBeenCalledWith({
+          body: {
+            issuer: 'https://idp.example.com',
+            domain: 'example.com',
+            exactDomain: false,
+            clientId: 'brokkr-sso',
+            enabled: false,
+            required: false,
+            strict: false,
+            breakGlassUserId: null,
+            demoteOnMissingClaim: false,
+            rolesClaimName: 'roles',
+            defaultRoleId: null,
+          },
+        }),
+      );
+      const [firstCall] = upsertMutateAsync.mock.calls;
+      expect(firstCall?.[0].body).not.toHaveProperty('clientSecret');
+    });
+
+    it('sends the stored identity values and no client secret when a disabled input was changed anyway', async () => {
+      useProviderQuery.mockReturnValue(mockQuery(providerWithRolesClaim));
+      const upsertMutateAsync = vi.fn().mockResolvedValue({ status: 200, body: providerWithRolesClaim });
+      useUpsertMutation.mockReturnValue({ mutateAsync: upsertMutateAsync, isPending: false });
+      renderCard(lockedProps);
+      await screen.findByDisplayValue('https://idp.example.com');
+
+      fireEvent.change(screen.getByLabelText('Issuer URL'), { target: { value: 'https://other-idp.example.com' } });
+      fireEvent.change(screen.getByLabelText('Client ID'), { target: { value: 'other-client' } });
+      fireEvent.change(screen.getByLabelText('Client Secret'), { target: { value: 'stale-secret' } });
+      fireEvent.change(screen.getByLabelText('Roles claim name'), { target: { value: 'groups' } });
+      await waitFor(() => expect(screen.getByLabelText('Client Secret')).toHaveValue('stale-secret'));
+      fireEvent.click(screen.getByRole('button', { name: /save sso settings/i }));
+
+      await waitFor(() =>
+        expect(upsertMutateAsync).toHaveBeenCalledWith({
+          body: {
+            issuer: 'https://idp.example.com',
+            domain: 'example.com',
+            exactDomain: false,
+            clientId: 'brokkr-sso',
+            enabled: true,
+            required: false,
+            strict: false,
+            breakGlassUserId: null,
+            demoteOnMissingClaim: false,
+            rolesClaimName: 'roles',
+            defaultRoleId: null,
+          },
+        }),
+      );
+      const [firstCall] = upsertMutateAsync.mock.calls;
+      expect(firstCall?.[0].body).not.toHaveProperty('clientSecret');
+    });
+
+    it('drops an invalid unsaved issuer when the permission is lost, so the next toggle save goes through', async () => {
+      useProviderQuery.mockReturnValue(mockQuery(providerWithRolesClaim));
+      const upsertMutateAsync = vi.fn().mockResolvedValue({ status: 200, body: providerWithRolesClaim });
+      useUpsertMutation.mockReturnValue({ mutateAsync: upsertMutateAsync, isPending: false });
+      const queryClient = new QueryClient();
+      const { rerender } = renderCard(
+        { organizationId: 'org-1', canConfigure: true, canManageIdentityProvider: true },
+        queryClient,
+      );
+      await screen.findByDisplayValue('https://idp.example.com');
+
+      fireEvent.change(screen.getByLabelText('Issuer URL'), { target: { value: 'not a url' } });
+      rerender(cardElement(lockedProps, queryClient));
+      await waitFor(() => expect(screen.getByLabelText('Issuer URL')).toHaveValue('https://idp.example.com'));
+
+      const enabledBox = screen.getByRole('checkbox', { name: 'Enable SSO sign-in' });
+      fireEvent.click(enabledBox);
+      await waitFor(() => expect(enabledBox).toHaveAttribute('aria-checked', 'false'));
+      fireEvent.click(screen.getByRole('button', { name: /save sso settings/i }));
+
+      await waitFor(() =>
+        expect(upsertMutateAsync).toHaveBeenCalledWith({
+          body: {
+            issuer: 'https://idp.example.com',
+            domain: 'example.com',
+            exactDomain: false,
+            clientId: 'brokkr-sso',
+            enabled: false,
+            required: false,
+            strict: false,
+            breakGlassUserId: null,
+            demoteOnMissingClaim: false,
+            rolesClaimName: 'roles',
+            defaultRoleId: null,
+          },
+        }),
+      );
+    });
+
+    it('disables the domain match mode and the default role without the permission and names them', async () => {
+      useProviderQuery.mockReturnValue(mockQuery(provider));
+      renderCard(lockedProps);
+      await screen.findByDisplayValue('https://idp.example.com');
+
+      expect(screen.getByRole('checkbox', { name: 'Match this domain only' })).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByLabelText('Default role')).toBeDisabled();
+      expect(
+        screen.getByText(/can change the issuer, email domain and its match mode, .* roles claim and default role,/),
+      ).toBeInTheDocument();
+    });
+
+    it('enables the domain match mode and the default role with the permission', async () => {
+      useProviderQuery.mockReturnValue(mockQuery(provider));
+      renderCard({ organizationId: 'org-1', canConfigure: true, canManageIdentityProvider: true });
+      await screen.findByDisplayValue('https://idp.example.com');
+
+      expect(screen.getByRole('checkbox', { name: 'Match this domain only' })).not.toHaveAttribute(
+        'aria-disabled',
+        'true',
+      );
+      expect(screen.getByLabelText('Default role')).toBeEnabled();
+    });
+
+    it('sends the stored domain match mode and default role with a toggle save without the permission', async () => {
+      const stored: ProviderBody = { ...provider, exactDomain: true, defaultRoleId: 'role-member-plus' };
+      useProviderQuery.mockReturnValue(mockQuery(stored));
+      const upsertMutateAsync = vi.fn().mockResolvedValue({ status: 200, body: stored });
+      useUpsertMutation.mockReturnValue({ mutateAsync: upsertMutateAsync, isPending: false });
+      renderCard(lockedProps);
+      await screen.findByDisplayValue('https://idp.example.com');
+
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Match this domain only' }));
+      const enabledBox = screen.getByRole('checkbox', { name: 'Enable SSO sign-in' });
+      fireEvent.click(enabledBox);
+      await waitFor(() => expect(enabledBox).toHaveAttribute('aria-checked', 'false'));
+      fireEvent.click(screen.getByRole('button', { name: /save sso settings/i }));
+
+      await waitFor(() =>
+        expect(upsertMutateAsync).toHaveBeenCalledWith({
+          body: expect.objectContaining({ enabled: false, exactDomain: true, defaultRoleId: 'role-member-plus' }),
+        }),
+      );
+    });
+
+    it('says single sign-on is not set up and shows no form without a provider and without the permission', () => {
+      renderCard(lockedProps);
+
+      expect(
+        screen.getByText(
+          'Single sign-on is not set up. An Owner, or a member with the identity provider permission, can set it up.',
+        ),
+      ).toBeInTheDocument();
+      for (const label of IDENTITY_INPUT_LABELS) {
+        expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
+      }
+      expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+      expect(screen.queryByRole('button', { name: /save sso settings/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('shows the verification status and record but no verify control without the permission', async () => {
+      useProviderQuery.mockReturnValue(
+        mockQuery({
+          ...provider,
+          enabled: false,
+          domainVerification: { ...verification, status: 'pending', verifiedAt: null },
+        }),
+      );
+      renderCard(lockedProps);
+
+      expect(await screen.findByText('Pending verification')).toBeInTheDocument();
+      expect(screen.getByText('_hydraos-sso.example.com')).toBeInTheDocument();
+      expect(screen.getByText('hydraos-sso-verification=abc123')).toBeInTheDocument();
+      expect(
+        screen.getByText(/Publish this TXT record in the DNS zone of example\.com\. DNS changes/),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /verify/i })).not.toBeInTheDocument();
+    });
+
+    it('shows the verify control with the permission', async () => {
+      useProviderQuery.mockReturnValue(
+        mockQuery({
+          ...provider,
+          enabled: false,
+          domainVerification: { ...verification, status: 'pending', verifiedAt: null },
+        }),
+      );
+      renderCard({ organizationId: 'org-1', canConfigure: true, canManageIdentityProvider: true });
+
+      expect(await screen.findByRole('button', { name: 'Verify domain' })).toBeEnabled();
+      expect(screen.getByText(/in the DNS zone of example\.com, then select Verify\. DNS changes/)).toBeInTheDocument();
+    });
+
+    it('keeps the connection test and role sync usable without the permission', async () => {
+      useProviderQuery.mockReturnValue(mockQuery({ ...provider, enabled: false }));
+      renderCard(lockedProps);
+
+      const connectionTest = await screen.findByTestId('sso-connection-test');
+      expect(within(connectionTest).getByRole('button', { name: 'Test SSO Connection' })).toBeEnabled();
+      const roleMappings = screen.getByTestId('sso-role-mappings');
+      expect(within(roleMappings).getByRole('button', { name: /add mapping/i })).toBeEnabled();
+    });
+
+    it('shows the api message inline when a save is refused with 403', async () => {
+      useProviderQuery.mockReturnValue(mockQuery(provider));
+      const upsertMutateAsync = vi.fn().mockRejectedValue({
+        status: 403,
+        body: { message: 'You do not have permission to perform this action' },
+      });
+      useUpsertMutation.mockReturnValue({ mutateAsync: upsertMutateAsync, isPending: false });
+      renderCard({ organizationId: 'org-1', canConfigure: true, canManageIdentityProvider: true });
+      await screen.findByDisplayValue('https://idp.example.com');
+
+      fireEvent.change(screen.getByLabelText('Issuer URL'), { target: { value: 'https://other-idp.example.com' } });
+      fireEvent.click(screen.getByRole('button', { name: /save sso settings/i }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('You do not have permission to perform this action');
+      expect(screen.queryByText('SSO settings saved!')).not.toBeInTheDocument();
     });
   });
 });

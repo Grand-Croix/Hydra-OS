@@ -12,11 +12,13 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { RearPortCombobox } from '~/components/fk-comboboxes';
 import { tsr } from '~/lib/api';
 
 const editSchema = z.object({
   name: DcimFrontPortNameSchema,
   type: DcimPortTypeSchema,
+  rearPortId: z.string().min(1, 'Rear port is required'),
   rearPortPosition: z.coerce.number().int().min(1, 'Rear port position is required'),
   description: z.string(),
 });
@@ -46,7 +48,7 @@ function EditFrontPortPage() {
 
   const { control, handleSubmit, reset } = useForm<EditFormData>({
     resolver: zodResolver(editSchema),
-    defaultValues: { name: '', type: 'OTHER', rearPortPosition: 1, description: '' },
+    defaultValues: { name: '', type: 'OTHER', rearPortId: '', rearPortPosition: 1, description: '' },
   });
 
   useEffect(() => {
@@ -54,6 +56,7 @@ function EditFrontPortPage() {
       reset({
         name: port.name,
         type: port.type,
+        rearPortId: port.rearPortId,
         rearPortPosition: port.rearPortPosition,
         description: port.description ?? '',
       });
@@ -69,8 +72,9 @@ function EditFrontPortPage() {
       body: {
         name: formData.name,
         type: formData.type,
+        rearPortId: formData.rearPortId,
         rearPortPosition: formData.rearPortPosition,
-        description: formData.description || undefined,
+        description: formData.description || null,
       },
     });
     await queryClient.invalidateQueries({ queryKey: ['dcim-front-ports'] });
@@ -94,6 +98,7 @@ function EditFrontPortPage() {
             options={PORT_TYPE_OPTIONS}
             placeholder="Select type"
           />
+          <RearPortCombobox control={control} name="rearPortId" deviceId={port.deviceId} />
           <FormInput control={control} name="rearPortPosition" label="Rear Port Position" />
           <FormTextarea control={control} name="description" label="Description" />
           <div className="flex gap-2 pt-2">

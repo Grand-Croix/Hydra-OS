@@ -20,6 +20,11 @@ export function zoneAclRuleTokens(zoneId: string): string[] {
   ];
 }
 
+/** Redis Cloud ACL rules have no channel patterns and expect command categories before key patterns. */
+export function zoneAclRedisCloudRuleTokens(zoneId: string): string[] {
+  return ['+@all', '-@admin', '-@dangerous', '+keys', '+info', `~${zoneId}:*`, '~results:*'];
+}
+
 const PASSWORD_LENGTH = 24;
 const LOWER = 'abcdefghijklmnopqrstuvwxyz';
 const UPPER = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';

@@ -1,3 +1,4 @@
+import { MEMBER_ROLE_CHANGED_EVENT, memberRoleChangedFields } from '@repo/auth/role-evidence';
 import type { Prisma, RequestSource } from '@repo/database';
 import type { RequestFields } from 'src/common/context/context.service';
 import type { EventLogService } from 'src/event-log/event-log.service';
@@ -34,20 +35,19 @@ export async function recordMemberRoleChanged(
     where: { id: event.membershipId },
     select: { userId: true, user: { select: { email: true } } },
   });
+  const target = memberRoleChangedFields(member, event.roleId);
 
   await eventLog.recordInTransaction(tx, {
     organizationId: event.organizationId,
     tier: 'EVIDENCE',
     durability: 'ATOMIC',
-    resource: 'member',
-    action: 'role-changed',
-    actionKey: 'member.role-changed',
+    ...MEMBER_ROLE_CHANGED_EVENT,
     ...event.actor,
     ...(event.request ?? {}),
     targetId: event.membershipId,
-    targetLabel: member.user.email,
+    targetLabel: target.targetLabel,
     outcome: 'SUCCEEDED',
     requestId: event.requestId,
-    metadata: { userId: member.userId, assignedRoleId: event.roleId, ...event.metadata },
+    metadata: { ...target.metadata, ...event.metadata },
   });
 }

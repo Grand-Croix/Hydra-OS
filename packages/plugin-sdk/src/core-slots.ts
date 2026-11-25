@@ -41,6 +41,21 @@ export const CORE_SLOTS = [
     kind: 'block',
     description: 'Cards at the bottom of the organization settings page.',
   }),
+  defineSlot({
+    id: 'app-header-actions',
+    kind: 'action',
+    description: 'Controls in the app header, before the notifications bell.',
+  }),
+  defineSlot({
+    id: 'entity-detail-tabs',
+    kind: 'page',
+    description: 'Tabs on the server detail page and the zone detail page.',
+  }),
+  defineSlot({
+    id: 'app-search',
+    kind: 'source',
+    description: 'Search providers whose results the header search shows after the pages.',
+  }),
 ] as const;
 
 // a compile error here means CORE_SLOTS, the ExtensionSlot union and the SlotContributionMap keys hold different ids
@@ -68,4 +83,7 @@ export const CORE_SLOT_REPLACEABLE: { readonly [K in CoreSlotId]: boolean } = {
   'deployment-header-actions': false,
   'deployment-overview-cards': false,
   'organization-settings-extras': false,
+  'app-header-actions': false,
+  'entity-detail-tabs': false,
+  'app-search': false,
 };

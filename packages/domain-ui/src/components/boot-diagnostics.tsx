@@ -5,13 +5,14 @@ import { Skeleton } from '@repo/ui/components/skeleton';
 import { useQuery } from '@tanstack/react-query';
 import { Radar } from 'lucide-react';
 import { bootPollInterval } from '../hooks/boot-poll';
+import { useBootTrailQuery } from '../hooks/use-boot-trail-query';
 import { diagnosticsKeys, useDiagnosticsApi } from '../hooks/use-diagnostics-api';
 import { BootReadinessFindings } from './boot-readiness-findings';
 import { BootTrailLine } from './boot-trail-line';
-import type { DiagnosticDevice } from './diagnostic-header-lines';
+import type { DiagnosticDevice } from './diagnostic-header-facts';
 
 const PXE_SOURCE_REASON: Record<NonNullable<DeviceBootTrail['pxeMacSource']>, string> = {
-  marker: 'chosen because the bridge recorded a boot for it',
+  marker: 'chosen because the zone controller recorded a boot for it',
   address: 'chosen because it holds an IP address',
   'name-order': 'chosen by interface name; no address and no boot recorded',
 };
@@ -22,11 +23,7 @@ export function pxeSourceReason(source: DeviceBootTrail['pxeMacSource']): string
 
 export function BootDiagnostics({ device }: { device: DiagnosticDevice }) {
   const api = useDiagnosticsApi();
-  const trailQuery = useQuery({
-    queryKey: diagnosticsKeys.bootTrail(device.id),
-    queryFn: () => api.bootTrail(device.id),
-    refetchInterval: ({ state }) => bootPollInterval(device.status, state.data?.bootExpected.expected ?? null),
-  });
+  const trailQuery = useBootTrailQuery(device);
   const trail = trailQuery.data ?? null;
   const bootExpected = trail === null ? null : trail.bootExpected.expected;
   const readinessQuery = useQuery({
@@ -45,8 +42,8 @@ export function BootDiagnostics({ device }: { device: DiagnosticDevice }) {
             Boot trail
           </CardTitle>
           <CardDescription>
-            The last PXE decision and the last iPXE chain hit the zone bridge recorded for {device.displayName}. Markers
-            live 7 days (PXE) and 24 hours (chain).
+            The last PXE decision and the last iPXE chain hit the zone controller recorded for {device.displayName}.
+            Markers live 7 days (PXE) and 24 hours (chain).
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3 text-sm">
@@ -83,12 +80,12 @@ export function BootDiagnostics({ device }: { device: DiagnosticDevice }) {
                 )}
               </dl>
               {trail.trail.chainDeviceMismatch && (
-                <p className="text-destructive">The bridge matched this MAC to another device.</p>
+                <p className="text-destructive">The zone controller matched this MAC to another device.</p>
               )}
               <p className="text-muted-foreground text-xs">
                 {trail.zoneId
                   ? `Read from zone ${trail.zoneId} by exact key.`
-                  : 'The device has no zone, so no bridge Redis was read.'}
+                  : 'The device has no zone, so no zone-controller Redis was read.'}
               </p>
             </>
           )}
@@ -111,7 +108,7 @@ export function BootDiagnostics({ device }: { device: DiagnosticDevice }) {
                 readiness={readiness}
                 error={readinessQuery.error}
                 bootExpected={bootExpected}
-                emptyText="No hub-side finding. The bridge's own startup checks are not visible here yet."
+                emptyText="No hub-side finding. The zone controller's own startup checks are not visible here yet."
                 forbiddenText="Not permitted to evaluate the prefix. The prefix checks need ipam:read; the boot trail still reads."
               />
               {readiness !== null && (

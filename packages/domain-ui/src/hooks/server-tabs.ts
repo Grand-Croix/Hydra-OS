@@ -19,13 +19,19 @@ export function tabHref(basePath: string, tab: ServerTab): string {
   return tab.segment === '' ? basePath : `${basePath}/${tab.segment}`;
 }
 
+/** The path below the base path without its outer slashes, or undefined when the path is not under it. */
+export function pathAfterBase(pathname: string, basePath: string): string | undefined {
+  if (!pathname.startsWith(basePath)) return undefined;
+  return pathname.slice(basePath.length).replace(/^\/+|\/+$/g, '');
+}
+
 export function activeTab<G extends string>(
   pathname: string,
   basePath: string,
   tabs: readonly ServerTab<G>[],
 ): ServerTab<G> | undefined {
-  if (!pathname.startsWith(basePath)) return undefined;
-  const rest = pathname.slice(basePath.length).replace(/^\/+|\/+$/g, '');
+  const rest = pathAfterBase(pathname, basePath);
+  if (rest === undefined) return undefined;
   const segment = rest.split('/')[0] ?? '';
   return tabs.find((tab) => tab.segment === segment);
 }

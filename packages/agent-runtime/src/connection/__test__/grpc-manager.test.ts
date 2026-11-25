@@ -34,7 +34,7 @@ describe('refreshHostsFile', () => {
     expect(out).toContain('# END BROKKR BRIDGE ENTRIES');
   });
 
-  it('preserves existing bridge entries during a partial update', async () => {
+  it('preserves existing zone controller entries during a partial update', async () => {
     await refreshHostsFile(
       [
         { ip: '10.0.0.231', hostname: 'bridge-1' },

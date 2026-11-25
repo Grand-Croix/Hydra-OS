@@ -1,0 +1,15 @@
+{
+  "//": "role-evidence is require()'d by the NestJS apps. The package is type:module, so this emit is CommonJS under dist/role-evidence (its own commonjs marker) instead of the ESM dist. See package.json build.",
+  "extends": "@repo/typescript-config/base.json",
+  "compilerOptions": {
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "outDir": "dist/role-evidence",
+    "rootDir": "src",
+    "declaration": true,
+    "declarationMap": true,
+    "incremental": false
+  },
+  "include": ["src/role-evidence.ts"],
+  "exclude": ["node_modules", "dist"]
+}

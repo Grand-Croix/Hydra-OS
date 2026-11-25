@@ -78,21 +78,21 @@ async function main(): Promise<void> {
       return;
     }
 
-    const bridges = await prisma.device.findMany({
+    const zctrls = await prisma.device.findMany({
       where: { zoneId: zone.id, role: DeviceRole.Bridge, status: DeviceStatus.ACTIVE, deletedAt: null },
       select: { id: true, name: true },
       orderBy: { name: 'asc' },
     });
-    if (bridges.length === 0) {
+    if (zctrls.length === 0) {
       throw new Error(
-        `No ACTIVE bridges found in zone ${zone.id} — run \`task up\` and wait for the spoke(s) to register.`,
+        `No ACTIVE zone controllers found in zone ${zone.id} — run \`task up\` and wait for the spoke(s) to register.`,
       );
     }
 
     const primaryPrefix = await findPrimaryPrefix(prisma, zone.id);
 
     const seeded: string[] = [];
-    for (const [index, bridge] of bridges.entries()) {
+    for (const [index, zctrl] of zctrls.entries()) {
       const address = deriveSeedAddress(primaryPrefix.cidr, SEED_HOST_BASE + index);
       const existing = await prisma.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM "IpAddress"
@@ -106,13 +106,13 @@ async function main(): Promise<void> {
           ON CONFLICT (id) DO UPDATE SET address = EXCLUDED.address,
             "organizationId" = EXCLUDED."organizationId", "deletedAt" = NULL, "updatedAt" = now()`;
       }
-      seeded.push(`${address} (for ${bridge.name})${existing.length > 0 ? ' — already existed, reused' : ''}`);
+      seeded.push(`${address} (for ${zctrl.name})${existing.length > 0 ? ' — already existed, reused' : ''}`);
     }
 
     process.stdout.write(
       `VRRP test inventory ready on ${primaryPrefix.cidr} (prefix ${primaryPrefix.id}, zone ${zone.id}):\n` +
         seeded.map((s) => `  ${s}\n`).join('') +
-        'Nothing is bound — attach a VIP to a bridge NIC via the hub UI (edit prefix → VRRP Virtual IP).\n',
+        'Nothing is bound — attach a VIP to a zone controller NIC via the hub UI (edit prefix → VRRP Virtual IP).\n',
     );
   } finally {
     await prisma.$disconnect();

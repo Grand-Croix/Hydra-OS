@@ -41,18 +41,18 @@ def generate() -> str:
         out.append(
             f"""INSERT INTO "Device" (
     id, name, status, role,
-    "zoneId", "networkType",
+    "zoneId", "egressType",
     "supplierId",
     architecture, "updatedAt"
 ) VALUES (
     {q(device_id)}, {q(name)}, 'ACTIVE'::"DeviceStatus", 'Server'::"DeviceRole",
-    {q(zone_id)}, {q(network_type)}::"DeviceNetworkType",
+    {q(zone_id)}, {q(network_type)}::"EgressType",
     {sup},
     {q(arch)}, NOW()
 )
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name,
-    "zoneId" = EXCLUDED."zoneId", "networkType" = EXCLUDED."networkType",
+    "zoneId" = EXCLUDED."zoneId", "egressType" = EXCLUDED."egressType",
     "supplierId" = EXCLUDED."supplierId",
     architecture = EXCLUDED.architecture,
     "updatedAt" = NOW();"""
@@ -109,9 +109,9 @@ WHERE "organizationId" = {org} AND address = {q(bmc_ip)}::inet;"""
         )
         out.append(
             f"""INSERT INTO "IpAddress"
-    (id, address, status, "organizationId", "interfaceId", "assignedObjectType", "assignedObjectId", "updatedAt")
+    (id, address, status, "organizationId", "interfaceId", "updatedAt")
 SELECT gen_random_uuid(), {q(bmc_ip)}::inet, 'ACTIVE'::"IpStatus", {org},
-    id, 'Interface'::"AssignedObjectType", id, NOW()
+    id, NOW()
 FROM "Interface" WHERE "deviceId" = {q(device_id)} AND name = 'IPMI';"""
         )
         out.append("")

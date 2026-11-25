@@ -29,7 +29,7 @@ describe('HealthSnapshotReader.read', () => {
     expect(redis.get).toHaveBeenCalledWith(`${ZONE}:device-health:${DEVICE}`);
   });
 
-  it('reads a snapshot from a bridge that predates the pxe link probe as not judged', async () => {
+  it('reads a snapshot from a zone controller that predates the pxe link probe as not judged', async () => {
     const { pxe_link_clean: _omitted, ...legacy } = snapshot;
     const { reader } = setup(JSON.stringify(legacy));
     await expect(reader.read(ZONE, DEVICE)).resolves.toEqual({ ...legacy, pxe_link_clean: null });

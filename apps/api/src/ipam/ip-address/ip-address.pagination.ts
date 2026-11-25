@@ -1,14 +1,12 @@
 import { createPaginationConfig } from '@repo/database/pagination';
 
 export const ipAddressPaginationConfig = createPaginationConfig<
-  'address' | 'status' | 'dnsName' | 'vrfId' | 'assignedObjectType' | 'assignedObjectId' | 'createdAt'
+  'address' | 'status' | 'dnsName' | 'vrfId' | 'createdAt'
 >({
   searchableFields: ['address', 'dnsName'],
   filterFields: {
     vrfId: 'vrfId',
     status: 'status',
-    assignedObjectType: 'assignedObjectType',
-    assignedObjectId: 'assignedObjectId',
   },
   sortableFields: {
     address: 'address',

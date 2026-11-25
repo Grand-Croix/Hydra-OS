@@ -10,6 +10,24 @@ function p2002(target: string | string[] | undefined) {
   });
 }
 
+function adapterP2002(index: string, field: string) {
+  return new Prisma.PrismaClientKnownRequestError(`Unique constraint failed on the fields: (\`"${field}"\`)`, {
+    code: 'P2002',
+    clientVersion: 'test',
+    meta: {
+      modelName: 'Zone',
+      driverAdapterError: {
+        cause: {
+          originalCode: '23505',
+          originalMessage: `duplicate key value violates unique constraint "${index}"`,
+          kind: 'UniqueConstraintViolation',
+          constraint: { fields: [`"${field}"`] },
+        },
+      },
+    },
+  });
+}
+
 describe('generateZoneId', () => {
   it('returns a uuid whose last 5 chars are the uuidSuffix', () => {
     const { id, uuidSuffix } = generateZoneId();
@@ -30,6 +48,14 @@ describe('isUuidSuffixConflict', () => {
 
   it('true for a P2002 whose target is a string mentioning uuidSuffix', () => {
     expect(isUuidSuffixConflict(p2002('Zone_uuidSuffix_key'))).toBe(true);
+  });
+
+  it('true for the pg driver adapter P2002 that names the uuidSuffix index', () => {
+    expect(isUuidSuffixConflict(adapterP2002('Zone_uuidSuffix_key', 'uuidSuffix'))).toBe(true);
+  });
+
+  it('false for the pg driver adapter P2002 of another unique index', () => {
+    expect(isUuidSuffixConflict(adapterP2002('Zone_name_key', 'name'))).toBe(false);
   });
 
   it('false for a P2002 on a different column (must not be retried)', () => {

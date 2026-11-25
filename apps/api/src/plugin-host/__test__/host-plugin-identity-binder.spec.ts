@@ -6,7 +6,9 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { AuthRepository } from '../../auth/auth.repo';
 import { AuthType } from '../../auth/identity-context';
+import { OperatorAudienceService } from '../../common/authz/operator-audience';
 import { DesignationOperatorPolicy } from '../../common/authz/operator-policy';
+import { NoStaffPolicy, type StaffCandidate, type StaffPolicy } from '../../common/authz/staff-policy';
 import { ContextService } from '../../common/context/context.service';
 import { PrismaClient } from '../../prisma/prisma.client';
 import { HostPluginIdentityBinder } from '../host-plugin-identity-binder';
@@ -43,7 +45,9 @@ function makeMember() {
   };
 }
 
-async function makeBinder(opts: { member?: ReturnType<typeof makeMember> | null; apiKeyOrgId?: string | null } = {}) {
+async function makeBinder(
+  opts: { member?: ReturnType<typeof makeMember> | null; apiKeyOrgId?: string | null; staffPolicy?: StaffPolicy } = {},
+) {
   const member = 'member' in opts ? opts.member : makeMember();
   const apiKeyOrgId = 'apiKeyOrgId' in opts ? opts.apiKeyOrgId : ORG_ID;
   const contextService = new ContextService(new DesignationOperatorPolicy());
@@ -72,9 +76,24 @@ async function makeBinder(opts: { member?: ReturnType<typeof makeMember> | null;
       { provide: AuthRepository, useValue: repo },
       { provide: PrismaClient, useValue: prisma },
       { provide: RbacResolverService, useValue: rbacResolver },
+      {
+        provide: OperatorAudienceService,
+        useValue: new OperatorAudienceService(
+          new DesignationOperatorPolicy(),
+          opts.staffPolicy ?? new NoStaffPolicy(),
+        ),
+      },
     ],
   }).compile();
-  return { binder: moduleRef.get(HostPluginIdentityBinder), repo, prisma, identitySetter, rbacResolver, moduleRef };
+  return {
+    binder: moduleRef.get(HostPluginIdentityBinder),
+    contextService,
+    repo,
+    prisma,
+    identitySetter,
+    rbacResolver,
+    moduleRef,
+  };
 }
 
 describe('HostPluginIdentityBinder', () => {
@@ -90,6 +109,41 @@ describe('HostPluginIdentityBinder', () => {
     expect(identity.user.id).toBe(USER_ID);
     expect(identity.apiKey.organizationId).toBe(ORG_ID);
     expect([...identity.permissions]).toEqual(['device:read']);
+  });
+
+  it('resolves the key with the operator audience of its organization', async () => {
+    const tenant = await makeBinder();
+    const operatorMember = makeMember();
+    operatorMember.organization.isInstanceOperator = true;
+    const operator = await makeBinder({ member: operatorMember });
+
+    await tenant.binder.bindVerifiedApiKey({ id: API_KEY_ID, referenceId: USER_ID, name: 'grafana' });
+    await operator.binder.bindVerifiedApiKey({ id: API_KEY_ID, referenceId: USER_ID, name: 'grafana' });
+
+    expect(tenant.rbacResolver.resolveEffectivePermissions).toHaveBeenCalledWith('role-member', {
+      operatorAudience: false,
+    });
+    expect(operator.rbacResolver.resolveEffectivePermissions).toHaveBeenCalledWith('role-member', {
+      operatorAudience: true,
+    });
+  });
+
+  it('hands the staff policy the hostname fact of the request context', async () => {
+    const isStaff = vi.fn((candidate: StaffCandidate) => candidate.onStaffHost);
+    const { binder, contextService } = await makeBinder({ staffPolicy: { staffOrganizationId: () => null, isStaff } });
+    const key = { id: API_KEY_ID, referenceId: USER_ID, name: 'grafana' };
+    const bindOn = (onStaffHost: boolean) =>
+      new Promise<void>((resolve, reject) => {
+        contextService.run({ requestId: 'r', onStaffHost }, () => {
+          binder.bindVerifiedApiKey(key).then(resolve, reject);
+        });
+      });
+
+    await bindOn(true);
+    await bindOn(false);
+
+    expect(isStaff).toHaveBeenNthCalledWith(1, expect.objectContaining({ authType: 'api-key', onStaffHost: true }));
+    expect(isStaff).toHaveBeenNthCalledWith(2, expect.objectContaining({ authType: 'api-key', onStaffHost: false }));
   });
 
   it('rejects a key with no server-assigned organization', async () => {

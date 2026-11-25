@@ -1,13 +1,14 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import type { PrefixDhcpConfig, UpdatePrefixDhcpConfig } from '@repo/api-client';
-import type { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
-import type { DhcpConfigRedisWriterService } from 'src/brokkr-bridge/dhcp/dhcp-config-redis-writer.service';
-import type { DhcpDerivationService } from 'src/brokkr-bridge/dhcp/dhcp-derivation.service';
-import type { DhcpLeaseReaderService } from 'src/brokkr-bridge/dhcp/dhcp-lease-reader.service';
-import type { DnsConfigPublisherService } from 'src/brokkr-bridge/dns/dns-config-publisher.service';
-import type { VrrpRedisWriterService } from 'src/brokkr-bridge/vrrp/vrrp-redis-writer.service';
 import type { ContextService } from 'src/common/context/context.service';
+import type { GatewayRepository } from 'src/ipam/gateway/gateway.repository';
 import type { LoggerService } from 'src/logger/logger.service';
+import type { DhcpConfigPublisherService } from 'src/zctrl/dhcp/dhcp-config-publisher.service';
+import type { DhcpConfigRedisWriterService } from 'src/zctrl/dhcp/dhcp-config-redis-writer.service';
+import type { DhcpDerivationService } from 'src/zctrl/dhcp/dhcp-derivation.service';
+import type { DhcpLeaseReaderService } from 'src/zctrl/dhcp/dhcp-lease-reader.service';
+import type { DnsConfigPublisherService } from 'src/zctrl/dns/dns-config-publisher.service';
+import type { VrrpRedisWriterService } from 'src/zctrl/vrrp/vrrp-redis-writer.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrefixRepository } from '../prefix.repository';
 import { PrefixService } from '../prefix.service';
@@ -20,6 +21,7 @@ const STORED_CONFIG: PrefixDhcpConfig = {
   dhcpProxyAllowedMacs: [],
   dhcpProxyPeerAuthoritative: false,
   dhcpRelayAgentIp: null,
+  gatewayIp: null,
 };
 
 describe('PrefixService DHCP config', () => {
@@ -30,7 +32,8 @@ describe('PrefixService DHCP config', () => {
     restore: vi.fn(),
     requireLiveZone: vi.fn().mockResolvedValue(undefined),
     getAssociatedPrefixId: vi.fn().mockResolvedValue(null),
-    loadDhcpServingAddresses: vi.fn().mockResolvedValue({ vipAddress: null, bridgeIps: [] }),
+    loadDhcpServingAddresses: vi.fn().mockResolvedValue({ vipAddress: null, zctrlIps: [] }),
+    resolvePrefixGatewayIp: vi.fn().mockResolvedValue(null),
   };
   const contextService = { requirePermission: vi.fn(), organizationId: 'org-1' };
   const vrrpWriter = { set: vi.fn(), clear: vi.fn() };
@@ -45,6 +48,7 @@ describe('PrefixService DHCP config', () => {
   const logger = { log: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const service = new PrefixService(
     repo as unknown as PrefixRepository,
+    {} as GatewayRepository,
     contextService as unknown as ContextService,
     vrrpWriter as unknown as VrrpRedisWriterService,
     dhcpWriter as unknown as DhcpConfigRedisWriterService,
@@ -83,7 +87,7 @@ describe('PrefixService DHCP config', () => {
       organizationId: 'org-1',
       vrfId: null,
     });
-    repo.loadDhcpServingAddresses.mockResolvedValue({ vipAddress: null, bridgeIps: [] });
+    repo.loadDhcpServingAddresses.mockResolvedValue({ vipAddress: null, zctrlIps: [] });
   });
 
   describe('getDhcpConfig', () => {
@@ -212,7 +216,7 @@ describe('PrefixService DHCP config', () => {
       await expect(service.updateDhcpConfig('prefix-1', input)).rejects.toThrow(BadRequestException);
     });
 
-    it('rejects reserved option code 43 (vendor encap — bridge PXE-manages it)', async () => {
+    it('rejects reserved option code 43 (vendor encap — zctrl PXE-manages it)', async () => {
       const input: UpdatePrefixDhcpConfig = {
         ...validInput,
         dhcpOptions: [{ code: 43, value: 'aa:bb' }],
@@ -222,7 +226,7 @@ describe('PrefixService DHCP config', () => {
       expect(error).toMatchObject({ message: expect.stringMatching(/option 43/) });
     });
 
-    it('rejects reserved option code 60 (vendor class — bridge PXE-manages it)', async () => {
+    it('rejects reserved option code 60 (vendor class — zctrl PXE-manages it)', async () => {
       const input: UpdatePrefixDhcpConfig = {
         ...validInput,
         dhcpOptions: [{ code: 60, value: 'PXEClient' }],
@@ -400,7 +404,7 @@ describe('PrefixService DHCP config', () => {
         organizationId: 'org-1',
         vrfId: null,
       });
-      repo.loadDhcpServingAddresses.mockResolvedValue({ vipAddress: '10.0.1.1', bridgeIps: [] });
+      repo.loadDhcpServingAddresses.mockResolvedValue({ vipAddress: '10.0.1.1', zctrlIps: [] });
 
       const result = await service.getDhcpServing('prefix-1');
 
@@ -414,10 +418,10 @@ describe('PrefixService DHCP config', () => {
       expect(result).toEqual({ nextServer: '10.0.1.1', dnsServers: ['10.0.1.1'] });
     });
 
-    it('returns bridge NIC IPs when no VIP is set — first as nextServer, all as dnsServers', async () => {
+    it('returns zctrl NIC IPs when no VIP is set — first as nextServer, all as dnsServers', async () => {
       repo.loadDhcpServingAddresses.mockResolvedValue({
         vipAddress: null,
-        bridgeIps: ['10.0.1.10', '10.0.1.11'],
+        zctrlIps: ['10.0.1.10', '10.0.1.11'],
       });
 
       const result = await service.getDhcpServing('prefix-1');
@@ -426,7 +430,7 @@ describe('PrefixService DHCP config', () => {
       expect(result).toEqual({ nextServer: '10.0.1.10', dnsServers: ['10.0.1.10', '10.0.1.11'] });
     });
 
-    it('falls through to bridge NIC serving when the VIP is stale (vrrpVipId set but repo resolves no VIP)', async () => {
+    it('falls through to zctrl NIC serving when the VIP is stale (vrrpVipId set but repo resolves no VIP)', async () => {
       repo.restore.mockResolvedValue({
         zoneId: 'zone-1',
         prefix: '10.0.1.0/24',
@@ -435,7 +439,7 @@ describe('PrefixService DHCP config', () => {
         organizationId: 'org-1',
         vrfId: null,
       });
-      repo.loadDhcpServingAddresses.mockResolvedValue({ vipAddress: null, bridgeIps: ['10.0.1.10'] });
+      repo.loadDhcpServingAddresses.mockResolvedValue({ vipAddress: null, zctrlIps: ['10.0.1.10'] });
 
       const result = await service.getDhcpServing('prefix-1');
 
@@ -445,8 +449,8 @@ describe('PrefixService DHCP config', () => {
       expect(result).toEqual({ nextServer: '10.0.1.10', dnsServers: ['10.0.1.10'] });
     });
 
-    it('returns null nextServer and empty dnsServers when no VIP and no bridge IPs', async () => {
-      repo.loadDhcpServingAddresses.mockResolvedValue({ vipAddress: null, bridgeIps: [] });
+    it('returns null nextServer and empty dnsServers when no VIP and no zctrl IPs', async () => {
+      repo.loadDhcpServingAddresses.mockResolvedValue({ vipAddress: null, zctrlIps: [] });
 
       const result = await service.getDhcpServing('prefix-1');
 
@@ -454,9 +458,9 @@ describe('PrefixService DHCP config', () => {
       expect(result).toEqual({ nextServer: null, dnsServers: [] });
     });
 
-    it('truncates dnsServers to the DHCP option-6 limit (63) when many bridge NICs exist', async () => {
+    it('truncates dnsServers to the DHCP option-6 limit (63) when many zctrl NICs exist', async () => {
       const manyIps = Array.from({ length: 70 }, (_, i) => `10.0.1.${i + 1}`);
-      repo.loadDhcpServingAddresses.mockResolvedValue({ vipAddress: null, bridgeIps: manyIps });
+      repo.loadDhcpServingAddresses.mockResolvedValue({ vipAddress: null, zctrlIps: manyIps });
 
       const result = await service.getDhcpServing('prefix-1');
 

@@ -1,9 +1,17 @@
 import type { DeviceCore } from '@repo/api-client';
-import { deviceModelHeight, deviceModelLabel, rackPlacementLabel } from '@repo/domain-ui/components/device-views';
-import { ChevronRight } from 'lucide-react';
+import {
+  deviceModelHeight,
+  deviceModelLabel,
+  rackFactTarget,
+  rackPlacementLabel,
+} from '@repo/domain-ui/components/device-views';
+import { rackFaceLabel, rackPositionLabel } from '@repo/domain-ui/components/rack-views';
+import { SummaryRow } from '@repo/ui/components/detail-section';
+import { FactCard } from '@repo/ui/components/fact-card';
+import { ChevronRight, MapPin } from 'lucide-react';
 import { Fragment, type ReactNode } from 'react';
 import { EmptyCell } from '~/components/empty-cell';
-import { EntityChip } from '~/components/entity-chip';
+import { EntityChip, EntityFact } from '~/components/entity-chip';
 import { SummaryChip } from '~/components/summary-chips';
 
 /** `Nvidia SN2201 · 1U` */
@@ -40,5 +48,66 @@ export function DeviceLocationPath({ device }: { device: Pick<DeviceCore, 'zone'
         </Fragment>
       ))}
     </span>
+  );
+}
+
+/** Model, Zone and Rack boxes for a detail header; the Rack box carries the position. */
+export function DeviceLocationFacts({
+  device,
+}: {
+  device: Pick<DeviceCore, 'deviceModel' | 'zone' | 'rackAssignment'>;
+}) {
+  const { deviceModel, zone, rackAssignment } = device;
+  return (
+    <>
+      <EntityFact
+        label="Model"
+        kind="deviceModel"
+        target={
+          deviceModel && {
+            id: deviceModel.id,
+            name: `${deviceModelLabel(deviceModel)} · ${deviceModelHeight(deviceModel)}`,
+          }
+        }
+      />
+      <EntityFact label="Zone" kind="zone" target={zone} />
+      <EntityFact label="Rack" kind="rack" target={rackFactTarget(rackAssignment)} />
+    </>
+  );
+}
+
+type IpRef = { id: string; address: string } | null;
+
+/** Primary IPv4 and OOB IP boxes, each linking to its IP address. */
+export function PrimaryIpFacts({ device }: { device: { primaryIp4: IpRef; oobIp: IpRef } }) {
+  const target = (ip: IpRef) => ip && { id: ip.id, name: ip.address };
+  return (
+    <>
+      <EntityFact label="Primary IPv4" kind="ipAddress" target={target(device.primaryIp4)} />
+      <EntityFact label="OOB IP" kind="ipAddress" target={target(device.oobIp)} />
+    </>
+  );
+}
+
+/** Overview card with Region, Zone, Rack, Position, Face and Supplier rows; an unracked device shows empty rack rows. */
+export function DeviceLocationCard({ device }: { device: Pick<DeviceCore, 'zone' | 'rackAssignment' | 'supplier'> }) {
+  const { rackAssignment } = device;
+  return (
+    <FactCard icon={MapPin} title="Location">
+      <SummaryRow label="Region">
+        <SummaryChip kind="region" summary={device.zone?.region ?? null} />
+      </SummaryRow>
+      <SummaryRow label="Zone">
+        <SummaryChip kind="zone" summary={device.zone} />
+      </SummaryRow>
+      <SummaryRow label="Rack">
+        {rackAssignment && <EntityChip kind="rack" id={rackAssignment.rack.id} label={rackAssignment.rack.name} />}
+      </SummaryRow>
+      <SummaryRow label="Position">{rackAssignment && rackPositionLabel(rackAssignment.position)}</SummaryRow>
+      <SummaryRow label="Face">{rackAssignment && rackFaceLabel(rackAssignment.face)}</SummaryRow>
+      <SummaryRow label="Supplier">
+        <SummaryChip kind="organization" summary={device.supplier} />
+      </SummaryRow>
+    </FactCard>
   );
 }

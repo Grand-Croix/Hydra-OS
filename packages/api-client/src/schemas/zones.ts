@@ -59,6 +59,7 @@ export const ZoneEastWestNetworkTypeSchema = zodEnumFromPrisma(ZoneEastWestNetwo
 export type { ZoneEastWestNetworkType };
 
 export const ZoneInfinibandPartitionManagerSchema = zodEnumFromPrisma(ZoneInfinibandPartitionManager);
+
 export type { ZoneInfinibandPartitionManager };
 
 export const ZoneContactSchema = z.object({
@@ -75,16 +76,21 @@ export const ZoneContactSchema = z.object({
 
 export type ZoneContact = z.infer<typeof ZoneContactSchema>;
 
-export const ZoneBridgeSchema = z.object({
-  id: z.string().describe('Device UUID of the bridge'),
-  name: z.string().describe('Display name of the bridge device'),
+export const ZoneControllerSchema = z.object({
+  id: z.string().describe('Device UUID of the zone controller'),
+  name: z.string().describe('Display name of the zone controller device'),
   online: z
     .boolean()
-    .describe('Whether the bridge is reporting live right now (recent Redis heartbeat); derived at read time'),
-  is_leader: z.boolean().describe('Whether this bridge currently holds zone leadership'),
+    .describe('Whether the zone controller is reporting live right now (recent Redis heartbeat); derived at read time'),
+  is_leader: z.boolean().describe('Whether this zone controller currently holds zone leadership'),
 });
 
-export type ZoneBridge = z.infer<typeof ZoneBridgeSchema>;
+export type ZoneController = z.infer<typeof ZoneControllerSchema>;
+
+/** @deprecated Use `ZoneControllerSchema`. */
+export const ZoneBridgeSchema = ZoneControllerSchema;
+/** @deprecated Use `ZoneController`. */
+export type ZoneBridge = ZoneController;
 
 export const ZoneSchema = z.object({
   id: z.string().describe('Unique identifier for the zone'),
@@ -100,7 +106,7 @@ export const ZoneSchema = z.object({
     .describe('Colocation the zone is attached to, with its facility; null when unattached'),
   primaryAddress: ZoneAddressSchema.nullable().describe('Primary physical address of the zone'),
   shippingAddress: ZoneAddressSchema.nullable().describe('Shipping address for the zone'),
-  bridges: z.array(ZoneBridgeSchema).describe('Bridge devices assigned to this zone'),
+  bridges: z.array(ZoneControllerSchema).describe('Zone controller devices assigned to this zone'),
   createdAt: z.coerce.date().describe('Timestamp when the zone was created'),
   updatedAt: z.coerce.date().describe('Timestamp when the zone was last updated'),
 });
@@ -276,7 +282,9 @@ export const ZoneVrrpPrefixSummarySchema = z.object({
     ),
   ifaceByBridge: z
     .record(z.string(), z.string())
-    .describe('Map of bridge device name to the NIC name the VIP binds on (empty object when no bindings exist)'),
+    .describe(
+      'Map of zone controller device name to the NIC name the VIP binds on (empty object when no bindings exist)',
+    ),
 });
 
 export type ZoneVrrpPrefixSummary = z.infer<typeof ZoneVrrpPrefixSummarySchema>;

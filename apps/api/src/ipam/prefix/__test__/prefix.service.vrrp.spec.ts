@@ -1,12 +1,13 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { IpamPrefix } from '@repo/api-client';
-import type { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
-import type { DhcpConfigRedisWriterService } from 'src/brokkr-bridge/dhcp/dhcp-config-redis-writer.service';
-import type { DhcpDerivationService } from 'src/brokkr-bridge/dhcp/dhcp-derivation.service';
-import type { DhcpLeaseReaderService } from 'src/brokkr-bridge/dhcp/dhcp-lease-reader.service';
-import { VrrpRedisWriterService } from 'src/brokkr-bridge/vrrp/vrrp-redis-writer.service';
 import { ContextService } from 'src/common/context/context.service';
+import { GatewayRepository } from 'src/ipam/gateway/gateway.repository';
 import { LoggerService } from 'src/logger/logger.service';
+import type { DhcpConfigPublisherService } from 'src/zctrl/dhcp/dhcp-config-publisher.service';
+import type { DhcpConfigRedisWriterService } from 'src/zctrl/dhcp/dhcp-config-redis-writer.service';
+import type { DhcpDerivationService } from 'src/zctrl/dhcp/dhcp-derivation.service';
+import type { DhcpLeaseReaderService } from 'src/zctrl/dhcp/dhcp-lease-reader.service';
+import { VrrpRedisWriterService } from 'src/zctrl/vrrp/vrrp-redis-writer.service';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrefixRepository } from '../prefix.repository';
 import { PrefixService } from '../prefix.service';
@@ -16,9 +17,9 @@ const ZONE_ID = '99999999-0000-0000-0000-000000000000';
 const NEW_ZONE_ID = '99999999-1111-1111-1111-111111111111';
 const VIP_ID = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const IFACE = 'eth0';
-const BRIDGE_ID = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
-const BINDINGS = [{ bridgeId: BRIDGE_ID, iface: IFACE }];
-const IFACE_BY_BRIDGE = { [BRIDGE_ID]: IFACE };
+const ZCTRL_ID = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+const BINDINGS = [{ bridgeId: ZCTRL_ID, iface: IFACE }];
+const IFACE_BY_ZCTRL = { [ZCTRL_ID]: IFACE };
 
 function makePrefix(overrides?: Partial<IpamPrefix>): IpamPrefix {
   return {
@@ -30,7 +31,6 @@ function makePrefix(overrides?: Partial<IpamPrefix>): IpamPrefix {
     vrfId: null,
     parentId: null,
     vlanId: null,
-    gatewayIpId: null,
     vrrpVipId: null,
     prefixRoleId: null,
     description: null,
@@ -52,7 +52,6 @@ describe('PrefixService VRRP VIP', () => {
     ensureVrf: vi.fn(),
     ensureZone: vi.fn(),
     ensurePrefixRole: vi.fn(),
-    ensureGateway: vi.fn(),
     requireLiveZone: vi.fn(),
     getDhcpConfig: vi.fn(),
     updateWithConflictGuard: vi.fn(),
@@ -60,12 +59,11 @@ describe('PrefixService VRRP VIP', () => {
     persistUnderLock: vi.fn(),
     composeVrrpVip: vi.fn(),
     listVrrpVipBearingPrefixIdsInZone: vi.fn(),
-    assertBridgesInZone: vi.fn(),
+    assertZctrlsInZone: vi.fn(),
     replacePrefixVrrpBindings: vi.fn(),
     listPrefixVrrpBindings: vi.fn(),
     getDnsOverride: vi.fn().mockResolvedValue({ serveDns: null, upstreamOverride: [] }),
-    syncGatewayRecordOnSet: vi.fn(),
-    syncGatewayRecordOnClear: vi.fn(),
+    validatePrefixGatewayRequest: vi.fn().mockResolvedValue({ valid: true }),
     autoEnableAuthoritativeDhcp: vi.fn(),
   };
   const contextService = { requirePermission: vi.fn(), organizationId: 'org-1' };
@@ -79,8 +77,10 @@ describe('PrefixService VRRP VIP', () => {
     clearPrefixDnsOverride: vi.fn().mockResolvedValue(undefined),
   };
   const logger = { log: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const gatewayRepo = { upsertForPrefix: vi.fn(), deletePrimaryForPrefix: vi.fn() };
   const service = new PrefixService(
     repo as unknown as PrefixRepository,
+    gatewayRepo as unknown as GatewayRepository,
     contextService as unknown as ContextService,
     vrrpWriter as unknown as VrrpRedisWriterService,
     dhcpWriter as unknown as DhcpConfigRedisWriterService,
@@ -109,12 +109,10 @@ describe('PrefixService VRRP VIP', () => {
     });
     repo.updateWithConflictGuard.mockImplementation(async (entity) => entity.state as IpamPrefix);
     repo.save.mockImplementation(async (entity) => entity.state as IpamPrefix);
-    repo.syncGatewayRecordOnSet.mockResolvedValue({ action: 'created', customRowPreserved: false });
-    repo.syncGatewayRecordOnClear.mockResolvedValue({ action: 'removed', customRowPreserved: false });
     repo.autoEnableAuthoritativeDhcp.mockResolvedValue('already-configured');
-    repo.composeVrrpVip.mockResolvedValue({ vip: '10.0.1.1/24', ifaceByBridge: IFACE_BY_BRIDGE, garpCount: 5 });
+    repo.composeVrrpVip.mockResolvedValue({ vip: '10.0.1.1/24', ifaceByBridge: IFACE_BY_ZCTRL, garpCount: 5 });
     repo.listVrrpVipBearingPrefixIdsInZone.mockResolvedValue([]);
-    repo.assertBridgesInZone.mockResolvedValue(undefined);
+    repo.assertZctrlsInZone.mockResolvedValue(undefined);
     repo.replacePrefixVrrpBindings.mockResolvedValue(undefined);
     vrrpWriter.set.mockResolvedValue({ written: true });
     vrrpWriter.clear.mockResolvedValue(undefined);
@@ -133,7 +131,7 @@ describe('PrefixService VRRP VIP', () => {
     expect(repo.updateWithConflictGuard).toHaveBeenCalled();
     expect(repo.updateWithConflictGuard.mock.calls[0][2]).toBe(false);
     expect(repo.composeVrrpVip).toHaveBeenCalledWith(PREFIX_ID);
-    expect(vrrpWriter.set).toHaveBeenCalledWith(ZONE_ID, PREFIX_ID, '10.0.1.1/24', IFACE_BY_BRIDGE, 5);
+    expect(vrrpWriter.set).toHaveBeenCalledWith(ZONE_ID, PREFIX_ID, '10.0.1.1/24', IFACE_BY_ZCTRL, 5);
   });
 
   it('set: rejects before any repo access or Redis write when the permission gate throws', async () => {
@@ -152,8 +150,8 @@ describe('PrefixService VRRP VIP', () => {
 
     await service.setPrefixVrrpVip(PREFIX_ID, VIP_ID, BINDINGS);
 
-    expect(vrrpWriter.set).toHaveBeenCalledWith(NEW_ZONE_ID, PREFIX_ID, '10.0.1.1/24', IFACE_BY_BRIDGE, 5);
-    expect(vrrpWriter.set).not.toHaveBeenCalledWith(ZONE_ID, PREFIX_ID, '10.0.1.1/24', IFACE_BY_BRIDGE, 5);
+    expect(vrrpWriter.set).toHaveBeenCalledWith(NEW_ZONE_ID, PREFIX_ID, '10.0.1.1/24', IFACE_BY_ZCTRL, 5);
+    expect(vrrpWriter.set).not.toHaveBeenCalledWith(ZONE_ID, PREFIX_ID, '10.0.1.1/24', IFACE_BY_ZCTRL, 5);
   });
 
   it('set: skips the publish when the committed row has no zone (concurrent zone-clear)', async () => {
@@ -191,12 +189,12 @@ describe('PrefixService VRRP VIP', () => {
       if (afterSave) await afterSave(committed, {} as never);
       return committed;
     });
-    repo.assertBridgesInZone
+    repo.assertZctrlsInZone
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new BadRequestException('wrong zone'));
 
     await expect(service.setPrefixVrrpVip(PREFIX_ID, VIP_ID, BINDINGS)).rejects.toThrow(BadRequestException);
-    expect(repo.assertBridgesInZone).toHaveBeenCalledWith(NEW_ZONE_ID, expect.any(Array));
+    expect(repo.assertZctrlsInZone).toHaveBeenCalledWith(NEW_ZONE_ID, expect.any(Array));
     expect(repo.replacePrefixVrrpBindings).not.toHaveBeenCalled();
   });
 
@@ -211,8 +209,8 @@ describe('PrefixService VRRP VIP', () => {
   it('set: rejects duplicate bridgeIds with a 400 before any binding write', async () => {
     repo.restore.mockResolvedValue(makePrefix());
     const dupBindings = [
-      { bridgeId: BRIDGE_ID, iface: 'eth0' },
-      { bridgeId: BRIDGE_ID, iface: 'eth1' },
+      { bridgeId: ZCTRL_ID, iface: 'eth0' },
+      { bridgeId: ZCTRL_ID, iface: 'eth1' },
     ];
 
     await expect(service.setPrefixVrrpVip(PREFIX_ID, VIP_ID, dupBindings)).rejects.toThrow(BadRequestException);
@@ -337,7 +335,7 @@ describe('PrefixService VRRP VIP', () => {
 
     await service.updatePrefix(PREFIX_ID, { zoneId: NEW_ZONE_ID });
 
-    expect(vrrpWriter.set).toHaveBeenCalledWith(NEW_ZONE_ID, PREFIX_ID, '10.0.1.1/24', IFACE_BY_BRIDGE, 5);
+    expect(vrrpWriter.set).toHaveBeenCalledWith(NEW_ZONE_ID, PREFIX_ID, '10.0.1.1/24', IFACE_BY_ZCTRL, 5);
     expect(vrrpWriter.clear).toHaveBeenCalledWith(ZONE_ID, PREFIX_ID);
     expect(vrrpWriter.set.mock.invocationCallOrder[0]).toBeLessThan(vrrpWriter.clear.mock.invocationCallOrder[0]);
   });
@@ -347,7 +345,7 @@ describe('PrefixService VRRP VIP', () => {
     vrrpWriter.set.mockRejectedValue(new Error('redis down'));
 
     await service.updatePrefix(PREFIX_ID, { zoneId: NEW_ZONE_ID });
-    expect(vrrpWriter.set).toHaveBeenCalledWith(NEW_ZONE_ID, PREFIX_ID, '10.0.1.1/24', IFACE_BY_BRIDGE, 5);
+    expect(vrrpWriter.set).toHaveBeenCalledWith(NEW_ZONE_ID, PREFIX_ID, '10.0.1.1/24', IFACE_BY_ZCTRL, 5);
     expect(vrrpWriter.clear).not.toHaveBeenCalled();
   });
 
@@ -358,7 +356,7 @@ describe('PrefixService VRRP VIP', () => {
     await service.updatePrefix(PREFIX_ID, { zoneId: NEW_ZONE_ID });
 
     expect(vrrpWriter.clear).toHaveBeenCalledWith(ZONE_ID, PREFIX_ID);
-    expect(vrrpWriter.set).toHaveBeenCalledWith(NEW_ZONE_ID, PREFIX_ID, '10.0.1.1/24', IFACE_BY_BRIDGE, 5);
+    expect(vrrpWriter.set).toHaveBeenCalledWith(NEW_ZONE_ID, PREFIX_ID, '10.0.1.1/24', IFACE_BY_ZCTRL, 5);
   });
 
   it('updatePrefix: no relocation when the prefix carries no VIP', async () => {
@@ -379,7 +377,7 @@ describe('PrefixService VRRP VIP', () => {
     expect(vrrpWriter.set).not.toHaveBeenCalled();
   });
 
-  it('updatePrefix: a zone move on a VIP-bearing prefix clears the now-stale per-bridge bindings', async () => {
+  it('updatePrefix: a zone move on a VIP-bearing prefix clears the now-stale per-zctrl bindings', async () => {
     repo.restore.mockResolvedValue(makePrefix({ vrrpVipId: VIP_ID, zoneId: ZONE_ID }));
     repo.updateWithConflictGuard.mockImplementationOnce(async (entity, before, vrfChanged, afterSave) => {
       const updated = makePrefix({ vrrpVipId: VIP_ID, zoneId: NEW_ZONE_ID });
@@ -469,7 +467,7 @@ describe('PrefixService VRRP VIP', () => {
     expect(vrrpWriter.set).not.toHaveBeenCalled();
   });
 
-  it('archive: clears the per-bridge bindings in-tx and withdraws the VIP atom post-commit', async () => {
+  it('archive: clears the per-zctrl bindings in-tx and withdraws the VIP atom post-commit', async () => {
     repo.restore.mockResolvedValue(makePrefix({ vrrpVipId: VIP_ID, zoneId: ZONE_ID }));
 
     await service.archivePrefix(PREFIX_ID);
@@ -635,15 +633,6 @@ describe('PrefixService VRRP VIP', () => {
     dhcpPublisher.republishOne.mockResolvedValue(true);
 
     await service.updatePrefix(PREFIX_ID, { vrfId: 'vrf-new' } as never);
-
-    expect(dhcpPublisher.republishOne).toHaveBeenCalledWith(PREFIX_ID, expect.any(Function));
-  });
-
-  it('updatePrefix: gatewayIpId change (no zone change) republishes DHCP atom', async () => {
-    repo.restore.mockResolvedValue(makePrefix({ gatewayIpId: null, zoneId: ZONE_ID }));
-    dhcpPublisher.republishOne.mockResolvedValue(true);
-
-    await service.updatePrefix(PREFIX_ID, { gatewayIpId: 'gw-ip-1' } as never);
 
     expect(dhcpPublisher.republishOne).toHaveBeenCalledWith(PREFIX_ID, expect.any(Function));
   });

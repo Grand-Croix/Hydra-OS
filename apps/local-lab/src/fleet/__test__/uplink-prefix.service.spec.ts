@@ -45,6 +45,7 @@ const config = (over: Record<string, unknown> = {}) => ({
   dhcpProxyAllowedMacs: [],
   dhcpProxyPeerAuthoritative: false,
   dhcpRelayAgentIp: null,
+  gatewayIp: null,
   ...over,
 });
 

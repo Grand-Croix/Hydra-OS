@@ -3,6 +3,7 @@ import { contract } from '@repo/api-client';
 import { TsRestHandler, tsRestHandler } from '@ts-rest/nest';
 import { AuditAction } from 'src/event-log/audit-action.decorator';
 import { OrganizationRolesService } from './organization-roles.service';
+import { roleUpdateActionKey } from './role-update-event';
 
 @Controller()
 export class OrganizationRolesController {
@@ -52,11 +53,11 @@ export class OrganizationRolesController {
     });
   }
 
-  @AuditAction({ actionKey: 'role.permissions-changed', resource: 'role', action: 'permissions-changed' })
+  @AuditAction({ actionKey: roleUpdateActionKey, resource: 'role', action: 'update' })
   @TsRestHandler(contract.updateRolePermissions)
   async updateRolePermissions() {
     return tsRestHandler(contract.updateRolePermissions, async ({ params, body }) => {
-      const role = await this.organizationRolesService.updatePermissions(params.roleId, body.permissions);
+      const role = await this.organizationRolesService.update(params.roleId, body);
       return { status: 200 as const, body: role };
     });
   }

@@ -104,5 +104,5 @@ export function getAuthenticatedMcpClient(): CliApiClient {
     return createMcpClient(baseUrl, { apiKey: configApiKey });
   }
 
-  throw new Error('Not authenticated. Set BROKKR_API_KEY env var or run: brokkr login');
+  throw new Error('Not authenticated. Set HYDRAOS_API_KEY env var or run: brokkr login');
 }

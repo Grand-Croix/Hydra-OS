@@ -1,11 +1,11 @@
 import { Toaster } from '@repo/ui/components/sonner';
-import { LogoMark } from '@repo/ui/logo';
 import { ThemeProvider } from '@repo/ui/theme-provider';
 import { TanStackDevtools } from '@tanstack/react-devtools';
 import type { QueryClient } from '@tanstack/react-query';
 import { createRootRouteWithContext, Outlet } from '@tanstack/react-router';
 import { NotFound } from '~/components/not-found';
 import { RouteError } from '~/components/route-error';
+import { BRAND } from '~/lib/branding';
 
 export interface RouterContext {
   queryClient: QueryClient;
@@ -30,7 +30,7 @@ function RootComponent() {
 function DevtoolsTrigger() {
   return (
     <span className="border-border bg-bg-secondary flex size-9 items-center justify-center rounded-md border opacity-50 shadow-sm transition-opacity hover:opacity-100">
-      <LogoMark className="h-5 w-auto" />
+      <BRAND.LogoMark className="h-5 w-auto" />
     </span>
   );
 }

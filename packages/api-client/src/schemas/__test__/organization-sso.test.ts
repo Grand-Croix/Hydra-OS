@@ -70,6 +70,62 @@ describe('UpsertOrganizationSsoProviderRequestSchema clientSecret', () => {
   });
 });
 
+describe('UpsertOrganizationSsoProviderRequestSchema exactDomain and defaultRoleId', () => {
+  it('accepts a body with neither exactDomain nor defaultRoleId', () => {
+    const parsed = UpsertOrganizationSsoProviderRequestSchema.parse(baseUpsert);
+    expect('exactDomain' in parsed).toBe(false);
+    expect('defaultRoleId' in parsed).toBe(false);
+  });
+
+  it('accepts exactDomain true and a null defaultRoleId', () => {
+    const parsed = UpsertOrganizationSsoProviderRequestSchema.parse({
+      ...baseUpsert,
+      exactDomain: true,
+      defaultRoleId: null,
+    });
+    expect(parsed).toMatchObject({ exactDomain: true, defaultRoleId: null });
+  });
+
+  it('accepts a defaultRoleId', () => {
+    const parsed = UpsertOrganizationSsoProviderRequestSchema.parse({ ...baseUpsert, defaultRoleId: 'role-1' });
+    expect(parsed.defaultRoleId).toBe('role-1');
+  });
+
+  it('rejects an empty defaultRoleId', () => {
+    expect(UpsertOrganizationSsoProviderRequestSchema.safeParse({ ...baseUpsert, defaultRoleId: '' }).success).toBe(
+      false,
+    );
+  });
+
+  it('accepts a body with none of the three strict fields', () => {
+    const parsed = UpsertOrganizationSsoProviderRequestSchema.parse(baseUpsert);
+    expect('strict' in parsed).toBe(false);
+    expect('breakGlassUserId' in parsed).toBe(false);
+    expect('demoteOnMissingClaim' in parsed).toBe(false);
+  });
+
+  it('accepts strict, a break-glass id and demoteOnMissingClaim', () => {
+    const parsed = UpsertOrganizationSsoProviderRequestSchema.parse({
+      ...baseUpsert,
+      strict: true,
+      breakGlassUserId: 'user-9',
+      demoteOnMissingClaim: true,
+    });
+    expect(parsed).toMatchObject({ strict: true, breakGlassUserId: 'user-9', demoteOnMissingClaim: true });
+  });
+
+  it('accepts a null breakGlassUserId', () => {
+    const parsed = UpsertOrganizationSsoProviderRequestSchema.parse({ ...baseUpsert, breakGlassUserId: null });
+    expect(parsed.breakGlassUserId).toBeNull();
+  });
+
+  it('rejects an empty breakGlassUserId', () => {
+    expect(
+      UpsertOrganizationSsoProviderRequestSchema.safeParse({ ...baseUpsert, breakGlassUserId: '' }).success,
+    ).toBe(false);
+  });
+});
+
 describe('CheckSsoDomainResponseSchema', () => {
   it.each([true, false])('round-trips ssoAvailable=%s', (ssoAvailable) => {
     const parsed = CheckSsoDomainResponseSchema.parse({ ssoAvailable });
@@ -82,27 +138,63 @@ describe('CheckSsoDomainResponseSchema', () => {
 });
 
 describe('OrganizationSsoProviderSchema', () => {
+  const providerResponse = {
+    providerId: 'org-1',
+    issuer: 'https://idp.example.com',
+    domain: 'example.com',
+    exactDomain: false,
+    clientId: 'client-1',
+    enabled: true,
+    required: false,
+    rolesClaimName: null,
+    defaultRoleId: null,
+    strict: false,
+    breakGlassUserId: null,
+    demoteOnMissingClaim: false,
+    domainVerification: {
+      status: 'verified',
+      recordName: '_hydraos-sso.example.com',
+      recordValue: 'hydraos-sso-verification=abc',
+      verifiedAt: '2026-01-01T00:00:00.000Z',
+    },
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-02T00:00:00.000Z',
+  };
+
   it('coerces ISO date strings for createdAt and updatedAt', () => {
-    const parsed = OrganizationSsoProviderSchema.parse({
-      providerId: 'org-1',
-      issuer: 'https://idp.example.com',
-      domain: 'example.com',
-      clientId: 'client-1',
-      enabled: true,
-      required: false,
-      rolesClaimName: null,
-      domainVerification: {
-        status: 'verified',
-        recordName: '_hydraos-sso.example.com',
-        recordValue: 'hydraos-sso-verification=abc',
-        verifiedAt: '2026-01-01T00:00:00.000Z',
-      },
-      createdAt: '2026-01-01T00:00:00.000Z',
-      updatedAt: '2026-01-02T00:00:00.000Z',
-    });
+    const parsed = OrganizationSsoProviderSchema.parse(providerResponse);
     expect(parsed.createdAt).toBeInstanceOf(Date);
     expect(parsed.updatedAt).toBeInstanceOf(Date);
     expect(parsed.domainVerification.verifiedAt).toBeInstanceOf(Date);
+  });
+
+  it('requires exactDomain and defaultRoleId in the provider response', () => {
+    const { exactDomain: _exactDomain, ...withoutExactDomain } = providerResponse;
+    const { defaultRoleId: _defaultRoleId, ...withoutDefaultRoleId } = providerResponse;
+    expect(OrganizationSsoProviderSchema.safeParse(withoutExactDomain).success).toBe(false);
+    expect(OrganizationSsoProviderSchema.safeParse(withoutDefaultRoleId).success).toBe(false);
+    expect(
+      OrganizationSsoProviderSchema.parse({ ...providerResponse, exactDomain: true, defaultRoleId: 'role-1' }),
+    ).toMatchObject({ exactDomain: true, defaultRoleId: 'role-1' });
+  });
+
+  it.each(['strict', 'breakGlassUserId', 'demoteOnMissingClaim'] as const)(
+    'requires %s in the provider response',
+    (field) => {
+      const { [field]: _omitted, ...withoutField } = providerResponse;
+      expect(OrganizationSsoProviderSchema.safeParse(withoutField).success).toBe(false);
+    },
+  );
+
+  it('returns the three strict values', () => {
+    expect(
+      OrganizationSsoProviderSchema.parse({
+        ...providerResponse,
+        strict: true,
+        breakGlassUserId: 'user-9',
+        demoteOnMissingClaim: true,
+      }),
+    ).toMatchObject({ strict: true, breakGlassUserId: 'user-9', demoteOnMissingClaim: true });
   });
 
   it('rejects an unknown verification status', () => {

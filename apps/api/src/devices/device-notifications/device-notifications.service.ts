@@ -5,6 +5,7 @@ import { Deployment, DeploymentLifecycleActionType, DeviceRole, JobType } from '
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { EmailService } from 'src/email/email.service';
+import { readEventDevice } from 'src/events/event-device';
 import { LoggerService } from 'src/logger/logger.service';
 import type { TransitionCause } from '../device-status-effects/transition-cause';
 import { StatusTransitionType } from '../device-status-effects/transitions';
@@ -158,6 +159,7 @@ export class DeviceNotificationsService {
               },
             }
           : null,
+        device: await readEventDevice(deviceId),
       });
 
       this.logger.log(`Emitted device.failed for device: ${deviceId}`);

@@ -1,7 +1,6 @@
-import { ASCII_LOGOS } from '@repo/ui/ascii-art';
 import { cn } from '@repo/ui/utils';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { BRAND_NAME, COMPANY_NAME } from '~/lib/branding';
+import { BRAND_ASCII, BRAND_NAME, BRAND_SLUG, COMPANY_NAME } from '~/lib/branding';
 
 const LOGO_COLORS = [
   'text-accent',
@@ -46,10 +45,10 @@ function kernelLine(timestamp: string, message: string, hasOk?: boolean, color?:
 }
 
 function buildLines(logoIndex: number): ReactNode[] {
-  const logo = ASCII_LOGOS[logoIndex];
+  const logo = BRAND_ASCII[logoIndex];
   const logoLines = logo.split('\n');
 
-  const k = BRAND_NAME.toLowerCase();
+  const k = BRAND_SLUG;
 
   const lines: ReactNode[] = [
     kernelLine(ts(0.0), `${BRAND_NAME} Kernel 2.0.0-gpu (x86_64) #42 SMP`),
@@ -111,7 +110,7 @@ export function LinuxBootScreen() {
   const [visibleCount, setVisibleCount] = useState(BATCH_SIZE);
   const genRef = useRef(0);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const logoIndex = useMemo(() => Math.floor(Math.random() * ASCII_LOGOS.length), []);
+  const logoIndex = useMemo(() => Math.floor(Math.random() * BRAND_ASCII.length), []);
   const allLines = useMemo(() => buildLines(logoIndex), [logoIndex]);
 
   useEffect(() => {

@@ -1,11 +1,11 @@
 import type { AuthSubject, BootstrapSubject } from '../auth-subject';
 import type { SessionHandle } from '../registry/connection-registry.types';
 import type {
-  BridgeEndpoint,
-  BridgeSnapshot,
   HostsEntry,
   PeerAnchorPort,
   PeerHostsResult,
+  ZctrlSnapshot,
+  ZoneControllerTopologyEndpoint,
 } from '../topology/topology-types';
 
 export type { PeerAnchorPort };
@@ -67,6 +67,7 @@ export interface AgentRegistrationRequest {
   readiness: number;
   // proto3 optional: absent (not false) when the agent does not track it.
   nomadCertsPresent?: boolean;
+  netbirdConnected?: boolean;
 }
 
 export interface OperationErrorWire {
@@ -146,8 +147,8 @@ export interface ConsoleFrameEnvelopeMsg {
   frame: Uint8Array;
 }
 
-// Hub-supplied relay for ConsoleStream. The servicer has already authenticated the bridge
-// subject; the port owns HELLO validation, session rendezvous and the lifetime of the duplex.
+// Hub-supplied relay for ConsoleStream. The servicer has already authenticated the zone
+// controller subject; the port owns HELLO validation, session rendezvous and duplex lifetime.
 export interface ConsoleStreamPort {
   attach(args: {
     bridgeId: string;
@@ -227,31 +228,37 @@ export interface AgentUpgradeServicePort {
   }): Promise<void>;
 }
 
-export interface BridgeRegistryReaderPort {
-  getAllBridgeHostnames(): Promise<readonly string[]>;
-  getBridgeRegistrySnapshot(): Promise<BridgeSnapshot>;
+// Member names are part of the port the spoke implements; both ends moved with the app rename.
+export interface ZctrlRegistryReaderPort {
+  getAllZctrlHostnames(): Promise<readonly string[]>;
+  getZctrlRegistrySnapshot(): Promise<ZctrlSnapshot>;
 }
 
-export type BuildEndpointsFn = (hostnames: Iterable<string>, port: number) => readonly BridgeEndpoint[];
+/** @deprecated Use `ZctrlRegistryReaderPort`. */
+export type BridgeRegistryReaderPort = ZctrlRegistryReaderPort;
 
-// Subnet matching is app policy (bridge-network); the servicer receives it as a function and
+export type BuildEndpointsFn = (hostnames: Iterable<string>, port: number) => readonly ZoneControllerTopologyEndpoint[];
+
+// Subnet matching is app policy (zctrl-network); the servicer receives it as a function and
 // hands it the injected anchor resolver so routed peers can fall back to a live-interface anchor.
 export type HostsEntriesForPeerFn = (
   peerIp: string | null,
-  snapshot: BridgeSnapshot,
+  snapshot: ZctrlSnapshot,
   anchorResolver: PeerAnchorPort,
 ) => Promise<PeerHostsResult>;
 
 export type MaybeEnqueueCollectionFn = (deviceId: string) => Promise<void>;
 
 // Fired (fire-and-forget) once OpenSession has registered the session — the dispatch-on-connect
-// seam. deviceId is the registry identity: the device UUID, or the bridge UUID for 'bridge' subjects.
+// seam. deviceId is the registry identity: the device UUID, or the zone controller UUID for
+// 'bridge' subjects.
 export interface SessionLiveEvent {
   deviceId: string;
   subjectKind: AuthSubject['kind'];
   agentVersion: string;
   /** Agent-reported presence of its Nomad mTLS files; undefined when the agent did not say. */
   nomadCertsPresent?: boolean;
+  netbirdConnected?: boolean;
 }
 
 export type OnSessionLiveFn = (event: SessionLiveEvent) => Promise<void>;
@@ -308,18 +315,20 @@ export interface TraceRelayPort {
   forward(otlpTraces: Uint8Array): Promise<void>;
 }
 
+// Dep property names (`zctrlRegistryReader`) are filled by the apps.
+
 export interface AgentServicerDeps {
   registry: ConnectionRegistryPort;
   publisher: ResultPublisherPort;
   tokenService: AgentTokenServicePort;
   upgradeService: AgentUpgradeServicePort;
   authContext: AuthContextPort;
-  bridgeRegistryReader: BridgeRegistryReaderPort;
+  zctrlRegistryReader: ZctrlRegistryReaderPort;
   peerAnchorResolver: PeerAnchorPort;
   buildEndpoints: BuildEndpointsFn;
   hostsEntriesForPeer: HostsEntriesForPeerFn;
   maybeEnqueueCollectionOnRegister: MaybeEnqueueCollectionFn;
-  // Optional dispatch-on-connect seam; hosts without one (the per-zone bridge app) omit it.
+  // Optional dispatch-on-connect seam; hosts without one (the per-zone zone controller app) omit it.
   onSessionLive?: OnSessionLiveFn;
   recordLiveSession: LiveSessionRecorderPort;
   results: ResultsAdapterPort;
@@ -331,16 +340,16 @@ export interface AgentServicerDeps {
   readFile: ReadFileFn;
   logger: AgentServicerLogger;
   traceRelay: TraceRelayPort;
-  // Optional: hosts without a console relay (the per-zone bridge app) omit it; ConsoleStream then
-  // answers UNIMPLEMENTED after the bearer check.
+  // Optional: hosts without a console relay (the per-zone zone controller app) omit it;
+  // ConsoleStream then answers UNIMPLEMENTED after the bearer check.
   consoleStream?: ConsoleStreamPort;
   buildSessionAcceptedMessage(args: {
     bridgeId: string;
-    topology: readonly BridgeEndpoint[];
+    topology: readonly ZoneControllerTopologyEndpoint[];
     agentVersion: string;
   }): unknown;
   buildTopologyUpdateMessage(args: {
-    bridges: readonly BridgeEndpoint[];
+    bridges: readonly ZoneControllerTopologyEndpoint[];
     hostsEntries: readonly HostsEntry[];
   }): unknown;
   buildBundleChunk(args: { data: Uint8Array }): unknown;

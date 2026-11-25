@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const NetplanPhaseSchema = z
   .enum(['live', 'deploy'])
   .describe(
-    'Which network config to render. `live` is the in-rescue/discovery config bridges apply before the target OS boots; `deploy` is the post-provision config baked into the target OS image. Most callers want `live`.',
+    'Which network config to render. `live` is the in-rescue/discovery config zone controllers apply before the target OS boots; `deploy` is the post-provision config baked into the target OS image. Most callers want `live`.',
   );
 
 export type NetplanPhase = z.infer<typeof NetplanPhaseSchema>;

@@ -1,7 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { DeviceSecretActorType, DeviceSecretKind, DeviceSecretPurpose, ZoneSecretPurpose } from '@repo/database';
+import { DeviceSecretActorType, DeviceSecretKind, DeviceSecretPurpose } from '@repo/database';
+import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { ConfigAtomWriter, TTL_DEVICE_SECRET_SECONDS, deviceSecret } from 'src/common/redis';
-import { ZoneSecretService } from 'src/zone-secret/zone-secret.service';
+import { MonitoringEventsService } from 'src/zctrl/telegraf/monitoring-events.service';
 import { Mock, vi } from 'vitest';
 import { DeviceSecretAtomPublisher } from '../device-secret-atom-publisher.service';
 import { DeviceSecretAtomSchema } from '../device-secret-atom.schema';
@@ -12,7 +13,7 @@ const DEVICE_UUID = '11111111-2222-3333-4444-555555555555';
 const ZONE_UUID = '22222222-3333-4444-5555-666666666666';
 const KEY_UUID = '33333333-4444-5555-6666-777777777777';
 const REQUEST_UUID = '44444444-5555-6666-7777-888888888888';
-const BRIDGE_ACTOR = { type: DeviceSecretActorType.BRIDGE, id: 'bridge-a' };
+const ZCTRL_ACTOR = { type: DeviceSecretActorType.BRIDGE, id: 'zctrl-a' };
 
 function sealedFixture(overrides: Partial<SealedSecretEnvelope> = {}): SealedSecretEnvelope {
   return {
@@ -32,24 +33,27 @@ function sealedFixture(overrides: Partial<SealedSecretEnvelope> = {}): SealedSec
 describe('DeviceSecretAtomPublisher', () => {
   let service: DeviceSecretAtomPublisher;
   let getCurrentSealedByKind: Mock;
-  let hasLiveSecret: Mock;
-  let getSnmpDefaultFor: Mock;
+  let markDirty: Mock;
+  let deleteKeys: Mock;
   let writeAtomJson: Mock;
   let delKey: Mock;
+  let devicesChanged: Mock;
 
   beforeEach(async () => {
     getCurrentSealedByKind = vi.fn();
-    hasLiveSecret = vi.fn().mockResolvedValue(false);
-    getSnmpDefaultFor = vi.fn().mockResolvedValue(null);
+    markDirty = vi.fn();
+    deleteKeys = vi.fn().mockResolvedValue(undefined);
     writeAtomJson = vi.fn().mockResolvedValue({ written: true });
     delKey = vi.fn().mockResolvedValue(undefined);
+    devicesChanged = vi.fn().mockResolvedValue(undefined);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         DeviceSecretAtomPublisher,
-        { provide: DeviceSecretService, useValue: { getCurrentSealedByKind, hasLiveSecret } },
-        { provide: ZoneSecretService, useValue: { getSnmpDefaultFor } },
-        { provide: ConfigAtomWriter, useValue: { writeAtomJson, delKey } },
+        { provide: DeviceSecretService, useValue: { getCurrentSealedByKind } },
+        { provide: DeviceTelemetrySync, useValue: { markDirty } },
+        { provide: ConfigAtomWriter, useValue: { writeAtomJson, delKey, deleteKeys } },
+        { provide: MonitoringEventsService, useValue: { devicesChanged } },
         {
           provide: `LoggerService${DeviceSecretAtomPublisher.name}`,
           useValue: {
@@ -71,6 +75,27 @@ describe('DeviceSecretAtomPublisher', () => {
     vi.clearAllMocks();
   });
 
+  it('announces a written secret to the zone, since a zone controller holding the old one never asks again', async () => {
+    getCurrentSealedByKind.mockResolvedValue(sealedFixture());
+
+    await service.publishCurrent(DEVICE_UUID, DeviceSecretPurpose.BMC, DeviceSecretKind.USER, ZCTRL_ACTOR);
+
+    expect(devicesChanged).toHaveBeenCalledWith(ZONE_UUID, [DEVICE_UUID]);
+  });
+
+  it('announces nothing for a render reply, a batch member or a write that did not land', async () => {
+    getCurrentSealedByKind.mockResolvedValue(sealedFixture());
+    const publish = (opts: { requestId?: string; announce?: boolean }) =>
+      service.publishCurrent(DEVICE_UUID, DeviceSecretPurpose.BMC, DeviceSecretKind.USER, ZCTRL_ACTOR, opts);
+
+    await publish({ requestId: REQUEST_UUID });
+    await publish({ announce: false });
+    writeAtomJson.mockResolvedValueOnce({ written: false, reason: 'stale' });
+    await publish({});
+
+    expect(devicesChanged).not.toHaveBeenCalled();
+  });
+
   it('publishes the sealed blob as an envelope under the zone prefix + per-kind key (no TTL)', async () => {
     const sealed = sealedFixture();
     getCurrentSealedByKind.mockResolvedValueOnce(sealed);
@@ -79,7 +104,7 @@ describe('DeviceSecretAtomPublisher', () => {
       DEVICE_UUID,
       DeviceSecretPurpose.BMC,
       DeviceSecretKind.USER,
-      BRIDGE_ACTOR,
+      ZCTRL_ACTOR,
       {
         requestId: REQUEST_UUID,
       },
@@ -90,7 +115,7 @@ describe('DeviceSecretAtomPublisher', () => {
       DEVICE_UUID,
       DeviceSecretPurpose.BMC,
       DeviceSecretKind.USER,
-      BRIDGE_ACTOR,
+      ZCTRL_ACTOR,
     );
     expect(writeAtomJson).toHaveBeenCalledWith(
       ZONE_UUID,
@@ -120,7 +145,7 @@ describe('DeviceSecretAtomPublisher', () => {
 
   it('publishes only the SEALED ciphertext + binding metadata — never the decrypted credential', async () => {
     getCurrentSealedByKind.mockResolvedValueOnce(sealedFixture());
-    await service.publishCurrent(DEVICE_UUID, DeviceSecretPurpose.BMC, DeviceSecretKind.USER, BRIDGE_ACTOR);
+    await service.publishCurrent(DEVICE_UUID, DeviceSecretPurpose.BMC, DeviceSecretKind.USER, ZCTRL_ACTOR);
 
     const writtenValue = DeviceSecretAtomSchema.parse(writeAtomJson.mock.calls[0][2]);
     expect(Object.keys(writtenValue).sort()).toEqual(
@@ -139,7 +164,7 @@ describe('DeviceSecretAtomPublisher', () => {
       DEVICE_UUID,
       DeviceSecretPurpose.BMC,
       DeviceSecretKind.USER,
-      BRIDGE_ACTOR,
+      ZCTRL_ACTOR,
     );
 
     expect(result).toEqual({ written: false, reason: 'no-secret' });
@@ -148,7 +173,7 @@ describe('DeviceSecretAtomPublisher', () => {
 
   it('passes request_id null when no requestId is supplied', async () => {
     getCurrentSealedByKind.mockResolvedValueOnce(sealedFixture());
-    await service.publishCurrent(DEVICE_UUID, DeviceSecretPurpose.BMC, DeviceSecretKind.USER, BRIDGE_ACTOR);
+    await service.publishCurrent(DEVICE_UUID, DeviceSecretPurpose.BMC, DeviceSecretKind.USER, ZCTRL_ACTOR);
     expect(writeAtomJson.mock.calls[0][5]).toEqual({ request_id: null });
   });
 
@@ -157,7 +182,7 @@ describe('DeviceSecretAtomPublisher', () => {
     writeAtomJson.mockResolvedValueOnce({ written: false, reason: 'stale' });
 
     await expect(
-      service.publishCurrent(DEVICE_UUID, DeviceSecretPurpose.BMC, DeviceSecretKind.USER, BRIDGE_ACTOR),
+      service.publishCurrent(DEVICE_UUID, DeviceSecretPurpose.BMC, DeviceSecretKind.USER, ZCTRL_ACTOR),
     ).resolves.toEqual({ written: false, reason: 'stale' });
   });
 
@@ -165,7 +190,7 @@ describe('DeviceSecretAtomPublisher', () => {
     getCurrentSealedByKind.mockResolvedValueOnce(sealedFixture({ ephPub: 'not valid base64 !!!' }));
 
     await expect(
-      service.publishCurrent(DEVICE_UUID, DeviceSecretPurpose.BMC, DeviceSecretKind.USER, BRIDGE_ACTOR),
+      service.publishCurrent(DEVICE_UUID, DeviceSecretPurpose.BMC, DeviceSecretKind.USER, ZCTRL_ACTOR),
     ).rejects.toThrow();
     expect(writeAtomJson).not.toHaveBeenCalled();
   });
@@ -176,7 +201,7 @@ describe('DeviceSecretAtomPublisher', () => {
   ])('deletes the superseded %s sibling atom when publishing SNMP %s', async (published, superseded) => {
     getCurrentSealedByKind.mockResolvedValue(sealedFixture({ purpose: DeviceSecretPurpose.SNMP, kind: published }));
 
-    await service.publishCurrent(DEVICE_UUID, DeviceSecretPurpose.SNMP, published, BRIDGE_ACTOR);
+    await service.publishCurrent(DEVICE_UUID, DeviceSecretPurpose.SNMP, published, ZCTRL_ACTOR);
 
     expect(delKey).toHaveBeenCalledWith(ZONE_UUID, deviceSecret(DEVICE_UUID, DeviceSecretPurpose.SNMP, superseded));
   });
@@ -184,68 +209,48 @@ describe('DeviceSecretAtomPublisher', () => {
   it('leaves sibling atoms alone for non-SNMP purposes', async () => {
     getCurrentSealedByKind.mockResolvedValue(sealedFixture());
 
-    await service.publishCurrent(DEVICE_UUID, DeviceSecretPurpose.BMC, DeviceSecretKind.USER, BRIDGE_ACTOR);
+    await service.publishCurrent(DEVICE_UUID, DeviceSecretPurpose.BMC, DeviceSecretKind.USER, ZCTRL_ACTOR);
 
     expect(delKey).not.toHaveBeenCalled();
   });
 
-  describe('zone SNMP default', () => {
-    const zoneDefault = {
-      ...sealedFixture({ deviceId: `zone-${ZONE_UUID}`, kind: DeviceSecretKind.SNMP_V3 }),
-      purpose: ZoneSecretPurpose.SNMP_PDU,
-    };
-
-    it('publishes the zone default under the device key when the device has no SNMP secret of its own', async () => {
+  describe('SNMP secrets', () => {
+    it('publishes nothing for a device with no SNMP secret of its own: it reads the zone default atom instead', async () => {
       getCurrentSealedByKind.mockResolvedValue(null);
-      getSnmpDefaultFor.mockResolvedValue(zoneDefault);
 
       const result = await service.publishCurrent(
         DEVICE_UUID,
         DeviceSecretPurpose.SNMP,
         DeviceSecretKind.SNMP_V3,
-        BRIDGE_ACTOR,
-      );
-
-      expect(result).toEqual({ written: true });
-      const [, key, value] = writeAtomJson.mock.calls[0] ?? [];
-      expect(key).toBe(deviceSecret(DEVICE_UUID, DeviceSecretPurpose.SNMP, DeviceSecretKind.SNMP_V3));
-      expect(value).toMatchObject({ deviceId: `zone-${ZONE_UUID}`, purpose: ZoneSecretPurpose.SNMP_PDU });
-    });
-
-    it('never falls back while the device holds a live SNMP secret of the other kind, so its own v2c is not overridden', async () => {
-      getCurrentSealedByKind.mockResolvedValue(null);
-      hasLiveSecret.mockResolvedValue(true);
-      getSnmpDefaultFor.mockResolvedValue(zoneDefault);
-
-      const result = await service.publishCurrent(
-        DEVICE_UUID,
-        DeviceSecretPurpose.SNMP,
-        DeviceSecretKind.SNMP_V3,
-        BRIDGE_ACTOR,
+        ZCTRL_ACTOR,
       );
 
       expect(result).toEqual({ written: false, reason: 'no-secret' });
-      expect(getSnmpDefaultFor).not.toHaveBeenCalled();
       expect(writeAtomJson).not.toHaveBeenCalled();
     });
 
-    it('prefers the device secret over the zone default', async () => {
+    it("refreshes the device's telemetry atom after its own SNMP secret is written, since that atom tells the zone controller which secret to read", async () => {
       getCurrentSealedByKind.mockResolvedValue(
         sealedFixture({ purpose: DeviceSecretPurpose.SNMP, kind: DeviceSecretKind.SNMP_V3 }),
       );
 
-      await service.publishCurrent(DEVICE_UUID, DeviceSecretPurpose.SNMP, DeviceSecretKind.SNMP_V3, BRIDGE_ACTOR);
+      await service.publishCurrent(DEVICE_UUID, DeviceSecretPurpose.SNMP, DeviceSecretKind.SNMP_V3, ZCTRL_ACTOR);
+      expect(markDirty).toHaveBeenCalledWith([DEVICE_UUID]);
 
-      expect(getSnmpDefaultFor).not.toHaveBeenCalled();
-      expect(writeAtomJson.mock.calls[0]?.[2]).toMatchObject({ deviceId: DEVICE_UUID });
+      markDirty.mockClear();
+      await service.publishCurrent(DEVICE_UUID, DeviceSecretPurpose.SNMP, DeviceSecretKind.SNMP_V3, ZCTRL_ACTOR, {
+        requestId: REQUEST_UUID,
+      });
+      expect(markDirty).not.toHaveBeenCalled();
     });
 
-    it('does not consult the zone for non-SNMP purposes', async () => {
-      getCurrentSealedByKind.mockResolvedValue(null);
+    it('removes the copies of a zone default left under the device keys by the earlier per-device design', async () => {
+      await service.withdrawSnmp(ZONE_UUID, [DEVICE_UUID]);
 
-      await service.publishCurrent(DEVICE_UUID, DeviceSecretPurpose.BMC, DeviceSecretKind.USER, BRIDGE_ACTOR);
-
-      expect(getSnmpDefaultFor).not.toHaveBeenCalled();
+      expect(deleteKeys).toHaveBeenCalledWith(ZONE_UUID, [
+        deviceSecret(DEVICE_UUID, DeviceSecretPurpose.SNMP, DeviceSecretKind.SNMP_V3),
+        deviceSecret(DEVICE_UUID, DeviceSecretPurpose.SNMP, DeviceSecretKind.SNMP_V2C),
+      ]);
     });
   });
 });

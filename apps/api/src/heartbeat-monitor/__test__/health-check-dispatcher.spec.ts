@@ -14,7 +14,7 @@ interface RequestDevice {
   id: string;
   zoneId: string | null;
   role: DeviceRole;
-  networkType: null;
+  egressType: null;
   server: { lifecycleStatus: ServerLifecycleStatus } | null;
   interfaces: { mgmtOnly: boolean; ipAddresses: { address: string }[] }[];
 }
@@ -23,7 +23,7 @@ const eligibleDevice: RequestDevice = {
   id: DEVICE,
   zoneId: ZONE,
   role: DeviceRole.Server,
-  networkType: null,
+  egressType: null,
   server: { lifecycleStatus: ServerLifecycleStatus.PROVISIONED },
   interfaces: [{ mgmtOnly: true, ipAddresses: [{ address: '10.40.0.17' }] }],
 };
@@ -46,7 +46,7 @@ function setup(
   const deviceContext = {
     resolveFromDevice: vi.fn().mockResolvedValue({ bmcIp: '10.40.0.17', bmcSecret: { sealed: true } }),
   };
-  const bridgeQueue = { enqueueSagaJob: vi.fn().mockResolvedValue(undefined) };
+  const zctrlQueue = { enqueueSagaJob: vi.fn().mockResolvedValue(undefined) };
   const contextService = { buildAuditPayload: vi.fn().mockReturnValue({ triggeredBy: 'user:1' }) };
   const logger = { log: vi.fn() };
   const pin = vi.spyOn(BaremetalRecord, 'findByDeviceIdOrThrow');
@@ -54,23 +54,23 @@ function setup(
     prisma as never,
     redis,
     deviceContext,
-    bridgeQueue,
+    zctrlQueue,
     contextService,
     logger,
   );
-  return { dispatcher, bridgeQueue, logger, pin, prisma };
+  return { dispatcher, zctrlQueue, logger, pin, prisma };
 }
 
 describe('HealthCheckDispatcher.dispatch', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('enqueues the saga and writes the audit line without pinning the device to a tenant', async () => {
-    const { dispatcher, bridgeQueue, logger, pin, prisma } = setup();
+    const { dispatcher, zctrlQueue, logger, pin, prisma } = setup();
     const out = await dispatcher.dispatch(DEVICE);
     expect(pin).not.toHaveBeenCalled();
     expect(prisma.device.findUnique).toHaveBeenCalledTimes(1);
     expect(prisma.device.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: ELIGIBLE_WHERE }));
-    expect(bridgeQueue.enqueueSagaJob).toHaveBeenCalledWith(
+    expect(zctrlQueue.enqueueSagaJob).toHaveBeenCalledWith(
       ZONE,
       'device_health_check',
       out.jobId,
@@ -89,17 +89,17 @@ describe('HealthCheckDispatcher.dispatch', () => {
   });
 
   it('rejects an offline device with 400 naming the status', async () => {
-    const { dispatcher, bridgeQueue, prisma } = setup({
+    const { dispatcher, zctrlQueue, prisma } = setup({
       eligible: false,
       device: { server: { lifecycleStatus: ServerLifecycleStatus.OFFLINE } },
     });
     await expect(dispatcher.dispatch(DEVICE)).rejects.toMatchObject({
       status: 400,
-      message: 'This device is offline, so the bridge cannot probe it',
+      message: 'This device is offline, so the zone controller cannot probe it',
     });
     expect(prisma.device.findUnique).toHaveBeenNthCalledWith(1, expect.objectContaining({ where: ELIGIBLE_WHERE }));
     expect(prisma.device.findUnique).toHaveBeenNthCalledWith(2, expect.objectContaining({ where: BY_ID_WHERE }));
-    expect(bridgeQueue.enqueueSagaJob).not.toHaveBeenCalled();
+    expect(zctrlQueue.enqueueSagaJob).not.toHaveBeenCalled();
   });
 
   it('rejects a non-server role with 400 naming the role', async () => {
@@ -117,39 +117,39 @@ describe('HealthCheckDispatcher.dispatch', () => {
     });
     await expect(dispatcher.dispatch(DEVICE)).rejects.toMatchObject({
       status: 400,
-      message: 'This device has no management interface address, so the bridge cannot probe it',
+      message: 'This device has no management interface address, so the zone controller cannot probe it',
     });
   });
 
   it('rejects a device the where excludes for a reason no clause names with a generic 400', async () => {
-    const { dispatcher, bridgeQueue } = setup({ eligible: false });
+    const { dispatcher, zctrlQueue } = setup({ eligible: false });
     await expect(dispatcher.dispatch(DEVICE)).rejects.toMatchObject({
       status: 400,
-      message: 'This device is not eligible for a bridge health check',
+      message: 'This device is not eligible for a zone controller health check',
     });
-    expect(bridgeQueue.enqueueSagaJob).not.toHaveBeenCalled();
+    expect(zctrlQueue.enqueueSagaJob).not.toHaveBeenCalled();
   });
 
   it('rejects an eligible device without a zone with 400', async () => {
     const { dispatcher, prisma } = setup({ device: { zoneId: null } });
     await expect(dispatcher.dispatch(DEVICE)).rejects.toMatchObject({
       status: 400,
-      message: 'This device is not assigned to a zone, so no bridge can probe it',
+      message: 'This device is not assigned to a zone, so no zone controller can probe it',
     });
     expect(prisma.device.findUnique).toHaveBeenCalledTimes(1);
   });
 
   it('refuses with 409 while the last credential check failed', async () => {
-    const { dispatcher, bridgeQueue } = setup({
+    const { dispatcher, zctrlQueue } = setup({
       latest: { bmcCredsValid: false, testedAt: new Date('2026-09-16T11:21:00.000Z') },
     });
     await expect(dispatcher.dispatch(DEVICE)).rejects.toBeInstanceOf(ConflictException);
-    expect(bridgeQueue.enqueueSagaJob).not.toHaveBeenCalled();
+    expect(zctrlQueue.enqueueSagaJob).not.toHaveBeenCalled();
   });
 
-  it('refuses with 429 inside the cron interval before touching the bridge', async () => {
-    const { dispatcher, bridgeQueue } = setup({ claimed: null });
+  it('refuses with 429 inside the cron interval before touching the zctrl', async () => {
+    const { dispatcher, zctrlQueue } = setup({ claimed: null });
     await expect(dispatcher.dispatch(DEVICE)).rejects.toMatchObject({ status: 429 });
-    expect(bridgeQueue.enqueueSagaJob).not.toHaveBeenCalled();
+    expect(zctrlQueue.enqueueSagaJob).not.toHaveBeenCalled();
   });
 });

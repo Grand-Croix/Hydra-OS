@@ -7,9 +7,12 @@ import type { AppRoute } from '@ts-rest/core';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { warmPublicOpenApi } from '../../../test/setup/warm-public-openapi';
 import { generateApiDocument } from '../../common/openapi';
 import type { PrismaClient } from '../../prisma/prisma.client';
 import { getPluginIdForPath, mergedContract } from '../merged-contract';
+
+warmPublicOpenApi();
 
 const VALID_VISIBILITIES = new Set(['public', 'internal']);
 

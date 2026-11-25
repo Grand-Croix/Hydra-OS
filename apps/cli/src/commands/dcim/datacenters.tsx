@@ -2,10 +2,10 @@ import { Command } from 'commander';
 import React from 'react';
 import { getAuthenticatedClient } from '../../core/client.js';
 import {
-  bridgeColumns,
   contactColumns,
   datacenterDetailFields,
   datacenterListColumns,
+  zctrlColumns,
 } from '../../core/dcim/columns.js';
 import { getDatacenter, getDatacenterContacts, listDatacenters } from '../../core/dcim/datacenters.js';
 import { DetailContent } from '../../tui/components/detail-view.js';
@@ -105,7 +105,7 @@ async function showDatacenter(id: string, json: boolean): Promise<void> {
   renderOnce(
     <DetailContent title={dc.name} subtitle={dc.id} fields={datacenterDetailFields(dc)}>
       <StaticTable title="Contacts" columns={contactColumns} rows={contacts} />
-      <StaticTable title="Bridges" columns={bridgeColumns} rows={dc.bridges} />
+      <StaticTable title="Zone Controllers" columns={zctrlColumns} rows={dc.bridges} />
     </DetailContent>,
   );
 }

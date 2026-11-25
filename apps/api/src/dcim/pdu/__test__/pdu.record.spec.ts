@@ -33,7 +33,7 @@ describe('PduRecord', () => {
     description: null,
     role: DeviceRole.PDU,
     status: DeviceStatus.ACTIVE,
-    networkType: null,
+    egressType: null,
     architecture: null,
     uefiBoot: null,
     secureBootEnabled: null,

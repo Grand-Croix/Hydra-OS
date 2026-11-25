@@ -25,7 +25,7 @@ describe('loadTelegrafManagerConfig zone fallbacks', () => {
     expect(() => loadTelegrafManagerConfig({ TELEGRAF_PROBE_TIMEOUT_SECONDS: '0.5' })).toThrow();
   });
 
-  it('reads the BMC concurrency env vars the bridge already honours, so one setting caps both', () => {
+  it('reads the BMC concurrency env vars the zone controller already honours, so one setting caps both', () => {
     expect(loadTelegrafManagerConfig({})).toMatchObject({ hostConcurrency: { redfish: 3, ipmi: 1 } });
     expect(
       loadTelegrafManagerConfig({ MONITORING_HOST_REDFISH_CONCURRENCY: '2', MONITORING_HOST_IPMI_CONCURRENCY: '2' }),
@@ -45,6 +45,24 @@ describe('loadTelegrafManagerConfig zone fallbacks', () => {
       tierThresholds: { degradeAfter: 4, unauthorizedAfter: 5, suspendAfter: 6, recoverSuccesses: 7 },
       probeTimeoutSeconds: 15,
     });
+  });
+});
+
+describe('loadTelegrafManagerConfig log level', () => {
+  // per-probe debug lines grow with device count, so a zone controller must not print them unless asked
+  it('hides debug lines unless LOG_LEVEL asks for them', () => {
+    expect(loadTelegrafManagerConfig({}).logLevels).not.toContain('debug');
+    expect(loadTelegrafManagerConfig({ LOG_LEVEL: 'info' }).logLevels).toEqual(['log', 'warn', 'error', 'fatal']);
+    expect(loadTelegrafManagerConfig({ LOG_LEVEL: 'DEBUG' }).logLevels).toContain('debug');
+  });
+
+  it('keeps errors at every level and drops warnings only at error', () => {
+    expect(loadTelegrafManagerConfig({ LOG_LEVEL: 'warning' }).logLevels).toEqual(['warn', 'error', 'fatal']);
+    expect(loadTelegrafManagerConfig({ LOG_LEVEL: 'error' }).logLevels).toEqual(['error', 'fatal']);
+  });
+
+  it('refuses an unknown level rather than silently printing everything', () => {
+    expect(() => loadTelegrafManagerConfig({ LOG_LEVEL: 'trace' })).toThrow(/LOG_LEVEL/);
   });
 });
 

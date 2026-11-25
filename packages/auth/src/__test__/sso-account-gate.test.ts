@@ -16,6 +16,8 @@ const providerFixture = (overrides: Partial<SsoProvider> = {}): SsoProvider => (
   organizationId: 'org-1',
   enabled: true,
   required: false,
+  exactDomain: false,
+  defaultRoleId: null,
   domainVerificationToken: 'token-1',
   domainVerifiedAt: new Date(),
   domainSupersededAt: null,
@@ -229,6 +231,30 @@ describe('assertSsoAccountCreationAllowed', () => {
     await expect(assertSsoAccountCreationAllowed(prismaClient, accountRow())).resolves.toBeUndefined();
   });
 
+  it('rejects a new user on a subdomain when the provider is exact', async () => {
+    const userDelete = vi.fn().mockResolvedValue(userFixture('user@corp.example.com'));
+    const prismaClient = buildPrisma({
+      ssoProviderFindUnique: vi.fn().mockResolvedValue(providerFixture({ domain: 'example.com', exactDomain: true })),
+      userFindUnique: vi.fn().mockResolvedValue(userFixture('user@corp.example.com')),
+      accountCount: vi.fn().mockResolvedValue(0),
+      userDelete,
+    });
+    await expect(assertSsoAccountCreationAllowed(prismaClient, accountRow())).rejects.toMatchObject({
+      status: 'UNAUTHORIZED',
+      message: 'Your account is not eligible for SSO sign-up. Ask an administrator for an invitation.',
+    });
+    expect(userDelete).toHaveBeenCalledWith({ where: { id: 'user-1' } });
+  });
+
+  it('registers a new user on the domain itself when the provider is exact', async () => {
+    const prismaClient = buildPrisma({
+      ssoProviderFindUnique: vi.fn().mockResolvedValue(providerFixture({ domain: 'example.com', exactDomain: true })),
+      userFindUnique: vi.fn().mockResolvedValue(userFixture('user@example.com')),
+      accountCount: vi.fn().mockResolvedValue(0),
+    });
+    await expect(assertSsoAccountCreationAllowed(prismaClient, accountRow())).resolves.toBeUndefined();
+  });
+
   it('rejects a new user with neither invitation nor domain match and deletes the orphaned user row', async () => {
     const userDelete = vi.fn().mockResolvedValue(userFixture('user@other.com'));
     const prismaClient = buildPrisma({
@@ -364,7 +390,7 @@ describe('createSsoProvisionUserAdapter', () => {
 
   it('calls ssoProvisionUser with the user and provider identity', async () => {
     const callback = vi.fn().mockResolvedValue(undefined);
-    const adapter = createSsoProvisionUserAdapter(callback);
+    const adapter = createSsoProvisionUserAdapter(buildPrisma(), callback);
     await adapter(provisionData);
     expect(callback).toHaveBeenCalledWith({
       userId: 'user-1',
@@ -378,19 +404,22 @@ describe('createSsoProvisionUserAdapter', () => {
 
   it('skips providers without an organizationId', async () => {
     const callback = vi.fn();
-    const adapter = createSsoProvisionUserAdapter(callback);
+    const adapter = createSsoProvisionUserAdapter(buildPrisma(), callback);
     await adapter({ ...provisionData, provider: { ...provisionData.provider, organizationId: undefined } });
     expect(callback).not.toHaveBeenCalled();
   });
 
   it('does nothing when no callback is injected', async () => {
-    const adapter = createSsoProvisionUserAdapter();
+    const adapter = createSsoProvisionUserAdapter(buildPrisma());
     await expect(adapter({})).resolves.toBeUndefined();
   });
 
-  it('swallows callback failures so sign-in is never blocked', async () => {
+  it('swallows callback failures for a provider that is not strict', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const adapter = createSsoProvisionUserAdapter(vi.fn().mockRejectedValue(new Error('provision failed')));
+    const adapter = createSsoProvisionUserAdapter(
+      buildPrisma(),
+      vi.fn().mockRejectedValue(new Error('provision failed')),
+    );
     await expect(adapter(provisionData)).resolves.toBeUndefined();
     expect(errorSpy).toHaveBeenCalled();
     errorSpy.mockRestore();
@@ -398,7 +427,7 @@ describe('createSsoProvisionUserAdapter', () => {
 
   it('rejects malformed provision data', async () => {
     const callback = vi.fn();
-    const adapter = createSsoProvisionUserAdapter(callback);
+    const adapter = createSsoProvisionUserAdapter(buildPrisma(), callback);
     await expect(adapter({ user: {}, provider: {} })).rejects.toThrow();
     expect(callback).not.toHaveBeenCalled();
   });

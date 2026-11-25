@@ -5,11 +5,11 @@ import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { TagAssignmentRepository } from '@repo/tags';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { NetplanLiveInvalidatorService } from 'src/brokkr-bridge/netplan/netplan-live-invalidator.service';
 import { DesignationOperatorPolicy } from 'src/common/authz/operator-policy';
 import { ContextService } from 'src/common/context/context.service';
 import { EventLogRepository } from 'src/event-log/event-log.repository';
 import { EventLogService } from 'src/event-log/event-log.service';
+import { GatewayRepository } from 'src/ipam/gateway/gateway.repository';
 import { HostPluginIpamProvisioning } from 'src/ipam/host-plugin-ipam-provisioning';
 import { IpAddressRepository } from 'src/ipam/ip-address/ip-address.repository';
 import { IpAddressService } from 'src/ipam/ip-address/ip-address.service';
@@ -20,6 +20,7 @@ import { PrefixRepository } from 'src/ipam/prefix/prefix.repository';
 import { PrefixService } from 'src/ipam/prefix/prefix.service';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { NetplanLiveInvalidatorService } from 'src/zctrl/netplan/netplan-live-invalidator.service';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { createFreshDatabase, type FreshDatabase } from '../../__test__/fresh-database';
@@ -35,7 +36,7 @@ type ProvisionedPrefix = {
   ipRangeIds: string[];
 };
 
-type BridgeRequest = {
+type ZoneControllerRequest = {
   id: string;
   zoneId: string;
   status: string;
@@ -44,15 +45,15 @@ type BridgeRequest = {
   provisionResult: { prefixes: ProvisionedPrefix[] } | null;
 };
 
-type BridgeRequestsServiceLike = {
-  create(input: Record<string, unknown>): Promise<BridgeRequest>;
-  approve(id: string, input: { approvedBy: string }): Promise<BridgeRequest>;
-  getById(id: string): Promise<BridgeRequest>;
-  updateBridgeRequest(id: string, input: Record<string, unknown>): Promise<BridgeRequest>;
+type ZctrlRequestsServiceLike = {
+  create(input: Record<string, unknown>): Promise<ZoneControllerRequest>;
+  approve(id: string, input: { approvedBy: string }): Promise<ZoneControllerRequest>;
+  getById(id: string): Promise<ZoneControllerRequest>;
+  updateBridgeRequest(id: string, input: Record<string, unknown>): Promise<ZoneControllerRequest>;
 };
 
 type OperatorBridgeRequestsBackend = {
-  BridgeRequestsService: new (repository: unknown, ipam: unknown, prisma: unknown) => BridgeRequestsServiceLike;
+  BridgeRequestsService: new (repository: unknown, ipam: unknown, prisma: unknown) => ZctrlRequestsServiceLike;
   BridgeRequestRepository: new (prisma: unknown) => unknown;
   BridgeRequestIpamService: new (hostIpam: HostPluginIpamProvisioning) => unknown;
 };
@@ -76,7 +77,7 @@ const managedPluginPresent = backend !== undefined && manifestModule !== undefin
 const PRIMARY_CIDR = '10.99.0.0/24';
 const MANAGEMENT_CIDR = '10.99.1.0/24';
 
-function buildBridgeRequestsService(prisma: DatabasePrismaClient): BridgeRequestsServiceLike {
+function buildZctrlRequestsService(prisma: DatabasePrismaClient): ZctrlRequestsServiceLike {
   const nestPrisma = prisma as unknown as PrismaClient;
   const contextService = new ContextService(new DesignationOperatorPolicy());
   const dhcpPublisher = {
@@ -91,6 +92,7 @@ function buildBridgeRequestsService(prisma: DatabasePrismaClient): BridgeRequest
   const prefixRepository = new PrefixRepository(nestPrisma, contextService);
   const prefixService = new PrefixService(
     prefixRepository,
+    new GatewayRepository(nestPrisma),
     contextService,
     { set: vi.fn(), clear: vi.fn() } as never,
     { set: vi.fn(), clear: vi.fn() } as never,
@@ -148,7 +150,7 @@ describe.skipIf(!managedPluginPresent).sequential('operator-bridge-requests appr
   let database: FreshDatabase | undefined;
   let testDbUrl: string;
   let prisma: DatabasePrismaClient;
-  let service: BridgeRequestsServiceLike;
+  let service: ZctrlRequestsServiceLike;
   let orgId: string;
   let zoneId: string;
 
@@ -159,7 +161,7 @@ describe.skipIf(!managedPluginPresent).sequential('operator-bridge-requests appr
     await new PluginMigrator(testDbUrl).applyAll([manifestModule!.operatorBridgeRequestsManifest]);
 
     prisma = createPrismaClient({ connectionString: testDbUrl });
-    service = buildBridgeRequestsService(prisma);
+    service = buildZctrlRequestsService(prisma);
 
     for (const slug of ['primary', 'management'] as const) {
       await prisma.ipamPrefixVlanRole.upsert({
@@ -184,7 +186,7 @@ describe.skipIf(!managedPluginPresent).sequential('operator-bridge-requests appr
     await database?.drop();
   }, 60_000);
 
-  it('create → approve provisions Prefix / gateway / bridge IpAddress rows', async () => {
+  it('create → approve provisions Prefix / gateway / zctrl IpAddress rows', async () => {
     const created = await service.create({
       organizationId: orgId,
       zoneId,
@@ -227,21 +229,17 @@ describe.skipIf(!managedPluginPresent).sequential('operator-bridge-requests appr
     expect(primary?.bridgeIpIds).toHaveLength(1);
     expect(primary?.ipRangeIds).toHaveLength(1);
 
-    const prefixRows = await prisma.prefix.findMany({
-      where: { zoneId, organizationId: orgId, deletedAt: null },
-      select: { id: true, role: true, gatewayIpId: true },
+    const gatewayRows = await prisma.gateway.findMany({
+      where: { prefixId: primary!.prefixId },
+      select: { gatewayIpId: true },
     });
-    expect(prefixRows).toHaveLength(2);
-    expect(prefixRows.map((row) => row.role)).toEqual(expect.arrayContaining(['PRIMARY', 'MANAGEMENT']));
-    expect(prefixRows.some((row) => row.id === primary?.prefixId && row.gatewayIpId === primary.gatewayIpId)).toBe(
-      true,
-    );
+    expect(gatewayRows).toHaveLength(1);
 
     const gateway = await prisma.ipAddress.findUnique({ where: { id: primary!.gatewayIpId! } });
     expect(String(gateway?.address)).toContain('10.99.0.1');
 
-    const bridgeIp = await prisma.ipAddress.findUnique({ where: { id: primary!.bridgeIpIds[0]! } });
-    expect(String(bridgeIp?.address)).toContain('10.99.0.2');
+    const zctrlIp = await prisma.ipAddress.findUnique({ where: { id: primary!.bridgeIpIds[0]! } });
+    expect(String(zctrlIp?.address)).toContain('10.99.0.2');
 
     const range = await prisma.ipRange.findUnique({ where: { id: primary!.ipRangeIds[0]! } });
     expect(range?.prefixId).toBe(primary!.prefixId);

@@ -1,7 +1,10 @@
 import { API_PREFIX } from '@hydrahost/plugin-sdk';
 import { describe, expect, it } from 'vitest';
 
+import { warmPublicOpenApi } from '../../../test/setup/warm-public-openapi';
 import { generateApiDocument } from '../../common/openapi';
+
+warmPublicOpenApi();
 
 const NOMAD_PATHS = [
   `${API_PREFIX}/plugins/nomad/validate`,

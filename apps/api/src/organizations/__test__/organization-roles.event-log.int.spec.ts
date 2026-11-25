@@ -133,6 +133,7 @@ describe.skipIf(!connectionString)('role event capture (integration, live DB)', 
     handler: (...handlerArgs: never[]) => unknown;
     permissions: string[];
     invoke: (service: OrganizationRolesService) => Promise<unknown>;
+    body?: unknown;
   }): Promise<string> {
     const eventLog = realEventLog();
     const service = buildService(eventLog);
@@ -144,6 +145,7 @@ describe.skipIf(!connectionString)('role event capture (integration, live DB)', 
           method: 'POST',
           path: '/api/v1/organizations/roles',
           params: {},
+          body: args.body,
           ip: '203.0.113.9',
           headers: { 'user-agent': 'vitest' },
         }),
@@ -231,12 +233,12 @@ describe.skipIf(!connectionString)('role event capture (integration, live DB)', 
     });
   });
 
-  describe('bare-transaction path — updatePermissions', () => {
+  describe('withOwnerLock path — update', () => {
     it('persists an atomic evidence row alongside the permission replacement', async () => {
       const roleId = await makeCustomRole();
       const service = buildService(realEventLog());
 
-      await runInContext(() => service.updatePermissions(roleId, ROLE_PERMS));
+      await runInContext(() => service.update(roleId, { permissions: ROLE_PERMS }));
 
       const rows = await eventsFor(roleId);
       expect(rows).toHaveLength(1);
@@ -253,11 +255,70 @@ describe.skipIf(!connectionString)('role event capture (integration, live DB)', 
       const service = buildService(throwingEventLog());
       const before = await prisma.rolePermission.findMany({ where: { roleId }, select: { permissionId: true } });
 
-      await expect(runInContext(() => service.updatePermissions(roleId, []))).rejects.toThrow('event write failed');
+      await expect(runInContext(() => service.update(roleId, { permissions: [] }))).rejects.toThrow(
+        'event write failed',
+      );
 
       const after = await prisma.rolePermission.findMany({ where: { roleId }, select: { permissionId: true } });
       expect(after).toEqual(before);
       expect(await eventsFor(roleId)).toEqual([]);
+    });
+
+    it('persists a role.updated row naming the old and new name on a rename', async () => {
+      const role = await makeCustomRoleRow();
+      const renamed = `int-renamed-${randomUUID().slice(0, 8)}`;
+      const service = buildService(realEventLog());
+
+      await runInContext(() => service.update(role.id, { name: renamed }));
+
+      const rows = await eventsFor(role.id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        actionKey: 'role.updated',
+        action: 'updated',
+        targetLabel: renamed,
+        durability: 'ATOMIC',
+      });
+      expect(rows[0].metadata).toEqual({ renamedFrom: role.name, renamedTo: renamed });
+      const stored = await prisma.organizationMemberRole.findUniqueOrThrow({ where: { id: role.id } });
+      expect(stored.name).toBe(renamed);
+    });
+
+    it('persists a role.updated row flagging a description change', async () => {
+      const roleId = await makeCustomRole();
+      const service = buildService(realEventLog());
+
+      await runInContext(() => service.update(roleId, { description: 'Described' }));
+
+      const rows = await eventsFor(roleId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].actionKey).toBe('role.updated');
+      expect(rows[0].metadata).toEqual({ descriptionChanged: true });
+    });
+
+    it('rolls a rename back when the event write fails', async () => {
+      const role = await makeCustomRoleRow();
+      const service = buildService(throwingEventLog());
+
+      await expect(runInContext(() => service.update(role.id, { name: `int-lost-${randomUUID()}` }))).rejects.toThrow(
+        'event write failed',
+      );
+
+      const stored = await prisma.organizationMemberRole.findUniqueOrThrow({ where: { id: role.id } });
+      expect(stored.name).toBe(role.name);
+      expect(await eventsFor(role.id)).toEqual([]);
+    });
+
+    it('rejects a rename to another active role name in a different letter case', async () => {
+      const taken = await makeCustomRoleRow();
+      const role = await makeCustomRoleRow();
+      const service = buildService(realEventLog());
+
+      await expect(runInContext(() => service.update(role.id, { name: taken.name.toUpperCase() }))).rejects.toThrow(
+        'is already in use',
+      );
+
+      expect(await eventsFor(role.id)).toEqual([]);
     });
   });
 
@@ -314,7 +375,7 @@ describe.skipIf(!connectionString)('role event capture (integration, live DB)', 
       const role = await makeCustomRoleRow();
       const service = buildService(realEventLog());
 
-      await runInContext(() => service.updatePermissions(role.id, ROLE_PERMS));
+      await runInContext(() => service.update(role.id, { permissions: ROLE_PERMS }));
 
       const [row] = await eventsFor(role.id);
       expect(row.targetLabel).toBe(role.name);
@@ -375,6 +436,37 @@ describe.skipIf(!connectionString)('role event capture (integration, live DB)', 
       const rows = await settledRowsFor(requestId);
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({ actionKey, outcome: 'DENIED', tier: 'ACTIVITY' });
+    });
+
+    it('records a failed rename under role.updated, not role.permissions-changed', async () => {
+      const taken = await makeCustomRoleRow();
+      const role = await makeCustomRoleRow();
+      const body = { name: taken.name };
+      const requestId = await throughInterceptor({
+        handler: OrganizationRolesController.prototype.updateRolePermissions,
+        permissions: ACTOR_PERMS,
+        body,
+        invoke: (service) => service.update(role.id, body),
+      });
+
+      const rows = await settledRowsFor(requestId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ actionKey: 'role.updated', outcome: 'FAILED', tier: 'ACTIVITY' });
+    });
+
+    it('records a denied permission change under role.permissions-changed', async () => {
+      const roleId = await makeCustomRole();
+      const body = { permissions: ROLE_PERMS };
+      const requestId = await throughInterceptor({
+        handler: OrganizationRolesController.prototype.updateRolePermissions,
+        permissions: [],
+        body,
+        invoke: (service) => service.update(roleId, body),
+      });
+
+      const rows = await settledRowsFor(requestId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ actionKey: 'role.permissions-changed', outcome: 'DENIED', tier: 'ACTIVITY' });
     });
 
     it('leaves a successful creation with its evidence row alone', async () => {

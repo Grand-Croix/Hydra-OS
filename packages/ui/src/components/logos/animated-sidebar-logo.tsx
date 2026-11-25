@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ASCII_LOGOS } from '../ascii-art/logos';
+import { useEffect, useRef, useState } from 'react';
+import { getUiBrandLogo, getUiBrandName } from '../../lib/brand';
 import { MatrixReveal } from '../matrix-reveal';
 import { cn } from '../utils';
 import { Logo } from './logo';
+import { useAsciiLogoLines } from './use-ascii-logo-lines';
 
 interface AnimatedSidebarLogoProps {
   className?: string;
@@ -20,9 +21,9 @@ export function AnimatedSidebarLogo({ className, collapsed }: AnimatedSidebarLog
   const prevCollapsed = useRef(collapsed);
   const [matrixKey, setMatrixKey] = useState(0);
 
-  const logoIndex = useMemo(() => Math.floor(Math.random() * ASCII_LOGOS.length), []);
-  const asciiLogo = ASCII_LOGOS[logoIndex];
-  const lines = useMemo(() => asciiLogo.split('\n'), [asciiLogo]);
+  const brandLogo = getUiBrandLogo();
+  const BrandLogo = brandLogo ?? Logo;
+  const lines = useAsciiLogoLines(undefined);
 
   useEffect(() => {
     if (prevCollapsed.current && !collapsed) {
@@ -68,13 +69,13 @@ export function AnimatedSidebarLogo({ className, collapsed }: AnimatedSidebarLog
   }, [phase, lines]);
 
   if (collapsed) {
-    return <span className="text-accent text-sm font-bold">B</span>;
+    return <span className="text-accent text-sm font-bold">{brandLogo ? getUiBrandName()[0] : 'B'}</span>;
   }
 
   if (phase === 'logo') {
     return (
       <div className={cn('flex items-center justify-center', className)}>
-        <Logo className="h-12 w-auto" />
+        <BrandLogo className="h-12 w-auto" />
       </div>
     );
   }
@@ -82,7 +83,7 @@ export function AnimatedSidebarLogo({ className, collapsed }: AnimatedSidebarLog
   if (phase === 'deconstruct') {
     return (
       <div className={cn('relative isolate flex items-center justify-center overflow-hidden', className)}>
-        <Logo className="relative z-0 h-12 w-auto" />
+        <BrandLogo className="relative z-0 h-12 w-auto" />
         <div className="absolute inset-0 z-10 flex items-center justify-center">
           <div className="font-ascii text-[0.45rem] leading-[0.5rem]">
             {lines.map((line, lineIndex) => (

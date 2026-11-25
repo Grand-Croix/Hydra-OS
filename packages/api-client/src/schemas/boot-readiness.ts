@@ -11,7 +11,7 @@ export const BootReadinessFindingSchema = z.object({
   message: z.string().describe('Producer text for this machine; the remedy comes from the registry'),
   source: z
     .enum(['hub-prefix', 'boot-trail', 'bridge-health'])
-    .describe("Producer that raised the finding; 'bridge-health' reads the bridge presence a zone reports"),
+    .describe("Producer that raised the finding; 'bridge-health' reads the zone controller presence a zone reports"),
   prefixId: z
     .string()
     .uuid()
@@ -45,10 +45,12 @@ export const DeviceBootReadinessSchema = z.object({
         .describe(
           'False when the prefix DHCP checks did not run: no prefix was selected or the device has no data MAC',
         ),
-      bootTrail: z.boolean().describe('False when the bridge Redis was unreadable'),
+      bootTrail: z.boolean().describe('False when the zone controller Redis was unreadable'),
       bootedWithoutDhcp: z
         .boolean()
-        .describe('The last recorded boot reached the iPXE chain with no proxy-DHCP decision from this bridge'),
+        .describe(
+          'The last recorded boot reached the iPXE chain with no proxy-DHCP decision from this zone controller',
+        ),
       gateway: z
         .boolean()
         .describe('False when the netplan dry-run did not run, so a DHCP fallback on a prefix with no DHCP is unknown'),
@@ -60,21 +62,26 @@ export const DeviceBootReadinessSchema = z.object({
 });
 export type DeviceBootReadiness = z.infer<typeof DeviceBootReadinessSchema>;
 
-export const ZoneBridgeDhcpHealthSchema = z.object({
-  instanceId: z.string().describe('Bridge instance id from its presence hash'),
+export const ZoneControllerDhcpHealthSchema = z.object({
+  instanceId: z.string().describe('Zone controller instance id from its presence hash'),
   online: z.boolean().describe('True while the presence hash is fresh'),
-  isLeader: z.boolean().describe('True when the presence hash names this bridge the zone leader'),
+  isLeader: z.boolean().describe('True when the presence hash names this zone controller the zone leader'),
   dhcp: z
     .object({
-      isLeader: z.boolean().describe('Whether this bridge holds DHCP leadership'),
+      isLeader: z.boolean().describe('Whether this zone controller holds DHCP leadership'),
       hydrated: z.boolean().describe('Whether its lease state is hydrated from the lease store'),
       answering: z.boolean().describe('Whether it answers DHCP: leader and hydrated'),
       pxePortBound: z.boolean().describe('Whether it holds the proxy boot-service socket PROXY replies need'),
     })
     .nullable()
-    .describe('The DHCP standby health the bridge publishes; null when its presence hash predates the field'),
+    .describe('The DHCP standby health the zone controller publishes; null when its presence hash predates the field'),
 });
-export type ZoneBridgeDhcpHealth = z.infer<typeof ZoneBridgeDhcpHealthSchema>;
+export type ZoneControllerDhcpHealth = z.infer<typeof ZoneControllerDhcpHealthSchema>;
+
+/** @deprecated Use `ZoneControllerDhcpHealthSchema`. */
+export const ZoneBridgeDhcpHealthSchema = ZoneControllerDhcpHealthSchema;
+/** @deprecated Use `ZoneControllerDhcpHealth`. */
+export type ZoneBridgeDhcpHealth = ZoneControllerDhcpHealth;
 
 export const ZoneBootPrefixSchema = z.object({
   prefixId: z.string().uuid().describe('Prefix evaluated'),
@@ -94,13 +101,15 @@ export const ZoneBootReadinessSchema = z.object({
   zoneServesDhcp: z
     .boolean()
     .nullable()
-    .describe('True when an online bridge answers DHCP, false when none does, null when no online bridge can say'),
-  bridges: z.array(ZoneBridgeDhcpHealthSchema).describe('Every bridge instance the zone presence lists'),
+    .describe(
+      'True when an online zone controller answers DHCP, false when none does, null when no online zone controller can say',
+    ),
+  bridges: z.array(ZoneControllerDhcpHealthSchema).describe('Every zone controller instance the zone presence lists'),
   prefixes: z.array(ZoneBootPrefixSchema).describe('The prefixes a network boot in this zone can land on'),
   findings: z.array(BootReadinessFindingSchema).describe('Every check that did not pass, sorted by code'),
   evaluated: z
     .object({
-      bridgeHealth: z.boolean().describe('False when the bridge presence could not be read'),
+      bridgeHealth: z.boolean().describe('False when the zone controller presence could not be read'),
       gateway: z.boolean().describe('False when the zone has no PRIMARY prefix to run the gateway check on'),
       checkedAt: z.string().datetime().describe('Hub clock when the checks ran'),
     })

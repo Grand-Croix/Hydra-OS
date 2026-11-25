@@ -15,11 +15,27 @@ One `space-y-6` column, top to bottom:
 1. **`PageHeader`** (`@repo/ui/components/page-header`) sits directly on the page. Never wrap it
    in a `Card`.
    - `title` — the page or entity name. Detail pages wrap it in `TypewriterText`.
-   - `description` — listing pages only: one sentence explaining what the default view lists.
-   - `meta` — detail pages only: status badges, link chips, then `Key: value` facts. Never the
-     record id; it lives only in Metadata. The header lays them out as one wrapping `text-sm` row.
+   - `description` — on a listing page, one sentence explaining what the default view lists; on a
+     detail page, the record's own description, on the title row between the title and the
+     badges. When the row is full it wraps under the title, and the badges follow it.
+   - `variant="detail"` — every entity detail page: a grey band (`bg-bg-secondary`, divider under
+     it) that bleeds to the edges of the content area; the tab strip sits under the band. Listing
+     pages and forms keep the default variant.
+   - `meta` — detail pages only: badges (status, type, state, scope) beside the title, nothing
+     else. Never the record id; it lives only in Metadata.
+   - `facts` — detail pages only: `HeaderFact` boxes (`@repo/ui/components/header-fact`), joined
+     into one strip under the title. Every `Key: value` lives here.
+     - A foreign key is an `EntityFact` / `HeaderFactLink` where the whole box is the link, never
+       a chip inside a box.
+     - A count links to the tab that lists the counted items (`HeaderFactLink`).
+     - A copyable value is a `HeaderFactCopy`; an outside URL is a `HeaderFactExternal`.
+     - At most six facts: the ones a reader needs on every tab of the page. Six fit one line on a
+       1440px screen; every other value lives in a tab, usually Overview.
+     - An empty fact renders nothing: no box, no em dash, no placeholder text.
+     - The boxes touch and share borders. Under the modern style only the outer corners of the
+       strip round; corners where boxes meet stay square.
    - `tags` — detail pages of taggable entities only: the tag editor, on its own line under
-     `meta` (see Inner page → Tags).
+     `facts` (see Inner page → Tags).
    - `actions` — buttons on the right. Primary first, then outline.
    - `children` — the tab strip. Tabs live under the title row, not in a card.
 2. **Content.** Cards start here. Every data block below the header is a `Card`; nothing above
@@ -48,9 +64,11 @@ Spacing is fixed: `space-y-6` between header and content, `space-y-4` between st
 ## Laying out cards
 
 - **Tables and large content** (config, logs, long lists): one card each, full width, stacked.
-- **Small things that fit side by side go side by side.** Facts, addresses and short forms
-  share a row: `grid gap-4 sm:grid-cols-2` for one-line cards, `grid gap-4 lg:grid-cols-2` for
-  short form cards. The grid collapses to one column on narrow screens. Stack a card alone only
+- **Small things that fit side by side go side by side.** Facts and addresses share a
+  `FactGrid` (`@repo/ui/components/fact-grid`): two columns from `sm`, three from `2xl`; exactly
+  two cards stay two halves. A tall card beside two short ones puts the short ones in a
+  `FactStack`: stacked in one cell below `2xl`, one column each on `2xl`. Short form cards share `grid gap-4 lg:grid-cols-2`. Both collapse to
+  one column on narrow screens. Stack a card alone only
   when it needs the full width. Inside a half-width card, stack the fields (`space-y-4`).
 - **Forms fill their card.** No `max-w-*` caps on forms or fields inside a card; let the grid
   decide the width.
@@ -109,12 +127,14 @@ Spacing is fixed: `space-y-6` between header and content, `space-y-4` between st
 
 ## Inner page
 
-- Header with `meta` and actions; the tab strip as children.
-- Overview tab: facts in a `grid gap-4 sm:grid-cols-2` of small cards with a ghost Edit button in
-  the header, then full-width cards for tables and long content.
-- Detail rows are `SummaryRow`s; `null` renders the em dash. Every foreign key is a link chip
-  (`LinkChip`, `@repo/ui/components/link-chip`; the app wraps it as `EntityChip kind=...`), never
-  a bare id.
+- Header with `variant="detail"`, status badges in `meta`, `HeaderFact` boxes in `facts`, and actions;
+  the tab strip as children.
+- Overview tab: facts in a `FactGrid` of small cards with a ghost Edit button in the header, then
+  full-width cards for tables and long content.
+- Detail rows are `SummaryRow`s; `null` renders the em dash. Odd rows are shaded so a label stays
+  easy to match to its value on wide cards; never hand-roll a `flex justify-between` row. Every
+  foreign key is an `EntityChip kind=...` (`LinkChip`, `@repo/ui/components/link-chip`), never a
+  bare id. Inside a `SummaryRow` the chip renders as plain linked text; in tables it stays a chip.
 - The last tab is always Metadata. Its body is `MetadataFacts` (`@repo/ui/components/metadata-facts`):
   the record id, related ids not shown as chips, created and updated. UUIDs appear nowhere else.
   Never put metadata in a collapsible card at the bottom of another tab.
@@ -124,7 +144,7 @@ Spacing is fixed: `space-y-6` between header and content, `space-y-4` between st
 
 Every detail page of a taggable entity edits its tags in the header, the same way on every page.
 
-- Pass the editor as `PageHeader`'s `tags` prop. It renders on its own line under `meta`, left
+- Pass the editor as `PageHeader`'s `tags` prop. It renders on its own line under `facts`, left
   aligned with the title. Never put tags inside `meta`, a card, a `SummaryRow` or a tab body.
 - In an app route, pass the wired editor: `TagsEditor` (`~/components/tags-editor`) in `apps/web`,
   `AdminTagsEditor` (`@/components/admin-tags-editor`) in `apps/admin-web`. Each one loads the

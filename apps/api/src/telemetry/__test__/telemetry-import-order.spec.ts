@@ -8,7 +8,7 @@ describe('main.ts telemetry import order', () => {
   it('initializes telemetry after dotenv and before plugins-config and @nestjs/core', () => {
     const dotenvIndex = source.search(/^import .*'dotenv\/config';?$/m);
     const telemetryIndex = source.search(/^import .*'\.\/telemetry\/init';?$/m);
-    const pluginsIndex = source.search(/^import .*from '@hydrahost\/plugins-config';?$/m);
+    const pluginsIndex = source.search(/^import [^;]*from '@hydrahost\/plugins-config';?$/m);
     const nestCoreIndex = source.search(/^import .*from '@nestjs\/core';?$/m);
     const hubModuleIndex = source.search(/^import .*from '\.\/hub-module';?$/m);
 

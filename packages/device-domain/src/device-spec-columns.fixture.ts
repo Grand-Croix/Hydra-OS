@@ -13,7 +13,7 @@ export const deviceSpecColumnsFixture: DeviceSpecColumns = {
   assetTag: null,
   role: null,
   status: 'PLANNED',
-  networkType: null,
+  egressType: null,
   architecture: null,
   ipmiBootDeviceOverride: null,
   uefiBoot: null,

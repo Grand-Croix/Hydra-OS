@@ -65,14 +65,28 @@ export function useDiagnosticsApi(): DiagnosticsApi {
   return api;
 }
 
-export function isOk<R extends { status: number }>(response: R): response is Extract<R, { status: 200 }> {
-  return response.status === 200;
+function hasStatus<R extends { status: number }, S extends number>(
+  response: R,
+  status: S,
+): response is Extract<R, { status: S }> {
+  return response.status === status;
 }
 
-// non-2xx responses are thrown whole, the same shape the tsr query hooks surface as their error
-export function okBody<R extends { status: number; body: unknown }>(response: R): Extract<R, { status: 200 }>['body'] {
-  if (!isOk(response)) throw response;
+export function isOk<R extends { status: number }>(response: R): response is Extract<R, { status: 200 }> {
+  return hasStatus(response, 200);
+}
+
+// any other status is thrown whole, the same shape the tsr query hooks surface as their error
+export function bodyFor<R extends { status: number; body: unknown }, S extends number>(
+  response: R,
+  status: S,
+): Extract<R, { status: S }>['body'] {
+  if (!hasStatus(response, status)) throw response;
   return response.body;
+}
+
+export function okBody<R extends { status: number; body: unknown }>(response: R): Extract<R, { status: 200 }>['body'] {
+  return bodyFor(response, 200);
 }
 
 const LIFECYCLE_JOBS = 'lifecycle-jobs';

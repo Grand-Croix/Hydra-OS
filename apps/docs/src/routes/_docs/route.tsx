@@ -157,7 +157,7 @@ function DocsLayout() {
 
                 <div className="border-border border-t pt-6">
                   <Button asChild className="w-full">
-                    <a href="/api" className="flex items-center justify-center gap-2">
+                    <a href={`${import.meta.env.BASE_URL}api`} className="flex items-center justify-center gap-2">
                       <BookOpenText className="h-4 w-4" />
                       View API Reference
                     </a>
@@ -170,7 +170,7 @@ function DocsLayout() {
 
         <div className="hidden items-center justify-between lg:flex">
           <Button asChild>
-            <a href="/api" className="flex items-center gap-2">
+            <a href={`${import.meta.env.BASE_URL}api`} className="flex items-center gap-2">
               <BookOpenText className="h-4 w-4" />
               View API Reference
             </a>

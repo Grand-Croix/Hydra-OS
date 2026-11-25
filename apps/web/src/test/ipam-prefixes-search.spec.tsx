@@ -33,7 +33,6 @@ function prefix(n: number, cidr: string): PrefixDetail {
     vrfId: null,
     parentId: null,
     vlanId: null,
-    gatewayIpId: null,
     vrrpVipId: null,
     associatedPrefixId: null,
     prefixRoleId: null,

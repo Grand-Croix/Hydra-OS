@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 let pathname = '/ipam/vrfs';
 
@@ -17,6 +17,7 @@ vi.mock('../logos/animated-sidebar-logo', () => ({
   AnimatedSidebarLogo: () => <div data-testid="logo" />,
 }));
 
+import { configureUiBrand, resetUiBrandForTests } from '../../lib/brand';
 import type { NavSection } from '../../lib/nav';
 import { AppSidebar } from '../app-sidebar';
 import { SidebarProvider } from '../sidebar';
@@ -29,7 +30,7 @@ const sections: NavSection[] = [
     icon: Icon,
     items: [
       { title: 'Zones', url: '/dcim/zones', icon: Icon },
-      { title: 'Bridges', url: '/dcim/bridges', icon: Icon },
+      { title: 'Zone Controllers', url: '/dcim/zctrls', icon: Icon },
       { title: 'VRFs', url: '/ipam/vrfs', icon: Icon },
       {
         title: 'Ports',
@@ -74,6 +75,20 @@ describe('AppSidebar', () => {
   beforeEach(() => {
     window.localStorage.clear();
   });
+  afterEach(() => {
+    resetUiBrandForTests();
+  });
+
+  it('renders the default wordmark in the modern logo slot when no brand is configured', () => {
+    const { container } = renderSidebar();
+    expect(container.querySelector('[data-slot="nav-logo-modern"]')).toHaveAttribute('viewBox', '0 0 1290 352');
+  });
+
+  it('renders the configured brand logo in the modern logo slot', () => {
+    configureUiBrand({ Logo: (props) => <svg data-testid="brand-logo" {...props} /> });
+    renderSidebar();
+    expect(screen.getByTestId('brand-logo')).toHaveAttribute('data-slot', 'nav-logo-modern');
+  });
 
   it('opens only the accordion that owns the current route and marks the leaf active', () => {
     pathname = '/ipam/vrfs';
@@ -101,10 +116,10 @@ describe('AppSidebar', () => {
 
   it('lists pinned leaves under the Favorites pinned tab', () => {
     pathname = '/dcim/zones';
-    window.localStorage.setItem('web:pinned-leaves', JSON.stringify(['/dcim/bridges']));
+    window.localStorage.setItem('web:pinned-leaves', JSON.stringify(['/dcim/zctrls']));
     renderSidebar();
     fireEvent.click(screen.getByRole('button', { name: 'Favorites' }));
-    expect(screen.getAllByRole('link', { name: 'Bridges' })).toHaveLength(2);
+    expect(screen.getAllByRole('link', { name: 'Zone Controllers' })).toHaveLength(2);
   });
 
   it('lists visited leaves under the Favorites recent tab', () => {

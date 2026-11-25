@@ -1,4 +1,5 @@
-import type { Plugin } from 'vite';
+import type { ClientRequest, IncomingMessage } from 'node:http';
+import type { Plugin, ProxyOptions } from 'vite';
 
 // Vite passes bare IPs through its host check, so only names need listing; `true` disables the check outright.
 export function devAllowedHosts(): string[] {
@@ -25,6 +26,29 @@ export function devStrictPort(): boolean {
 
 // The proxied api resolves the caller from the forwarded headers, so a dev proxy must rewrite Host and append X-Forwarded-*.
 export const DEV_PROXY_FORWARDING = { changeOrigin: true, xfwd: true } as const;
+
+// the proxy rewrites Host to the target, and the hub knows its staff hostname by the Host header
+export function keepStaffHost(
+  staffHost: string,
+): (proxyReq: Pick<ClientRequest, 'setHeader'>, req: Pick<IncomingMessage, 'headers'>) => void {
+  return (proxyReq, req) => {
+    const host = req.headers.host;
+    if (host !== undefined && host.toLowerCase() === staffHost) proxyReq.setHeader('host', host);
+  };
+}
+
+export function devStaffHostForwarding(
+  staffBaseUrl: string | undefined = process.env.STAFF_BASE_URL,
+): Pick<ProxyOptions, 'configure'> {
+  const value = staffBaseUrl?.trim();
+  if (!value || !URL.canParse(value)) return {};
+  const staffHost = new URL(value).host;
+  return {
+    configure: (proxy) => {
+      proxy.on('proxyReq', keepStaffHost(staffHost));
+    },
+  };
+}
 
 // Production serves the env-config.js the container entrypoint writes; the dev server has none, so answer an empty env.
 export function devEnvConfigStub(): Plugin {

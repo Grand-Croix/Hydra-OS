@@ -51,6 +51,7 @@ teardown() {
   [[ "$output" == *'API_PROXY_TARGET=http://localhost:21100'* ]]
   run devenv eval processes.hub-api.process-compose.environment
   [[ "$output" == *'BETTER_AUTH_TRUSTED_ORIGINS=http://localhost:21003,http://localhost:21100'* ]]
+  [[ "$output" == *'STAFF_BASE_URL=http://staff.localhost:21003'* ]]
   run devenv eval processes.fleet.process-compose.environment
   [[ "$output" == *'BRIDGE_ENDPOINT=http://127.0.0.1:21020'* ]]
   [[ "$output" == *'HUB_ENDPOINT=http://127.0.0.1:21100'* ]]
@@ -58,4 +59,27 @@ teardown() {
   run devenv eval ports
   [[ "$output" == *'"base": 21100'* ]]
   [[ "$output" == *'"postgres": 21014'* ]]
+}
+
+@test "an https BASE_URL override turns the staff hostname off until a staff URL is set" {
+  local https=(--option stackOverrides.hub.BASE_URL:string https://hub.example.test)
+  run devenv "${https[@]}" eval processes.hub-api.process-compose.environment
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"BASE_URL=https://hub.example.test"'* ]]
+  [[ "$output" == *'"STAFF_BASE_URL="'* ]]
+  run devenv "${https[@]}" eval processes.hub-web.process-compose.environment
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"STAFF_BASE_URL="'* ]]
+
+  run devenv "${https[@]}" --option stackOverrides.hub.STAFF_BASE_URL:string https://staff.example.test \
+    eval processes.hub-api.process-compose.environment
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"STAFF_BASE_URL=https://staff.example.test"'* ]]
+}
+
+@test "an http BASE_URL override keeps the staff hostname" {
+  run devenv --option stackOverrides.hub.BASE_URL:string HTTP://hub.example.test:3000 \
+    eval processes.hub-api.process-compose.environment
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"STAFF_BASE_URL=http://staff.localhost:'* ]]
 }

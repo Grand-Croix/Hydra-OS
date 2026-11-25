@@ -1,9 +1,9 @@
 import {
   Cpu,
   Deployment,
-  DeviceNetworkType,
   DeviceRole,
   DeviceStatus,
+  EgressType,
   Gpu,
   Interface,
   IpAddress,
@@ -13,6 +13,7 @@ import {
 import { formatIpAddress, mapStatusToDeploymentStatus, pickBmcMac } from '@repo/utils';
 import { isIP } from 'node:net';
 import { z } from 'zod';
+import { DeviceZoneRowSchema } from './device-core.query';
 import { DevicePrimaryIpsRowSchema, type DevicePrimaryIpsRow } from './device-primary-ips';
 import { projectHardwareSummary, type HardwareSummary } from './hardware-summary.projection';
 
@@ -34,7 +35,7 @@ export const DeviceSpecColumnsSchema = z.object({
   role: z.nativeEnum(DeviceRole).nullable(),
   status: z.nativeEnum(DeviceStatus),
 
-  networkType: z.nativeEnum(DeviceNetworkType).nullable(),
+  egressType: z.nativeEnum(EgressType).nullable(),
 
   architecture: z.string().nullable(),
   // Declared so list reads that parse through this schema don't strip the BMC next-boot override
@@ -46,8 +47,8 @@ export const DeviceSpecColumnsSchema = z.object({
   sriovEnabled: z.boolean().nullable(),
 
   zoneId: z.string().nullable(),
-  zone: z
-    .object({ name: z.string(), region: z.object({ name: z.string() }).nullable() })
+  zone: DeviceZoneRowSchema.partial()
+    .extend({ name: z.string(), region: z.object({ name: z.string() }).nullable() })
     .nullable()
     .optional(),
   supplierId: z.string().nullable(),
@@ -76,6 +77,10 @@ function slotHost(slot: DevicePrimaryIpsRow['primaryIp4']): string | null {
 }
 
 export class DeviceSpecHelper {
+  static egressType(device: Partial<DeviceSpecColumns>): EgressType | null {
+    return device.egressType ?? device.zone?.defaultEgressType ?? null;
+  }
+
   // The stored slots win; the interface guess stays for devices whose slots the import has not backfilled.
   static ipv4(device: Partial<DeviceSpecColumns>): string {
     return slotHost(device.primaryIp4) ?? DeviceSpecHelper.firstDataIp(device, 4) ?? '';
@@ -115,8 +120,8 @@ export class DeviceSpecHelper {
 
   // The private half of the ipv4() slot; falls back to the first mapped-else-first data IPv4.
   static privateIpv4(device: Partial<DeviceSpecColumns>): string | null {
-    if (device.networkType === DeviceNetworkType.Public) return null;
-    if (device.networkType !== DeviceNetworkType.NAT) return null; // unclassified: ipv4 is unverified
+    // Public/Private: ipv4() already shows the host address; unclassified: ipv4 is unverified
+    if (DeviceSpecHelper.egressType(device) !== EgressType.NAT) return null;
     const shown = slotHost(device.primaryIp4);
     if (shown) {
       for (const iface of device.interfaces ?? []) {
@@ -144,7 +149,8 @@ export class DeviceSpecHelper {
   }
 
   protected static firstDataIp(device: Partial<DeviceSpecColumns>, family: 4 | 6): string | null {
-    const natOnly = device.networkType === DeviceNetworkType.NAT;
+    // a NAT host's private address is never shown; Private/Public/unclassified show it when unmapped
+    const natOnly = DeviceSpecHelper.egressType(device) === EgressType.NAT;
     for (const iface of device.interfaces ?? []) {
       if (iface.mgmtOnly) continue;
       for (const ipAddress of iface.ipAddresses ?? []) {

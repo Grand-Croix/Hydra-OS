@@ -40,7 +40,7 @@ describe('healthSummaryLine', () => {
 describe('healthRequestMessage', () => {
   it('prefers the api message and falls back per status', () => {
     expect(healthRequestMessage({ status: 409, body: { message: 'rejected at 11:21' } })).toBe('rejected at 11:21');
-    expect(healthRequestMessage({ status: 400 })).toBe('The bridge cannot probe this device.');
+    expect(healthRequestMessage({ status: 400 })).toBe('The zone controller cannot probe this device.');
     expect(healthRequestMessage({ status: 403 })).toBe('You do not have permission to perform this action.');
     expect(healthRequestMessage({ status: 429 })).toBe(
       'A check was requested less than five minutes ago. The scheduled check runs every five minutes.',

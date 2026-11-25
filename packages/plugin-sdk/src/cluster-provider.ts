@@ -1,4 +1,4 @@
-// a provider, not a lifecycle gate: attach must complete before bridge provisioning, and gate deferral doesn't compose with billing's `provision.authorize`.
+// a provider, not a lifecycle gate: attach must complete before zone controller provisioning, and gate deferral doesn't compose with billing's `provision.authorize`.
 
 export interface ClusterAttachRequest {
   deploymentId: string;
@@ -9,7 +9,7 @@ export interface ClusterAttachRequest {
 
 export interface ClusterAttachResult {
   clusterId: string;
-  /** Set while the fabric write is still in flight: the host must not reach the bridge before the provider reports
+  /** Set while the fabric write is still in flight: the host must not reach the zone controller before the provider reports
    * `deployment.fabric_applied`; `deployment.fabric_failed` ends the provision instead. */
   pendingReason?: string;
 }

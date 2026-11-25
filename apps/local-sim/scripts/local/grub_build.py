@@ -23,12 +23,12 @@ class GrubBuildError(RuntimeError):
 
 
 def grub_output_dir() -> Path:
-    return get_settings().bridge.api_repo / "apps/bridge/assets/download/grub"
+    return get_settings().bridge.api_repo / "apps/zctrl/assets/download/grub"
 
 
 def build_grub_binaries(force: bool = False) -> bool:
     """Build bootx64.efi + bootaa64.efi + core.img into the bridge's serve dir; True if a build ran."""
-    cfg_dir = get_settings().bridge.api_repo / "apps/bridge/boot/grub"
+    cfg_dir = get_settings().bridge.api_repo / "apps/zctrl/boot/grub"
     if not cfg_dir.is_dir():
         raise GrubBuildError(f"grub cfgs not found at {cfg_dir}. Set HUB_REPO_PATH to your checkout.")
 

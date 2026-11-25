@@ -1,3 +1,4 @@
+import { CAPABILITY_KINDS } from '@hydrahost/plugin-sdk';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -430,6 +431,7 @@ describe('loadHydraosConfig', () => {
       plugins: [],
       bind: [],
       preferLists: [],
+      grants: [],
       chain: [{ spec: join(root, 'hydraos.config.json'), file: join(root, 'hydraos.config.json'), version: undefined }],
       layers: [
         { spec: join(root, 'hydraos.config.json'), file: join(root, 'hydraos.config.json'), version: undefined },
@@ -530,6 +532,41 @@ describe('bind and prefer', () => {
       'bind.hydraos/east-west-fabric/v1.infiniband: must be a key in upper case, such as INFINIBAND',
     );
   });
+
+  it('unions grants across layers and keeps the lowest layer as the item source', () => {
+    const root = workspace({
+      ...basePreset({ grants: { a: ['gate:x'] } }),
+      'hydraos.config.json': JSON.stringify({
+        extends: ['@example/base-preset'],
+        grants: { a: ['gate:x', 'db:full'], b: ['csp:https://c.example'] },
+      }),
+    });
+    const file = join(root, 'hydraos.config.json');
+    expect(load(root, root, BASE_ENV).grants).toEqual([
+      { pluginId: 'a', item: 'gate:x', layer: '@example/base-preset' },
+      { pluginId: 'a', item: 'db:full', layer: file },
+      { pluginId: 'b', item: 'csp:https://c.example', layer: file },
+    ]);
+  });
+
+  it('accepts a csp-staff grant', () => {
+    const root = workspace({
+      'hydraos.config.json': JSON.stringify({ grants: { a: ['csp-staff:https://s.example'] } }),
+    });
+
+    expect(load(root).grants).toEqual([
+      { pluginId: 'a', item: 'csp-staff:https://s.example', layer: join(root, 'hydraos.config.json') },
+    ]);
+  });
+
+  it('rejects a grant item without a known kind', () => {
+    const root = workspace({ 'hydraos.config.json': JSON.stringify({ grants: { a: ['redis'] } }) });
+    const kinds = `${CAPABILITY_KINDS.slice(0, -1).join(', ')} or ${CAPABILITY_KINDS.at(-1)}`;
+    expect(() => load(root)).toThrow(
+      `Invalid hydraos config ${join(root, 'hydraos.config.json')}:\n` +
+        `  • grants.a.0: a grant item is <kind>:<value>, with kind ${kinds}`,
+    );
+  });
 });
 
 describe('mergeLayer', () => {
@@ -616,11 +653,22 @@ describe('@hydrahost/preset-recommended', () => {
       env: { HYDRAOS_BASE_PRESET: '@hydrahost/preset-recommended' },
       requireFn: requireFromPluginsConfig,
     });
+    const preset = '@hydrahost/preset-recommended';
     expect(loaded).toEqual({
       file: undefined,
       plugins: [],
       bind: [],
       preferLists: [],
+      grants: [
+        { pluginId: 'netbird-zone-access', item: 'db:full', layer: preset },
+        { pluginId: 'netris', item: 'db:full', layer: preset },
+        { pluginId: 'rediscloud-zone-acl', item: 'db:full', layer: preset },
+        { pluginId: 'webvm-terminal', item: 'csp:https://cxrtnc.leaningtech.com', layer: preset },
+        { pluginId: 'webvm-terminal', item: "csp:'wasm-unsafe-eval'", layer: preset },
+        { pluginId: 'webvm-terminal', item: 'csp:blob:', layer: preset },
+        { pluginId: 'webvm-terminal', item: 'csp:data:', layer: preset },
+        { pluginId: 'webvm-terminal', item: 'csp:wss://disks.webvm.io', layer: preset },
+      ],
       chain: [
         {
           spec: '@hydrahost/preset-recommended',

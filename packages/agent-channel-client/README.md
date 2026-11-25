@@ -1,7 +1,7 @@
 # @repo/agent-channel-client
 
-Agent (device) side of the bridge ↔ agent gRPC channel, extracted from
-`apps/live-agent` so the future bridge-host agent (the DEB replacement) can
+Agent (device) side of the zone-controller ↔ agent gRPC channel, extracted from
+`apps/live-agent` so the future zone-controller-host agent (the DEB replacement) can
 reuse the same transport core (DEB / zone-service decoupling plan, Phase 3).
 
 ## What lives here (mechanism)
@@ -11,7 +11,7 @@ reuse the same transport core (DEB / zone-service decoupling plan, Phase 3).
 - `connection/` — transport pool (`createTransportPool` + TLS material
   loading), bearer-token client interceptor, `TokenRenewer` (sliding-TTL
   renewal via `RenewToken`), backoff, `deriveGrpcAddress`, `/etc/hosts`
-  block writer, and the proto ⇄ Zod envelope adapter.
+  block writer (`writeZctrlHostsBlock`), and the proto ⇄ Zod envelope adapter.
 - `gen/` — `buf generate` output for `proto/brokkr/agent/v1` (this package
   owns the generated code; consumers import via `@repo/agent-channel-client/gen/...`).
 - `logger.ts`, `errors.ts`, `dispatch-context.ts` — the structured JSON
@@ -29,4 +29,4 @@ reuse the same transport core (DEB / zone-service decoupling plan, Phase 3).
 ## Consumers
 
 - `apps/live-agent` — the current device agent.
-- (planned) the bridge-host agent installed by the setup-button flow.
+- (planned) the zone-controller-host agent installed by the setup-button flow.

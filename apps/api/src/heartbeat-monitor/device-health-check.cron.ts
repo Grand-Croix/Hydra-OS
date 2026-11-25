@@ -4,12 +4,12 @@ import { ConfigService } from '@nestjs/config';
 import { getBullMqTelemetry } from '@repo/telemetry';
 import { Job } from 'bullmq';
 import { randomUUID } from 'crypto';
-import { DeviceContextService, type DeviceContext } from 'src/brokkr-bridge/device-context.service';
-import { BridgeQueueService } from 'src/brokkr-bridge/queue/bridge-queue.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { DeviceContextService, type DeviceContext } from 'src/zctrl/device-context.service';
+import { ZctrlQueueService } from 'src/zctrl/queue/zctrl-queue.service';
 import {
   buildHealthCheckDispatch,
   HEALTH_CHECK_ELIGIBLE_WHERE,
@@ -28,7 +28,7 @@ export class DeviceHealthCheckCron extends WorkerHost implements OnApplicationBo
 
   constructor(
     private readonly prisma: PrismaClient,
-    private readonly bridgeQueueService: BridgeQueueService,
+    private readonly zctrlQueueService: ZctrlQueueService,
     private readonly deviceContext: DeviceContextService,
     private readonly configService: ConfigService,
     @Logger(DeviceHealthCheckCron.name) private readonly logger: LoggerService,
@@ -73,7 +73,7 @@ export class DeviceHealthCheckCron extends WorkerHost implements OnApplicationBo
       let enqueued = 0;
 
       for (const [zoneId, zoneDeviceList] of zoneDevices) {
-        if (!(await this.bridgeQueueService.isZoneEnrolled(zoneId))) {
+        if (!(await this.zctrlQueueService.isZoneEnrolled(zoneId))) {
           this.logger.warn(
             `Skipping ${zoneDeviceList.length} devices in zone ${zoneId}: zone not enrolled for sealed transport`,
           );
@@ -93,7 +93,7 @@ export class DeviceHealthCheckCron extends WorkerHost implements OnApplicationBo
 
           try {
             const { payload, options } = buildHealthCheckDispatch(device, ctx);
-            await this.bridgeQueueService.enqueueSagaJob(
+            await this.zctrlQueueService.enqueueSagaJob(
               zoneId,
               'device_health_check',
               jobId,

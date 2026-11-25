@@ -1,6 +1,8 @@
 import {
+  AirflowSchema,
   SWITCH_FABRICS,
   SWITCH_ROLES,
+  type Airflow,
   type DeviceCore,
   type DeviceCoreModelSchema,
   type DeviceRackAssignmentSummarySchema,
@@ -29,11 +31,34 @@ const titleCase = (value: string) => value.split('-').map(capitalizeFirstLetter)
 export const SWITCH_ROLE_OPTIONS = SWITCH_ROLES.map((value) => ({ value, label: titleCase(value) }));
 export const SWITCH_FABRIC_OPTIONS = SWITCH_FABRICS.map((value) => ({ value, label: titleCase(value) }));
 
+// A total Record, so a new Airflow member fails to compile until it is labeled.
+const AIRFLOW_LABELS: Record<Airflow, string> = {
+  FrontToRear: 'Front to rear',
+  RearToFront: 'Rear to front',
+  LeftToRight: 'Left to right',
+  RightToLeft: 'Right to left',
+  SideToRear: 'Side to rear',
+  Passive: 'Passive',
+  Mixed: 'Mixed',
+};
+export const AIRFLOW_OPTIONS = AirflowSchema.options.map((value) => ({ value, label: AIRFLOW_LABELS[value] }));
+
+export function airflowLabel(value: Airflow | null | undefined): string | null {
+  return value ? AIRFLOW_LABELS[value] : null;
+}
+
 /** `U36 Front`, or `0U` for a device racked without a position. */
 export function rackPlacementLabel(placement: Pick<RackPlacement, 'position' | 'face'>): string {
   return placement.position === null
     ? rackPositionLabel(null)
     : `${rackPositionLabel(placement.position)} ${rackFaceLabel(placement.face)}`;
+}
+
+/** Header fact target for a rack placement: `R12 · U36 Front`. */
+export function rackFactTarget(
+  assignment: (Pick<RackPlacement, 'position' | 'face'> & { rack: { id: string; name: string } }) | null,
+): { id: string; name: string } | null {
+  return assignment && { id: assignment.rack.id, name: `${assignment.rack.name} · ${rackPlacementLabel(assignment)}` };
 }
 
 export function deviceModelLabel(model: Pick<DeviceModel, 'manufacturer' | 'model'>): string {
@@ -230,15 +255,6 @@ export function DeviceRoleBadge({ label, summary }: { label: string; summary: st
   return <Badge variant="secondary">{summary ? `${label} · ${summary}` : label}</Badge>;
 }
 
-/** A `Key: value` fact in a detail header's meta row. */
-export function MetaFact({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <span className="text-sm">
-      <span className="text-text-muted">{label}:</span> {children}
-    </span>
-  );
-}
-
 type DeviceTabGate = 'interfaces' | 'console' | 'power' | 'frontRear' | 'cables' | 'rack';
 type TabGateDevice = Pick<DeviceCore, 'counts' | 'rackAssignment'>;
 type TabGates = TabGateDevice & { passive: boolean };
@@ -290,7 +306,7 @@ export function withSharedDeviceTabs(tabs: readonly ServerTab[], device: TabGate
   return [...tabs.slice(0, index), ...sharedDeviceTabs(device), ...tabs.slice(index)];
 }
 
-/** Device tabs load one page of up to 100 rows; say so when the device has more. */
+/** Device lists load one page of rows; say so when the device has more. */
 export function withFirstPageNote(description: string, shown: number, total: number | undefined): string {
   return total !== undefined && total > shown ? `${description} Showing the first ${shown} of ${total}.` : description;
 }

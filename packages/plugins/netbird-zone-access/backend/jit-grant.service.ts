@@ -1,17 +1,21 @@
 import { randomBytes } from 'node:crypto';
 
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { getPluginConfigToken } from '@hydrahost/plugin-sdk';
+import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { getTelemetryMeter } from '@repo/telemetry';
 import { getErrorMessage } from '@repo/utils';
 
-import { GrantResponseSchema, type GrantResponse, type GrantRow } from '../schemas';
+import { GrantResponseSchema, type GrantResponse, type GrantRow, type NetbirdZoneAccessConfig } from '../schemas';
 
 import { BrokkrStateReader } from './brokkr-state.reader';
 import { GrantRepository } from './grant.repository';
 import { NetbirdApiClient } from './netbird-api.client';
 import { LedgerRepository } from './netbird-ledger.repository';
+import { isPlanMode, NetbirdPlanModeException } from './netbird-mode';
 import { jitGrantName } from './netbird-names';
 import { ignoreMissing } from './netbird-utils';
+
+const NETBIRD_CONFIG_TOKEN = getPluginConfigToken('netbird-zone-access');
 
 @Injectable()
 export class JitGrantService {
@@ -30,25 +34,20 @@ export class JitGrantService {
     private readonly grants: GrantRepository,
     private readonly ledger: LedgerRepository,
     private readonly state: BrokkrStateReader,
+    @Inject(NETBIRD_CONFIG_TOKEN) private readonly config: NetbirdZoneAccessConfig,
   ) {}
 
   async requestGrant(
     zoneId: string,
     ttlHours: number,
     requester: { userId: string; email: string },
-    organizationId: string,
   ): Promise<GrantResponse> {
-    await this.state.assertZoneOwnedBy(zoneId, organizationId);
+    if (isPlanMode(this.config)) throw new NetbirdPlanModeException('A JIT grant');
     const zone = await this.state.getZoneById(zoneId);
     if (!zone) throw new NotFoundException('Zone not found');
-    const [bridgeGroup, hostsGroup] = await Promise.all([
-      this.ledger.get(zoneId, 'bridgeGroup'),
-      this.ledger.get(zoneId, 'hostsGroup'),
-    ]);
-    const bridgeGroupId = bridgeGroup?.externalId;
-    const hostsGroupId = hostsGroup?.externalId;
-    if (!bridgeGroupId || !hostsGroupId) {
-      throw new BadRequestException('Zone NetBird groups are not provisioned yet — reconcile the zone first');
+    const zoneGroupId = (await this.ledger.get(zoneId, 'zoneGroup'))?.externalId;
+    if (!zoneGroupId) {
+      throw new BadRequestException('Zone NetBird group is not provisioned yet — reconcile the zone first');
     }
 
     const groupName = jitGrantName(zone, requester.email || requester.userId, randomShortId());
@@ -72,7 +71,7 @@ export class JitGrantService {
             bidirectional: true,
             protocol: 'all',
             sources: [ephemeralGroup.id],
-            destinations: [bridgeGroupId, hostsGroupId],
+            destinations: [zoneGroupId],
           },
         ],
       });
@@ -115,16 +114,26 @@ export class JitGrantService {
     });
   }
 
-  async listGrants(organizationId: string, zoneId?: string): Promise<GrantRow[]> {
-    return this.grants.listActive(organizationId, zoneId);
+  async listGrants(zoneId?: string): Promise<GrantRow[]> {
+    return this.grants.listActive(zoneId);
   }
 
   async cleanup(): Promise<void> {
-    await this.revokeEach(await this.grants.findExpiredUnrevoked());
+    const expired = await this.grants.findExpiredUnrevoked();
+    if (isPlanMode(this.config)) {
+      if (expired.length > 0) this.logger.debug(`Plan mode: kept ${expired.length} expired grants unrevoked`);
+      return;
+    }
+    await this.revokeEach(expired);
   }
 
   async revokeActiveForZone(zoneId: string): Promise<void> {
-    await this.revokeEach(await this.grants.findActiveByZone(zoneId));
+    const active = await this.grants.findActiveByZone(zoneId);
+    if (isPlanMode(this.config)) {
+      if (active.length > 0) this.logger.log(`Plan mode: kept the ${active.length} active grants of zone ${zoneId}`);
+      return;
+    }
+    await this.revokeEach(active);
   }
 
   private async revokeEach(grants: GrantRow[]): Promise<void> {

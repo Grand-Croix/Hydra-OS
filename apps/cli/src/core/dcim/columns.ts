@@ -1,8 +1,8 @@
 import type { TableColumn } from '../../tui/components/table-renderer.js';
 import { centsToDollars, formatDate, formatSizeGB, formatStorageLine } from '../../ui/format.js';
-import type { BridgeDetail, BridgeListItem } from './bridges.js';
 import type { DatacenterContact, DatacenterDetail, DatacenterListItem } from './datacenters.js';
 import type { ServerDetail, ServerListItem } from './servers.js';
+import type { ZoneControllerDetail, ZoneControllerListItem } from './zctrls.js';
 
 export const datacenterListColumns: TableColumn<DatacenterListItem>[] = [
   { header: 'ID', accessor: (r) => r.id, width: 38 },
@@ -20,7 +20,7 @@ export const contactColumns: TableColumn<DatacenterContact>[] = [
   { header: 'Type', accessor: (r) => r.contactType },
 ];
 
-export const bridgeColumns: TableColumn<{ id: string; name: string }>[] = [
+export const zctrlColumns: TableColumn<{ id: string; name: string }>[] = [
   { header: 'Name', accessor: (r) => r.name },
   { header: 'ID', accessor: (r) => r.id },
 ];
@@ -37,7 +37,7 @@ export function datacenterDetailFields(dc: DatacenterDetail): { label: string; v
   ];
 }
 
-export const bridgeListColumns: TableColumn<BridgeListItem>[] = [
+export const zctrlListColumns: TableColumn<ZoneControllerListItem>[] = [
   { header: 'ID', accessor: (r) => String(r.id), width: 8 },
   { header: 'Name', accessor: (r) => r.name, width: 24 },
   { header: 'Status', accessor: (r) => r.status, width: 12 },
@@ -46,8 +46,8 @@ export const bridgeListColumns: TableColumn<BridgeListItem>[] = [
   { header: 'Interfaces', accessor: (r) => String(r.interfaceCount), width: 12 },
 ];
 
-type BridgeInterface = BridgeDetail['interfaces'][number];
-export const interfaceColumns: TableColumn<BridgeInterface>[] = [
+type ZoneControllerInterface = ZoneControllerDetail['interfaces'][number];
+export const interfaceColumns: TableColumn<ZoneControllerInterface>[] = [
   { header: 'Name', accessor: (r) => r.name, width: 16 },
   { header: 'MAC', accessor: (r) => r.mac_address, width: 20 },
   { header: 'IPs', accessor: (r) => r.ip_addresses.map((ip) => ip.address).join(', ') || '—', width: 24 },
@@ -56,12 +56,12 @@ export const interfaceColumns: TableColumn<BridgeInterface>[] = [
   { header: 'Connected', accessor: (r) => (r.mark_connected ? '✓' : '✗'), width: 11 },
 ];
 
-export function bridgeDetailFields(b: BridgeDetail): { label: string; value: string }[] {
+export function zctrlDetailFields(zctrl: ZoneControllerDetail): { label: string; value: string }[] {
   return [
-    { label: 'Status', value: b.status },
-    { label: 'Type', value: b.type },
-    { label: 'Data Center', value: b.datacenter.name },
-    { label: 'Zone', value: b.zone?.name ?? '—' },
+    { label: 'Status', value: zctrl.status },
+    { label: 'Type', value: zctrl.type },
+    { label: 'Data Center', value: zctrl.datacenter.name },
+    { label: 'Zone', value: zctrl.zone?.name ?? '—' },
   ];
 }
 

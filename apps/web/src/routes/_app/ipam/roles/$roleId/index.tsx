@@ -1,4 +1,5 @@
 import { SummaryRow } from '@repo/ui/components/detail-section';
+import { FactGrid } from '@repo/ui/components/fact-grid';
 import { createFileRoute } from '@tanstack/react-router';
 import { BarChart3 } from 'lucide-react';
 import { entityIcon } from '~/components/entity-chip';
@@ -21,7 +22,7 @@ function IpamRoleOverview() {
   const role = data.body;
 
   return (
-    <div className="grid gap-4 sm:grid-cols-2">
+    <FactGrid>
       <FactCard icon={RoleIcon} title="Role" description="The label prefixes and ranges carry.">
         <SummaryRow label="Name">{role.name}</SummaryRow>
         <SummaryRow label="Slug">
@@ -34,6 +35,6 @@ function IpamRoleOverview() {
         <SummaryRow label="Prefixes">{role.prefixCount}</SummaryRow>
         <SummaryRow label="IP ranges">{role.ipRangeCount}</SummaryRow>
       </FactCard>
-    </div>
+    </FactGrid>
   );
 }

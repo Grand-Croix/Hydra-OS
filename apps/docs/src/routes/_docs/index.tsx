@@ -53,8 +53,8 @@ function DocsLanding() {
         <h1 className="text-foreground mt-3 text-4xl font-bold tracking-tight">Run bare metal like a cloud.</h1>
         <p className="text-foreground/90 mt-4 max-w-4xl text-lg leading-relaxed">
           {BRAND_NAME} is an open-source platform for provisioning and managing bare metal. Brokkr (the hub) drives a
-          Bridge in each zone that controls your machines over IPMI and Redfish and network-boots them into service.
-          These docs cover everything from first deployment to API automation.
+          zone controller in each zone that controls your machines over IPMI and Redfish and network-boots them into
+          service. These docs cover everything from first deployment to API automation.
         </p>
       </header>
 
@@ -92,7 +92,8 @@ function DocsLanding() {
             <Server className="text-primary mb-4 h-6 w-6" />
             <h2 className="text-foreground text-lg font-semibold">Self-host {BRAND_NAME}</h2>
             <p className="text-muted-foreground mt-2 text-sm leading-relaxed">
-              Deploy the hub and your first bridge with Docker Compose, enroll a zone, and provision your first machine.
+              Deploy the hub and your first zone controller with Docker Compose, enroll a zone, and provision your first
+              machine.
             </p>
             <span className="text-primary mt-4 inline-flex items-center gap-1 text-sm font-medium">
               Get started

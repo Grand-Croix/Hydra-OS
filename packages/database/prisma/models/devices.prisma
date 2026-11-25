@@ -1,6 +1,9 @@
-enum DeviceNetworkType {
-  NAT
+// Public: the egress IP is on the host. NAT: 1:1 public IP mapped to the host.
+// Private: egress through a shared NAT, no public IP of its own.
+enum EgressType {
   Public
+  NAT
+  Private
 }
 
 enum DeviceRole {

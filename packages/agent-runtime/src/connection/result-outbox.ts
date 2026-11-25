@@ -2,8 +2,8 @@ import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { makeLogger } from '@repo/agent-channel-client';
-import { WorkResponse } from '@repo/bridge-agent-protocol';
 import { getErrorMessage } from '@repo/utils';
+import { WorkResponse } from '@repo/zctrl-agent-protocol';
 import { writeFileAtomic } from '../fs-utils';
 
 const logger = makeLogger('result-outbox');

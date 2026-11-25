@@ -22,7 +22,7 @@ const meta = {
     docs: {
       description: {
         component:
-          'Small fact card for the overview tab of a detail page. Two of them share a row (`grid gap-4 sm:grid-cols-2`); tables and long content go in full-width cards below. The optional `action` is a ghost Edit button.',
+          'Small fact card for the overview tab of a detail page. Cards share a row in a `FactGrid` (two columns, three on 2xl); tables and long content go in full-width cards below. Rows are `SummaryRow`s: odd rows are shaded and a foreign key reads as linked text. The optional `action` is a ghost Edit button.',
       },
     },
   },

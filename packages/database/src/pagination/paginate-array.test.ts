@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { PaginationConfig } from './paginate';
+import { withListFilterRejection, type PaginationConfig } from './paginate';
 import { paginateArray } from './paginate-array';
 
 type Item = { id: number; name: string; role: string; memory: number | null; user: { email: string } };
@@ -154,5 +154,20 @@ describe('paginateArray', () => {
     };
     const result = paginateArray(items, { search: 'alpha', pageSize: 10 }, bare);
     expect(result.data).toHaveLength(4);
+  });
+});
+
+describe('paginateArray with strict list filters', () => {
+  const strictly = <T>(run: () => T): T =>
+    withListFilterRejection((issues) => {
+      throw new Error(issues.join('; '));
+    }, run);
+
+  it('refuses an unknown field and keeps applying known ones', () => {
+    expect(() => strictly(() => paginateArray(items, { filters: 'nope:eq:x' }, config))).toThrow(
+      'Unknown filter field "nope"',
+    );
+    const page = strictly(() => paginateArray(items, { filters: 'role:eq:Bridge' }, config));
+    expect(page.data.map((item) => item.id)).toEqual([2]);
   });
 });

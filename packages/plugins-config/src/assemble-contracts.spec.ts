@@ -43,6 +43,7 @@ function pkg(
     meta: { id, backend: '.', enable: options.enable ?? true },
     version: '1.0.0',
     installedIn: 'plugins-config',
+    usesRecords: false,
     manifest: {
       id,
       version: '1.0.0',
@@ -67,6 +68,7 @@ function config(options: { plugins?: ConfigEntry[]; bind?: BindSetting[]; file?:
     plugins: (options.plugins ?? []).map((entry) => labelEntry(entry, file)),
     bind: options.bind ?? [],
     preferLists: [],
+    grants: [],
     chain: [],
     layers: [],
   };

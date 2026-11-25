@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { activeTab, tabHref, visibleTabs, withTabCounts, type ServerTab, type TabGatePasses } from '../server-tabs';
+import {
+  activeTab,
+  pathAfterBase,
+  tabHref,
+  visibleTabs,
+  withTabCounts,
+  type ServerTab,
+  type TabGatePasses,
+} from '../server-tabs';
 
 type Gate = 'logs' | 'jobs';
 
@@ -73,5 +81,17 @@ describe('withTabCounts', () => {
       'VLANs (0)',
       'Prefixes (12)',
     ]);
+  });
+});
+
+describe('pathAfterBase', () => {
+  it('returns the path below the base without outer slashes', () => {
+    expect(pathAfterBase(`${BASE}/plugin/power/graph/`, BASE)).toBe('plugin/power/graph');
+    expect(pathAfterBase(`${BASE}/`, BASE)).toBe('');
+    expect(pathAfterBase(BASE, BASE)).toBe('');
+  });
+
+  it('returns undefined for a path outside the base', () => {
+    expect(pathAfterBase('/servers/other', BASE)).toBeUndefined();
   });
 });

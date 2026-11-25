@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  apiKeyScopePermissions,
   isGrantableApiKeyPermission,
-  parseApiKeyPermissionScope,
+  NON_DELEGABLE_API_KEY_ACTIONS,
   parseApiKeyPermissions,
+  parseApiKeyPermissionScope,
   permissionKeysToRecord,
   resolveEffectiveApiKeyPermissions,
 } from './api-key-permissions';
@@ -70,16 +72,36 @@ describe('API-key permission storage', () => {
     });
   });
 
-  it.each([
-    'api-key:create',
-    'api-key:update',
-    'api-key:delete',
-    'organization:manage-owners',
-    'organization:manage-api-keys',
-    'admin.deployment-keys:create',
-  ])('keeps privileged permission %s out of API-key scopes', (permission) => {
+  it('pins exactly the mutating api-key and key-minting actions as non-delegable', () => {
+    expect([...NON_DELEGABLE_API_KEY_ACTIONS].sort()).toEqual([
+      'api-key:create',
+      'api-key:delete',
+      'api-key:update',
+      'service-user:manage',
+    ]);
+  });
+
+  it('treats a key of the extra set as not grantable', () => {
+    expect(isGrantableApiKeyPermission('x.y:create', new Set(['x.y:create']))).toBe(false);
+    expect(isGrantableApiKeyPermission('x.y:create')).toBe(true);
+  });
+
+  it('keeps service-user:read delegable while service-user:manage is not', () => {
+    expect(isGrantableApiKeyPermission('service-user:read')).toBe(true);
+    expect(isGrantableApiKeyPermission('service-user:manage')).toBe(false);
+  });
+
+  it.each([...NON_DELEGABLE_API_KEY_ACTIONS])('keeps privileged permission %s out of API-key scopes', (permission) => {
     expect(isGrantableApiKeyPermission(permission)).toBe(false);
   });
+
+  // Excluded via suffix check, not set membership — not members of NON_DELEGABLE_API_KEY_ACTIONS.
+  it.each(['organization:manage-owners', 'organization:manage-api-keys'])(
+    'keeps privileged permission %s out of API-key scopes',
+    (permission) => {
+      expect(isGrantableApiKeyPermission(permission)).toBe(false);
+    },
+  );
 
   it('allows ordinary permissions in API-key scopes', () => {
     expect(isGrantableApiKeyPermission('device:read')).toBe(true);
@@ -127,5 +149,15 @@ describe('API-key permission storage', () => {
       permissions: new Set(),
       malformed: true,
     });
+  });
+});
+
+describe('apiKeyScopePermissions', () => {
+  it.each([
+    ['inherit', { kind: 'inherit' as const }, null],
+    ['explicit', { kind: 'explicit' as const, permissions: ['device:read'] }, ['device:read']],
+    ['malformed', { kind: 'malformed' as const }, []],
+  ])('projects a %s scope onto the wire permissions', (_kind, scope, expected) => {
+    expect(apiKeyScopePermissions(scope)).toEqual(expected);
   });
 });

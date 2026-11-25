@@ -17,6 +17,58 @@
       "types": "./src/port-filter-fields.ts",
       "import": "./src/port-filter-fields.ts"
     },
+    "./device-role-label": {
+      "types": "./src/device-role-label.ts",
+      "import": "./src/device-role-label.ts"
+    },
+    "./redirect-retired-path": {
+      "types": "./src/redirect-retired-path.ts",
+      "import": "./src/redirect-retired-path.ts"
+    },
+    "./enum-options": {
+      "types": "./src/enum-options.ts",
+      "import": "./src/enum-options.ts"
+    },
+    "./mutation-cache": {
+      "types": "./src/mutation-cache.ts",
+      "import": "./src/mutation-cache.ts"
+    },
+    "./commissioning/commission-page": {
+      "types": "./src/components/commissioning/commission-page.tsx",
+      "import": "./src/components/commissioning/commission-page.tsx"
+    },
+    "./commissioning/commissioning-api": {
+      "types": "./src/components/commissioning/commissioning-api.tsx",
+      "import": "./src/components/commissioning/commissioning-api.tsx"
+    },
+    "./commissioning/search": {
+      "types": "./src/components/commissioning/search.ts",
+      "import": "./src/components/commissioning/search.ts"
+    },
+    "./dhcp/dhcp-api": {
+      "types": "./src/components/dhcp/dhcp-api.tsx",
+      "import": "./src/components/dhcp/dhcp-api.tsx"
+    },
+    "./dhcp/prefix-dhcp-config-card": {
+      "types": "./src/components/dhcp/prefix-dhcp-config-card.tsx",
+      "import": "./src/components/dhcp/prefix-dhcp-config-card.tsx"
+    },
+    "./dhcp/prefix-dhcp-detail": {
+      "types": "./src/components/dhcp/prefix-dhcp-detail.tsx",
+      "import": "./src/components/dhcp/prefix-dhcp-detail.tsx"
+    },
+    "./dhcp/zone-dhcp-card": {
+      "types": "./src/components/dhcp/zone-dhcp-card.tsx",
+      "import": "./src/components/dhcp/zone-dhcp-card.tsx"
+    },
+    "./dns/*": {
+      "types": "./src/components/dns/*.tsx",
+      "import": "./src/components/dns/*.tsx"
+    },
+    "./dhcp/zone-service-tuning-card": {
+      "types": "./src/components/dhcp/zone-service-tuning-card.tsx",
+      "import": "./src/components/dhcp/zone-service-tuning-card.tsx"
+    },
     "./hooks/*": {
       "types": "./src/hooks/*.ts",
       "import": "./src/hooks/*.ts"

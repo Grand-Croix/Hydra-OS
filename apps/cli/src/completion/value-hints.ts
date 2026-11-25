@@ -30,7 +30,7 @@ const DEVICE_FILTER_HINTS = [
   'createdAt:gt:',
 ];
 
-const BRIDGE_FILTER_HINTS = [
+const ZCTRL_FILTER_HINTS = [
   'type:eq:managed',
   'type:eq:self-hosted',
   'type:eq:',
@@ -59,9 +59,9 @@ export const VALUE_HINTS: Record<string, Record<string, readonly string[]>> = {
   'deployments:rescue': {
     '--action': VALID_RESCUE_ACTIONS,
   },
-  'dcim bridges': {
+  'dcim zctrls': {
     '--sort': sortPairs(['name', 'status', 'type', 'datacenterName', 'zoneName']),
-    '--filters': BRIDGE_FILTER_HINTS,
+    '--filters': ZCTRL_FILTER_HINTS,
   },
   'dcim datacenters': {
     '--sort': sortPairs(['name', 'createdAt']),

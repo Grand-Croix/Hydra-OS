@@ -14,7 +14,9 @@ const modes = css('modes.css');
 const colors = css('colors.css');
 const styleRetro = css('style-retro.css');
 const styleModern = css('style-modern.css');
+const paletteSolarized = css('palette-solarized.css');
 const allStyles = [
+  paletteSolarized,
   themeBase,
   modes,
   colors,
@@ -53,6 +55,8 @@ const STYLE_TOKENS = [
   '--radius-2xl',
   '--radius-3xl',
 ];
+
+const NEUTRAL_TOKENS = STYLE_TOKENS.filter((t) => t.startsWith('--color-') && !t.startsWith('--color-status-'));
 
 const BASE_TOKENS = [
   '--color-bg-primary',
@@ -158,6 +162,13 @@ describe('theme axes CSS', () => {
       for (const seed of SEEDS) {
         expect(block, `missing ${seed} for ${color.value}`).toContain(`${seed}:`);
       }
+    }
+  });
+
+  it('gives solarized its own warm neutrals', () => {
+    const block = blockFor(paletteSolarized, "[data-color='solarized']");
+    for (const token of NEUTRAL_TOKENS) {
+      expect(block, `missing ${token} for solarized`).toContain(`${token}:`);
     }
   });
 

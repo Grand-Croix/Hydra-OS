@@ -1,15 +1,15 @@
 import type { CircuitType } from '@repo/api-client';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { CIRCUIT_TYPE_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
-import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { ColorSwatch } from '@repo/ui/components/color-swatch';
+import { HeaderFact, HeaderFactLink } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
-import { Pencil, Trash2 } from 'lucide-react';
+import { Code, Pencil, Spline, Trash2 } from 'lucide-react';
 import { OperatorOnly } from '~/components/operator-only';
 import { tsr } from '~/lib/api';
 
@@ -56,17 +56,27 @@ function CircuitTypeLayout() {
   return (
     <div className="space-y-6">
       <PageHeader
+        variant="detail"
         title={
           <span className="flex items-center gap-3">
             {circuitType.color && <ColorSwatch color={circuitType.color} compact />}
             <TypewriterText text={circuitType.name} />
           </span>
         }
-        description={circuitType.description ?? undefined}
-        meta={
+        description={circuitType.description}
+        facts={
           <>
-            <Badge variant="secondary">Circuits {circuitType.circuitCount}</Badge>
-            <span>Slug: {circuitType.slug}</span>
+            <HeaderFactLink
+              to="/circuits/circuit-types/$typeId/circuits"
+              params={{ typeId }}
+              label="Circuits"
+              icon={Spline}
+            >
+              {circuitType.circuitCount}
+            </HeaderFactLink>
+            <HeaderFact label="Slug" icon={Code}>
+              {circuitType.slug}
+            </HeaderFact>
           </>
         }
         actions={

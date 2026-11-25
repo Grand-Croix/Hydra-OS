@@ -4,7 +4,6 @@ interface IpAddressChangeSet {
   status: boolean;
   dnsName: boolean;
   vrfId: boolean;
-  // Covers interfaceId AND its dual-written assignedObjectType/assignedObjectId — they always change together.
   interfaceId: boolean;
   natInsideId: boolean;
 }
@@ -37,10 +36,6 @@ export class IpAddressEntity {
         dnsName: input.dnsName ?? null,
         organizationId,
         vrfId: input.vrfId ?? null,
-        // Dual-write the polymorphic assignment in lockstep with interfaceId, mirroring the
-        // reconciler's ensureIpAddress, so an interface-assigned IP is visible to polymorphic filters.
-        assignedObjectType: input.interfaceId ? 'Interface' : null,
-        assignedObjectId: input.interfaceId ?? null,
         interfaceId: input.interfaceId ?? null,
         natInsideId: input.natInsideId ?? null,
         createdAt: new Date(0),
@@ -96,9 +91,6 @@ export class IpAddressEntity {
     if (input.interfaceId !== undefined) {
       this._ipAddress.interfaceId = input.interfaceId ?? null;
       this._changes.interfaceId = true;
-      // Lockstep dual-write (see create); an unassign must also clear the stale assignedObjectId.
-      this._ipAddress.assignedObjectType = input.interfaceId ? 'Interface' : null;
-      this._ipAddress.assignedObjectId = input.interfaceId ?? null;
     }
     if (input.natInsideId !== undefined) {
       this._ipAddress.natInsideId = input.natInsideId ?? null;

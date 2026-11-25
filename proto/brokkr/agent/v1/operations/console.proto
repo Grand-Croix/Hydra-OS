@@ -1,4 +1,4 @@
-// console.* operations — interactive shell sessions on a bridge host.
+// console.* operations — interactive shell sessions on a zone controller host.
 //
 // Dispatched by the hub over the agent channel when an operator opens a
 // shell. ``console.open`` only spawns the session and returns; the PTY
@@ -6,8 +6,8 @@
 // which the agent dials out with the session id and token delivered here.
 //
 // SECURITY: ``producer_token`` is a single-use credential. It rides ONLY
-// on the agent channel (TLS + per-bridge bearer token) and must never
-// appear in a log line, argv, or a result payload.
+// on the agent channel (TLS + per zone controller bearer token) and must
+// never appear in a log line, argv, or a result payload.
 
 syntax = "proto3";
 

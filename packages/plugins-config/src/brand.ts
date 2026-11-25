@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { dirname } from 'node:path';
 
 import { pluginCandidates } from './candidates.js';
 import { packageFolder, readPackageKeys, requireFor } from './discover.js';
@@ -8,6 +9,7 @@ import { enableOf } from './enable.js';
 export interface ResolvedBrand {
   packageName: string;
   name: string;
+  packageDir: string;
   entryPath: string;
   iconsDir?: string;
 }
@@ -17,8 +19,8 @@ const logger = { warn: (message: string) => console.warn(`resolveBrand: ${messag
 export function resolveBrand(
   options: { env?: NodeJS.ProcessEnv; cwd?: string; requireFn?: NodeJS.Require } = {},
 ): ResolvedBrand | null {
-  const env = aliasForceBoss(options.env ?? process.env);
   const requireFn = options.requireFn ?? createRequire(import.meta.url);
+  const env = aliasForceBoss(options.env ?? process.env, (spec) => requireFn.resolve(spec));
   const { config, candidates } = pluginCandidates({ env, cwd: options.cwd, requireFn, logger });
   const keys = readPackageKeys(candidates).filter((key) => key.meta.brand !== undefined);
 
@@ -32,9 +34,11 @@ export function resolveBrand(
   const [key] = winners;
   const brand = key?.meta.brand;
   if (key === undefined || brand === undefined) return null;
+  const packageDir = dirname(key.packageJson);
   return {
     packageName: key.name,
     name: brand.name,
+    packageDir,
     entryPath: resolveEntry(requireFor(candidates, key.installedIn), key.name, brand.entry),
     ...(brand.icons === undefined
       ? {}

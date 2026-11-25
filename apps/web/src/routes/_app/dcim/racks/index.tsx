@@ -1,5 +1,6 @@
 import type { DcimRack } from '@repo/api-client';
 import { DcimRackStatusSchema } from '@repo/api-client';
+import { ListingTabs } from '@repo/domain-ui/components/listing-tabs';
 import { RackSpaceBar, RackStatusBadge } from '@repo/domain-ui/components/rack-views';
 import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
 import { TagChips } from '@repo/domain-ui/components/tag-chips';
@@ -20,6 +21,7 @@ import { EntityPanel } from '~/components/entity-panel';
 import { SummaryChip } from '~/components/summary-chips';
 import { TableTagFilter, useTagIdParam } from '~/components/tag-filter';
 import { tsr } from '~/lib/api';
+import { RACK_GROUP_TABS } from '~/lib/listing-tabs';
 
 const RackIcon = entityIcon('rack');
 
@@ -159,7 +161,9 @@ function RacksPage() {
         title="Racks"
         description="Racks across your zones, with how full each one is."
         actions={createButton('sm')}
-      />
+      >
+        <ListingTabs tabs={RACK_GROUP_TABS} />
+      </PageHeader>
       {isBlankSlate ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">

@@ -3,7 +3,7 @@ import { Tag, Undo2, X } from 'lucide-react';
 import * as React from 'react';
 
 import { cssColor } from './color-swatch';
-import { CHIP_CLASS, ChipAnchor } from './link-chip';
+import { CHIP_CLASS, ChipAnchor, ChipsAsText } from './link-chip';
 import { cn } from './utils';
 
 export interface TagChipProps {
@@ -16,19 +16,21 @@ type TagChipAnchorProps = TagChipProps & Omit<React.ComponentPropsWithoutRef<'a'
 
 const TagChipAnchor = React.forwardRef<HTMLAnchorElement, TagChipAnchorProps>(
   ({ name, color, style, ...props }, ref) => (
-    <ChipAnchor
-      ref={ref}
-      icon={Tag}
-      label={name}
-      className="border-l-4"
-      style={{ ...style, borderLeftColor: cssColor(color) }}
-      {...props}
-    />
+    <ChipsAsText enabled={false}>
+      <ChipAnchor
+        ref={ref}
+        icon={Tag}
+        label={name}
+        className="border-l-4"
+        style={{ ...style, borderLeftColor: cssColor(color) }}
+        {...props}
+      />
+    </ChipsAsText>
   ),
 );
 TagChipAnchor.displayName = 'TagChipAnchor';
 
-/** Link chip for a tag: tag icon, name, and a left bar in the tag color. Navigates to the tag page. */
+/** Link chip for a tag: tag icon, name, and a left bar in the tag color; stays a chip inside summary rows. */
 export const TagChip = createLink(TagChipAnchor);
 
 export type TagChipButtonState = 'assigned' | 'added' | 'removed';

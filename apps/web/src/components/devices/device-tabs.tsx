@@ -23,7 +23,7 @@ import type { DeviceRoleConfig, RoleDevice } from './device-roles';
 
 type TabDevice = Pick<DeviceCore, 'counts' | 'rackAssignment'>;
 
-/** What the shared tabs need from a device page; every role config is one, servers and bridges build their own. */
+/** What the shared tabs need from a device page; every role config is one, servers and zone controllers build their own. */
 export interface DeviceTabSource<D extends TabDevice = TabDevice> {
   kind: EntityKind;
   label: string;

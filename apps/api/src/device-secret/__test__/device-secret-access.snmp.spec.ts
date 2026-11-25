@@ -35,8 +35,15 @@ function build(hubTab = true) {
       findMany: vi.fn().mockResolvedValue([{ id: 'pdu-1' }, { id: 'pdu-2' }]),
     },
   };
-  const atomPublisher = { publishCurrent: vi.fn().mockResolvedValue({ written: true }) };
-  const zoneSecretService = { writeFor: vi.fn().mockResolvedValue({ created: true }) };
+  const atomPublisher = {
+    publishCurrent: vi.fn().mockResolvedValue({ written: true }),
+    withdrawSnmp: vi.fn().mockResolvedValue(undefined),
+    announceChanged: vi.fn().mockResolvedValue(undefined),
+  };
+  const zoneSecretService = {
+    writeFor: vi.fn().mockResolvedValue({ created: true }),
+    publishSnmpDefaultAtom: vi.fn().mockResolvedValue('written'),
+  };
   const logger = { log: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const contextService = new ContextService(new DesignationOperatorPolicy());
   const service = new DeviceSecretAccessService(
@@ -129,14 +136,17 @@ describe('DeviceSecretAccessService SNMP secrets', () => {
     expect(deviceSecretService.write).not.toHaveBeenCalled();
   });
 
-  it('pushes the default only to devices without a live SNMP secret and reports the pushes that failed', async () => {
-    const { service, prisma, atomPublisher, inContext } = build();
-    atomPublisher.publishCurrent.mockRejectedValueOnce(new Error('redis down'));
+  it('publishes the default once as a zone atom and announces the devices that fall back to it, writing nothing per device', async () => {
+    const { service, prisma, atomPublisher, zoneSecretService, inContext } = build();
 
     const result = await inContext(() =>
       service.writeZoneSnmpCredentials(ZONE_ID, { roles: ['PDU'], credentials: { kind: 'SNMP_V3', secret: V3 } }),
     );
 
+    expect(zoneSecretService.publishSnmpDefaultAtom).toHaveBeenCalledWith(ZONE_ID, ZoneSecretPurpose.SNMP_PDU, {
+      type: DeviceSecretActorType.USER,
+      id: 'user-1',
+    });
     expect(prisma.device.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -147,11 +157,32 @@ describe('DeviceSecretAccessService SNMP secrets', () => {
         },
       }),
     );
-    expect(atomPublisher.publishCurrent).toHaveBeenCalledWith('pdu-2', DeviceSecretPurpose.SNMP, 'SNMP_V3', {
-      type: DeviceSecretActorType.USER,
-      id: 'user-1',
-    });
-    expect(result).toEqual({ written: 1, failed: ['pdu-1'] });
+    expect(atomPublisher.publishCurrent).not.toHaveBeenCalled();
+    expect(atomPublisher.withdrawSnmp).toHaveBeenCalledWith(ZONE_ID, ['pdu-1', 'pdu-2']);
+    expect(atomPublisher.announceChanged.mock.calls).toEqual([[ZONE_ID, ['pdu-1', 'pdu-2']]]);
+    expect(result).toEqual({ written: 2, failed: [] });
+  });
+
+  it('keeps a committed default a success when its atom cannot be published; the hourly reconcile republishes it', async () => {
+    const { service, zoneSecretService, atomPublisher, inContext } = build();
+    zoneSecretService.publishSnmpDefaultAtom.mockRejectedValue(new Error('redis down'));
+
+    const result = await inContext(() =>
+      service.writeZoneSnmpCredentials(ZONE_ID, { roles: ['PDU'], credentials: { kind: 'SNMP_V3', secret: V3 } }),
+    );
+
+    expect(result).toEqual({ written: 2, failed: [] });
+    expect(atomPublisher.announceChanged).not.toHaveBeenCalled();
+  });
+
+  it('announces a switch default to both switch roles, since they share it, whichever one the operator picked', async () => {
+    const { service, prisma, inContext } = build();
+
+    await inContext(() =>
+      service.writeZoneSnmpCredentials(ZONE_ID, { roles: ['Switch'], credentials: { kind: 'SNMP_V3', secret: V3 } }),
+    );
+
+    expect(prisma.device.findMany.mock.calls[0][0].where.role.in.sort()).toEqual(['NetworkSwitch', 'Switch']);
   });
 
   it('404s on a managed deployment, where the zone SNMP default is set from the admin app', async () => {
@@ -183,10 +214,10 @@ describe('DeviceSecretAccessService SNMP secrets', () => {
   });
 });
 
-// the hub validates protocols on write and the bridge re-checks them on open; a protocol in one list but not
+// the hub validates protocols on write and the zone controller re-checks them on open; a protocol in one list but not
 // the other is accepted here and then refused there, so the device never polls
 describe('snmp v3 protocol lists', () => {
-  it('match between the hub write gate and the bridge open guard', () => {
+  it('match between the hub write gate and the zone-controller open guard', () => {
     expect(snmpV3CredentialsSchema.shape.authProtocol.options).toEqual([...SNMP_V3_AUTH_PROTOCOLS]);
     expect(snmpV3CredentialsSchema.shape.privProtocol.unwrap().options).toEqual([...SNMP_V3_PRIV_PROTOCOLS]);
   });

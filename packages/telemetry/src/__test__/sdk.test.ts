@@ -29,6 +29,7 @@ import {
   CountingLogExporter,
   CountingMetricExporter,
   CountingSpanExporter,
+  ignoreProbeRequests,
   resolveLogsExporter,
   resolveMetricsExporter,
 } from '../sdk';
@@ -522,5 +523,33 @@ describe('resolveLogsExporter', () => {
     expect(resolveLogsExporter({ OTEL_LOGS_EXPORTER: 'console', OTEL_EXPORTER_OTLP_ENDPOINT: 'http://x' })).toBe(
       'none',
     );
+  });
+});
+
+describe('ignoreProbeRequests', () => {
+  it.each(['/healthcheck', '/healthcheck/ready', '/healthcheck?source=lb', '/healthcheck/ready?source=lb'])(
+    'ignores the hub probe request %s',
+    (url) => {
+      expect(ignoreProbeRequests('hub')({ url })).toBe(true);
+    },
+  );
+
+  it.each(['/healthcheck/other', '/healthcheck/ready/deep', '/healthcheck/', '/api/v1/servers', '/api/health', '/'])(
+    'traces the hub request %s',
+    (url) => {
+      expect(ignoreProbeRequests('hub')({ url })).toBe(false);
+    },
+  );
+
+  it('traces a hub request that has no url', () => {
+    expect(ignoreProbeRequests('hub')({})).toBe(false);
+  });
+
+  it('ignores the bridge probe request and traces the hub probe paths on the bridge', () => {
+    const ignore = ignoreProbeRequests('bridge');
+
+    expect(ignore({ url: '/api/health' })).toBe(true);
+    expect(ignore({ url: '/healthcheck' })).toBe(false);
+    expect(ignore({ url: '/healthcheck/ready' })).toBe(false);
   });
 });

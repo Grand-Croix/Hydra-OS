@@ -20,7 +20,7 @@ A plugin runs in the same process as the host, with full access to NestJS DI and
 
 ## Architecture in one paragraph
 
-Each plugin ships **two manifests** — a backend manifest (`plugin.ts`, the package's default export) and a frontend manifest (`plugin-frontend.ts`, exposed via the `./frontend-manifest` subpath). They never reference each other. apps/api imports only the backend manifest; apps/web imports only the frontend manifest. That isolation is what keeps apps/web's bundle free of NestJS and what makes the OSS install flow work. Both manifests take the same `contractFragment` and spread the same `pluginManifest` constant from `manifest.ts`, which holds `id`, `version` and `operatorOnly`. Beyond that, they are fully independent.
+Each plugin ships **two manifests** — a backend manifest (`plugin.ts`, the package's default export) and a frontend manifest (`plugin-frontend.ts`, exposed via the `./frontend-manifest` subpath). They never reference each other. apps/api imports only the backend manifest; apps/web imports only the frontend manifest. That isolation is what keeps apps/web's bundle free of NestJS and what makes the OSS install flow work. Both manifests spread the same `pluginManifest` constant from `manifest.ts`, which holds `id`, `version` and `operatorOnly`. Beyond that, they are fully independent.
 
 ## Package contract
 
@@ -91,7 +91,7 @@ The `hydraos` key is how the host finds your plugin. The host reads it from `pac
 | `frontend`        | for a plugin with UI | `{ "kind": "bundled", "entry": "<subpath>" }`. The web build imports the frontend manifest from `entry`. An optional `slots` object holds `defines`, the ids `<plugin-id>/<name>` of the slots that this plugin defines, and `replaces`, the ids of the core slots that it replaces, which core must mark replaceable. Each `defines` id must start with this plugin's id followed by `/`, and another key in `slots` fails boot. See "Define a slot for other plugins" and "Replace a core slot" |
 | `enable`          | no                   | The default state: `true` (the default), `false`, or `"when-configured"`, which enables the plugin when its settings schema parses                                                                                                                                                                                                                                                                                                                                                                |
 | `rank`            | no                   | The sidebar position of the frontend. Lower ranks come first, and a plugin without a rank comes after the ranked ones                                                                                                                                                                                                                                                                                                                                                                             |
-| `bridge`, `agent` | no                   | The subpaths of a Bridge plugin manifest and a device agent plugin. The Bridge and agent registries do not read them yet                                                                                                                                                                                                                                                                                                                                                                          |
+| `bridge`, `agent` | no                   | The subpaths of a zone controller plugin manifest and a device agent plugin. The key names are published schema fields. The zone controller and agent registries do not read them yet                                                                                                                                                                                                                                                                                                             |
 | `brand`           | for a brand plugin   | `{ "name", "entry", "icons"? }`: the product name, the subpath of the `defineBrand` module, and an optional icon folder. See "Writing a brand plugin"                                                                                                                                                                                                                                                                                                                                             |
 
 The schema is `hydraosPackageMetaSchema` in `packages/plugin-sdk/src/package-meta.ts`. A built-in example is `@hydrahost/plugin-webvm-terminal`: `{ "id": "webvm-terminal", "backend": ".", "frontend": { "kind": "bundled", "entry": "./frontend-manifest" }, "enable": true, "rank": 30 }`.
@@ -101,6 +101,8 @@ The host looks only at the dependencies of `@hydrahost/plugins-config` and at th
 Plugins must compile to `dist/`. The host API loads the backend half as CommonJS from `dist/cjs` through `exports.require`. The web build loads the frontend half as ESM from `dist/esm` through `exports.import`. Source `.ts` loading via Node's `--experimental-strip-types` does **not** work for workspace plugins.
 
 Ship the `database/migrations/` directory in the published tarball (it's loaded at runtime, not compiled).
+
+A plugin in the tree of a managed deployment that reads core models through records lists `@repo/active-record` in `peerDependencies` and in `devDependencies`, and `@repo/database` in `devDependencies`. The host supplies the package, as it does for `@nestjs/common`. In `dependencies`, or with no `@repo/database` dev dependency, pnpm resolves the package to a `file:` copy and not to a `link:`. The copy is a second record registry that the hub never fills, and the plugin does not build. A public plugin or a third-party plugin does not list the package. See "Records in a managed plugin" in `apps/docs/content/extend/events-gates-and-host-services.mdx`.
 
 ### Filesystem layout
 
@@ -113,7 +115,7 @@ your-plugin/
 ├── manifest.ts                           # id, version and operatorOnly, spread by both manifests
 ├── plugin.ts                             # backend manifest, default export
 ├── plugin-frontend.ts                    # frontend manifest, ./frontend-manifest subpath
-├── contract.ts                           # ts-rest fragment (shared by both manifests)
+├── contract.ts                           # ts-rest fragment (backend manifest and the UI client)
 ├── schemas.ts                            # Zod schemas (configSchema, response shapes, types)
 ├── config.d.ts                           # PluginSettings augmentation, ./config subpath (type-only)
 ├── backend/                              # NestJS module
@@ -144,7 +146,7 @@ export const pluginManifest = defineManifest({
 });
 ```
 
-Both manifests spread `pluginManifest`, so their `id`, `version` and `operatorOnly` cannot drift. Add `operatorOnly: true` here to hide the UI from users who are not instance operators. List `manifest.ts` in `files`, and in each composite tsconfig `include` that lists `plugin.ts` or `plugin-frontend.ts`.
+Both manifests spread `pluginManifest`, so their `id`, `version` and `operatorOnly` cannot drift. Do not add `operatorOnly` to a new plugin: it is deprecated. Set `audience` in the frontend manifest (see "Audience of the UI"). List `manifest.ts` in `files`, and in each composite tsconfig `include` that lists `plugin.ts` or `plugin-frontend.ts`.
 
 ### Backend manifest — `plugin.ts`
 
@@ -181,22 +183,47 @@ export default fooManifest;
 ```typescript
 import { defineFrontendPlugin } from '@hydrahost/plugin-sdk';
 
-import { contractFragment } from './contract';
 import { pluginManifest } from './manifest';
 
 // the name the generated barrel imports for @your-scope/brokkr-plugin-foo
 export const brokkrPluginFooFrontendManifest = defineFrontendPlugin({
-  ...pluginManifest, // the same id, version and operatorOnly as the backend manifest
+  ...pluginManifest, // the same id and version as the backend manifest
   frontend: () => import('./frontend'), // lazy thunk
-  contract: contractFragment, // SAME reference the backend manifest uses
 });
 
 export default brokkrPluginFooFrontendManifest;
 ```
 
-The frontend manifest references **only** ts-rest contracts (pure types + Zod) and React component thunks. Never NestJS, never Prisma, never anything Node-only. This file is what apps/web walks; keeping it small keeps the frontend bundle clean.
+The frontend manifest references **only** the shared `pluginManifest` constant and a React component thunk. Never NestJS, never Prisma, never anything Node-only. This file is what apps/web walks; keeping it small keeps the frontend bundle clean.
 
-Use the **same `contractFragment` reference** in both manifests. Backend handler binding and frontend type-safe client calls then can't disagree — they're literally the same object.
+The frontend manifest has no `contract` field. Your UI builds its typed client from `contract.ts` (see "Plugin's typed ts-rest client"), so backend handler binding and frontend calls use the same object.
+
+#### Audience of the UI
+
+`audience` says who gets the UI of the plugin. The web host checks it before it calls `frontend`, so a viewer outside the audience downloads no code of the plugin.
+
+| `audience`           | Who gets the UI                                                     |
+| -------------------- | ------------------------------------------------------------------- |
+| `'tenant'` (default) | Each viewer.                                                        |
+| `'operator'`         | A viewer in the operator audience: the instance operator, or staff. |
+| `'staff'`            | Staff only.                                                         |
+
+```typescript
+export const brokkrPluginFooFrontendManifest = defineFrontendPlugin({
+  ...pluginManifest, // the same id and version as the backend manifest
+  audience: 'staff',
+  frontend: () => import('./frontend'), // lazy thunk
+});
+```
+
+- `audience` is `@experimental`.
+- `operatorOnly: true` is the deprecated form of `audience: 'operator'`. When a manifest sets the two fields, the stricter one applies.
+- A viewer outside the audience gets the host not-found page at `/plugins/<id>`, and none of the slots, routes and public routes of the plugin.
+- For a plugin with a route table, the host checks the audience again each time the viewer opens a page below `/plugins/<id>`, with facts that are at most one minute old.
+- Core has no staff. Until an edition provides the staff policy, a `staff` UI loads for nobody.
+- The audience is not a security boundary. The id and the version of the plugin are in the web bundle of each viewer, and each viewer can call the API of the plugin. Gate each backend route. Use `PluginOperatorGuard` for an operator route and `ctx.requireStaff()` for a staff route.
+
+Plugin frontend code cannot import through the host aliases `@/` and `~/`. Lint and the build reject such an import.
 
 ## SQL migrations
 
@@ -217,6 +244,7 @@ Rules:
 
 - Always qualify your tables with the schema name. The host creates the schema before running your migrations.
 - Cross-schema foreign keys into `public.*` are fine. Plugins can FK into core tables; core never FKs into plugin tables.
+- Only your plugin runs SQL on its schema. No other code names the schema of your plugin, and your plugin names the schema of no other plugin. To give your data to other code, define a contract and provide it (see [Read a contract](#read-a-contract)).
 - **Never edit a migration after it has been applied.** The runner verifies a sha256 checksum on every boot. A mismatch is a fatal error. To change schema, add a new `NNNN_*.sql`.
 - Each `.sql` file runs in its own transaction.
 - Multi-statement files are fine (separate with `;`).
@@ -317,6 +345,14 @@ export class FooService {
 `PluginDb` is a structural interface exposing `$queryRawUnsafe` and `$executeRawUnsafe`. The host's Prisma client satisfies it. If you need richer Prisma typings, declare `@prisma/client` as a peer dependency and type your injected client as `PrismaClient` directly — the host's instance is structurally compatible.
 
 **Always validate raw query results with Zod before returning them.**
+
+A plugin in the tree of a managed deployment can read core models through `@repo/active-record` in place of raw SQL. A public plugin or a third-party plugin uses `PLUGIN_PRISMA_CLIENT` or `PLUGIN_SCHEMA_DB`. A plugin that uses records does three things:
+
+- Its backend manifest declares `dataAccess: 'full'`, and a config layer grants `db:full`. A plugin that depends on the package with no declaration stops the boot with the grant problem `G6`: `Plugin "<id>" depends on @repo/active-record, and its manifest does not declare dataAccess: 'full'.`
+- Its `tsconfig.json` extends `@repo/typescript-config/nestjs.json`, keeps the `strictNullChecks` and `noImplicitAny` defaults of that file, and sets `declaration: false`.
+- Its routes have a route policy, and each handler checks the caller before a read. An `*Unscoped` finder reads the rows of each tenant and checks no permission. See "Route policy".
+
+See "Records in a managed plugin" in `apps/docs/content/extend/events-gates-and-host-services.mdx` for the dependency form, the compiler settings and an example record.
 
 `@nestjs/schedule` runs a plugin `@Cron` job in every hub process. A hub with several replicas runs the job once per replica. A job that must run once per schedule takes a lock from `PLUGIN_REDIS_CLIENT` first. `setIfAbsent(key, value, ttlSeconds)` resolves `true` on one replica only, and the other replicas return without work. Do not release the lock when the run ends. Let the key expire, so that a replica whose timer fires late cannot run the same tick again. Pick a `ttlSeconds` shorter than the schedule interval, so that the next tick can take the key. A replica that stops mid-run holds the job until the key expires.
 
@@ -495,15 +531,15 @@ export class FooController {
 }
 ```
 
-Available fields: `userId`, `email`, `firstName`, `lastName`, `organizationId`, `role` (`OrganizationMembershipRole`), `authType` (`'session' | 'api-key'`).
+Available fields: `userId`, `email`, `firstName`, `lastName`, `organizationId`, `role` (`OrganizationMembershipRole`), `isInstanceOperator`, `authType` (`'session' | 'api-key'`). The experimental fields are `requestId` (`string | null`), `isStaff`, `isOperatorAudience` and `permissions` (the `resource:action` keys of the request).
 
-`requirePermission(resource, action)` throws `ForbiddenException` unless the caller holds that `resource:action` permission. `requireSessionAuth()` rejects API-key callers — use it for operations that should never run from automation (MFA setup, password change, etc.). `requireInstanceOperator()` accepts only the designated instance-operator org.
+`requirePermission(resource, action)` throws `ForbiddenException` unless the caller holds that `resource:action` permission. `requireSessionAuth()` rejects API-key callers — use it for operations that should never run from automation (MFA setup, password change, etc.). `requireInstanceOperator()` accepts only the designated instance-operator org. The experimental `hasPermission(resource, action)` returns the permission check as a boolean. `requireStaff()` throws `ForbiddenException` unless the caller is staff. `buildAuditPayload(extra?)` returns the actor fields of the request with your data under `extra`. To write an audit row, inject `PLUGIN_AUDIT` (see "Audit" in `apps/docs/content/extend/events-gates-and-host-services.mdx`).
 
 **Operator plugin endpoints** use `PluginOperatorGuard` from `@hydrahost/plugin-sdk/nest`. It calls host-backed `ctx.requireOperator({ adminOrganizationId })`:
 
-- Instance operators always pass.
-- When `PLUGIN_OPERATOR_ADMIN_ORG` is provided with a non-empty string that matches the caller's `organizationId`, that org also passes. Empty string does not grant access.
-- Omit the token for instance-operator only (this is `operator-hub`).
+- A caller in the operator audience always passes: a caller whose organization is the instance operator, or staff when a staff policy is bound. See "The operator audience" in `apps/docs/content/extend/events-gates-and-host-services.mdx`.
+- While no staff policy is bound, a non-empty `PLUGIN_OPERATOR_ADMIN_ORG` that matches the caller's `organizationId` also passes. Empty string does not grant access.
+- While a staff policy is bound, the hub ignores `PLUGIN_OPERATOR_ADMIN_ORG` and `adminOrganizationId`. Both are deprecated. Omit the token to accept the operator audience only.
 - Missing request identity fails closed.
 
 ```typescript
@@ -527,7 +563,7 @@ export class FooModule {}
 
 **Authentication is automatic.** `UnifiedIdentityGuard` is registered as an `APP_GUARD` in the host. Every plugin route runs through it before reaching your handler. The context is populated by the time your handler executes, or `UnauthorizedException` was already thrown — you never see unauthenticated calls.
 
-**Public routes are the rare exception.** Import `PublicRoute` from `@hydrahost/plugin-sdk/nest` to opt out of host authentication. Reserve it for routes serving anonymous visitors that touch no tenant data, and never read `PLUGIN_REQUEST_CONTEXT` from them — its accessors throw without an identity.
+**Public routes are the rare exception.** Import `PublicRoute` from `@hydrahost/plugin-sdk/nest` to opt out of host authentication. Reserve it for routes serving anonymous visitors that touch no tenant data, and never read `PLUGIN_REQUEST_CONTEXT` from them — its accessors throw without an identity. A plugin with a route policy also lists each public route in `routePolicy.public`, see [Route policy](#route-policy).
 
 Anonymous write endpoints must also use `PluginRateLimit` from `@hydrahost/plugin-sdk/nest`. Add `PluginRateLimitGuard` to the plugin module's providers, then declare a plugin-local policy:
 
@@ -539,6 +575,180 @@ Anonymous write endpoints must also use `PluginRateLimit` from `@hydrahost/plugi
 The host consumes the fixed window atomically in namespaced Redis, so limits hold across replicas and restarts. Requests without a resolved client IP fail closed with `429`.
 
 **Don't reach for the host's `ContextService` directly.** Plugins distributed via npm have no path access to `apps/api/src/common/context/context.service`. The SDK token is the supported abstraction.
+
+### Route policy
+
+`routePolicy` in the backend manifest gives each route of the plugin an audience. For a plugin with a policy, `@PublicRoute()` alone makes no route public: the policy and the grants decide.
+
+```typescript
+// plugin.ts
+export const acmeBillingManifest = definePlugin({
+  ...pluginManifest,
+  backendModule: () => import('./backend'),
+  contract: contractFragment,
+  routePolicy: {
+    default: 'tenant',
+    public: ['acmeBillingGetPlans', 'acmeBillingSubmitQuote'],
+  },
+});
+```
+
+- `default` is the audience of each route that `public` and `overrides` do not name. `default: 'tenant'` keeps the host authentication on each of them.
+- `overrides` maps a route id to `tenant`, `operator` or `staff`. See [Audiences](#audiences).
+- `public` lists the ids of the routes that need no session. Each id declares the capability item `route:public:<route id>`. The operator grants it like any other item, see [Grants](apps/docs/content/extend/installing-plugins.mdx#grants). A listed id with no grant stops the boot at the grant check, before the route check runs.
+
+**Declare a policy in each plugin with a route.** The reference plugin declares `routePolicy: { default: 'tenant' }`. A plugin whose operators come from `PLUGIN_OPERATOR_ADMIN_ORG` uses the same default and keeps `PluginOperatorGuard` on the controller. A plugin with a route outside its prefix cannot declare a policy until the route moves, because R2 stops the boot. The spec `apps/api/src/plugin-host/__test__/plugin-route-policy.adopters.spec.ts` fails for a first-party plugin with a route and no policy.
+
+**The route id** of a handler is the key of the top-level route in the manifest `contract` with the same method and path. A handler with no contract route gets `METHOD:/path` as its id, for example `GET:/api/v1/plugins/acme-billing/feed`. At boot the hub logs one `plugin route` line with the id and the audience of each route:
+
+```text
+plugin route acme-billing GET /api/v1/plugins/acme-billing/plans acmeBillingGetPlans audience=public
+```
+
+**The boot check.** After the hub loads the backend modules, it checks each enabled plugin against its own routes. A failure stops the boot and prints each problem with its code:
+
+```text
+plugin route policy failed
+[R1] Plugin "acme-billing" route GET /api/v1/plugins/acme-billing/invoices/:id (InvoicesController.get) is marked public, and routePolicy.public does not list "acmeBillingGetInvoice". Fix: add "acmeBillingGetInvoice" to routePolicy.public and grant route:public:acmeBillingGetInvoice, or remove @PublicRoute().
+```
+
+| Code | Stops the boot | When                                                                                                                                                | Fix                                                                                       |
+| ---- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| R1   | yes            | A route has `@PublicRoute()`, on the handler or on its controller, and `routePolicy.public` does not list its id                                    | Add the id to `public` and grant `route:public:<route id>`, or remove `@PublicRoute()`    |
+| R2   | yes            | A route is outside `/api/v1/plugins/<plugin id>`                                                                                                    | Move the route under the plugin prefix                                                    |
+| R3   | yes            | `public` or `overrides` names an id that no route of the plugin has. The message lists the route ids of the plugin, or `none`                       | Use an id from that list, or remove the entry                                             |
+| R4   | yes            | `public` and `overrides` name the same id                                                                                                           | Keep the id in one of the two                                                             |
+| R5   | yes            | `default` or a value of `overrides` is not `tenant`, `operator` or `staff`, for example `public`. The message names the value                       | Use one of the three. Only `public` and a `route:public:<route id>` grant open a route    |
+| R6   | yes            | One handler serves two or more paths, and the paths do not all get the same audience                                                                | List the id of each path of the handler in `public`, or none of them                      |
+| R7   | yes            | The plugin declares a permission with `scope: 'operator'` and no `routePolicy`. The message names the key                                           | Add a `routePolicy` to the manifest                                                       |
+| W1   | no             | The plugin has routes and no `routePolicy`. The hub logs a warning that starts `Plugin "<plugin id>" declares no routePolicy` and counts its routes | Declare a `routePolicy`. Until then, `@PublicRoute()` alone decides which route is public |
+
+#### Audiences
+
+A route has one of four audiences. `default` and `overrides` take `tenant`, `operator` or `staff`, and each other value stops the boot with R5. Only the `public` list makes a route public.
+
+```typescript
+routePolicy: {
+  default: 'operator',
+  public: ['acmeBillingGetPlans'],
+  overrides: { acmeBillingListInvoices: 'tenant', acmeBillingExportLedger: 'staff' },
+},
+```
+
+| Audience   | Who passes                                                                                              | Which guard decides                         |
+| ---------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `public`   | Each request, with or without a session. The id is in `public`, and a layer grants its item             | The identity guard: it asks for no session  |
+| `tenant`   | Each caller with a valid session or API key, from any organization                                      | The identity guard                          |
+| `operator` | A caller in the operator audience: its organization is the instance operator, or its user is staff      | The identity guard, then the audience guard |
+| `staff`    | A caller whose user is staff under the bound staff policy. An instance operator that is not staff fails | The identity guard, then the audience guard |
+
+Two global guards run before each plugin handler. `UnifiedIdentityGuard` runs first. It reads the route table to find the public routes, and it sets the identity of each other request. `PluginRouteAudienceGuard` runs second and applies the rule of the audience:
+
+```mermaid
+flowchart TD
+  Q["request to a route of a plugin with a routePolicy"] --> P{"identity guard:<br/>the route table says public?"}
+  P -- yes --> H["handler"]
+  P -- no --> S{"valid session or API key?"}
+  S -- no --> U["401"]
+  S -- yes --> A{"audience guard:<br/>rule of the audience in AUDIENCE_RULES"}
+  A -- "tenant: no rule" --> H
+  A -- "operator: caller is in the operator audience" --> H
+  A -- "staff: caller is staff" --> H
+  A -- "operator or staff: the rule fails" --> F["403"]
+```
+
+Code: `apps/api/src/plugin-host/plugin-route-policy.ts`, `apps/api/src/plugin-host/plugin-route-table.ts`, `apps/api/src/auth/unified-identity.guard.ts`, `apps/api/src/plugin-host/plugin-route-audience.guard.ts`
+
+- The audience guard answers `403` with the message `Operator access required` or `Staff access required`. It asks the request context, the same source as `isOperatorAudience` and `isStaff`, and it holds no rule of its own.
+- A request that reaches an `operator` or `staff` route with no identity gets the same `403`.
+- R5 keeps each other audience value out of the route table. If one does reach the table, the audience guard answers `403` with the message `Unknown route audience`.
+- A route of a plugin with no `routePolicy` is not in the route table, so the audience guard passes it. Its own guards decide.
+- While no staff policy is bound, no user is staff, so each `staff` route answers `403`. See "The staff policy" in `apps/docs/content/extend/events-gates-and-host-services.mdx`.
+- An audience is not a permission check. Call `requirePermission(resource, action)` in the handler as before.
+
+**The `operator` audience and `PluginOperatorGuard` differ.** The guard also accepts a caller from the organization in `PLUGIN_OPERATOR_ADMIN_ORG` while no staff policy is bound. The audience never accepts that organization. On an instance with no instance operator organization and no bound staff policy, each `operator` route answers `403`. A plugin whose operators come from `PLUGIN_OPERATOR_ADMIN_ORG` keeps `tenant` for those routes and keeps `PluginOperatorGuard` on the controller.
+
+**An operator-scope permission needs a policy.** A plugin that declares a permission with `scope: 'operator'` and no `routePolicy` stops the boot with R7. Declare a `routePolicy`, and give each route that checks the key the `operator` or `staff` audience.
+
+### Path aliases
+
+`pathAliases` in the backend manifest keeps old API paths working after their routes moved into the plugin. Each entry names one old path below `/api/v1/admin/`, or at or below `/api/v1/<domain>` for an old area outside the admin root, and the route of the plugin that now serves it. The hub rewrites the path before routing, so the call reaches the route of the plugin with its method, its body and its headers, and the host authentication and the route policy of that route apply. The field is `@experimental`.
+
+```typescript
+// plugin.ts
+export const acmeManifest = definePlugin({
+  ...pluginManifest,
+  backendModule: () => import('./backend'),
+  contract: contractFragment,
+  pathAliases: [
+    {
+      domain: 'servers',
+      method: 'GET',
+      from: '/api/v1/admin/servers/:id/jobs',
+      to: '/api/v1/plugins/acme/servers/:id/jobs',
+      since: '2026-01-01',
+      endsOn: '2027-01-01',
+    },
+  ],
+});
+```
+
+| Field    | Value                                                                                                                                                                   |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `domain` | The name of the old API area, lower-case words joined by `-`. The hit counter groups by it. Outside `/api/v1/admin/` it is the first segment of `from` below `/api/v1/` |
+| `method` | One of `PATH_ALIAS_METHODS`: `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. `HEAD` and `OPTIONS` get no rewrite                                                             |
+| `from`   | The old path below `/api/v1/admin/` or at or below `/api/v1/<domain>`, made of literal segments and `:name` parameters                                                  |
+| `to`     | The path of a route of this plugin, as its `plugin route` log line prints it, with the same parameter names                                                             |
+| `since`  | `YYYY-MM-DD`, the day on which the old path became deprecated                                                                                                           |
+| `endsOn` | `YYYY-MM-DD`. From 00:00 UTC of this day the hub answers 410 for the old path                                                                                           |
+
+**Before the end day** the hub sets three headers on the response of the old path, also when the route refuses the call:
+
+```text
+Deprecation: @1767225600
+Sunset: Fri, 01 Jan 2027 00:00:00 GMT
+Link: </api/v1/plugins/acme/servers/42/jobs>; rel="successor-version"
+```
+
+`Deprecation` is the `since` day as a Unix time, `Sunset` is the `endsOn` day, and `Link` is the new path of this call. A character of the call that a link target cannot hold, such as `>`, `"`, `,` or `;`, is percent-encoded in the header. The rewritten path keeps it as the caller sent it.
+
+**From the end day** the hub answers 410 before authentication and calls no handler. This answer comes before the access log, so the hub logs one line for it, `path alias gone <method> <path> from=<from pattern> ended=<end day>`, with no query string and no header value. The message names the two route patterns and no value of the call:
+
+```json
+{
+  "statusCode": 410,
+  "error": "Gone",
+  "message": "GET /api/v1/admin/servers/:id/jobs ended on 2027-01-01. Use GET /api/v1/plugins/acme/servers/:id/jobs."
+}
+```
+
+Remove an ended entry from the manifest. Until then the hub logs one warning for it at each boot.
+
+**Matching.** The hub compares the request path with `from` segment by segment, case-sensitively, with no decoding, and it ignores one trailing slash. A request path with an empty, `.` or `..` segment fits no alias. Where two entries fit one path, the entry with a literal at the first segment where they differ wins, so `/api/v1/admin/users/search` wins over `/api/v1/admin/users/:userId`. The query string goes to the new path unchanged.
+
+**The counter.** The hub counts each call on `hydraos.path_alias.hits` with the attributes `plugin`, `domain`, `method`, `route` (the `from` pattern) and `status` (the final status of the response). The access log and the audit records of the plugin keep the old path.
+
+**The boot check.** The hub checks each entry against the routes that it serves: the routes of each plugin, the core contract and each route of a hub controller. A failure stops the boot and prints each problem with its code:
+
+```text
+path aliases failed the boot checks:
+- [PA3] Plugin "acme" path alias GET /api/v1/admin/servers/:id/jobs -> /api/v1/plugins/acme/servers/:id/job: `to` is not the path of a route of the same plugin, below its plugin prefix, with the same method.
+```
+
+| Code | Stops the boot | When                                                                                                                                                                                                                                                                                                                      | Fix                                                                                                                        |
+| ---- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| PA1  | yes            | `pathAliases` is not a list, or an entry has an unknown field, a method outside `PATH_ALIAS_METHODS`, a `domain` in another form, or a `since` or `endsOn` that is not a real day                                                                                                                                         | Write each entry with the six fields of `PluginPathAlias`                                                                  |
+| PA2  | yes            | `from` is not below `/api/v1/`, is `/api/v1/admin`, is at or below `/api/v1/plugins`, starts with a `:name` parameter below `/api/v1/` outside the admin root, has a segment that is not a literal or a `:name` parameter, has a `.` or `..` segment, or names one parameter twice                                        | Use a path of literal and `:name` segments below `/api/v1/admin/` or at or below `/api/v1/<domain>`                        |
+| PA3  | yes            | `to` is outside `/api/v1/plugins/<plugin id>/`, or no route of the plugin has that path with the method of the entry or with all methods                                                                                                                                                                                  | Use the path of a route of the plugin, as its `plugin route` log line has it                                               |
+| PA4  | yes            | `from` and `to` do not name the same parameters, or `to` has a segment that is not a literal or a `:name` parameter                                                                                                                                                                                                       | Give `from` each parameter name of `to`, and no other                                                                      |
+| PA5  | yes            | `from` fits a route that the hub serves with the same method, for example a core route below `/api/v1/admin/`. The comparison ignores letter case                                                                                                                                                                         | Remove the entry: the hub serves that path                                                                                 |
+| PA6  | yes            | Two entries, of one plugin or of two, have the same method and the same pattern when the parameter names are removed                                                                                                                                                                                                      | Keep one of the two entries                                                                                                |
+| PA7  | yes            | `since` is the same day as `endsOn`, or a later day                                                                                                                                                                                                                                                                       | Set `since` to the day of the move and `endsOn` to a later day                                                             |
+| PA8  | yes            | The first segment of `from` below `/api/v1/admin/` is a `:name` parameter. Such an entry would take the old paths of each domain that no other entry names                                                                                                                                                                | Start `from` with the literal segment of the domain, for example `/api/v1/admin/servers/`                                  |
+| PA9  | yes            | `from` is outside `/api/v1/admin/`, and its first segment below `/api/v1/` is not the `domain` of the entry                                                                                                                                                                                                               | Set `domain` to that segment, for example `offers` for `/api/v1/offers/:id`. The segment must be lower case, like `domain` |
+| PAW1 | no             | Two entries of two plugins have the same method and fit one URL, for example `/api/v1/admin/devices/:id/secrets` and `/api/v1/admin/devices/dev-123/:id`. The hub logs a warning that starts `Path aliases of two plugins fit one URL` and names both plugins, both patterns and the plugin whose entry serves such a URL | Change one of the two patterns so that no URL fits both                                                                    |
+
+**Access.** No boot rule reads the audience of the target route: the guards of the target route decide each call on the old path as they do on the new path, so an old path answers each caller that its target route accepts.
 
 ## Contracts
 
@@ -640,6 +850,8 @@ export class WelcomeService {
 
 Read at call time, in a request handler or an event handler. A read in a constructor or a factory can run before the hub attaches the implementation, and then `get` throws `"<id>" is bound to <plugin>, and its implementation is not attached`. A read of an id that your manifest does not list throws, and so does a read method that does not fit the cardinality.
 
+A contract is also the only way to read the data of another plugin. The plugin that owns a schema holds each query on it, defines a contract for the answers and provides it, as `hello-world` does for `hello-world/greeter/v1`. The reading plugin lists the id under `requires` or `optional` and calls the method. It writes no SQL that names the schema of the owner. With `optional`, `get` returns `undefined` while the owner is not enabled, so decide what your plugin does then: use an empty answer, or refuse the request.
+
 ### Grouped slots
 
 A `one` contract can list `slots`. While a candidate does not hold the binding, the web drops its contributions to those slots and keeps every other contribution. The hub logs the drop once at boot. `GET /api/v1/plugins/enabled` sends these rows as `bindings`, without the reason and the layer. A hub event handler that belongs to the grouped role checks `contracts.provider(id) === '<your plugin id>'` first.
@@ -670,7 +882,7 @@ Plugins extend the host UI at **named extension slots**. Each slot type has its 
 
 The core slots live in `CORE_SLOTS` from `@hydrahost/plugin-sdk`. `CORE_SLOTS` and `CORE_SLOT_REPLACEABLE` are `@experimental`, but the slot ids follow the stable `ExtensionSlot` rule in "API versioning". Each core slot has a kind, and one plugin can replace a slot whose Replaceable cell is `yes` (see "Replace a core slot" below).
 
-A kind names the shape of a contribution. The SDK exports one contribution type for each kind, and `P` is the props type of the contributed component. The kind names, `SlotKind` and these six types are `@experimental`:
+A kind names the shape of a contribution. The SDK exports one contribution type for each kind, and `P` is the props type of the contributed component. The kind names, `SlotKind` and these seven types are `@experimental`:
 
 - `nav.item`: `NavItemSlotContribution`, `{ label, to, rank?, external?, requiredPermission? }`. Data, not a component
 - `page`: `PageSlotContribution<P>`, `{ label, component }`
@@ -678,30 +890,34 @@ A kind names the shape of a contribution. The SDK exports one contribution type 
 - `action`: `ActionSlotContribution<P>`, `{ component }`
 - `provider`: `ProviderSlotContribution<P>`, `{ component }`
 - `banner`: `BannerSlotContribution<P>`, `{ component }`
+- `source`: `SourceSlotContribution<Q, R>`, `{ load(query, { signal }) }`. A function, not a component
 
 A plugin slot uses these types (see "Define a slot for other plugins"). The defining plugin renders the fills, so for a plugin slot the kind is an agreement between the defining plugin and the plugins that fill it. A core slot has its own contribution type in `SlotContributionMap`, which the Shape column shows, and the Host renders column says what the host does with each contribution. The host renders every contribution to a core `provider` slot, as it does for the other kinds.
 
 The core slots:
 
-| Slot                           | Kind       | Replaceable | Shape                                                                                         | Host renders                                                  | Use for                                                         |
-| ------------------------------ | ---------- | ----------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------- |
-| `dashboard-widget`             | `block`    | yes         | `{ component, label? }`                                                                       | the plugin's component in a dashboard card titled `label`     | dashboard cards, custom widgets, freeform plugin UI             |
-| `sidebar-nav`                  | `nav.item` | no          | `{ label, to, icon?, section?, sectionIcon?, external?, popup?, requiredPermission?, tabs? }` | the host's typed `<Link>` (or `<a>` if `external`/`popup`)    | nav entries that link to plugin routes or off-platform URLs     |
-| `public-navbar`                | `nav.item` | no          | `{ label, to, external? }`                                                                    | the host's link in the public navbar                          | links on the public pages                                       |
-| `inventory-page-extras`        | `block`    | no          | `{ component }`                                                                               | the plugin's component after the listing grid                 | lead-capture walls, banners, trackers on inventory pages        |
-| `inventory-item-cta`           | `action`   | no          | `{ component }`                                                                               | the plugin's component in each listing-card footer            | secondary calls-to-action pre-filled with the card's specs      |
-| `inventory-device-provision`   | `provider` | no          | `{ component }`                                                                               | primary CTA on `/_app/inventory/$deviceId`                    | a contract-pricing wall for unknown organizations               |
-| `app-banner`                   | `banner`   | no          | `{ component }`                                                                               | the plugin's component above the page content                 | account-wide notices (billing onboarding, expiring credentials) |
-| `deployment-header-actions`    | `action`   | no          | `{ component }`                                                                               | the plugin's component in the deployment header action row    | inline deployment actions (open a support ticket, run a tool)   |
-| `deployment-overview-cards`    | `block`    | no          | `{ component }`                                                                               | the plugin's component at the bottom of the overview page     | per-deployment cards (support tickets, extra status panels)     |
-| `organization-settings-extras` | `block`    | no          | `{ component }`                                                                               | the plugin's component at the bottom of the org settings page | per-organization settings cards (support channel, extra config) |
+| Slot                           | Kind       | Replaceable | Shape                                                                                                | Host renders                                                                       | Use for                                                            |
+| ------------------------------ | ---------- | ----------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `dashboard-widget`             | `block`    | yes         | `{ component, label? }`                                                                              | the plugin's component in a dashboard card titled `label`                          | dashboard cards, custom widgets, freeform plugin UI                |
+| `sidebar-nav`                  | `nav.item` | no          | `{ label, to, icon?, section?, sectionIcon?, external?, popup?, requiredPermission?, tabs?, view? }` | the host's typed `<Link>` (or `<a>` if `external`/`popup`)                         | nav entries that link to plugin routes or off-platform URLs        |
+| `public-navbar`                | `nav.item` | no          | `{ label, to, external? }`                                                                           | the host's link in the public navbar                                               | links on the public pages                                          |
+| `inventory-page-extras`        | `block`    | no          | `{ component }`                                                                                      | the plugin's component after the listing grid                                      | lead-capture walls, banners, trackers on inventory pages           |
+| `inventory-item-cta`           | `action`   | no          | `{ component }`                                                                                      | the plugin's component in each listing-card footer                                 | secondary calls-to-action pre-filled with the card's specs         |
+| `inventory-device-provision`   | `provider` | no          | `{ component }`                                                                                      | primary CTA on `/_app/inventory/$deviceId`                                         | a contract-pricing wall for unknown organizations                  |
+| `app-banner`                   | `banner`   | no          | `{ component }`                                                                                      | the plugin's component above the page content                                      | account-wide notices (billing onboarding, expiring credentials)    |
+| `deployment-header-actions`    | `action`   | no          | `{ component }`                                                                                      | the plugin's component in the deployment header action row                         | inline deployment actions (open a support ticket, run a tool)      |
+| `deployment-overview-cards`    | `block`    | no          | `{ component }`                                                                                      | the plugin's component at the bottom of the overview page                          | per-deployment cards (support tickets, extra status panels)        |
+| `organization-settings-extras` | `block`    | no          | `{ component }`                                                                                      | the plugin's component at the bottom of the org settings page                      | per-organization settings cards (support channel, extra config)    |
+| `app-header-actions`           | `action`   | no          | `{ component }`                                                                                      | the plugin's component in the app header, before the notifications bell            | header controls (a status chip, a quick action)                    |
+| `entity-detail-tabs`           | `page`     | no          | `{ entity, segment, label, component, requiredPermission? }`                                         | a tab on the server page (`device`) or the zone page (`zone`), after the host tabs | per-server and per-zone views (diagnostics, notes, extra status)   |
+| `app-search`                   | `source`   | no          | `{ load(query, { signal }) }`                                                                        | the results, in groups after the pages, in the header search                       | search over a plugin's own data. The kind `source` is experimental |
 
 ```tsx
 // frontend/index.ts
 import { defineFrontendModule } from '@hydrahost/plugin-sdk';
 
+import { FooPage } from './foo-page';
 import { FooWidget } from './foo-widget';
-import { HelloWorldPage } from './hello-world-page';
 
 export default defineFrontendModule({
   slots: {
@@ -709,7 +925,7 @@ export default defineFrontendModule({
     'sidebar-nav': [{ label: 'Foo', to: '/plugins/foo' }],
   },
   rootRoute: {
-    component: HelloWorldPage,
+    component: FooPage,
     label: 'Foo',
     description: 'Foo plugin overview and about page',
   },
@@ -728,6 +944,7 @@ Optional fields:
 - `popup?: boolean` — the host opens `to` in a popup window and never re-navigates a window that is still open, so the document's state is preserved across clicks. Use for same-origin documents that need their own top-level browsing context — e.g. the webvm-terminal plugin's terminal page. Takes precedence over `external`.
 - `requiredPermission?: { resource, action }` — the host hides the entry unless the signed-in member holds this permission. It also hides the entry while the permissions load.
 - `tabs?: { label, to }[]` — the list pages that this entry groups. The sidebar shows only the entry, which opens `to`, and keeps the entry active on the page of each tab. The host does not draw the tabs: each of your pages renders them itself.
+- `view?: 'tenant' | 'operator'` — the nav view that lists this entry. The default is `'tenant'`. The shell shows one view at a time. The operator view holds plugin entries only, and host pages show only in the tenant view. The header shows the view switch only to an instance operator who can open at least one operator entry.
 
 **Address search** is core, not a slot. A geocoder plugin provides the `hydraos/geocoder/v1` contract and implements `GeocoderProvider` in its backend module. The host asks the bound provider for suggestions and renders the search box itself. When the provider's terms require a credit, set `attribution` on the provider, and the host shows it under the suggestions.
 
@@ -834,27 +1051,28 @@ The hub refuses to boot when two enabled plugins replace one slot, and the error
 
 ## Plugin routes
 
-Plugins that need standalone pages contribute a `rootRoute`. The host renders it at `/plugins/<plugin-id>` (the bare URL) AND `/plugins/<plugin-id>/<anything>` (any sub-path). The plugin owns its entire URL namespace.
+Plugins that need standalone pages contribute a `rootRoute`. A plugin with more than one page also declares a route table (see "Route table"). The plugin owns its entire URL namespace below `/plugins/<plugin-id>`.
+
+### The root route
+
+For a plugin with no route table, the host renders `rootRoute.component` at `/plugins/<plugin-id>` (the bare URL) AND `/plugins/<plugin-id>/<anything>`. The component receives `pluginId` and `splat`, the path below the bare URL.
 
 ```tsx
 // frontend/foo-page.tsx
 import type { PluginRouteProps } from '@hydrahost/plugin-sdk';
 import { notFound } from '@tanstack/react-router';
 
-export function FooPage({ pluginId, splat }: PluginRouteProps) {
+export function FooPage({ splat }: PluginRouteProps) {
   // splat = '' at the bare URL
   // splat = 'about' at /plugins/foo/about
-  // splat = 'detail/123' at /plugins/foo/detail/123
-
-  if (splat === '') return <Overview />;
-  if (splat === 'about') return <About />;
-  throw notFound();
+  if (splat !== '') throw notFound();
+  return <Overview />;
 }
 ```
 
-The plugin parses the `splat` itself. Switch on the first segment, run a routing library internally, or use it as a state key — host doesn't care. Adding new sub-views in a plugin is a plugin-side change only, no host modifications needed.
+**`throw notFound()` for each `splat` that the page does not own**, including unexpected trailing segments. A catch-all `return <Overview />` turns a mistyped or stale deep link into the wrong view with no indication that the URL was wrong. The host catches the throw and renders its own 404 page inside the app shell, the same page an unknown plugin id gets.
 
-**Match exhaustively and `throw notFound()` on anything else**, including unexpected trailing segments. A catch-all `return <Overview />` turns a mistyped or stale deep link into the wrong view with no indication that the URL was wrong. The host catches the throw and renders its own 404 page inside the app shell, the same page an unknown plugin id gets.
+Do not switch on `splat` to show more than one page. Declare a route table: the host then gives each page its own route, with a loader, a pending state and an error state.
 
 Discovery and access:
 
@@ -864,42 +1082,129 @@ Discovery and access:
 
 The plugin component is rendered inside a `PluginErrorBoundary` so plugin render errors don't crash the host. The boundary rethrows `notFound()` instead of boxing it, so routing out of the plugin still works.
 
-### Declared routes
+### Route table
 
-`routes`, `defineRoutes`, `PluginRouteDef`, the props of a declared route and `pluginPath` are `@experimental`: a minor SDK release can change them (see "API versioning").
+`routes`, `defineRoutes`, the route types, `pluginPath` and the helpers of `@hydrahost/plugin-sdk/router` are `@experimental`: a minor SDK release can change them (see "API versioning").
 
-A plugin can declare a route table beside `rootRoute`. The host matches the table in order under `/plugins/<plugin-id>/`, then falls back to `rootRoute`. For a declared route the host owns the pending state, the error state, search validation and the permission check.
+A plugin can declare a table of nested routes beside `rootRoute`. The host runs each entry as a route of its own router below `/plugins/<plugin-id>`. An entry can have a loader, a pending state, an error state, search validation and a permission check, and a layout stays mounted while the user moves between its child routes. The examples below are the code of the reference plugin, in `packages/plugins/hello-world/frontend/`.
+
+One module builds the helpers of the plugin and names its link targets:
+
+```ts
+// frontend/router.ts
+import { createPluginLinks, createPluginRoutes } from '@hydrahost/plugin-sdk/router';
+
+import { pluginManifest } from '../manifest';
+
+export type HelloWorldPath = '/' | '/about' | '/topics' | '/topics/$topic';
+
+export const { definePluginRoute, lazyPluginRoute, defineRoutes } = createPluginRoutes(pluginManifest.id);
+
+export const { Link, useNavigate, redirect, pluginHref } = createPluginLinks<HelloWorldPath>(pluginManifest.id);
+```
+
+A page module builds its route with `definePluginRoute('/path')({...})`. The call returns a handle, and the page calls the hooks of that handle: `useParams`, `useSearch`, `useLoaderData` and `useNavigate`.
 
 ```tsx
-import { defineFrontendModule, defineRoutes, type PluginRouteDef } from '@hydrahost/plugin-sdk';
+// frontend/pages/topics.tsx
+import { Outlet } from '@tanstack/react-router';
 
-import { FooOverview, FooPage, FooUser } from './pages';
+import { PageShell } from '../page-shell';
+import { definePluginRoute, Link } from '../router';
 
-const userRoute: PluginRouteDef<{ tab: string }> = {
-  path: 'users/$userId',
-  component: FooUser,
-  validateSearch: (search) => ({ tab: typeof search.tab === 'string' ? search.tab : 'profile' }),
-  requiredPermission: { resource: 'user', action: 'read' },
-};
+export const TopicsRoute = definePluginRoute('/topics')({ component: TopicsLayout });
 
-export default defineFrontendModule({
-  rootRoute: { component: FooPage, label: 'Foo' },
-  routes: defineRoutes([{ path: '', component: FooOverview }, userRoute]),
+function TopicsLayout() {
+  return (
+    <PageShell current="/topics">
+      {TOPICS.map((topic) => (
+        <Link key={topic.id} to="/topics/$topic" params={{ topic: topic.id }}>
+          {topic.title}
+        </Link>
+      ))}
+      <Outlet />
+    </PageShell>
+  );
+}
+
+export const TopicsIndexRoute = definePluginRoute('/topics/')({ component: TopicsIndex });
+
+export const TopicRoute = definePluginRoute('/topics/$topic')({ component: TopicPage });
+
+function TopicPage() {
+  const { topic: id } = TopicRoute.useParams();
+  // ...
+}
+```
+
+A loader reads its data before the page renders:
+
+```tsx
+// frontend/pages/overview.tsx
+const greetingsQuery = queryOptions({
+  queryKey: ['hello-world', 'greetings'],
+  queryFn: async () => {
+    const res = await pluginClient.helloWorldListGreetings();
+    if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
+    return res.body;
+  },
+});
+
+export const Route = definePluginRoute('/')({
+  loader: ({ context: { queryClient } }) => queryClient.ensureQueryData(greetingsQuery),
+  component: OverviewPage,
 });
 ```
 
-- A `$name` segment matches one path segment, and the component receives its value in `params`.
-- `validateSearch` is a plain function from the raw search object to the value that the component receives as `search`. A throw renders the plugin error state, and a change of the search parameters clears it.
-- A member who does not hold `requiredPermission` sees an access-denied card.
-- An unmatched splat renders `rootRoute`, so a module with `routes` also declares `rootRoute`. The host logs and ignores a table without one.
-- Build the URL of your own page with `pluginPath('foo', 'users/$userId', { userId })`.
-- Each `$name` value must be one non-empty path segment. `pluginPath` encodes the value, and it throws for an empty value or a value that holds `/`.
+The table lists the routes, and the frontend module exports it as `routes`:
+
+```ts
+// frontend/routes.ts
+export const routes = defineRoutes([
+  OverviewRoute,
+  lazyPluginRoute('/about', () => import('./pages/about')),
+  TopicsRoute,
+  TopicsIndexRoute,
+  TopicRoute,
+]);
+
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+// HelloWorldPath must name the link targets of the table, or this line fails to compile
+export const linkPathsMatchTable: Same<PluginLinkPath<typeof routes>, HelloWorldPath> = true;
+```
+
+```ts
+// frontend/index.ts
+export default defineFrontendModule({
+  slots: {
+    // ...
+  },
+  rootRoute: { component: OverviewPage, label: 'Hello World' },
+  routes,
+});
+```
+
+- **Paths.** A `path` starts with `/` and is relative to `/plugins/<plugin-id>`. The host nests the entries by path, in the way that file routes nest. A path with no trailing `/` is the layout of each longer path below it, and a path with a trailing `/` is the index of that layout. So `/topics` renders around `/topics/` and `/topics/$topic`, and `/about`, which has no longer path below it, is a plain page. A layout renders `<Outlet />` from `@tanstack/react-router` where its child route goes. A `$name` segment matches one path segment, and `useParams()` returns its value. A last segment `$` matches the rest of the path, and `useParams()` returns it as `_splat`.
+- **Loaders.** `beforeLoad` and `loader` receive `{ params, context, location }`, and `context.queryClient` is the query client of the hub. The loader runs before the page renders, and `useLoaderData()` returns its result. The overview page of hello-world reads the same query with `useQuery` and not with `useLoaderData()`, because it is also the `rootRoute` component, which the host can render with no loader.
+- **Search.** `validateSearch` is a plain function from the raw search object to the value that `useSearch()` returns. `useNavigate()` of the handle changes the search of its own route.
+- **Lazy pages.** `lazyPluginRoute(path, load, eager)` declares a route whose page module loads on the first match. The module exports its route as `Route`, and the web build puts it into a chunk of its own. The optional `eager` argument holds `staticData` and `requiredPermission`, which the host needs before the chunk loads.
+- **Permissions.** The host checks `requiredPermission` in `beforeLoad`, before the chunk of a lazy page loads and before the loader runs. A member who does not hold the permission sees an access-denied card, and no code of that entry runs.
+- **Pending, error and not found.** An entry can set `pendingComponent`, `errorComponent` and `notFoundComponent`. Without them the host shows its boot screen, its route error page and its not-found page. A path below `/plugins/<plugin-id>` that no entry matches shows the host not-found page.
+- **Links.** `createPluginLinks<HelloWorldPath>(id)` returns `Link`, `useNavigate`, `redirect` and `pluginHref`. `to` takes a path of the union, so a target that the table does not declare is a type error, and `params` is required exactly when the path has a `$` segment. A link names an index by the path of its layout: `/topics`, not `/topics/`. `pluginHref` returns the absolute href of a path below a declared target, and the `sidebar-nav` entries of `hello-world` build their `to` with it. The union is written by hand, because the pages that build the table import `Link` from the module that declares it. The `linkPathsMatchTable` line fails to compile when the union and the table differ.
+- **`rootRoute` stays.** A module with `routes` also declares `rootRoute`. The `/plugins` index reads its `label` and `description`, and the host renders its component when it cannot mount the table. The host logs and ignores a table without a `rootRoute`, and it logs and ignores `routes` beside `publicRoutes`.
+- **A bad table.** A path with no leading `/`, a path with a `.` or `..` segment, or two entries with one path: the host logs one error and mounts no route of that plugin. The plugin then has its `rootRoute` only.
+
+The helpers need one copy of the router. The built SDK is CommonJS, so a consumer that loads `@hydrahost/plugin-sdk/router` from its `dist` loads a second copy of `@tanstack/react-router`, and the hooks fail with "useRouter must be used inside a RouterProvider". The hub web build therefore resolves `@hydrahost/plugin-sdk/router` to the SDK source through an alias in `apps/web/vite.config.ts`. A plugin in this repo that renders its pages in a test needs the same alias in its own vitest config. `packages/plugins/hello-world/vitest.config.ts` has it, and this is its line. The path is relative to the root of a plugin in `packages/plugins/`:
+
+```ts
+'@hydrahost/plugin-sdk/router': resolve(__dirname, '../../plugin-sdk/src/router.ts'),
+```
 
 ### Internal navigation
 
 Plugins navigate with the host router. `@tanstack/react-router` is a shared singleton: the web build dedupes it through `REACT_SINGLETON_DEDUPE` (`packages/vite-config/src/dedupe.ts`) and `BROWSER_SHARED_PACKAGES` (`packages/plugins-config/src/shared.ts`). A plugin's `<Link>`, `useNavigate` and `useLocation` therefore read the host's `RouterProvider`. Declare the router as a peer dependency with `"@tanstack/react-router": "^1"`, and do not bundle a copy.
 
-Build the URL of your own page with `pluginPath` from `@hydrahost/plugin-sdk`. `pluginPath('foo', 'detail/$id', { id })` returns `/plugins/foo/detail/<id>`. The SDK has no route references for the pages of another plugin.
+A plugin with a route table links to its own pages with the `Link`, `useNavigate` and `redirect` of `createPluginLinks` (see "Route table"). Code with no such helper builds the URL with `pluginPath` from `@hydrahost/plugin-sdk`. `pluginPath('foo', 'detail/$id', { id })` returns `/plugins/foo/detail/<id>`. Each `$name` value must be one non-empty path segment. `pluginPath` encodes the value, and it throws for an empty value or a value that holds `/`. The SDK has no route references for the pages of another plugin.
 
 For sidebar nav, contribute data, not a component. The host renders the link (see `sidebar-nav` above).
 
@@ -934,19 +1239,35 @@ Code: `apps/web/src/plugin-host/registry.ts` (`loadPluginRegistry`, `slotDropRea
 
 ```mermaid
 flowchart TD
-  url["/plugins/:pluginId/*splat"] --> pub{"public route redirect<br/>for this app mount?"}
-  pub -- "yes" --> redirect["window.location.replace"]
-  pub -- "no" --> entry{"route entry for pluginId?"}
-  entry -- "no" --> nf["notFound()"]
-  entry -- "yes" --> match{"matchPluginRoute(table, splat)<br/>first declared path with the same segments"}
-  match -- "no match" --> root["rootRoute.component<br/>pluginId, splat"]
-  match -- "match" --> perm{"requiredPermission held?"}
+  load["the plugin registry loads the UI of each plugin whose audience holds the viewer<br/>onRegistry runs before the router matches a location"] --> table{"plugin has a route table?"}
+  table -- "no" --> none["no mount for that plugin"]
+  table -- "yes" --> compile{"compilePluginRoutes<br/>each path valid and declared once?"}
+  compile -- "no" --> bad["console.error<br/>no route of that plugin"]
+  compile -- "yes" --> mount["mountPluginRouteTables<br/>one mount route plugins/:id for each plugin, below /_app"]
+  mount --> match
+  none --> match
+  url["/plugins/:pluginId/..."] --> match{"router match<br/>a static mount outranks the $pluginId splat route"}
+  match -- "mount" --> aud{"viewer in the audience?<br/>checked in beforeLoad of the mount route"}
+  aud -- "no" --> nf
+  aud -- "yes" --> entry{"entry for the path?"}
+  entry -- "no" --> nf["host not-found page"]
+  entry -- "yes" --> perm{"requiredPermission held?<br/>checked in beforeLoad"}
   perm -- "no" --> denied["AccessDeniedCard"]
-  perm -- "yes" --> search["validateSearch(raw search), or the raw search without one<br/>a throw shows the plugin error state"]
-  search --> declared["route.component<br/>pluginId, params, search"]
+  perm -- "yes" --> lazy["a lazy entry loads its page module"]
+  lazy --> loader["beforeLoad, then loader"]
+  loader --> page["route component<br/>inside the layouts above it"]
+  match -- "splat route" --> pub{"public route redirect<br/>for this app mount?"}
+  pub -- "yes" --> redirect["window.location.replace"]
+  pub -- "no" --> known{"route entry for pluginId?"}
+  known -- "no" --> nf2["notFound()"]
+  known -- "yes" --> root["rootRoute.component<br/>pluginId, splat"]
 ```
 
-Code: `apps/web/src/plugin-host/plugin-route-dispatcher.tsx` (`PluginRouteDispatcher`, `DeclaredRoute`), `apps/web/src/plugin-host/match-plugin-route.ts` (`matchPluginRoute`), `packages/plugin-sdk/src/slots.ts` (`PluginRouteDef`, `defineRoutes`)
+Code: `apps/web/src/plugin-host/compile-plugin-routes.tsx` (`compilePluginRoutes`), `apps/web/src/plugin-host/mount-plugin-routes.ts` (`mountPluginRouteTables`, `pluginRouteAccess`, `pluginAudienceAccess`), `apps/web/src/plugin-host/plugin-audience.ts` (`effectiveAudience`, `audienceAllows`), `apps/web/src/plugin-host/plugin-registry-provider.tsx` (`onRegistry`), `apps/web/src/plugin-host/plugin-route-dispatcher.tsx` (`PluginRouteDispatcher`), `packages/plugin-sdk/src/plugin-route.ts` (`PluginRouteDef`, `defineRoutes`), `packages/plugin-sdk/src/router.ts` (`createPluginRoutes`, `createPluginLinks`)
+
+The host compiles the table of each plugin into routes of its own router and mounts them when the plugin registry is ready, before the router matches a location. So a deep link to a nested or lazy page renders that page on the first load. When the signed-in identity changes, the host removes each plugin mount, and it mounts the tables of the new registry when that registry is ready.
+
+The mount calls three members of the router that the TanStack Router docs do not list: `setRoutes`, `buildRouteTree` and `resolvePathCache`. The route hot reload of the router calls the same three. `apps/web/src/plugin-host/__test__/mount-plugin-routes.hub-tree.test.tsx` pins them on the generated route tree of the hub, so a router release that changes them fails that test. A router build with no `setRoutes` or no `buildRouteTree` gives one `console.error` at run time, and each plugin then has its `rootRoute` only.
 
 The web loads a bundled plugin UI only when its version equals the version that the hub lists for it. During a rolling deploy, a page that loaded before the deploy skips a plugin UI with another version and logs one warning; a reload loads it.
 
@@ -1053,7 +1374,7 @@ The web app reads the brand when it is **built**, so the first paint already sho
   "version": "0.1.0",
   "type": "module",
   "exports": {
-    "./brand": { "types": "./brand.tsx", "import": "./dist/brand.js" },
+    "./brand": { "types": "./brand.tsx", "default": "./dist/brand.js" },
     "./package.json": "./package.json"
   },
   "hydraos": {
@@ -1090,6 +1411,7 @@ export default defineBrand({
 
 - `Logo` is the full wordmark and `LogoMark` the square mark. Both color themselves with `currentColor` and pass `className` through, because the host sizes and colors them.
 - `ascii` lists one or more ASCII variants for the retro style. The web app picks one at random.
+- The brand entry must resolve under the `default` condition. The host does not read `import` for it.
 - `icons` is optional. The folder holds `favicon.ico`, `favicon-32x32.png`, `apple-touch-icon.png`, `icon-192x192.png` and `icon-512x512.png`. Without it, the web app keeps the core Hydra icons.
 - A hub whose SDK predates the `brand` field rejects the key, so ship a brand plugin only where the hub runs an SDK release that includes it (the SDK changelog names it).
 
@@ -1129,13 +1451,13 @@ Declare the SDK as a peer dependency with a caret range (`"@hydrahost/plugin-sdk
 
 ## Worked example
 
-The reference plugin is `@hydrahost/plugin-hello-world` at `packages/plugins/hello-world/` in this repo. Read it end-to-end (~200 lines of code across the two manifests, contract, schemas, backend, and frontend) to see the full pattern. It intentionally exercises every layer: schema + migration, contract + handler, configSchema + typed settings, slot contributions (dashboard widget + sidebar nav), root route with sub-path dispatch, and typed ts-rest client.
+The reference plugin is `@hydrahost/plugin-hello-world` at `packages/plugins/hello-world/` in this repo. Read it end-to-end (~200 lines of code across the two manifests, contract, schemas, backend, and frontend) to see the full pattern. It intentionally exercises every layer: schema + migration, contract + handler, configSchema + typed settings, slot contributions (dashboard widget + sidebar nav), a route table with a loader, a lazy page and a nested layout, and typed ts-rest client.
 
 ## Module-duplication caveat for plugin UI
 
-A library that depends on React **context** (a query client, a state library) is fragile across the plugin/host boundary when the plugin's chunk and the host's main bundle resolve it to different module instances. Symptoms include "No QueryClient set", "warning is not a function", and similar context-not-found errors. The host router and the `useSlotContributions` hook of `@hydrahost/plugin-sdk/react` are the exceptions. The router is a shared singleton (see "Internal navigation"). The SDK is one too when the plugin declares it as a peer dependency: the web build dedupes it and prebundles `@hydrahost/plugin-sdk/react`, so the hook reads the host's slot context.
+A library that depends on React **context** (a query client, a state library) is fragile across the plugin/host boundary when the plugin's chunk and the host's main bundle resolve it to different module instances. Symptoms include "No QueryClient set", "warning is not a function", and similar context-not-found errors. The host router, the host query client and the `useSlotContributions` hook of `@hydrahost/plugin-sdk/react` are the exceptions. The router is a shared singleton (see "Internal navigation"), and `@tanstack/react-query` is in the same two dedupe lists. The SDK is one too when the plugin declares it as a peer dependency: the web build dedupes it and prebundles `@hydrahost/plugin-sdk/react`, so the hook reads the host's slot context.
 
-**Plugin authors: keep other context libraries out.** Use `useState + useEffect + initClient` for data fetching (no React Query). Do not import `@tanstack/react-query`, `react-redux`, Zustand, or any other context-bearing library other than `@tanstack/react-router` and `@hydrahost/plugin-sdk/react` in plugin code.
+**Plugin authors: keep other context libraries out.** A slot component fetches with `useState + useEffect + initClient`. A page of a route table can read through the host query client: its loader gets the client as `context.queryClient`, and `useQuery` reads the same cache (see "Route table"). Declare `@tanstack/react-query` as a peer dependency for that, and do not bundle a copy. Do not import `react-redux`, Zustand, or any other context-bearing library other than `@tanstack/react-router`, `@tanstack/react-query` and `@hydrahost/plugin-sdk/react` in plugin code.
 
 **SDK-typed slots that need context** (e.g. `sidebar-nav`) are designed as data contributions — the plugin contributes plain values, the host renders the actual component using its own context-bound primitives. Use those slot types instead of trying to render context-dependent components yourself.
 
@@ -1148,13 +1470,14 @@ Before `npm publish`:
 - [ ] `package.json` has a `hydraos` key whose `id` equals the manifest `id`, and `exports` includes `"./package.json"`
 - [ ] `package.json` `files` array includes `dist`, `database`, both manifest sources, contract/schemas, `config.d.ts`, and `backend`/`frontend` directories
 - [ ] The backend manifest is the default export of the `hydraos.backend` subpath, and the frontend manifest is exported as `<name>FrontendManifest` (see "The two manifests")
-- [ ] `peerDependencies` declared for `@nestjs/common`, `@ts-rest/core`, `@ts-rest/nest` (backend), `react` (if shipping UI), and `@tanstack/react-router` as `^1` (if your UI imports the router). Do NOT add `@tanstack/react-query` or `@ts-rest/react-query` unless your widget actually opts in to them (and you document the host-side dedupe requirement).
+- [ ] `peerDependencies` declared for `@nestjs/common`, `@ts-rest/core`, `@ts-rest/nest` (backend), `react` (if shipping UI), and `@tanstack/react-router` as `^1` (if your UI imports the router). Add `@tanstack/react-query` only when a page of your route table reads through the host query client. Do NOT add `@ts-rest/react-query` unless your widget actually opts in to it (and you document the host-side dedupe requirement).
 - [ ] `@hydrahost/plugin-sdk` listed under `peerDependencies` with a caret range (`^1.0.0`)
 - [ ] `backendModule` is a lazy thunk (`() => import('./backend')`), not a static class reference
 - [ ] All ts-rest route paths start with `/plugins/{id}/`
 - [ ] All ts-rest route keys prefixed with the plugin id
 - [ ] `sidebar-nav` entries' `to` paths point at routes that exist (typically `/plugins/{id}` or a sub-path)
-- [ ] `rootRoute` component handles its `splat` prop (at minimum, render the empty-splat case) and `throw notFound()` for sub-paths it does not own
+- [ ] A `rootRoute` component with no route table renders the empty `splat` and throws `notFound()` for each `splat` that it does not own
+- [ ] A plugin with more than one page declares a route table, and its link path union matches the table (the `linkPathsMatchTable` check)
 - [ ] `dist/` builds clean with `tsc` (no `dist/` committed to git, but it must be in the published tarball — `npm pack --dry-run` to inspect)
 - [ ] At least one migration tested end-to-end against a real Postgres
 - [ ] README documents what the plugin reads, writes, and contacts

@@ -12,6 +12,6 @@
     "esModuleInterop": true
   },
   "include": ["src"],
-  "//": "src/rbac is a CommonJS/NestJS surface built separately by tsconfig.rbac.json — excluded from the ESM build.",
-  "exclude": ["node_modules", "dist", "src/**/*.test.ts", "src/rbac"]
+  "//": "src/rbac and src/role-evidence.ts compile as CommonJS for the Nest apps (tsconfig.rbac.json, tsconfig.role-evidence.json). Excluded here so the ESM build does not emit a dist/role-evidence.js file that collides with the CommonJS directory.",
+  "exclude": ["node_modules", "dist", "src/**/*.test.ts", "src/rbac", "src/role-evidence.ts"]
 }

@@ -19,13 +19,13 @@ import {
   type ZoneTelemetrySettingsResponse,
 } from '@repo/api-client';
 import type Redis from 'ioredis';
-import { TelegrafConfigPublisherService } from 'src/brokkr-bridge/telegraf/telegraf-config-publisher.service';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { REDIS_CLIENT } from 'src/common/redis';
 import { requireZoneOwnership } from 'src/common/zone-ownership';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { TelegrafConfigPublisherService } from 'src/zctrl/telegraf/telegraf-config-publisher.service';
 import { z } from 'zod';
 import { ZONE_TELEMETRY_POLICY, type ZoneTelemetryPolicy } from './zone-telemetry-policy';
 

@@ -7,7 +7,6 @@ import { isEligibleInterface } from '../netplan/netplan-planner';
 import { withoutDeprecatedIps } from '../netplan/network-plan';
 import { planNetplan } from '../netplan/render/netplan';
 import {
-  BRIDGE_NETWORK_ROLE_SLUGS,
   HYDRA_DATACENTER_SUBNETS,
   NON_VPC_BLOCKED_PORTS,
   PUBLIC_ACCESS_PORTS,
@@ -16,14 +15,15 @@ import {
   VPC_NAT_EXTRA_SUBNETS,
   VPC_NAT_SERVICE,
   VPC_WIREGUARD_PORT,
+  ZCTRL_NETWORK_ROLE_SLUGS,
 } from './constants';
 import type { FirewallBlock, FirewallRule, FirewallRuleset } from './types';
 
 type DeviceInterface = DeviceWithRelations['interfaces'][number];
 
-/** VPC-only derivations, from the device's bridge prefixes + the `oob` tags. */
+/** VPC-only derivations, from the device's zone controller prefixes + the `oob` tags. */
 interface VpcDerivations {
-  /** UFM HA DRBD sync sources: the OOB subnet + the device's primary bridge subnet(s). */
+  /** UFM HA DRBD sync sources: the OOB subnet + the device's primary zone controller subnet(s). */
   drbdSources: { cidr: string; label: string }[];
   /** The `oob`-tagged interface, or null. */
   oob: DeviceInterface | null;
@@ -31,20 +31,20 @@ interface VpcDerivations {
   oobPrefix: PrefixWithRelations | null;
   /** NAT egress interface (oob-upstream, VLAN-suffixed), or null. */
   natEgress: string | null;
-  /** Bridge prefixes not attached to the upstream, so a packet arriving there with one as its source is spoofed. */
+  /** Zone controller prefixes not attached to the upstream, so a packet arriving there with one as its source is spoofed. */
   spoofedOnEgress: PrefixWithRelations[];
 }
 
 export function planFirewallRuleset(ctx: DeviceContext): FirewallRuleset {
   const isVpc = ctx.device.zone?.networkType === ZoneNetworkType.VPC;
 
-  const bridgePrefixes = deriveBridgeNetworkPrefixes(ctx);
-  const bridgeInterfaceNames = deriveBridgeInterfaceNames(ctx);
+  const zctrlPrefixes = deriveZctrlNetworkPrefixes(ctx);
+  const zctrlInterfaceNames = deriveZctrlInterfaceNames(ctx);
   const overlayInterface = deriveOverlayVpnInterface(ctx);
-  const vpc = isVpc ? deriveVpc(ctx, bridgePrefixes) : null;
+  const vpc = isVpc ? deriveVpc(ctx, zctrlPrefixes) : null;
 
   const blocks: FirewallBlock[] = [
-    buildRulesBlock({ bridgePrefixes, bridgeInterfaceNames, overlayInterface, vpc }),
+    buildRulesBlock({ zctrlPrefixes, zctrlInterfaceNames, overlayInterface, vpc }),
     buildDefaultsBlock(),
   ];
 
@@ -55,20 +55,20 @@ export function planFirewallRuleset(ctx: DeviceContext): FirewallRuleset {
   return { deviceId: ctx.device.id, isVpc, blocks };
 }
 
-// mgmtOnly isn't excluded: VPC bridges flag their real bridge ports as mgmt, so only the ipmi name filter drops the BMC
+// mgmtOnly isn't excluded: VPC zone controllers flag their real NIC ports as mgmt, so only the ipmi name filter drops the BMC
 /** Eligible (non-wt0/ipmi/virtual) interfaces. */
 function eligibleInterfaces(ctx: DeviceContext) {
   return ctx.device.interfaces.filter((iface) => isEligibleInterface(iface));
 }
 
-/** A prefix counts as a "bridge network" when its role slug is primary/management. */
-function isBridgeRole(prefix: PrefixWithRelations): boolean {
+/** A prefix counts as a "zone controller network" when its role slug is primary/management. */
+function isZctrlRole(prefix: PrefixWithRelations): boolean {
   const slug = prefix.prefixRole?.slug;
-  return !!slug && BRIDGE_NETWORK_ROLE_SLUGS.has(slug);
+  return !!slug && ZCTRL_NETWORK_ROLE_SLUGS.has(slug);
 }
 
-/** The OOB subnet: containing prefix of the oob-tagged interface's IPs; prefers the non-bridge-role
- * prefix when the interface also carries a bridge IP, sorted by CIDR to stay deterministic. */
+/** The OOB subnet: containing prefix of the oob-tagged interface's IPs; prefers the prefix with no zone
+ * controller role when the interface also carries a zone controller IP, sorted by CIDR to stay deterministic. */
 function oobPrefixOf(ctx: DeviceContext, iface: DeviceInterface): PrefixWithRelations | null {
   const byId = new Map<string, PrefixWithRelations>();
   for (const ip of iface.ipAddresses) {
@@ -76,13 +76,13 @@ function oobPrefixOf(ctx: DeviceContext, iface: DeviceInterface): PrefixWithRela
     if (prefix) byId.set(prefix.id, prefix);
   }
   const candidates = [...byId.values()].sort((a, b) => a.prefix.localeCompare(b.prefix));
-  const nonBridge = candidates.filter((p) => !isBridgeRole(p));
-  return nonBridge[0] ?? candidates[0] ?? null;
+  const nonZctrl = candidates.filter((p) => !isZctrlRole(p));
+  return nonZctrl[0] ?? candidates[0] ?? null;
 }
 
-/** The device's "bridge networks": directly-attached prefixes (wt0/IPMI excluded) plus the prefixes
+/** The device's "zone controller networks": directly-attached prefixes (wt0/IPMI excluded) plus the prefixes
  * reached via `l3-route` IPs, primary/management role only, deduped and sorted by CIDR. */
-function deriveBridgeNetworkPrefixes(ctx: DeviceContext): PrefixWithRelations[] {
+function deriveZctrlNetworkPrefixes(ctx: DeviceContext): PrefixWithRelations[] {
   const selected = new Map<string, PrefixWithRelations>();
   const attachedIds = new Set<string>();
 
@@ -91,7 +91,7 @@ function deriveBridgeNetworkPrefixes(ctx: DeviceContext): PrefixWithRelations[] 
       const prefix = ctx.prefixByIpId[ip.id];
       if (!prefix) continue;
       attachedIds.add(prefix.id);
-      if (isBridgeRole(prefix)) selected.set(prefix.id, prefix);
+      if (isZctrlRole(prefix)) selected.set(prefix.id, prefix);
     }
   }
 
@@ -99,14 +99,14 @@ function deriveBridgeNetworkPrefixes(ctx: DeviceContext): PrefixWithRelations[] 
   for (const routeIp of ctx.ipam.l3RouteIps) {
     if (!attachedIds.has(routeIp.containingPrefixId)) continue;
     const routed = prefixByCidr.get(routeIp.routingPrefix);
-    if (routed && isBridgeRole(routed)) selected.set(routed.id, routed);
+    if (routed && isZctrlRole(routed)) selected.set(routed.id, routed);
   }
 
   return [...selected.values()].sort((a, b) => a.prefix.localeCompare(b.prefix));
 }
 
 /** The L3 interfaces netplan renders (VLAN subinterfaces, bond0): the netbird routed egress targets. */
-function deriveBridgeInterfaceNames(ctx: DeviceContext): string[] {
+function deriveZctrlInterfaceNames(ctx: DeviceContext): string[] {
   const network = planNetplan(withoutDeprecatedIps(ctx), 'deploy');
   const names = [
     ...Object.entries(network.ethernets),
@@ -150,18 +150,19 @@ function deriveNatEgressInterface(ctx: DeviceContext, oobUpstream: DeviceInterfa
 }
 
 /** BMC is the management-role subset; DRBD syncs from OOB + primary prefixes. */
-function deriveVpc(ctx: DeviceContext, bridgePrefixes: PrefixWithRelations[]): VpcDerivations {
-  const primaryPrefixes = bridgePrefixes.filter((p) => p.prefixRole?.slug === 'primary');
+function deriveVpc(ctx: DeviceContext, zctrlPrefixes: PrefixWithRelations[]): VpcDerivations {
+  const primaryPrefixes = zctrlPrefixes.filter((p) => p.prefixRole?.slug === 'primary');
 
   const oob = interfaceTaggedWith(ctx, 'oob');
   const oobUpstream = interfaceTaggedWith(ctx, 'oob-upstream');
   const oobPrefix = oob ? oobPrefixOf(ctx, oob) : null;
   const natEgress = deriveNatEgressInterface(ctx, oobUpstream);
   const upstreamPrefixIds = new Set(oobUpstream?.ipAddresses.map((ip) => ctx.prefixByIpId[ip.id]?.id));
-  const spoofedOnEgress = natEgress ? bridgePrefixes.filter((p) => !upstreamPrefixIds.has(p.id)) : [];
+  const spoofedOnEgress = natEgress ? zctrlPrefixes.filter((p) => !upstreamPrefixIds.has(p.id)) : [];
 
   const drbdSources: { cidr: string; label: string }[] = [];
   if (oobPrefix) drbdSources.push({ cidr: oobPrefix.prefix, label: 'OOB' });
+  // The label is rendered into a ufw rule comment on devices; it must keep its bytes.
   for (const p of primaryPrefixes) {
     drbdSources.push({ cidr: p.prefix, label: 'Bridge Primary' });
   }
@@ -170,16 +171,16 @@ function deriveVpc(ctx: DeviceContext, bridgePrefixes: PrefixWithRelations[]): V
 }
 
 interface RulesBlockInput {
-  bridgePrefixes: PrefixWithRelations[];
-  bridgeInterfaceNames: string[];
+  zctrlPrefixes: PrefixWithRelations[];
+  zctrlInterfaceNames: string[];
   /** Overlay VPN interface name (WireGuard/NetBird), or null when absent. */
   overlayInterface: string | null;
   vpc: VpcDerivations | null;
 }
 
 function buildRulesBlock({
-  bridgePrefixes,
-  bridgeInterfaceNames,
+  zctrlPrefixes,
+  zctrlInterfaceNames,
   overlayInterface,
   vpc,
 }: RulesBlockInput): FirewallBlock {
@@ -188,10 +189,10 @@ function buildRulesBlock({
   // Reset to a clean state first, so applying the full ruleset is idempotent.
   rules.push({ kind: 'reset', comment: 'Reset to a clean state before applying' });
 
-  // Deny internal service ports from each bridge network (attached + routed L3).
+  // Deny internal service ports from each zone controller network (attached + routed L3).
   // VPC additionally blocks CIFS/NetBIOS.
   const blockedPorts = vpc ? VPC_INTERNAL_DENY_PORTS : NON_VPC_BLOCKED_PORTS;
-  for (const prefix of bridgePrefixes) {
+  for (const prefix of zctrlPrefixes) {
     for (const { port, comment } of blockedPorts) {
       rules.push({
         kind: 'from',
@@ -217,8 +218,8 @@ function buildRulesBlock({
     }
   }
 
-  // Allow bridge networks (attached + routed L3).
-  for (const prefix of bridgePrefixes) {
+  // Allow zone controller networks (attached + routed L3).
+  for (const prefix of zctrlPrefixes) {
     rules.push({
       kind: 'from',
       action: 'allow',
@@ -232,10 +233,10 @@ function buildRulesBlock({
     rules.push({ kind: 'from', action: 'allow', src, comment: 'Hydra DC' });
   }
 
-  // Overlay VPN (WireGuard/NetBird): incoming + routed to each bridge interface.
+  // Overlay VPN (WireGuard/NetBird): incoming + routed to each zone controller interface.
   if (overlayInterface) {
     rules.push({ kind: 'interface', action: 'allow', direction: 'in', iface: overlayInterface, comment: 'Netbird' });
-    for (const iface of bridgeInterfaceNames) {
+    for (const iface of zctrlInterfaceNames) {
       rules.push({ kind: 'route', action: 'allow', inIface: overlayInterface, outIface: iface, comment: 'Netbird' });
     }
   }
@@ -370,6 +371,7 @@ function buildNatBlock(vpc: VpcDerivations): FirewallBlock {
         kind: 'boot-script',
         name: VPC_NAT_SERVICE,
         rules: natRules,
+        // Written as the Description= of a unit file on devices; it must keep its bytes.
         comment: 'Hydra bridge VPC NAT (reapplied after docker/netbird)',
       },
     ],

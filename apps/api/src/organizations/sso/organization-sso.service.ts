@@ -4,23 +4,16 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
 import { contract } from '@repo/api-client';
 import { type AuthClient } from '@repo/auth';
-import { RbacService } from '@repo/auth/rbac';
+import { RbacResolverService, RbacService } from '@repo/auth/rbac';
 import { Prisma, type SsoProvider } from '@repo/database';
 import {
-  decryptSsoClientSecret,
-  DEFAULT_OIDC_SCOPES,
-  describeSsoDiscoveryError,
   domainMatches,
-  encryptSsoClientSecret,
-  ENTRA_EMAIL_VERIFIED_CLAIM,
-  ENTRA_MULTI_TENANT_ISSUER_MESSAGE,
   generateSsoVerificationToken,
-  isEntraIssuer,
-  isUnsubstitutedEntraMultiTenantIssuer,
   ssoDomainVerificationStatus,
   ssoVerificationLabel,
   ssoVerificationRecordName,
@@ -34,10 +27,19 @@ import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { LoggerService } from 'src/logger/logger.service';
-import { getDomain } from 'tldts';
 import { z } from 'zod';
-import { CONSUMER_EMAIL_DOMAINS } from './consumer-email-domains';
-import { OrganizationSsoRepository } from './organization-sso.repository';
+import {
+  OPERATOR_SSO_SEEDED_ROLE_MAPPINGS,
+  writeOperatorSsoRoleMappings,
+  type OperatorSsoMappingsConfig,
+} from './operator-sso-seed';
+import {
+  normalizeOrganizationSsoDomain,
+  OrganizationSsoProviderWriter,
+  requireUnchanged,
+  ssoProviderIdForOrganization,
+} from './organization-sso-provider.writer';
+import { OrganizationSsoRepository, UNVERIFIED_DOMAIN_STATE } from './organization-sso.repository';
 import { SSO_DOMAIN_TXT_RESOLVER, SsoDomainTxtLookupError, type SsoDomainTxtResolver } from './sso-domain-txt-resolver';
 import { SsoRoleMappingsRepository } from './sso-role-mapping.repository';
 
@@ -49,76 +51,55 @@ type TestSsoConnectionResult = z.infer<(typeof contract.testOrganizationSsoConne
 type TestSsoConnectionDiscoveryResult = TestSsoConnectionResult['discovery'];
 type TestSsoConnectionRoleMappingResult = TestSsoConnectionResult['roleMapping'];
 
+type ResolvedRole = Awaited<ReturnType<RbacService['getRoleById']>>;
+
+interface SsoStrictOptions {
+  strict: boolean;
+  breakGlassUserId: string | null;
+  demoteOnMissingClaim: boolean;
+}
+
+interface SsoProviderState extends SsoStrictOptions {
+  enabled: boolean;
+  required: boolean;
+  exactDomain: boolean;
+  defaultRoleId: string | null;
+}
+
+// the response type of the plugin leaves out the row id that its adapter returns
+const RegisteredSsoProviderSchema = z.object({ id: z.string() });
+
+type AuditedProviderField = keyof SsoProviderState | 'issuer' | 'domain' | 'rolesClaimName';
+
+// keyed by the write state, so an option that the audit line does not compare fails to compile
+const auditedProviderFields = (row: SsoProvider): Record<AuditedProviderField, string | boolean | null> => ({
+  issuer: row.issuer,
+  domain: row.domain,
+  exactDomain: row.exactDomain,
+  rolesClaimName: row.rolesClaimName,
+  defaultRoleId: row.defaultRoleId,
+  enabled: row.enabled,
+  required: row.required,
+  strict: row.strict,
+  breakGlassUserId: row.breakGlassUserId,
+  demoteOnMissingClaim: row.demoteOnMissingClaim,
+});
+
+// a quoted value cannot add a field to the line: the issuer is a URL that the caller chose
+const quoted = (value: string): string => JSON.stringify(value);
+
 const UNVERIFIED_ENABLE_MESSAGE = 'Verify the domain before enabling or requiring SSO';
-
-const StoredOidcConfigSchema = z
-  .object({
-    clientId: z.string(),
-    clientSecret: z.string(),
-    issuer: z.string().optional(),
-  })
-  .passthrough();
-
-export function ssoProviderIdForOrganization(organizationId: string): string {
-  return `org-${organizationId}`;
-}
-
-function buildOidcConfig(
-  discovered: Awaited<ReturnType<SsoOidcDiscovery>>,
-  creds: { clientId: string; clientSecret: string },
-  extra?: { issuer?: string; base?: Record<string, unknown> | null; rolesClaimName?: string | null; entra?: boolean },
-) {
-  const readsIdToken = Boolean(extra?.rolesClaimName) || Boolean(extra?.entra);
-  return {
-    ...(extra?.base ?? {}),
-    ...(extra?.issuer ? { issuer: extra.issuer } : {}),
-    clientId: creds.clientId,
-    clientSecret: creds.clientSecret,
-    skipDiscovery: true,
-    // Always wins over any scopes carried forward in `extra.base` (e.g. a prior offline_access).
-    scopes: [...DEFAULT_OIDC_SCOPES],
-    discoveryEndpoint: discovered.discoveryEndpoint,
-    authorizationEndpoint: discovered.authorizationEndpoint,
-    tokenEndpoint: discovered.tokenEndpoint,
-    jwksEndpoint: discovered.jwksEndpoint,
-    // A configured roles claim (e.g. Cognito's cognito:groups) often lives only in the ID token, so
-    // omit userInfoEndpoint to force @better-auth/sso to read mapping.extraFields from it instead.
-    userInfoEndpoint: readsIdToken ? undefined : discovered.userInfoEndpoint,
-    tokenEndpointAuthentication: discovered.tokenEndpointAuthentication,
-    // better-auth only forwards fields named in `mapping.extraFields` to provisionUser's userInfo;
-    // id/email/name repeat its own unmapped defaults, required whenever `mapping` is set at all.
-    mapping: readsIdToken
-      ? {
-          id: 'sub',
-          email: 'email',
-          name: 'name',
-          ...(extra?.entra ? { emailVerified: ENTRA_EMAIL_VERIFIED_CLAIM } : {}),
-          ...(extra?.rolesClaimName ? { extraFields: { [extra.rolesClaimName]: extra.rolesClaimName } } : {}),
-        }
-      : undefined,
-  };
-}
-
-function serializeOidcConfig(issuer: string, config: ReturnType<typeof buildOidcConfig>): string {
-  return JSON.stringify({
-    issuer,
-    clientId: config.clientId,
-    clientSecret: config.clientSecret,
-    authorizationEndpoint: config.authorizationEndpoint,
-    tokenEndpoint: config.tokenEndpoint,
-    tokenEndpointAuthentication: config.tokenEndpointAuthentication || 'client_secret_basic',
-    jwksEndpoint: config.jwksEndpoint,
-    discoveryEndpoint: config.discoveryEndpoint,
-    mapping: config.mapping,
-    scopes: config.scopes,
-    userInfoEndpoint: config.userInfoEndpoint,
-    overrideUserInfo: false,
-  });
-}
+const STRICT_OWNER_MESSAGE = 'Only an owner can change strict mode or the break-glass account';
+const STRICT_CONFIG_OWNER_MESSAGE =
+  'Only an owner can change the identity provider, client credentials, domain, domain match mode, or roles claim of a strict provider';
+const STRICT_DELETE_OWNER_MESSAGE = 'Only an owner can remove a strict SSO provider';
+const BREAK_GLASS_UNUSABLE_MESSAGE = 'The break-glass account must be an owner of this organization who has a password';
+const DEFAULT_ROLE_GUARD_MESSAGE =
+  'Only a member who can assign the SSO default role can change the identity provider, client credentials, domain, domain match mode, or roles claim';
 
 @Injectable()
 export class OrganizationSsoService {
-  private readonly ssoSecretPepper: string;
+  private readonly providerWriter: OrganizationSsoProviderWriter;
 
   constructor(
     private readonly repository: OrganizationSsoRepository,
@@ -129,8 +110,16 @@ export class OrganizationSsoService {
     @Logger(OrganizationSsoService.name) private readonly logger: LoggerService,
     private readonly roleMappings: SsoRoleMappingsRepository,
     private readonly rbacService: RbacService,
+    @Inject(OPERATOR_SSO_SEEDED_ROLE_MAPPINGS) private readonly seededRoleMappings: OperatorSsoMappingsConfig | null,
+    @Inject(RbacResolverService)
+    private readonly rbacResolver: Pick<RbacResolverService, 'resolveEffectivePermissions'>,
   ) {
-    this.ssoSecretPepper = getSsoSecretPepper();
+    this.providerWriter = new OrganizationSsoProviderWriter(
+      repository,
+      discoverOidcConfig,
+      logger,
+      getSsoSecretPepper(),
+    );
   }
 
   async checkSsoDomain(email: string): Promise<{ ssoAvailable: boolean }> {
@@ -139,7 +128,7 @@ export class OrganizationSsoService {
     const providers = await this.repository.findAllVerified();
     const matched = [...providers]
       .sort((a, b) => b.domain.length - a.domain.length)
-      .find((provider) => domainMatches(domain, provider.domain));
+      .find((provider) => domainMatches(domain, provider));
     return { ssoAvailable: matched?.enabled ?? false };
   }
 
@@ -157,34 +146,39 @@ export class OrganizationSsoService {
     this.contextService.requirePermission('organization', 'configure-sso');
     const organizationId = this.contextService.organizationId;
     const providerId = ssoProviderIdForOrganization(organizationId);
-    const domain = dto.domain.trim().toLowerCase();
-
-    if (CONSUMER_EMAIL_DOMAINS.has(domain)) {
-      throw new BadRequestException('Consumer email domains cannot be used for organization SSO');
-    }
-
-    if (getDomain(domain, { allowPrivateDomains: true }) === null) {
-      throw new BadRequestException('Public suffixes cannot be used for organization SSO');
-    }
+    const domain = normalizeOrganizationSsoDomain(dto.domain);
 
     const existing = await this.repository.findByProviderId(providerId);
     const verified = Boolean(existing?.domainVerifiedAt) && existing?.domain === domain;
-    if (!verified && (dto.enabled === true || dto.required === true)) {
+    if (!verified && (dto.enabled === true || dto.required === true || dto.strict === true)) {
       throw new BadRequestException(UNVERIFIED_ENABLE_MESSAGE);
     }
-    const required = verified ? (dto.required ?? existing?.required ?? false) : false;
-    const enabled = verified ? (dto.enabled ?? existing?.enabled ?? false) : false;
+    const required = verified ? (dto.required ?? existing?.required ?? false) : UNVERIFIED_DOMAIN_STATE.required;
+    const enabled = verified ? (dto.enabled ?? existing?.enabled ?? false) : UNVERIFIED_DOMAIN_STATE.enabled;
     if (required && !enabled) {
       throw new BadRequestException('SSO sign-in must be enabled to require SSO');
     }
 
+    const exactDomain = dto.exactDomain ?? existing?.exactDomain ?? false;
+    const defaultRoleId = await this.resolveDefaultRoleIdForWrite(dto.defaultRoleId, existing, organizationId);
+    const rolesClaimName = dto.rolesClaimName !== undefined ? dto.rolesClaimName : (existing?.rolesClaimName ?? null);
+    const strictOptions = this.resolveStrictOptions(dto, existing, {
+      verified,
+      required,
+      rolesClaimName,
+      defaultRoleId,
+    });
+    await this.authorizeStrictOptions(strictOptions, existing, defaultRoleId, organizationId);
+    const state: SsoProviderState = { enabled, required, exactDomain, defaultRoleId, ...strictOptions };
+
     const row = existing
-      ? await this.updateExisting(existing, dto, domain, organizationId, { enabled, required })
-      : await this.register(dto, domain, providerId, organizationId, headers);
+      ? await this.updateExisting(existing, dto, domain, organizationId, state)
+      : await this.register(dto, domain, providerId, organizationId, headers, state);
+    const seeded = existing ? null : await this.writeSeededRoleMappings(providerId, organizationId);
 
     const audit = this.contextService.buildAuditPayload();
     this.logger.log(
-      `SSO provider ${providerId} configured domain=${domain} org=${organizationId} | actor=${audit.triggeredByEmail} (${audit.triggeredBy})`,
+      `SSO provider ${providerId} ${this.describeWrite(existing, row)} exactDomain=${row.exactDomain} defaultRole=${row.defaultRoleId ?? 'member'} strict=${row.strict} breakGlass=${row.breakGlassUserId ?? 'none'} demote=${row.demoteOnMissingClaim} org=${organizationId}${seeded ? ` seededRoleMappings=[${seeded.join(',')}]` : ''} | actor=${audit.triggeredByEmail} (${audit.triggeredBy})`,
     );
 
     return this.toResponse(await this.withVerificationToken(row));
@@ -192,6 +186,7 @@ export class OrganizationSsoService {
 
   async deleteProvider() {
     this.contextService.requirePermission('organization', 'configure-sso');
+    this.requireIdentityProviderPermission();
     const organizationId = this.contextService.organizationId;
     const providerId = ssoProviderIdForOrganization(organizationId);
 
@@ -199,15 +194,35 @@ export class OrganizationSsoService {
     if (!existing) {
       throw new NotFoundException('No SSO provider is configured for this organization');
     }
+    if (existing.strict) this.requireOwnerForStrictProvider(STRICT_DELETE_OWNER_MESSAGE);
 
-    await this.repository.deleteWithLinkedAccounts(providerId);
+    requireUnchanged(await this.repository.deleteWithLinkedAccountsIfUnchanged(existing));
 
     const audit = this.contextService.buildAuditPayload();
     this.logger.log(
-      `SSO provider ${providerId} deleted org=${organizationId} | actor=${audit.triggeredByEmail} (${audit.triggeredBy})`,
+      `SSO provider ${providerId} deleted issuer=${quoted(existing.issuer)} domain=${quoted(existing.domain)} org=${organizationId} | actor=${audit.triggeredByEmail} (${audit.triggeredBy})`,
     );
 
     return { success: true as const };
+  }
+
+  /** Names of the changed fields, and both values of the issuer and the domain. Never a secret or the stored config. */
+  private describeWrite(before: SsoProvider | null, after: SsoProvider): string {
+    if (!before) return `created issuer=${quoted(after.issuer)} domain=${quoted(after.domain)}`;
+
+    const storedBefore = this.parseStoredConfig(before.oidcConfig);
+    const storedAfter = this.parseStoredConfig(after.oidcConfig);
+    const previous = new Map(Object.entries(auditedProviderFields(before)));
+    const changed = [
+      ...Object.entries(auditedProviderFields(after))
+        .filter(([field, value]) => previous.get(field) !== value)
+        .map(([field]) => field),
+      ...(storedBefore?.clientId !== storedAfter?.clientId ? ['clientId'] : []),
+      ...(storedBefore?.clientSecret !== storedAfter?.clientSecret ? ['clientSecret'] : []),
+    ];
+    const previousIssuer = before.issuer === after.issuer ? '' : ` previousIssuer=${quoted(before.issuer)}`;
+    const previousDomain = before.domain === after.domain ? '' : ` previousDomain=${quoted(before.domain)}`;
+    return `updated changed=${changed.join(',') || 'none'} issuer=${quoted(after.issuer)}${previousIssuer} domain=${quoted(after.domain)}${previousDomain}`;
   }
 
   private async register(
@@ -216,40 +231,40 @@ export class OrganizationSsoService {
     providerId: string,
     organizationId: string,
     headers: HeadersInit,
+    { exactDomain, defaultRoleId, breakGlassUserId, demoteOnMissingClaim }: SsoProviderState,
   ) {
+    this.requireIdentityProviderPermission();
     if (!dto.clientSecret) {
       throw new BadRequestException('clientSecret is required when configuring SSO for the first time');
     }
-    this.assertHttpsIssuer(dto.issuer);
-
-    const discovered = await this.discoverOrReject(dto.issuer);
-
-    const oidcConfig = buildOidcConfig(
-      discovered,
-      {
-        clientId: dto.clientId,
-        clientSecret: encryptSsoClientSecret(this.ssoSecretPepper, dto.clientSecret),
-      },
-      { rolesClaimName: dto.rolesClaimName ?? null, entra: isEntraIssuer(dto.issuer) },
-    );
+    const oidcConfig = await this.providerWriter.buildNewConfig({
+      issuer: dto.issuer,
+      clientId: dto.clientId,
+      clientSecret: dto.clientSecret,
+      rolesClaimName: dto.rolesClaimName ?? null,
+    });
 
     const identity = this.contextService.identity;
+    let registered: unknown;
     try {
       if (identity?.authType === AuthType.ApiKey) {
-        return await this.repository.create({
-          providerId,
-          userId: identity.user.id,
-          issuer: dto.issuer,
-          domain,
-          oidcConfig: serializeOidcConfig(dto.issuer, oidcConfig),
-          organizationId,
-          enabled: false,
-          required: false,
-          domainVerificationToken: generateSsoVerificationToken(),
-          rolesClaimName: dto.rolesClaimName ?? null,
-        });
+        return await this.providerWriter.createProvider(
+          {
+            providerId,
+            organizationId,
+            userId: identity.user.id,
+            issuer: dto.issuer,
+            domain,
+            rolesClaimName: dto.rolesClaimName ?? null,
+            exactDomain,
+            defaultRoleId,
+            breakGlassUserId,
+            demoteOnMissingClaim,
+          },
+          oidcConfig,
+        );
       }
-      await this.authClient.api.registerSSOProvider({
+      registered = await this.authClient.api.registerSSOProvider({
         body: { providerId, issuer: dto.issuer, domain, oidcConfig },
         headers,
       });
@@ -260,11 +275,17 @@ export class OrganizationSsoService {
       throw error;
     }
 
+    let scoped: SsoProvider | null;
     try {
-      return await this.repository.update(providerId, {
+      const { id } = RegisteredSsoProviderSchema.parse(registered);
+      scoped = await this.repository.scopeRegistered(id, {
         organizationId,
         enabled: false,
         required: false,
+        exactDomain,
+        defaultRoleId,
+        breakGlassUserId,
+        demoteOnMissingClaim,
         domainVerificationToken: generateSsoVerificationToken(),
         rolesClaimName: dto.rolesClaimName ?? null,
       });
@@ -274,6 +295,42 @@ export class OrganizationSsoService {
       });
       throw error;
     }
+    // no rollback: a row that the write did not match is no longer the one this request registered
+    return requireUnchanged(scoped);
+  }
+
+  /** A new operator provider gets the role mappings that the next hub start would write. A failed write removes the provider, so the create fails and can run again. */
+  private async writeSeededRoleMappings(providerId: string, organizationId: string): Promise<string[] | null> {
+    const config = this.seededRoleMappings;
+    if (config?.organizationId !== organizationId) return null;
+    try {
+      const deps = { roleMappings: this.roleMappings, rbac: this.rbacService, logger: this.logger };
+      const { written } = await writeOperatorSsoRoleMappings(deps, config, providerId);
+      return written;
+    } catch (error) {
+      this.logger.error(
+        `Operator SSO role mappings not all written for the new provider ${providerId}; the hub removes the provider and its mappings: ${getErrorMessage(error)}`,
+        error instanceof Error ? error.stack : undefined,
+      );
+      // the two writes share no transaction, and a provider with no mappings gives a first sign-in the default role
+      const removed = await this.repository.delete(providerId).then(
+        () => true,
+        (rollbackError: unknown) => {
+          this.logger.error(
+            `SSO provider ${providerId} was not removed after the role mapping failure: it exists and its role mappings are not complete. The next hub start writes them: ${getErrorMessage(rollbackError)}`,
+          );
+          return false;
+        },
+      );
+      const cause = error instanceof Error ? error.name : 'unknown error';
+      // a second create of a provider that stayed takes the update path, which writes no mapping
+      throw new InternalServerErrorException(
+        removed
+          ? `The SSO provider was not created: the role mappings of the hub environment were not written (${cause}). Create the provider again.`
+          : `The SSO provider exists, but the role mappings of the hub environment were not written (${cause}). The next hub start writes them.`,
+        { cause: error },
+      );
+    }
   }
 
   private async updateExisting(
@@ -281,68 +338,148 @@ export class OrganizationSsoService {
     dto: UpsertOrganizationSsoProviderRequest,
     domain: string,
     organizationId: string,
-    state: { enabled: boolean; required: boolean },
+    state: SsoProviderState,
   ) {
-    const stored = this.parseStoredConfig(existing.oidcConfig);
-    const clientSecret = dto.clientSecret ?? stored?.clientSecret;
-    if (!clientSecret) {
-      throw new BadRequestException('clientSecret is required because no stored secret is available for this provider');
-    }
-
-    // Only a genuinely new issuer value is held to the HTTPS rule. A stored non-HTTPS issuer (e.g. this
-    // MR's local-Dex dev fixture) must stay editable for every other field without being re-rejected.
-    const issuerChanged = dto.issuer !== existing.issuer;
-    if (issuerChanged) {
-      this.assertHttpsIssuer(dto.issuer);
-    }
-
-    // Omitted keeps the stored value (same convention as clientSecret above); explicit null clears it.
-    const rolesClaimName = dto.rolesClaimName !== undefined ? dto.rolesClaimName : existing.rolesClaimName;
-    const domainChanged = domain !== existing.domain;
-    const configChanged =
-      issuerChanged ||
-      domainChanged ||
-      dto.clientId !== stored?.clientId ||
-      clientSecret !== stored?.clientSecret ||
-      // Must rewrite oidcConfig.mapping.extraFields too, which only the full rebuild path below does.
-      rolesClaimName !== existing.rolesClaimName;
-
-    if (!configChanged) {
-      return this.repository.update(existing.providerId, { organizationId, ...state, rolesClaimName });
-    }
-
-    await this.requireOwnerForOwnerMappedProvider(existing.providerId, organizationId);
-
-    const discovered = await this.discoverOrReject(dto.issuer);
-    const write = {
-      organizationId,
-      ...state,
-      rolesClaimName,
-      issuer: dto.issuer,
+    const plan = this.providerWriter.planUpdate(
+      existing,
+      { ...dto, demoteOnMissingClaim: state.demoteOnMissingClaim },
       domain,
-      oidcConfig: JSON.stringify(
-        buildOidcConfig(
-          discovered,
-          { clientId: dto.clientId, clientSecret: encryptSsoClientSecret(this.ssoSecretPepper, clientSecret) },
-          { issuer: dto.issuer, base: stored, rolesClaimName, entra: isEntraIssuer(dto.issuer) },
-        ),
-      ),
-      ...(domainChanged
-        ? {
-            domainVerificationToken: generateSsoVerificationToken(),
-            domainVerifiedAt: null,
-            domainSupersededAt: null,
-          }
-        : {}),
-    };
+    );
+    // the plan carries the demotion value of this save, so the write state names no second one
+    const { demoteOnMissingClaim: _carriedByPlan, ...writeState } = state;
+    // each of these changes who can sign in through the provider, and so who can get its roles
+    const ruleChanged = plan.configChanged || state.exactDomain !== existing.exactDomain;
+    // the default role is the role of each member that the provider adds
+    const defaultRoleChanged = state.defaultRoleId !== existing.defaultRoleId;
+    // a client secret in the body writes the identity source whatever the stored one is, and
+    // turning sign-in on makes the stored source live
+    const turnsSignInOn = state.enabled && !existing.enabled;
+    if (ruleChanged || defaultRoleChanged || dto.clientSecret !== undefined || turnsSignInOn) {
+      this.requireIdentityProviderPermission();
+    }
+    // a caller who moves a strict provider to another identity provider can sign in as each member
+    if (existing.strict && ruleChanged) this.requireOwnerForStrictProvider(STRICT_CONFIG_OWNER_MESSAGE);
 
-    return issuerChanged || domainChanged
-      ? this.repository.updateAndUnlinkAccounts(existing.providerId, write)
-      : this.repository.update(existing.providerId, write);
+    if (ruleChanged) {
+      await this.requireOwnerForOwnerMappedProvider(existing.providerId, organizationId);
+      await this.requireAssignableDefaultRole(state.defaultRoleId, organizationId);
+    }
+
+    if (!plan.configChanged) {
+      return requireUnchanged(
+        await this.repository.updateIfUnchanged(existing, {
+          organizationId,
+          ...writeState,
+          rolesClaimName: plan.rolesClaimName,
+          demoteOnMissingClaim: plan.demoteOnMissingClaim,
+        }),
+      );
+    }
+
+    return this.providerWriter.applyConfigChange(existing, plan, organizationId, writeState);
+  }
+
+  /** The strict options after this request: an omitted field keeps the stored value, and each state rule holds. */
+  private resolveStrictOptions(
+    dto: UpsertOrganizationSsoProviderRequest,
+    existing: SsoProvider | null,
+    state: { verified: boolean; required: boolean; rolesClaimName: string | null; defaultRoleId: string | null },
+  ): SsoStrictOptions {
+    const strict = state.verified ? (dto.strict ?? existing?.strict ?? false) : UNVERIFIED_DOMAIN_STATE.strict;
+    const breakGlassUserId =
+      dto.breakGlassUserId !== undefined ? dto.breakGlassUserId : (existing?.breakGlassUserId ?? null);
+    const demoteOnMissingClaim = dto.demoteOnMissingClaim ?? existing?.demoteOnMissingClaim ?? false;
+
+    if (strict && !state.required) {
+      throw new BadRequestException('Require SSO must be on to turn on strict mode');
+    }
+    if (strict && !breakGlassUserId) {
+      throw new BadRequestException('Strict mode needs a break-glass account');
+    }
+    if (demoteOnMissingClaim && (!state.rolesClaimName || !state.defaultRoleId)) {
+      throw new BadRequestException('Demotion needs a roles claim name and a default role');
+    }
+    return { strict, breakGlassUserId, demoteOnMissingClaim };
+  }
+
+  /** Each check runs only for a value that this request changes, so a save of another field needs no owner. */
+  private async authorizeStrictOptions(
+    next: SsoStrictOptions,
+    existing: SsoProvider | null,
+    defaultRoleId: string | null,
+    organizationId: string,
+  ): Promise<void> {
+    const strictChanged = next.strict !== (existing?.strict ?? false);
+    const breakGlassChanged = next.breakGlassUserId !== (existing?.breakGlassUserId ?? null);
+    if (strictChanged || breakGlassChanged) this.requireOwnerForStrictProvider(STRICT_OWNER_MESSAGE);
+    // strict mode removes the owner exemption, so the named account is checked when it changes and when the mode turns on
+    if (next.breakGlassUserId && (breakGlassChanged || (strictChanged && next.strict))) {
+      await this.requireUsableBreakGlassAccount(next.breakGlassUserId, organizationId);
+    }
+    if (next.demoteOnMissingClaim !== (existing?.demoteOnMissingClaim ?? false)) {
+      await this.requireAssignableDefaultRole(defaultRoleId, organizationId);
+    }
+  }
+
+  private requireOwnerForStrictProvider(message: string): void {
+    if (!this.actorIsOwnerCapable()) throw new ForbiddenException(message);
+  }
+
+  private async requireUsableBreakGlassAccount(userId: string, organizationId: string): Promise<void> {
+    const candidate = await this.repository.findBreakGlassCandidate(organizationId, userId);
+    if (
+      !candidate ||
+      this.rbacService.userIsBanned(candidate) ||
+      !candidate.hasPassword ||
+      !(await this.roleIsOwnerCapable(candidate.assignedRoleId))
+    ) {
+      throw new BadRequestException(BREAK_GLASS_UNUSABLE_MESSAGE);
+    }
+  }
+
+  // the permission set that the guard resolves for a caller, so a member and a caller with one role get one answer
+  private async roleIsOwnerCapable(roleId: string): Promise<boolean> {
+    return this.rbacService.isOwnerCapable(await this.rbacResolver.resolveEffectivePermissions(roleId));
+  }
+
+  /** An unchanged or cleared default role needs no grant check; a new one must pass the shared role-grant rule. */
+  private async resolveDefaultRoleIdForWrite(
+    requested: string | null | undefined,
+    existing: SsoProvider | null,
+    organizationId: string,
+  ): Promise<string | null> {
+    const stored = existing?.defaultRoleId ?? null;
+    if (requested === undefined || requested === stored) return stored;
+    if (requested === null) return null;
+
+    let role: ResolvedRole;
+    try {
+      role = await this.rbacService.getRoleById(requested, organizationId);
+    } catch (error) {
+      if (error instanceof NotFoundException) {
+        throw new BadRequestException('defaultRoleId does not name a role of this organization');
+      }
+      throw error;
+    }
+    this.rbacService.assertRoleAssignableBy(role, this.contextService.permissions);
+    return role.id;
+  }
+
+  private async requireAssignableDefaultRole(defaultRoleId: string | null, organizationId: string): Promise<void> {
+    if (defaultRoleId === null) return;
+    const role = await this.rbacService.getRoleById(defaultRoleId, organizationId).catch((error: unknown) => {
+      if (error instanceof NotFoundException) return null;
+      throw error;
+    });
+    if (!role || !this.rbacService.canAssignRoleBy(role, this.contextService.permissions)) {
+      throw new ForbiddenException(DEFAULT_ROLE_GUARD_MESSAGE);
+    }
   }
 
   async verifyDomain(): Promise<VerifySsoDomainResult> {
     this.contextService.requirePermission('organization', 'configure-sso');
+    // a verified domain makes the provider usable and displaces the claim of each other organization on it
+    this.requireIdentityProviderPermission();
     const organizationId = this.contextService.organizationId;
     const providerId = ssoProviderIdForOrganization(organizationId);
 
@@ -475,13 +612,8 @@ export class OrganizationSsoService {
     }
   }
 
-  private async withVerificationToken(row: SsoProvider): Promise<SsoProvider & { domainVerificationToken: string }> {
-    if (row.domainVerificationToken) return { ...row, domainVerificationToken: row.domainVerificationToken };
-    const updated = await this.repository.update(row.providerId, {
-      domainVerificationToken: generateSsoVerificationToken(),
-    });
-    if (!updated.domainVerificationToken) throw new Error('SSO verification token was not persisted');
-    return { ...updated, domainVerificationToken: updated.domainVerificationToken };
+  private withVerificationToken(row: SsoProvider): Promise<SsoProvider & { domainVerificationToken: string }> {
+    return this.providerWriter.withVerificationToken(row);
   }
 
   private recordFor(row: SsoProvider & { domainVerificationToken: string }) {
@@ -491,27 +623,13 @@ export class OrganizationSsoService {
     };
   }
 
-  private assertHttpsIssuer(issuer: string): void {
-    if (!issuer.startsWith('https://')) {
-      throw new BadRequestException('OIDC issuer must use HTTPS');
-    }
+  private discoverOrReject(issuer: string) {
+    return this.providerWriter.discoverOrReject(issuer);
   }
 
-  private async discoverOrReject(issuer: string) {
-    // Microsoft's multi-tenant discovery docs return an unsubstituted `{tenantid}` issuer,
-    // which always fails validation below — reject with the actionable fix up front.
-    if (isUnsubstitutedEntraMultiTenantIssuer(issuer)) {
-      throw new BadRequestException(ENTRA_MULTI_TENANT_ISSUER_MESSAGE);
-    }
-    try {
-      return await this.discoverOidcConfig(issuer);
-    } catch (error) {
-      this.logger.warn(`OIDC discovery failed for issuer ${issuer}: ${getErrorMessage(error)}`);
-      throw new BadRequestException(
-        describeSsoDiscoveryError(error) ??
-          'Could not discover the OIDC configuration for this issuer. Verify the issuer URL points to a reachable OIDC provider.',
-      );
-    }
+  /** The provider signs in any account of its domain, so the writes that define it need more than configure-sso. */
+  private requireIdentityProviderPermission(): void {
+    this.contextService.requirePermission('organization', 'manage-identity-provider');
   }
 
   private actorIsOwnerCapable(): boolean {
@@ -535,15 +653,13 @@ export class OrganizationSsoService {
     const mappings = await this.roleMappings.findAllForProvider(providerId);
     if (await this.anyMappingOwnerCapable(mappings, organizationId)) {
       throw new ForbiddenException(
-        'Only an owner can change the identity provider, client credentials, domain, or roles claim while a role mapping grants an owner-capable role',
+        'Only an owner can change the identity provider, client credentials, domain, domain match mode, or roles claim while a role mapping grants an owner-capable role',
       );
     }
   }
 
   private parseStoredConfig(raw: string | null) {
-    if (!raw) return null;
-    const parsed = StoredOidcConfigSchema.parse(JSON.parse(raw));
-    return { ...parsed, clientSecret: decryptSsoClientSecret(this.ssoSecretPepper, parsed.clientSecret) };
+    return this.providerWriter.parseStoredConfig(raw);
   }
 
   private toResponse(row: SsoProvider & { domainVerificationToken: string }) {
@@ -552,10 +668,15 @@ export class OrganizationSsoService {
       providerId: row.providerId,
       issuer: row.issuer,
       domain: row.domain,
+      exactDomain: row.exactDomain,
       clientId: stored?.clientId ?? '',
       enabled: row.enabled,
       required: row.required,
       rolesClaimName: row.rolesClaimName,
+      defaultRoleId: row.defaultRoleId,
+      strict: row.strict,
+      breakGlassUserId: row.breakGlassUserId,
+      demoteOnMissingClaim: row.demoteOnMissingClaim,
       domainVerification: {
         status: ssoDomainVerificationStatus(row),
         ...this.recordFor(row),
@@ -590,13 +711,15 @@ export class OrganizationSsoService {
       throw new NotFoundException('No SSO provider is configured for this organization');
     }
 
-    const role = await this.rbacService.getRoleById(dto.internalRoleId, organizationId);
-    if (role.isOwnerCapable && !this.actorIsOwnerCapable()) {
-      throw new ForbiddenException('Only an owner can map an external role-claim value to an owner-capable role');
-    }
-
+    const actorPermissions = this.contextService.permissions;
     const externalValue = dto.externalValue.trim();
-    const mapping = await this.roleMappings.upsert(providerId, externalValue, dto.internalRoleId);
+    // the lock that every other grant of a role takes, so a count of the holders of a role taken under it stays true
+    const mapping = await this.rbacService.withOwnerLock(organizationId, async (tx) => {
+      const role = await this.rbacService.getRoleById(dto.internalRoleId, organizationId, tx);
+      // a mapping assigns the role at sign-in, so it takes the same check as a direct assignment
+      this.rbacService.assertRoleAssignableBy(role, actorPermissions, true);
+      return this.roleMappings.upsert(providerId, externalValue, dto.internalRoleId, tx);
+    });
 
     const audit = this.contextService.buildAuditPayload();
     this.logger.log(

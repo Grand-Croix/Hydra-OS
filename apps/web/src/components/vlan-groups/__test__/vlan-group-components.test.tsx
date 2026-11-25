@@ -96,7 +96,7 @@ describe('VlanGroupsTable', () => {
 });
 
 describe('VlanGroupDetailLayout', () => {
-  it('renders the zone chip, vid range and the vlan count in the tab', async () => {
+  it('renders the zone fact, vid range and the vlan count in the tab', async () => {
     useVlanGroup.mockReturnValue({ item: group, isPending: false });
 
     renderInApp(
@@ -107,7 +107,7 @@ describe('VlanGroupDetailLayout', () => {
     );
 
     expect(await screen.findByText('phx-1')).toBeInTheDocument();
-    expect(screen.getByText('VID range: 100–199')).toBeInTheDocument();
+    expect(screen.getByText('100–199')).toBeInTheDocument();
     expect(screen.getAllByText('VLANs (7)').length).toBeGreaterThan(0);
   });
 

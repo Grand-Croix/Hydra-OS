@@ -2,7 +2,7 @@ import { inventoryRoutes } from '../../contract/inventory';
 import { InventoryReservationInvitesSchema } from '../inventory';
 
 describe('InventoryReservationInvitesSchema.inviteeOrganization', () => {
-  const INTERNAL_ORG_FIELDS = ['tenantType', 'metadata', 'deletedAt', 'auth0OrganizationId', 'email', 'country'];
+  const INTERNAL_ORG_FIELDS = ['tenantType', 'metadata', 'deletedAt', 'email', 'country'];
 
   it('keeps only id/name on the invitee organization and strips internal fields', () => {
     const parsed = InventoryReservationInvitesSchema.parse({
@@ -15,7 +15,6 @@ describe('InventoryReservationInvitesSchema.inviteeOrganization', () => {
         tenantType: 'DemandCustomer',
         metadata: '{"x":1}',
         deletedAt: new Date(),
-        auth0OrganizationId: 'auth0|1',
         email: 'org@example.com',
         country: 'US',
         logo: 'https://example.com/logo.png',
@@ -34,7 +33,7 @@ describe('InventoryReservationInvitesSchema.inviteeOrganization', () => {
 });
 
 describe('inventory provision route', () => {
-  it('declares 409 for a request refused while a bridge saga still holds the device', () => {
+  it('declares 409 for a request refused while a zctrl saga still holds the device', () => {
     expect(
       inventoryRoutes.provisionDevice.responses[409].safeParse({ statusCode: 409, message: 'still being processed' })
         .success,

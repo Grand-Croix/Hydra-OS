@@ -53,7 +53,7 @@ export function useJobTimeline(jobId: string, job: TimelineJob | undefined): Job
       if (inFlight) return STEP_EVENTS_POLL_MS;
       const settledAt = settledAtRef.current;
       if (settledAt === null || Date.now() - settledAt >= STEP_TAIL_GRACE_MS) return false;
-      // bridge step rows can land after the hub marks the job done
+      // zone controller step rows can land after the hub marks the job done
       return foldJobTimeline(state.data?.data ?? NO_EVENTS, jobState).hasRunning ? STEP_EVENTS_POLL_MS : false;
     },
   });

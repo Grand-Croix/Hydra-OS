@@ -125,9 +125,9 @@ DELETE FROM "IpAddress"
 WHERE address = '192.168.200.2/24'::inet AND "organizationId" = '00000000-0000-0000-0000-000000000000'
     AND "vrfId" IS NULL AND "deletedAt" IS NULL;
 INSERT INTO "IpAddress"
-    (id, address, status, "organizationId", "interfaceId", "assignedObjectType", "assignedObjectId", "updatedAt")
+    (id, address, status, "organizationId", "interfaceId", "updatedAt")
 SELECT gen_random_uuid(), '192.168.200.2/24'::inet, 'ACTIVE'::"IpStatus", '00000000-0000-0000-0000-000000000000',
-    id, 'Interface'::"AssignedObjectType", id, NOW()
+    id, NOW()
 FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000008000' AND name = 'eth0' AND "deletedAt" IS NULL;
 DELETE FROM "IpAddress" WHERE "interfaceId" IN
     (SELECT id FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000008000' AND name = 'IPMI' AND "deletedAt" IS NULL);
@@ -135,9 +135,9 @@ DELETE FROM "IpAddress"
 WHERE address = '192.168.105.2/24'::inet AND "organizationId" = '00000000-0000-0000-0000-000000000000'
     AND "vrfId" IS NULL AND "deletedAt" IS NULL;
 INSERT INTO "IpAddress"
-    (id, address, status, "organizationId", "interfaceId", "assignedObjectType", "assignedObjectId", "updatedAt")
+    (id, address, status, "organizationId", "interfaceId", "updatedAt")
 SELECT gen_random_uuid(), '192.168.105.2/24'::inet, 'ACTIVE'::"IpStatus", '00000000-0000-0000-0000-000000000000',
-    id, 'Interface'::"AssignedObjectType", id, NOW()
+    id, NOW()
 FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000008000' AND name = 'IPMI' AND "deletedAt" IS NULL;
 DELETE FROM "IpAddress" WHERE "interfaceId" IN
     (SELECT id FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000008000' AND name = 'vip0' AND "deletedAt" IS NULL);
@@ -145,9 +145,9 @@ DELETE FROM "IpAddress"
 WHERE address = '192.168.200.3/24'::inet AND "organizationId" = '00000000-0000-0000-0000-000000000000'
     AND "vrfId" IS NULL AND "deletedAt" IS NULL;
 INSERT INTO "IpAddress"
-    (id, address, status, "organizationId", "interfaceId", "assignedObjectType", "assignedObjectId", "updatedAt")
+    (id, address, status, "organizationId", "interfaceId", "updatedAt")
 SELECT gen_random_uuid(), '192.168.200.3/24'::inet, 'ACTIVE'::"IpStatus", '00000000-0000-0000-0000-000000000000',
-    id, 'Interface'::"AssignedObjectType", id, NOW()
+    id, NOW()
 FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000008000' AND name = 'vip0' AND "deletedAt" IS NULL;
 -- sim zone 00000000-0000-0000-0000-111111111112 (den-1) → org=00000000-0000-0000-0000-000000000000
 INSERT INTO "Zone" (id, name, "uuidSuffix", "organizationId", "updatedAt")
@@ -271,9 +271,9 @@ DELETE FROM "IpAddress"
 WHERE address = '192.168.200.4/24'::inet AND "organizationId" = '00000000-0000-0000-0000-000000000000'
     AND "vrfId" IS NULL AND "deletedAt" IS NULL;
 INSERT INTO "IpAddress"
-    (id, address, status, "organizationId", "interfaceId", "assignedObjectType", "assignedObjectId", "updatedAt")
+    (id, address, status, "organizationId", "interfaceId", "updatedAt")
 SELECT gen_random_uuid(), '192.168.200.4/24'::inet, 'ACTIVE'::"IpStatus", '00000000-0000-0000-0000-000000000000',
-    id, 'Interface'::"AssignedObjectType", id, NOW()
+    id, NOW()
 FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000008001' AND name = 'eth0' AND "deletedAt" IS NULL;
 DELETE FROM "IpAddress" WHERE "interfaceId" IN
     (SELECT id FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000008001' AND name = 'IPMI' AND "deletedAt" IS NULL);
@@ -281,9 +281,9 @@ DELETE FROM "IpAddress"
 WHERE address = '192.168.105.3/24'::inet AND "organizationId" = '00000000-0000-0000-0000-000000000000'
     AND "vrfId" IS NULL AND "deletedAt" IS NULL;
 INSERT INTO "IpAddress"
-    (id, address, status, "organizationId", "interfaceId", "assignedObjectType", "assignedObjectId", "updatedAt")
+    (id, address, status, "organizationId", "interfaceId", "updatedAt")
 SELECT gen_random_uuid(), '192.168.105.3/24'::inet, 'ACTIVE'::"IpStatus", '00000000-0000-0000-0000-000000000000',
-    id, 'Interface'::"AssignedObjectType", id, NOW()
+    id, NOW()
 FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000008001' AND name = 'IPMI' AND "deletedAt" IS NULL;
 DELETE FROM "IpAddress" WHERE "interfaceId" IN
     (SELECT id FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000008001' AND name = 'vip0' AND "deletedAt" IS NULL);
@@ -291,9 +291,9 @@ DELETE FROM "IpAddress"
 WHERE address = '192.168.200.5/24'::inet AND "organizationId" = '00000000-0000-0000-0000-000000000000'
     AND "vrfId" IS NULL AND "deletedAt" IS NULL;
 INSERT INTO "IpAddress"
-    (id, address, status, "organizationId", "interfaceId", "assignedObjectType", "assignedObjectId", "updatedAt")
+    (id, address, status, "organizationId", "interfaceId", "updatedAt")
 SELECT gen_random_uuid(), '192.168.200.5/24'::inet, 'ACTIVE'::"IpStatus", '00000000-0000-0000-0000-000000000000',
-    id, 'Interface'::"AssignedObjectType", id, NOW()
+    id, NOW()
 FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000008001' AND name = 'vip0' AND "deletedAt" IS NULL;
 -- role=Bridge device (+ 1:1 Bridge row) for the zone-detail "Bridges" card.
 -- supplierId is the owner FK and MUST equal zone.organizationId.
@@ -341,9 +341,9 @@ DELETE FROM "IpAddress"
 WHERE address = '192.168.200.6/24'::inet AND "organizationId" = '00000000-0000-0000-0000-000000000000'
     AND "vrfId" IS NULL AND "deletedAt" IS NULL;
 INSERT INTO "IpAddress"
-    (id, address, status, "organizationId", "interfaceId", "assignedObjectType", "assignedObjectId", "updatedAt")
+    (id, address, status, "organizationId", "interfaceId", "updatedAt")
 SELECT gen_random_uuid(), '192.168.200.6/24'::inet, 'ACTIVE'::"IpStatus", '00000000-0000-0000-0000-000000000000',
-    id, 'Interface'::"AssignedObjectType", id, NOW()
+    id, NOW()
 FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000008002' AND name = 'eth0' AND "deletedAt" IS NULL;
 DELETE FROM "IpAddress" WHERE "interfaceId" IN
     (SELECT id FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000008002' AND name = 'IPMI' AND "deletedAt" IS NULL);
@@ -351,9 +351,9 @@ DELETE FROM "IpAddress"
 WHERE address = '192.168.105.4/24'::inet AND "organizationId" = '00000000-0000-0000-0000-000000000000'
     AND "vrfId" IS NULL AND "deletedAt" IS NULL;
 INSERT INTO "IpAddress"
-    (id, address, status, "organizationId", "interfaceId", "assignedObjectType", "assignedObjectId", "updatedAt")
+    (id, address, status, "organizationId", "interfaceId", "updatedAt")
 SELECT gen_random_uuid(), '192.168.105.4/24'::inet, 'ACTIVE'::"IpStatus", '00000000-0000-0000-0000-000000000000',
-    id, 'Interface'::"AssignedObjectType", id, NOW()
+    id, NOW()
 FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000008002' AND name = 'IPMI' AND "deletedAt" IS NULL;
 DELETE FROM "IpAddress" WHERE "interfaceId" IN
     (SELECT id FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000008002' AND name = 'vip0' AND "deletedAt" IS NULL);
@@ -361,9 +361,9 @@ DELETE FROM "IpAddress"
 WHERE address = '192.168.200.7/24'::inet AND "organizationId" = '00000000-0000-0000-0000-000000000000'
     AND "vrfId" IS NULL AND "deletedAt" IS NULL;
 INSERT INTO "IpAddress"
-    (id, address, status, "organizationId", "interfaceId", "assignedObjectType", "assignedObjectId", "updatedAt")
+    (id, address, status, "organizationId", "interfaceId", "updatedAt")
 SELECT gen_random_uuid(), '192.168.200.7/24'::inet, 'ACTIVE'::"IpStatus", '00000000-0000-0000-0000-000000000000',
-    id, 'Interface'::"AssignedObjectType", id, NOW()
+    id, NOW()
 FROM "Interface" WHERE "deviceId" = '00000000-0000-0000-0000-000000008002' AND name = 'vip0' AND "deletedAt" IS NULL;
 -- admin ops fixture: zone permanently in maintenance (no bridges / fleet nodes)
 -- sim zone 0dab6ea4-66ab-5c75-85d4-a2dbb8c37ab1 (sim-zone-maintenance) → org=00000000-0000-0000-0000-000000000000

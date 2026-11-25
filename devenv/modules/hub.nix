@@ -28,6 +28,16 @@ let
   # package exits 0, so an ungated process would sit unhealthy forever instead of restarting.
   adminApiPresent = builtins.pathExists ../../apps/admin-api;
   adminWebPresent = builtins.pathExists ../../apps/admin-web;
+  # Private apps' devenv modules drop env files here, read at exec time so writing one needs no
+  # devenv re-render. Each process sources its own directory.
+  sourceEnvDir = dir: ''
+    for f in "${config.env.DEVENV_STATE}/${dir}"/*.env; do
+      [ -f "$f" ] || continue
+      set -a
+      . "$f"
+      set +a
+    done
+  '';
   # The secret contract's key set is the single source (secretspec.toml [profiles.default]); generate
   # the per-process reads from it instead of hand-listing each (which had to stay in lockstep with the
   # contract). secretspec resolves each name to its active-profile value (local default / dev|stg value).
@@ -54,7 +64,7 @@ let
     DATABASE_URL = localPinned "DATABASE_URL" pgUrl;
     PGBOUNCER_CONNECTION_STRING = localPinned "PGBOUNCER_CONNECTION_STRING" pgUrl;
     REDIS_URL = localPinned "REDIS_URL" P.urls.redis;
-    BROKKR_ADMIN_ORG_ID = nonEmptyOr "BROKKR_ADMIN_ORG_ID" config.identity.orgId;
+    HYDRAOS_OPERATOR_ORG_ID = nonEmptyOr "HYDRAOS_OPERATOR_ORG_ID" config.identity.orgId;
     # Local mailpit catcher (processes.mailpit): derive from the port map so an operator-edited
     # ports.mailpitSmtp moves the hub's dialer with the listener. Local-stack-only — mailpit exists
     # only there, and "" is what leaves the nodemailer sender disabled when no SMTP secret is set.
@@ -86,6 +96,14 @@ let
     in
     if requested == "" then "false" else requested;
 
+  # the internal tree holds a BOSS preset that adds the grants of the private plugins to the
+  # recommended preset; the public tree has no managed package and names the recommended preset
+  bossPreset =
+    if builtins.pathExists ../../packages/managed-edition/src/hydraos-preset-boss.json then
+      "@hydrahost/managed-edition/preset-boss"
+    else
+      "@hydrahost/preset-recommended";
+
   # Non-contract literals: posture flags and derived URLs. These are
   # NOT app-config secrets (so not in secretspec.toml) — the generated secretEnv is merged on top.
   baseHubEnv = {
@@ -99,10 +117,10 @@ let
     # `HYDRAOS_PLUGIN_MANAGED_EDITION_ENABLED=true task up`
     # (read impurely at eval, like HOME). Never set in dev/stg/prod.
     HYDRAOS_PLUGIN_MANAGED_EDITION_ENABLED = managedEdition;
-    # the base preset applies whatever the edition switch says, so only a managed run names it
-    HYDRAOS_BASE_PRESET = lib.optionalString (
-      managedEdition == "true"
-    ) "@hydrahost/managed-edition/preset";
+    # the base preset applies whatever the edition switch says: a managed run names the managed
+    # preset, an open run the BOSS preset of this tree
+    HYDRAOS_BASE_PRESET =
+      if managedEdition == "true" then "@hydrahost/managed-edition/preset" else bossPreset;
     LOG_LEVEL = "debug";
     # bind host for the web vite dev server (5173), following the LAN toggle (P.bindHost): 0.0.0.0
     # for LAN/Tailscale reach, else 127.0.0.1. per-process env, so it does NOT leak to the shell the
@@ -123,9 +141,11 @@ let
     # the API one: /auth/reset-password exists only in the SPA, and the API serves that SPA only
     # under NODE_ENV=production, which the local stack never sets.
     WEB_BASE_URL = P.urls.browser.hubWeb;
+    # the second hostname of the hub, read by apps/api/src/common/staff-host.ts and by the web dev proxy
+    STAFF_BASE_URL = P.urls.staffWeb;
     # hub-admin → hub-api service-to-service base (operator-lifecycle proxy). Pinned to loopback: a
     # process on this box must not depend on the public host resolving, or on the front door being up.
-    HUB_API_URL = P.urls.dial.hubApi;
+    ADMIN_HYDRAOS_URL = P.urls.dial.hubApi;
     # slotted web/api origins so better-auth (auth-client.module.ts) trusts cross-origin calls from
     # this stack's own vite server — at slots >=1 both ports move off the legacy values. The localhost
     # pair rides along so a developer browsing this box still passes the origin check once the public
@@ -180,6 +200,7 @@ let
     # Non-secret posture flag (not contract-backed), so it lives here, not in secretEnv.
     OTEL_METRIC_EXPORT_INTERVAL = lib.optionalString (config.telemetry.enable && localStack) "15000";
   }
+  // config.hubExtraEnv
   // secretEnv;
 
   # AUTH_BYPASS_ENABLED is the control-center knob, but the hub gates admin-auth bypass on
@@ -251,11 +272,19 @@ let
     };
   };
 
+  hubOverrides = mapHubOverrides config.stackOverrides.hub;
+  schemeOf = url: lib.toLower (lib.head (lib.splitString "://" url));
+  # The hub refuses to boot on a staff URL whose scheme differs from BASE_URL, and this stack serves
+  # the staff hostname on http only. Under the overrides, so an operator's own STAFF_BASE_URL wins.
+  staffSchemeEnv = lib.optionalAttrs (
+    schemeOf (hubOverrides.BASE_URL or baseHubEnv.BASE_URL) != schemeOf baseHubEnv.STAFF_BASE_URL
+  ) { STAFF_BASE_URL = ""; };
+
   # control-center stack-settings overrides win over the static defaults (a HUB_REPO_PATH
   # override also flows here → the per-process env → cdRepo launches from that checkout).
   # zone-crypto (S1): the hub private key is layered last and ONLY when configured, so an unset
   # key is truly absent from the env (dormant — /enroll returns 503), matching the rollout
-  # runbook's "BROKKR_HUB_PRIVATE_KEY not set" path. Set zoneCrypto.hubPrivateKey in
+  # runbook's "HYDRAOS_HUB_PRIVATE_KEY not set" path. Set zoneCrypto.hubPrivateKey in
   # devenv.local.nix to key the hub (deploy keyed → no restart needed to enroll zones).
   hubEnv =
     baseHubEnv
@@ -270,9 +299,10 @@ let
       ZONE_BRIDGE_SETUP_ENABLED = "true";
       ZONE_SECRETS_AT_REST_KEY = config.zoneCrypto.zoneSecretsAtRestKey;
     }
-    // (mapHubOverrides config.stackOverrides.hub)
+    // staffSchemeEnv
+    // hubOverrides
     // lib.optionalAttrs (config.zoneCrypto.hubPrivateKey != "") {
-      BROKKR_HUB_PRIVATE_KEY = config.zoneCrypto.hubPrivateKey;
+      HYDRAOS_HUB_PRIVATE_KEY = config.zoneCrypto.hubPrivateKey;
     };
 
   # secret-handling mode — derived from what secretspec actually loaded (single source of truth):
@@ -284,7 +314,7 @@ let
 
   # contract key set split publishable (VITE_*) vs sensitive. nonSecretEnv keeps posture, derived
   # URLs and publishable keys, dropping every sensitive secret (incl. the Nix-derived DATABASE_URL/
-  # REDIS_URL/PGBOUNCER_CONNECTION_STRING/BROKKR_ADMIN_ORG_ID — real, sensitive values under dev/stg).
+  # REDIS_URL/PGBOUNCER_CONNECTION_STRING/HYDRAOS_OPERATOR_ORG_ID — real, sensitive values under dev/stg).
   sensitiveNames = builtins.filter (n: !(lib.hasPrefix "VITE_" n)) (
     builtins.attrNames contract.profiles.default
   );
@@ -470,6 +500,7 @@ in
       ${cdRepo "HUB_REPO_PATH"}
       i="''${PC_REPLICA_NUM:-0}"
       export HUB_PORT=$((${toString P.ports.hubApi.base} + ${toString P.ports.hubApi.step} * i))
+      ${sourceEnvDir "hub-env.d"}
       ${runApi}
     '';
     ready = {
@@ -504,9 +535,10 @@ in
       i="''${PC_REPLICA_NUM:-0}"
       export ADMIN_PORT=$((${toString P.ports.hubAdmin.base} + ${toString P.ports.hubAdmin.step} * i))
       # Staff org the admin guard scopes every identity to. Locally it derives from the same
-      # identity.orgId as BROKKR_ADMIN_ORG_ID, so the sim brokkr org IS the admin org and the
+      # identity.orgId as HYDRAOS_OPERATOR_ORG_ID, so the sim brokkr org IS the admin org and the
       # bypass Owner is a member out of the box. Overridable via the process env (stack overrides).
       export HYDRAHOST_ORGANIZATION_ID="''${HYDRAHOST_ORGANIZATION_ID:-${config.identity.orgId}}"
+      ${sourceEnvDir "admin-env.d"}
       exec pnpm --filter admin-api dev
     '';
     ready = {

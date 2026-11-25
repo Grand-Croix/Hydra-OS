@@ -3,6 +3,13 @@ import type { OrganizationMembershipRole, Prisma, PrismaClient } from '@repo/dat
 /** Runs inside a mutation's own transaction, so an audit write and the mutation commit or roll back together. */
 export type TransactionEmit = (tx: Prisma.TransactionClient) => Promise<void>;
 
+export interface RoleSnapshot {
+  name: string;
+  description: string | null;
+}
+
+export type RoleUpdateEmit = (tx: Prisma.TransactionClient, before: RoleSnapshot) => Promise<void>;
+
 export const OWNER_MANAGEMENT_PERMISSION = 'organization:manage-owners';
 export const ownerManagementLockKey = (organizationId: string): string => `owner_management:${organizationId}`;
 
@@ -13,6 +20,13 @@ export interface PermissionDefinition {
   /** Required, not optional: an unannotated key is a silent audit gap rather than a build error.
    *  Independent of the action name — `event-log:access` reads, `device-secret:access` discloses. */
   audit: 'mutating' | 'read-only';
+  /** Absent means 'tenant'. An operator-scope key reaches only a caller that states the operator audience. */
+  scope?: 'tenant' | 'operator';
+}
+
+/** The caller decides the audience; without `operatorAudience: true`, operator-scope keys are left out. */
+export interface PermissionAudienceOptions {
+  operatorAudience?: boolean;
 }
 
 export interface SystemRoleDefinition {
@@ -70,10 +84,30 @@ export function roleBelongsToCatalog(catalog: readonly PermissionDefinition[], r
   return permissionsBelongToCatalog(catalog, rolePermissionKeys(role));
 }
 
+export function tenantScopeCatalog(catalog: readonly PermissionDefinition[]): PermissionDefinition[] {
+  return catalog.filter((permission) => permission.scope !== 'operator');
+}
+
+export function operatorScopeKeys(catalog: readonly PermissionDefinition[]): Set<string> {
+  return new Set(
+    catalog
+      .filter((permission) => permission.scope === 'operator')
+      .map((permission) => permissionKey(permission.resource, permission.action)),
+  );
+}
+
+export function audienceCatalog(
+  catalog: readonly PermissionDefinition[],
+  options: PermissionAudienceOptions = {},
+): readonly PermissionDefinition[] {
+  return options.operatorAudience === true ? catalog : tenantScopeCatalog(catalog);
+}
+
 export function isOwnerCapable(catalog: readonly PermissionDefinition[], permissions: Iterable<string>): boolean {
-  if (catalog.length === 0) return false;
-  const normalized = normalizePermissionSet(catalog, permissions);
-  return catalog.every((permission) => normalized.has(permissionKey(permission.resource, permission.action)));
+  const tenant = tenantScopeCatalog(catalog);
+  if (tenant.length === 0) return false;
+  const normalized = normalizePermissionSet(tenant, permissions);
+  return tenant.every((permission) => normalized.has(permissionKey(permission.resource, permission.action)));
 }
 
 export function strictlyDominates(
@@ -95,6 +129,16 @@ export const SYSTEM_ROLE_SLUG_BY_MEMBERSHIP_ROLE = {
   Admin: 'admin',
   Member: 'member',
 } as const satisfies Record<OrganizationMembershipRole, string>;
+
+const LEGACY_MEMBERSHIP_ROLES: readonly OrganizationMembershipRole[] = ['Owner', 'Admin', 'Member'];
+
+/** The legacy membership value for an assigned role. A role with no legacy counterpart is Member, as for an invited member. */
+export function membershipRoleForRole(role: { slug: string; isSystem: boolean }): OrganizationMembershipRole {
+  if (!role.isSystem) return 'Member';
+  return (
+    LEGACY_MEMBERSHIP_ROLES.find((legacy) => SYSTEM_ROLE_SLUG_BY_MEMBERSHIP_ROLE[legacy] === role.slug) ?? 'Member'
+  );
+}
 
 export async function requireSystemRoleId(prisma: PrismaClient, role: OrganizationMembershipRole): Promise<string> {
   const slug = SYSTEM_ROLE_SLUG_BY_MEMBERSHIP_ROLE[role];

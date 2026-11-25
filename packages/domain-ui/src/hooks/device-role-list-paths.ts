@@ -1,9 +1,10 @@
 // Roles whose list takes the shared device pills, per app; the others stay plain counts until their pages exist.
+// The `Bridge` key is the stored device-role value, so it stays until the database phase renames the role.
 export const HUB_ROLE_LIST_PATHS: Partial<
   Record<
     string,
     | '/dcim/servers'
-    | '/dcim/bridges'
+    | '/dcim/zctrls'
     | '/dcim/switches'
     | '/dcim/routers'
     | '/dcim/pdus'
@@ -13,7 +14,7 @@ export const HUB_ROLE_LIST_PATHS: Partial<
   >
 > = {
   Server: '/dcim/servers',
-  Bridge: '/dcim/bridges',
+  Bridge: '/dcim/zctrls',
   Switch: '/dcim/switches',
   Router: '/dcim/routers',
   PDU: '/dcim/pdus',
@@ -23,10 +24,10 @@ export const HUB_ROLE_LIST_PATHS: Partial<
 };
 
 export const ADMIN_ROLE_LIST_PATHS: Partial<
-  Record<string, '/servers' | '/bridges' | '/switches' | '/routers' | '/pdus' | '/cdus'>
+  Record<string, '/servers' | '/zctrls' | '/switches' | '/routers' | '/pdus' | '/cdus'>
 > = {
   Server: '/servers',
-  Bridge: '/bridges',
+  Bridge: '/zctrls',
   Switch: '/switches',
   Router: '/routers',
   PDU: '/pdus',

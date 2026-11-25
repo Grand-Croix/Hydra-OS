@@ -22,8 +22,8 @@ enum StorageDiskType {
   STORAGE_DISK_TYPE_ROTATIONAL = 3;
 }
 
-// Wipe-mode toggle authoritative on the bridge. 'DEVELOPMENT' skips the
-// long HDD random-overwrite pass.
+// Wipe-mode toggle authoritative on the zone controller. 'DEVELOPMENT' skips
+// the long HDD random-overwrite pass.
 enum StorageEnvironment {
   STORAGE_ENVIRONMENT_UNSPECIFIED = 0;
   STORAGE_ENVIRONMENT_PRODUCTION = 1;
@@ -93,8 +93,8 @@ enum StorageOsDiskType {
 // Reusable messages
 // ---------------------------------------------------------------------------
 
-// Bridge-provided disk group. Identifiers can be WWN, serial, or device name;
-// the agent resolves them to actual /dev/ paths.
+// Zone controller-provided disk group. Identifiers can be WWN, serial, or
+// device name; the agent resolves them to actual /dev/ paths.
 message StorageDiskLayout {
   // Disk identifiers (WWN, serial, or device name); agent resolves to
   // /dev/ paths.
@@ -365,9 +365,10 @@ message StorageToolInfo {
   string version = 2;
 }
 
-// Full sanitization report. Schema matches DiskWipeService._build_sanitization_report
-// output byte-for-byte (field names aligned) so the bridge can surface it
-// verbatim for compliance docs.
+// Full sanitization report. Schema matches
+// DiskWipeService._build_sanitization_report output byte-for-byte (field names
+// aligned) so the zone controller can surface it verbatim for compliance
+// docs.
 message StorageSanitizationReport {
   // Report schema version; bumped if/when the shape changes.
   // Source Zod uses z.literal('1.0'); proto uses a plain string.
@@ -654,8 +655,8 @@ message StorageClearGptOutput {
   bool success = 1;
 }
 
-// storage.applyStorageLayout — write the bridge-rendered curtin YAML, run
-// `curtin -v block-meta custom`, return the generated fstab.
+// storage.applyStorageLayout — write the zone controller-rendered curtin
+// YAML, run `curtin -v block-meta custom`, return the generated fstab.
 message StorageApplyStorageLayoutInput {
   // Rendered curtin storage YAML; agent writes to /tmp/storage-config.yaml.
   string curtin_yaml = 1;
@@ -727,7 +728,7 @@ message StoragePrepareStorageInput {
   // '/target'.
   string target_path = 2;
 
-  // Pre-built curtin YAML from the bridge's CurtinService.
+  // Pre-built curtin YAML from the zone controller's CurtinService.
   string curtin_yaml = 3;
 }
 
@@ -745,8 +746,8 @@ message StoragePrepareStorageOutput {
   // Final /etc/crypttab content; empty when there are no encrypted volumes.
   string crypttab = 4;
 
-  // LUKS volumes detected on preserved disks; bridge passes these to LUKS
-  // script rendering.
+  // LUKS volumes detected on preserved disks; the zone controller passes these
+  // to LUKS script rendering.
   repeated StorageEncryptedVolume preserved_encrypted_volumes = 5;
 
   // Layouts with identifiers resolved to concrete device names.

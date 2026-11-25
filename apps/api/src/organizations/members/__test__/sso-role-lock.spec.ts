@@ -8,6 +8,7 @@ const EMAIL = 'person@acme.com';
 function provider(overrides: Partial<SsoLockGateInfo> = {}): SsoLockGateInfo {
   return {
     domain: 'acme.com',
+    exactDomain: false,
     enabled: true,
     rolesClaimName: 'roles',
     roleMappingCount: 1,
@@ -56,6 +57,12 @@ describe('isRoleLockedByIdp', () => {
   it('matches a subdomain of the provider domain', () => {
     const row = provider({ domain: 'acme.com' });
     expect(isRoleLockedByIdp('person@eu.acme.com', row)).toBe(true);
+  });
+
+  it('does not lock a member on a subdomain when the provider is exact', () => {
+    const row = provider({ domain: 'acme.com', exactDomain: true });
+    expect(isRoleLockedByIdp('person@eu.acme.com', row)).toBe(false);
+    expect(isRoleLockedByIdp(EMAIL, row)).toBe(true);
   });
 
   it('is case-insensitive and tolerates surrounding whitespace on the email', () => {

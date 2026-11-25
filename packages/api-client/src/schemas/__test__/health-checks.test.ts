@@ -17,7 +17,7 @@ const snapshot = {
 };
 
 describe('DeviceHealthSnapshotSchema', () => {
-  it('parses a bridge snapshot with a fractional epoch and null probes', () => {
+  it('parses a zctrl snapshot with a fractional epoch and null probes', () => {
     const parsed = DeviceHealthSnapshotSchema.parse(snapshot);
     expect(parsed.checked_at).toBe(1_789_500_000.5);
     expect(parsed.bmc_ipmi_reachable).toBeNull();
@@ -32,7 +32,7 @@ describe('DeviceHealthSnapshotSchema', () => {
     expect(DeviceHealthSnapshotSchema.safeParse(rest).success).toBe(false);
   });
 
-  it('accepts a snapshot from a bridge that predates pxe_link_clean and reads it as null', () => {
+  it('accepts a snapshot from a zctrl that predates pxe_link_clean and reads it as null', () => {
     const { pxe_link_clean: _omitted, ...legacy } = snapshot;
     expect(DeviceHealthSnapshotSchema.parse(legacy).pxe_link_clean).toBeNull();
   });

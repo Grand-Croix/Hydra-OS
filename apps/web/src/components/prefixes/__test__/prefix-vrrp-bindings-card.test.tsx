@@ -27,7 +27,7 @@ describe('PrefixVrrpBindingsCard', () => {
     expect(useBindingsQuery).toHaveBeenCalledWith(expect.objectContaining({ enabled: false }));
   });
 
-  it('lists each bridge by name with its interface and the vip', () => {
+  it('lists each zone controller by name with its interface and the vip', () => {
     useBindingsQuery.mockReturnValue({
       data: {
         status: 200,
@@ -44,11 +44,11 @@ describe('PrefixVrrpBindingsCard', () => {
     expect(screen.getByText('eth0.100')).toBeInTheDocument();
   });
 
-  it('says when no bridge binds the vip', () => {
+  it('says when no zone controller binds the vip', () => {
     useBindingsQuery.mockReturnValue({ data: { status: 200, body: [] }, isPending: false, isError: false });
 
     render(<PrefixVrrpBindingsCard prefixId="p1" vrrpVip={null} zoneId="z1" />);
 
-    expect(screen.getByText('No bridges bound')).toBeInTheDocument();
+    expect(screen.getByText('No zone controllers bound')).toBeInTheDocument();
   });
 });

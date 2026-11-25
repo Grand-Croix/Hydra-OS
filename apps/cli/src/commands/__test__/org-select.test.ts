@@ -37,7 +37,7 @@ describe('org select', () => {
   beforeEach(() => {
     vi.unstubAllEnvs();
     delete process.env['BROKKR_BRIDGE'];
-    delete process.env['BROKKR_API_KEY'];
+    delete process.env['HYDRAOS_API_KEY'];
     saveConfig({ activeEnv: 'local', environments: { local: { apiUrl: 'http://localhost:3000' } } });
     invalidateConfigCache();
     invalidateSessionCaches();

@@ -26,12 +26,15 @@ export class ReservationInvitesService {
     private readonly gateBus: HostPluginGateBus,
   ) {}
 
-  async createReservationInviteAsASupplyCustomer(dto: CreateReservationInviteRequest) {
+  async createReservationInviteAsASupplyCustomer(deviceId: string, dto: CreateReservationInviteRequest) {
     this.contextService.requirePermission('reservation-invite', 'create');
     if (dto.inviterEmail !== this.contextService.email) {
       throw new BadRequestException('Inviter must be the same as the current user');
     }
-    await this.assertDeviceAvailableForInvite(dto.deviceIds[0]);
+    if (dto.deviceIds[0] !== deviceId) {
+      throw new BadRequestException('Device in the request body must match the device in the path');
+    }
+    await this.assertDeviceAvailableForInvite(deviceId);
 
     const contractTypeRejection = inviteContractTypeWriteRejection({
       contractType: dto.contractType,

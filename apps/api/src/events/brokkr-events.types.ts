@@ -1,5 +1,5 @@
-import type { OrganizationMembershipRole, TenantType } from '@hydrahost/plugin-sdk';
-import type { DeviceDiagnosticsType } from '@repo/database';
+import type { EventDevice, OrganizationMembershipRole, TenantType } from '@hydrahost/plugin-sdk';
+import type { DeviceDiagnosticsType, ServerPowerStatus } from '@repo/database';
 
 // Deployment context carried by failure events; events use `null` when the device isn't rented out.
 type FailureDeployment = {
@@ -57,7 +57,7 @@ declare module '@hydrahost/plugin-sdk' {
       activeRentalsCount: number;
     };
 
-    // Single-bridge outage inside an otherwise-online zone (zone.alert covers whole-zone outages).
+    // Single zone controller outage inside an otherwise-online zone (zone.alert covers whole-zone outages).
     'bridge.alert': {
       deviceId: string;
       instanceId: string;
@@ -67,6 +67,7 @@ declare module '@hydrahost/plugin-sdk' {
       offlineSince: Date;
       timeSinceLastSeenSeconds: number;
       bridgeVersion: string | null;
+      device: EventDevice | null;
     };
 
     /** Fired only for Server-role devices; commissioning/qualify hosts (role=null until Acknowledge) and other roles are excluded.
@@ -83,6 +84,7 @@ declare module '@hydrahost/plugin-sdk' {
       errorSummary: string | null;
       occurredAt: Date;
       deployment: FailureDeployment | null;
+      device: EventDevice | null;
     };
 
     // Device-reported diagnostics that carried a non-empty `errors` array.
@@ -95,6 +97,18 @@ declare module '@hydrahost/plugin-sdk' {
       errors: string[];
       // Never null: diagnostics rows are always written against an active deployment.
       deployment: FailureDeployment;
+      device: EventDevice | null;
+    };
+
+    // Fired after a Server.powerStatus write commits, only when the value changed; null is "unknown".
+    'device.power_changed': {
+      deviceId: string;
+      from: ServerPowerStatus | null;
+      to: ServerPowerStatus | null;
+      // power_command: a power or reboot job set the transitional status; lifecycle: that job settled or aborted;
+      // watchdog: a stale transitional status was cleared; other: a write outside any of these.
+      source: 'bridge' | 'phone_home' | 'power_command' | 'lifecycle' | 'watchdog' | 'other';
+      device: EventDevice | null;
     };
   }
 }

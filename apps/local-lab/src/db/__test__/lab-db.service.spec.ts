@@ -1,5 +1,5 @@
 import { Test } from '@nestjs/testing';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -73,5 +73,30 @@ describe('LabDbService under the real nest lifecycle', () => {
     expect(getDb()).toBe(getDb());
 
     await moduleRef.close();
+  });
+});
+
+describe('getDb under test', () => {
+  it('refuses a database outside the temp dir', () => {
+    vi.stubEnv('LOCAL_STATE', '/nonexistent-real-stack/state');
+
+    expect(() => getDb()).toThrow(/refusing to open .*test-tracking\.db under test/);
+    expect(existsSync('/nonexistent-real-stack')).toBe(false);
+  });
+
+  it('opens a database whose temp dir is given by its real path', () => {
+    vi.stubEnv('LOCAL_STATE', realpathSync(stateDir));
+
+    expect(getDb().open).toBe(true);
+  });
+
+  it('opens a database outside the temp dir when vitest is not detected', () => {
+    const otherTemp = join(stateDir, 'other-temp');
+    mkdirSync(otherTemp);
+    vi.stubEnv('TMPDIR', otherTemp);
+    vi.stubEnv('VITEST', '');
+
+    expect(getDb().open).toBe(true);
+    expect(existsSync(dbFile())).toBe(true);
   });
 });

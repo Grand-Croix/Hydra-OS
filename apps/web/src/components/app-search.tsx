@@ -27,6 +27,7 @@ import { ExternalLink } from 'lucide-react';
 
 import { safeExternalHref, safeInternalPath, type FlatLeaf } from '@repo/ui/lib/nav';
 import { notifyNavPopupResult, openNavPopup } from '~/lib/nav';
+import { usePluginSearch } from '~/plugin-host/use-plugin-search';
 
 type AppSearchApi = {
   open: boolean;
@@ -97,6 +98,7 @@ export function AppSearch({ leaves }: { leaves: FlatLeaf[] }) {
 
   const hasQuery = query.length >= 1;
   const filteredPages = useMemo(() => filterLeavesByQuery(leaves, query), [leaves, query]);
+  const { groups: pluginGroups, failedPluginIds, isFetching } = usePluginSearch(query);
 
   const handleNavigate = useCallback(
     (leaf: FlatLeaf) => {
@@ -117,6 +119,15 @@ export function AppSearch({ leaves }: { leaves: FlatLeaf[] }) {
     [navigate, setOpen],
   );
 
+  const handleNavigatePlugin = useCallback(
+    (to: string) => {
+      setOpen(false);
+      setQuery('');
+      void navigate({ to });
+    },
+    [navigate, setOpen],
+  );
+
   const handleKeyDown = useCallback(
     (e: ReactKeyboardEvent<HTMLDivElement>) => {
       if (e.key === 'Escape' && query.length > 0) {
@@ -128,7 +139,9 @@ export function AppSearch({ leaves }: { leaves: FlatLeaf[] }) {
     [query],
   );
 
-  const noAnyResults = hasQuery && filteredPages.length === 0;
+  const hasNoResults = hasQuery && filteredPages.length === 0 && pluginGroups.length === 0;
+  const isSearching = hasNoResults && isFetching;
+  const noAnyResults = hasNoResults && !isFetching;
 
   return (
     <CommandDialog open={open} onOpenChange={handleOpenChange} shouldFilter={false}>
@@ -161,6 +174,37 @@ export function AppSearch({ leaves }: { leaves: FlatLeaf[] }) {
             })}
           </CommandGroup>
         )}
+
+        {pluginGroups.map(({ group, results }) => (
+          <CommandGroup key={group} heading={`${group} (${results.length})`}>
+            {results.map((result, index) => (
+              <CommandItem
+                key={`${result.pluginId}-${index}-${result.to}-${result.label}`}
+                value={`plugin-${group}-${result.pluginId}-${index}-${result.to}-${result.label}`}
+                onSelect={() => handleNavigatePlugin(result.to)}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-medium">{result.label}</div>
+                  {result.description && (
+                    <div className="text-muted-foreground truncate text-xs">{result.description}</div>
+                  )}
+                </div>
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        ))}
+
+        {isSearching && (
+          <CommandItem value="plugin-searching" disabled>
+            <span className="text-muted-foreground text-sm">Searching…</span>
+          </CommandItem>
+        )}
+
+        {failedPluginIds.map((pluginId) => (
+          <CommandItem key={pluginId} value={`plugin-failed-${pluginId}`} disabled>
+            <span className="text-muted-foreground text-sm">Search failed: {pluginId}</span>
+          </CommandItem>
+        ))}
       </CommandList>
     </CommandDialog>
   );

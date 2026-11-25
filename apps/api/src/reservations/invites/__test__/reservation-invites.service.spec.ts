@@ -95,7 +95,7 @@ describe('ReservationInvitesService.createReservationInviteAsASupplyCustomer', (
   });
 
   it('authorizes the supplier before creating the invite', async () => {
-    await expect(service.createReservationInviteAsASupplyCustomer(dto)).resolves.toEqual(createdInvite);
+    await expect(service.createReservationInviteAsASupplyCustomer(DEVICE_ID, dto)).resolves.toEqual(createdInvite);
 
     expect(gateBus.runGate).toHaveBeenCalledWith('reservation.invite.authorize', {
       supplierOrganizationId: SUPPLIER_ORG,
@@ -104,9 +104,17 @@ describe('ReservationInvitesService.createReservationInviteAsASupplyCustomer', (
     expect(emailService.send.reservationInvite).toHaveBeenCalled();
   });
 
+  it('refuses a body device that differs from the path device before any lookup', async () => {
+    await expect(service.createReservationInviteAsASupplyCustomer('device-2', dto)).rejects.toThrow(
+      new BadRequestException('Device in the request body must match the device in the path'),
+    );
+    expect(InventoryRecord.findAvailableForInviteById).not.toHaveBeenCalled();
+    expect(ReservationInviteRecord.createInviteWithDeviceLinks).not.toHaveBeenCalled();
+  });
+
   it('rejects Interruptible invite creates with the Reserved Rolling message', async () => {
     await expect(
-      service.createReservationInviteAsASupplyCustomer({
+      service.createReservationInviteAsASupplyCustomer(DEVICE_ID, {
         ...dto,
         contractType: ContractType.INTERRUPTIBLE,
         interruptibleNoticePeriod: 300_000,
@@ -121,7 +129,7 @@ describe('ReservationInvitesService.createReservationInviteAsASupplyCustomer', (
 
   it('rejects On Demand invite creates with the Reserved Rolling message', async () => {
     await expect(
-      service.createReservationInviteAsASupplyCustomer({
+      service.createReservationInviteAsASupplyCustomer(DEVICE_ID, {
         ...dto,
         contractType: ContractType.ON_DEMAND,
       }),
@@ -135,7 +143,7 @@ describe('ReservationInvitesService.createReservationInviteAsASupplyCustomer', (
 
   it('rejects a notice period even when contractType is Reserved Rolling', async () => {
     await expect(
-      service.createReservationInviteAsASupplyCustomer({
+      service.createReservationInviteAsASupplyCustomer(DEVICE_ID, {
         ...dto,
         contractType: ContractType.RESERVED_ROLLING,
         interruptibleNoticePeriod: 300_000,
@@ -150,7 +158,10 @@ describe('ReservationInvitesService.createReservationInviteAsASupplyCustomer', (
 
   it('accepts Reserved Rolling invite creates', async () => {
     await expect(
-      service.createReservationInviteAsASupplyCustomer({ ...dto, contractType: ContractType.RESERVED_ROLLING }),
+      service.createReservationInviteAsASupplyCustomer(DEVICE_ID, {
+        ...dto,
+        contractType: ContractType.RESERVED_ROLLING,
+      }),
     ).resolves.toEqual(createdInvite);
   });
 
@@ -160,7 +171,7 @@ describe('ReservationInvitesService.createReservationInviteAsASupplyCustomer', (
       { id: 'invite-0' },
     ] as never);
 
-    await expect(service.createReservationInviteAsASupplyCustomer(dto)).rejects.toBeInstanceOf(ConflictException);
+    await expect(service.createReservationInviteAsASupplyCustomer(DEVICE_ID, dto)).rejects.toBeInstanceOf(ConflictException);
     expect(ReservationInviteRecord.findActiveByDeviceForSupplierAggregates).toHaveBeenCalledWith(
       DEVICE_ID,
       SUPPLIER_ORG,
@@ -172,7 +183,7 @@ describe('ReservationInvitesService.createReservationInviteAsASupplyCustomer', (
     vi.spyOn(InventoryRecord, 'findAvailableForInviteById').mockResolvedValue(null);
     vi.spyOn(ReservationInviteRecord, 'findActiveByDeviceForSupplierAggregates').mockResolvedValue([]);
 
-    await expect(service.createReservationInviteAsASupplyCustomer(dto)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.createReservationInviteAsASupplyCustomer(DEVICE_ID, dto)).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('does not create the invite when the supplier is not billing-onboarded', async () => {
@@ -180,7 +191,7 @@ describe('ReservationInvitesService.createReservationInviteAsASupplyCustomer', (
       new LifecycleGateRejection('Complete billing onboarding before creating reservation invites'),
     );
 
-    await expect(service.createReservationInviteAsASupplyCustomer(dto)).rejects.toBeInstanceOf(LifecycleGateRejection);
+    await expect(service.createReservationInviteAsASupplyCustomer(DEVICE_ID, dto)).rejects.toBeInstanceOf(LifecycleGateRejection);
     expect(ReservationInviteRecord.createInviteWithDeviceLinks).not.toHaveBeenCalled();
     expect(emailService.send.reservationInvite).not.toHaveBeenCalled();
   });
@@ -188,7 +199,7 @@ describe('ReservationInvitesService.createReservationInviteAsASupplyCustomer', (
   it('propagates GateUnavailableError when the circuit breaker is open', async () => {
     gateBus.runGate.mockRejectedValue(new GateUnavailableError('reservation.invite.authorize', 'commerce'));
 
-    await expect(service.createReservationInviteAsASupplyCustomer(dto)).rejects.toBeInstanceOf(GateUnavailableError);
+    await expect(service.createReservationInviteAsASupplyCustomer(DEVICE_ID, dto)).rejects.toBeInstanceOf(GateUnavailableError);
     expect(ReservationInviteRecord.createInviteWithDeviceLinks).not.toHaveBeenCalled();
     expect(emailService.send.reservationInvite).not.toHaveBeenCalled();
   });
@@ -196,7 +207,7 @@ describe('ReservationInvitesService.createReservationInviteAsASupplyCustomer', (
   it('does not run the billing gate when the devices are not the supplier', async () => {
     vi.mocked(ReservationInviteRecord.findDevicesByIds).mockResolvedValue([{ id: DEVICE_ID, supplierId: 'other-org' }]);
 
-    await expect(service.createReservationInviteAsASupplyCustomer(dto)).rejects.toThrow(
+    await expect(service.createReservationInviteAsASupplyCustomer(DEVICE_ID, dto)).rejects.toThrow(
       'Devices do not belong to supply organization',
     );
     expect(gateBus.runGate).not.toHaveBeenCalled();

@@ -1,14 +1,14 @@
 import type { ColocationDetail } from '@repo/api-client';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
-import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
+import { HeaderFactLink } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute, notFound } from '@tanstack/react-router';
-import { Pencil, Trash2 } from 'lucide-react';
-import { EntityChip } from '~/components/entity-chip';
+import { Contact, Pencil, Trash2, Warehouse } from 'lucide-react';
+import { EntityFact } from '~/components/entity-chip';
 import { useIsInstanceOperator } from '~/hooks/use-is-instance-operator';
 import { tsr } from '~/lib/api';
 import { COLOCATION_TABS } from './-colocation-tabs';
@@ -66,13 +66,28 @@ function ColocationLayout() {
   return (
     <div className="space-y-6">
       <PageHeader
+        variant="detail"
         title={<TypewriterText text={colocation.name} />}
         description={colocation.notes ?? undefined}
-        meta={
+        facts={
           <>
-            <EntityChip kind="facility" id={colocation.facility.id} label={colocation.facility.name} />
-            <Badge variant="secondary">Zones {colocation.zoneCount}</Badge>
-            <Badge variant="secondary">Contacts {colocation.contactCount}</Badge>
+            <EntityFact label="Facility" kind="facility" target={colocation.facility} />
+            <HeaderFactLink
+              to="/dcim/facilities/$facilityId/colocations/$colocationId"
+              params={params}
+              label="Zones"
+              icon={Warehouse}
+            >
+              {colocation.zoneCount}
+            </HeaderFactLink>
+            <HeaderFactLink
+              to="/dcim/facilities/$facilityId/colocations/$colocationId/contacts"
+              params={params}
+              label="Contacts"
+              icon={Contact}
+            >
+              {colocation.contactCount}
+            </HeaderFactLink>
           </>
         }
         actions={

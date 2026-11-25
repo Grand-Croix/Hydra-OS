@@ -22,7 +22,7 @@ describe('launchTui credential', () => {
     mkdirSync(join(home, '.config', 'brokkr'), { recursive: true });
     vi.stubEnv('HOME', home);
     vi.stubEnv('BROKKR_BRIDGE', undefined);
-    vi.stubEnv('BROKKR_API_KEY', undefined);
+    vi.stubEnv('HYDRAOS_API_KEY', undefined);
     vi.resetModules();
     vi.doMock('ink', async (importOriginal) => ({
       ...(await importOriginal<typeof import('ink')>()),

@@ -268,7 +268,7 @@ describe('entra provider (microsoft entra id / azure ad, oidc)', () => {
           jwksEndpoint: discovered.jwksEndpoint,
           userInfoEndpoint: discovered.userInfoEndpoint,
           tokenEndpointAuthentication: discovered.tokenEndpointAuthentication,
-          // What OrganizationSsoService.buildOidcConfig writes when rolesClaimName is configured:
+          // What organization-sso-provider.writer.ts's buildOidcConfig writes when rolesClaimName is configured:
           // better-auth only forwards fields named here to provisionUser's userInfo.
           mapping: { extraFields: { [ROLES_CLAIM_NAME]: ROLES_CLAIM_NAME } },
         }),
@@ -391,7 +391,7 @@ describe('entra provider (microsoft entra id / azure ad, oidc)', () => {
           jwksEndpoint: discovered.jwksEndpoint,
           userInfoEndpoint: discovered.userInfoEndpoint,
           tokenEndpointAuthentication: discovered.tokenEndpointAuthentication,
-          // What OrganizationSsoService.buildOidcConfig writes when rolesClaimName is configured:
+          // What organization-sso-provider.writer.ts's buildOidcConfig writes when rolesClaimName is configured:
           // better-auth only forwards fields named here to provisionUser's userInfo.
           mapping: { extraFields: { [ROLES_CLAIM_NAME]: ROLES_CLAIM_NAME } },
         }),

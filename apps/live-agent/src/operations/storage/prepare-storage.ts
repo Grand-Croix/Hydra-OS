@@ -1,4 +1,4 @@
-import type { DeviceOperationName, OperationInput, OperationOutput } from '@repo/bridge-agent-protocol';
+import type { DeviceOperationName, OperationInput, OperationOutput } from '@repo/zctrl-agent-protocol';
 import { mkdir } from 'node:fs/promises';
 
 import { callHandler } from '../../dispatch/call-handler';

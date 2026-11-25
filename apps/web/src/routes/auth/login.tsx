@@ -34,6 +34,7 @@ const EMPTY_DEFAULTS: LoginFormData = { email: '', password: '' };
 const searchSchema = z.object({
   redirect: z.string().optional(),
   error: z.string().optional(),
+  email: z.string().optional(),
   ssoEmail: z.string().optional(),
   verified: z.boolean().optional(),
 });
@@ -149,7 +150,7 @@ function VerifyEmailPrompt({ redirect }: { redirect: string | undefined }) {
 export function LoginPage() {
   const navigate = useNavigate();
   const { data: session } = useSession();
-  const { redirect, error, ssoEmail, verified } = useSearch({ from: '/auth/login' });
+  const { redirect, error, email, ssoEmail, verified } = useSearch({ from: '/auth/login' });
   const safeRedirect = sanitizeRedirect(redirect);
   const redirectTo = safeRedirect ?? '/';
   const [ssoMode, setSsoMode] = useState(Boolean(ssoEmail));
@@ -158,7 +159,7 @@ export function LoginPage() {
 
   const form = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema),
-    defaultValues: isLocalSimulationEnabled() ? SIM_DEFAULTS : EMPTY_DEFAULTS,
+    defaultValues: email ? { email, password: '' } : isLocalSimulationEnabled() ? SIM_DEFAULTS : EMPTY_DEFAULTS,
   });
 
   const ssoForm = useForm<SsoLoginFormData>({

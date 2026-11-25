@@ -7,16 +7,17 @@ import { Label } from '@repo/ui/components/label';
 import { RadioGroup, RadioGroupItem } from '@repo/ui/components/radio-group';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormSubmitButton } from '@repo/ui/form/form-submit-button';
-import { Logo } from '@repo/ui/logo';
 import { cn } from '@repo/ui/utils';
 import { createFileRoute, Navigate, useNavigate, useSearch } from '@tanstack/react-router';
 import { Building2, ChevronRight, Loader2, Mail } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
+import { ORGANIZATIONS_QUERY } from '~/hooks/organizations-query';
 import { useRequiresTwoFactorSetup } from '~/hooks/use-requires-two-factor-setup';
+import { ACCEPT_INVITATION_PATH_PREFIX } from '~/lib/accept-invitation';
 import { tsr } from '~/lib/api';
-import { BRAND_NAME } from '~/lib/branding';
+import { BRAND, BRAND_NAME } from '~/lib/branding';
 import { isLocalSimulationEnabled } from '~/lib/env';
 import { getLandingRoute } from '~/lib/landing-route';
 import { sanitizeRedirect } from '~/lib/safe-redirect';
@@ -58,10 +59,7 @@ function OnboardingOrganization() {
     from: '/onboarding/organization',
   });
 
-  const { data: organizations, isPending: organizationsPending } = tsr.listOrganizations.useQuery({
-    queryKey: ['organizations'],
-    queryData: { query: { pageSize: 100 } },
-  });
+  const { data: organizations, isPending: organizationsPending } = tsr.listOrganizations.useQuery(ORGANIZATIONS_QUERY);
 
   const { data: invitations, isPending: invitationsPending } = tsr.listMyInvitations.useQuery({
     queryKey: ['my-invitations'],
@@ -201,6 +199,11 @@ function OnboardingOrganization() {
     return <Navigate to="/auth/setup-two-factor" search={redirect ? { redirect } : {}} />;
   }
 
+  const invitationRedirect = sanitizeRedirect(redirectTo);
+  if (invitationRedirect?.startsWith(ACCEPT_INVITATION_PATH_PREFIX)) {
+    return <Navigate to={invitationRedirect} />;
+  }
+
   if (organizationsPending || invitationsPending) {
     return (
       <div className="flex min-h-svh flex-col items-center justify-center">
@@ -225,7 +228,7 @@ function OnboardingOrganization() {
     return (
       <div className="flex min-h-svh flex-col items-center justify-center p-4">
         <div className="w-full max-w-lg space-y-6">
-          <Logo className="mx-auto h-8 w-auto" />
+          <BRAND.Logo className="mx-auto h-8 w-auto" />
           <Card>
             <CardHeader className="text-center">
               <CardTitle>Select Organization</CardTitle>
@@ -293,7 +296,7 @@ function OnboardingOrganization() {
   return (
     <div className="flex min-h-svh flex-col items-center justify-center p-4">
       <div className="w-full max-w-lg space-y-6">
-        <Logo className="mx-auto h-8 w-auto" />
+        <BRAND.Logo className="mx-auto h-8 w-auto" />
 
         {hasPendingInvitations && (
           <>

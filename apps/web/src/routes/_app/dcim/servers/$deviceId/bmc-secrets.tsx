@@ -257,7 +257,7 @@ export function SecretView({
     if (res.status === 202) {
       setActive(res.body.requestId);
     } else if (res.status === 409) {
-      setError('This version was sealed to a superseded bridge key and cannot be revealed.');
+      setError('This version was sealed to a superseded zone controller key and cannot be revealed.');
       onInvalidated();
     } else {
       setError(`Could not start reveal for version ${meta.version}.`);
@@ -296,14 +296,14 @@ export function SecretView({
       {failed && (
         <Alert variant="destructive">
           <AlertDescription>
-            Reveal unavailable — the bridge may be offline or the request expired. Click reveal to retry.
+            Reveal unavailable — the zone controller may be offline or the request expired. Click reveal to retry.
           </AlertDescription>
         </Alert>
       )}
       {invalidated && (
         <Alert variant="destructive">
           <AlertDescription>
-            This version was sealed to a superseded bridge key and cannot be revealed — create a new version.
+            This version was sealed to a superseded zone controller key and cannot be revealed — create a new version.
           </AlertDescription>
         </Alert>
       )}
@@ -465,7 +465,7 @@ export function CreateVersionForm({
       // ts-rest's mutateAsync rejects with the response on any non-2xx.
       setError(
         isRecord(error) && error.status === 409
-          ? 'The device’s zone is not enrolled yet — its bridge key is required to seal secrets.'
+          ? 'The device’s zone is not enrolled yet — its zone controller key is required to seal secrets.'
           : 'Failed to save the credential.',
       );
     }

@@ -415,22 +415,18 @@ function RoleCell({
   const handleRoleChange = async (value: string) => {
     if (value === NO_ROLE_VALUE) return;
     try {
-      const response = await assignRole({
+      await assignRole({
         params: { memberId: member.id },
         body: { roleId: value },
       });
-      if (response.status !== 200) {
-        throw new Error(unwrapErrorMessage(response, 'Failed to update role'));
-      }
       const newLabel = availableRoles.find((r) => r.id === value)?.name ?? 'new role';
       toast.success(`Role updated to ${newLabel}`);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['memberships'] }),
         queryClient.invalidateQueries({ queryKey: ['organizations'] }),
       ]);
-    } catch (error) {
+    } catch {
       form.reset({ roleId: member.assignedRoleId ?? NO_ROLE_VALUE });
-      toast.error(unwrapErrorMessage(error, 'Failed to update role'));
     }
   };
 

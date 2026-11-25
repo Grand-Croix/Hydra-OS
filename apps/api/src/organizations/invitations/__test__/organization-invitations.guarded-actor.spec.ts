@@ -5,7 +5,9 @@ import { randomUUID } from 'crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { IS_SESSION_ONLY_KEY } from '../../../auth/decorators/session-only.decorator';
 import { UnifiedIdentityGuard } from '../../../auth/unified-identity.guard';
+import { OperatorAudienceService } from '../../../common/authz/operator-audience';
 import { DesignationOperatorPolicy } from '../../../common/authz/operator-policy';
+import { NoStaffPolicy } from '../../../common/authz/staff-policy';
 import { ContextService } from '../../../common/context/context.service';
 import type { LoggerService } from '../../../logger/logger.service';
 import { OrganizationInvitationsService } from '../organization-invitations.service';
@@ -100,7 +102,10 @@ function harness(opts: { sessionOnly?: boolean; apiKey?: boolean; nullNames?: bo
       }),
     },
   };
-  const authRepo = { findOrganizationMember: vi.fn().mockResolvedValue(memberRow()) };
+  const authRepo = {
+    findOrganizationMember: vi.fn().mockResolvedValue(memberRow()),
+    findStrictSsoGate: vi.fn().mockResolvedValue(null),
+  };
   const prisma = {
     user: { findUnique: vi.fn().mockResolvedValue({ banned: false, banExpires: null }) },
     apiKey: { findUnique: vi.fn().mockResolvedValue({ organizationId: ORG_ID, permissions: null }) },
@@ -120,6 +125,7 @@ function harness(opts: { sessionOnly?: boolean; apiKey?: boolean; nullNames?: bo
     reflector,
     contextService,
     rbacResolver as never,
+    new OperatorAudienceService(new DesignationOperatorPolicy(), new NoStaffPolicy()),
     { get: vi.fn() } as never,
     logger as unknown as LoggerService,
   );

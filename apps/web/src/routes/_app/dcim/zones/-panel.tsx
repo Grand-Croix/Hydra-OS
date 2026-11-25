@@ -93,20 +93,18 @@ export const zonePanel = definePanel<ZoneWithInventory>(entityIcon('zone'), {
             {zone.shippingAddress?.formattedAddress ?? 'Same as primary address'}
           </SummaryRow>
         </DetailSection>
-        <DetailSection icon={Network} title={`Bridges (${zone.bridges.length})`}>
-          {zone.bridges.map((bridge) => (
-            <SummaryRow key={bridge.id} label="Bridge">
+        <DetailSection icon={Network} title={`Zone Controllers (${zone.bridges.length})`}>
+          {zone.bridges.map((zctrl) => (
+            <SummaryRow key={zctrl.id} label="Zone Controller">
               <span className="flex items-center gap-1.5">
-                <SummaryChip kind="bridge" summary={bridge} />
-                {bridge.is_leader && (
+                <SummaryChip kind="bridge" summary={zctrl} />
+                {zctrl.is_leader && (
                   <Badge variant="info" className="gap-1">
                     <Crown className="h-3 w-3" />
                     Leader
                   </Badge>
                 )}
-                <Badge variant={bridge.online ? 'success' : 'destructive'}>
-                  {bridge.online ? 'Online' : 'Offline'}
-                </Badge>
+                <Badge variant={zctrl.online ? 'success' : 'destructive'}>{zctrl.online ? 'Online' : 'Offline'}</Badge>
               </span>
             </SummaryRow>
           ))}

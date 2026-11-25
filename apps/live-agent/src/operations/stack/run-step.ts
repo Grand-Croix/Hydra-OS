@@ -1,4 +1,4 @@
-import type { StepResult } from '@repo/bridge-agent-protocol';
+import type { StepResult } from '@repo/zctrl-agent-protocol';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';

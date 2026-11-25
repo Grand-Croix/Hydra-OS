@@ -1,3 +1,4 @@
+import { createEntityFact } from '@repo/ui/components/header-fact';
 import { createEntityChip, type EntityKindDef } from '@repo/ui/components/link-chip';
 import { linkOptions, type LinkOptions } from '@tanstack/react-router';
 import {
@@ -79,9 +80,10 @@ const KINDS = {
     icon: Paintbrush,
     route: (id: string) => linkOptions({ to: '/dcim/rack-brushes/$deviceId', params: { deviceId: id } }),
   },
+  // Key stays `bridge`: it is the chip kind the stored Bridge device role maps to.
   bridge: {
     icon: Router,
-    route: (id: string) => linkOptions({ to: '/dcim/bridges/$bridgeId', params: { bridgeId: id } }),
+    route: (id: string) => linkOptions({ to: '/dcim/zctrls/$zctrlId', params: { zctrlId: id } }),
   },
   // Role-less devices only: every role has its own page (there is no generic device page).
   device: { icon: HardDrive, route: null },
@@ -206,3 +208,5 @@ export function entityLink(kind: EntityKind, id: string): LinkOptions | null {
 }
 
 export const EntityChip = createEntityChip(KINDS);
+
+export const EntityFact = createEntityFact(KINDS);

@@ -208,7 +208,7 @@ describe('JobList empty state', () => {
     mocks.query.mockReset();
   });
 
-  it('does not claim an absence while a further offset is still on offer [crg-finding: medium-local-lab-web-no-jobs-empty-state-message-displayed-simultaneously-wit]', async () => {
+  it('does not claim an absence while a further offset is still on offer', async () => {
     mocks.query.mockResolvedValue({ status: 200, body: page({ jobs: [], truncated: true, discoveryCapped: false }) });
     await renderList();
 

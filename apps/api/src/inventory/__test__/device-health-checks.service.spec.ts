@@ -75,7 +75,7 @@ function setup(opts: {
 describe('DeviceHealthChecksService', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('prefers the bridge snapshot for the owner view', async () => {
+  it('prefers the zone-controller snapshot for the owner view', async () => {
     const { service, redis } = setup({ org: SUPPLIER, snapshot });
     const out = await service.summary(DEVICE);
     expect(redis.get).toHaveBeenCalledWith(`${ZONE}:device-health:${DEVICE}`);

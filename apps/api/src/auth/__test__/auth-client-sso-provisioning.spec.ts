@@ -26,6 +26,7 @@ const buildClient = () => {
     { provision },
     eventLogService as never,
     contextService as never,
+    { findStrictByBreakGlassUser: vi.fn(async () => []) },
   );
   return { authClient, provision };
 };

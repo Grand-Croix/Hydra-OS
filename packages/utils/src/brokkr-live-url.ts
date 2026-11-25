@@ -1,9 +1,9 @@
 // The publisher tags the light variant on the version segment, not the root: {root}/{version}-light/{arch}/.
-// The bridge syncs that tree and the lab verifies it, so both must move together.
+// The zone controller syncs that tree and the lab verifies it, so both must move together.
 
 const FLAVOR_VERSION_SUFFIX: Record<string, string> = { light: '-light' };
 
-// Plain string so the bridge's DiscoveryFlavor union and the lab's wire-derived string both fit.
+// Plain string so the zone controller's DiscoveryFlavor union and the lab's wire-derived string both fit.
 // Idempotent: `latest-prod-light` and a resolved `1.2.3-light` arrive suffixed and must not double.
 export function withFlavorSuffix(version: string, flavor: string): string {
   const suffix = FLAVOR_VERSION_SUFFIX[flavor] ?? '';

@@ -1,4 +1,4 @@
-import { collectEnvNames } from '@hydrahost/plugin-sdk';
+import { collectEnvNames, declaredCapabilities } from '@hydrahost/plugin-sdk';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -10,13 +10,23 @@ import type { AssembledRegistry } from './assemble.js';
 import { type NamedEnv, pluginEnvMatrix, snapshotRegistry, type SnapshotRow } from './registry-snapshot.js';
 
 const VALUES: Record<string, Record<string, string>> = {
+  'hydra-connect': {
+    HYDRA_CONNECT_URL: 'https://connect.example.test',
+    HYDRA_CONNECT_ENABLED: 'true',
+  },
   'netbird-zone-access': {
     NETBIRD_API_URL: 'https://netbird.example.test',
     NETBIRD_API_TOKEN: 'netbird-token',
     NETBIRD_GROUP_BRIDGES: 'Golden Bridges',
     NETBIRD_GROUP_SUPPORT: 'Golden Support',
-    NETBIRD_GROUP_HOSTS: 'Golden Hosts',
-    NETBIRD_GROUP_HYDRA_ADMINS: 'Golden Admins',
+    NETBIRD_MODE: 'plan',
+    HYDRAOS_OPERATOR_ORG_ID: 'admin-org',
+  },
+  netris: {
+    HYDRAOS_PLUGIN_NETRIS_ENABLED: 'true',
+    NETRIS_API_URL: 'https://netris.example.test',
+    NETRIS_USERNAME: 'golden',
+    NETRIS_PASSWORD: 'netris-password',
   },
   nomad: {
     HYDRAOS_PLUGIN_NOMAD_ENABLED: 'true',
@@ -26,7 +36,7 @@ const VALUES: Record<string, Record<string, string>> = {
     NOMAD_REGION: 'golden-region',
     NOMAD_HTTP_TIMEOUT_MS: '5000',
     NOMAD_SKIP_VERIFY: 'true',
-    BROKKR_ADMIN_ORG_ID: 'admin-org',
+    HYDRAOS_OPERATOR_ORG_ID: 'admin-org',
   },
   'radar-geocoding': {
     RADAR_SECRET_KEY: 'prj_test_sk_golden',
@@ -38,11 +48,18 @@ const VALUES: Record<string, Record<string, string>> = {
     REDISCLOUD_API_BASE_URL: 'https://rediscloud.example.test/v1',
     REDISCLOUD_SUBSCRIPTION_NAME: 'golden-subscription',
     REDISCLOUD_DATABASE_NAME: 'golden-database',
+    REDISCLOUD_MODE: 'plan',
     REDISCLOUD_ZONE_ACL_KEK: 'a'.repeat(64),
+    HYDRAOS_OPERATOR_ORG_ID: 'admin-org',
   },
 };
 
-const ENVIRONMENTS = pluginEnvMatrix(VALUES, []);
+const RECOMMENDED_PRESET = '@hydrahost/preset-recommended';
+
+const ENVIRONMENTS = pluginEnvMatrix(VALUES, []).map((named) => ({
+  name: named.name,
+  env: { ...named.env, HYDRAOS_BASE_PRESET: RECOMMENDED_PRESET },
+}));
 
 const CONTROLLED = [
   ...new Set([
@@ -97,19 +114,19 @@ describe('public registry golden', () => {
     rmSync(configDir, { recursive: true, force: true });
   });
 
-  async function withRegistry<T>(named: NamedEnv, read: (entries: AssembledRegistry['entries']) => T): Promise<T> {
+  async function withRegistry<T>(named: NamedEnv, read: (registry: AssembledRegistry) => T): Promise<T> {
     for (const name of CONTROLLED) vi.stubEnv(name, named.env[name]);
     vi.stubEnv('HYDRAOS_CONFIG', join(configDir, 'hydraos.config.json'));
     try {
       const { loadPluginsConfig } = await import('./index.js');
-      return read(loadPluginsConfig(publicTreeRequire(createRequire(import.meta.url))).entries);
+      return read(loadPluginsConfig(publicTreeRequire(createRequire(import.meta.url))));
     } finally {
       vi.unstubAllEnvs();
     }
   }
 
   it('covers every variable of every visible plugin', async () => {
-    const visible = await withRegistry({ name: 'none', env: {} }, (entries) => entries);
+    const visible = await withRegistry({ name: 'none', env: {} }, (registry) => registry.entries);
     const uncovered = visible.flatMap((entry) => {
       const schema = entry.plugin.configSchema;
       const covered = Object.keys(VALUES[entry.plugin.id] ?? {});
@@ -125,9 +142,25 @@ describe('public registry golden', () => {
   it('matches the golden registry for every environment', async () => {
     const golden: Array<{ env: string; plugins: SnapshotRow[] }> = [];
     for (const named of ENVIRONMENTS) {
-      golden.push({ env: named.name, plugins: await withRegistry(named, snapshotRegistry) });
+      golden.push({
+        env: named.name,
+        plugins: await withRegistry(named, (registry) => snapshotRegistry(registry.entries, registry.capabilities)),
+      });
     }
 
     await expect(`${JSON.stringify(golden, null, 2)}\n`).toMatchFileSnapshot('./__test__/registry-golden.public.json');
+  });
+
+  it('grants every item each enabled plugin declares and nothing more', async () => {
+    for (const named of ENVIRONMENTS) {
+      const { entries, grants } = await withRegistry(named, (registry) => registry);
+      for (const entry of entries.filter((candidate) => candidate.enabled)) {
+        const label = `${named.name} ${entry.plugin.id}`;
+        const row = grants.rows.find((candidate) => candidate.pluginId === entry.plugin.id);
+        expect([...(row?.granted ?? [])].sort(), label).toEqual([...declaredCapabilities(entry.plugin)].sort());
+        expect(Object.values(row?.sources ?? {}), label).toEqual((row?.granted ?? []).map(() => RECOMMENDED_PRESET));
+      }
+      expect(grants.problems, named.name).toEqual([]);
+    }
   });
 });

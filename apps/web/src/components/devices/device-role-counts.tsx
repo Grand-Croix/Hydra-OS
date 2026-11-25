@@ -15,7 +15,7 @@ interface DeviceRoleCountRowsProps {
 export function DeviceRoleCountRows({ counts, filters, emptyMessage }: DeviceRoleCountRowsProps) {
   if (counts.length === 0) return <p className="text-text-muted text-sm">{emptyMessage}</p>;
   return counts.map(({ role, count }) => {
-    const listPath = role && HUB_ROLE_LIST_PATHS[role];
+    const listPath = role ? HUB_ROLE_LIST_PATHS[role] : undefined;
     return (
       <SummaryRow key={role ?? 'none'} label={deviceRoleLabel(role)}>
         {listPath && filters ? (

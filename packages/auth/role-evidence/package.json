@@ -1,0 +1,8 @@
+{
+  "//": "Subpath redirector so `@repo/auth/role-evidence` resolves under classic node moduleResolution, which ignores the package exports map. Points at the CommonJS dist; types come from source.",
+  "name": "@repo/auth-role-evidence",
+  "license": "Apache-2.0",
+  "private": true,
+  "main": "../dist/role-evidence/role-evidence.js",
+  "types": "../src/role-evidence.ts"
+}

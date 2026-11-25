@@ -1,13 +1,11 @@
 import { randomUUID } from 'crypto';
-import { readFileSync } from 'fs';
-import { join } from 'path';
-
 import type { PluginDb } from '@hydrahost/plugin-sdk';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { GrantRepository } from '../grant.repository';
+import { resetPluginSchema } from './plugin-schema';
 
 const connectionString = process.env.DATABASE_URL;
 if (connectionString === undefined || connectionString === '') {
@@ -26,10 +24,8 @@ function pluginDb(client: Client): PluginDb {
   };
 }
 
-const MIGRATION = join(__dirname, '..', '..', 'database', 'migrations', '0001_create_ledgers.sql');
 const HOUR = 3_600_000;
 
-// "Zone".id is TEXT while grants.zone_id is UUID, so the join only runs against the real schema.
 describe('GrantRepository against Postgres', () => {
   const client = new Client({ connectionString });
   const org = randomUUID();
@@ -37,7 +33,7 @@ describe('GrantRepository against Postgres', () => {
   const zoneA = randomUUID();
   const zoneB = randomUUID();
   const otherZone = randomUUID();
-  const zones = [zoneA, zoneB, otherZone];
+  const zones: string[] = [zoneA, zoneB, otherZone];
   let repository: GrantRepository;
 
   function grant(zoneId: string, expiresAt: Date) {
@@ -54,9 +50,8 @@ describe('GrantRepository against Postgres', () => {
 
   beforeAll(async () => {
     await client.connect();
-    await client.query('CREATE SCHEMA IF NOT EXISTS plugin_netbird_zone_access');
-    const { rows } = await client.query(`SELECT to_regclass('plugin_netbird_zone_access.grants') AS exists`);
-    if (rows[0]?.exists === null) await client.query(readFileSync(MIGRATION, 'utf8'));
+    await client.query('BEGIN');
+    await resetPluginSchema(client);
     await client.query(
       `INSERT INTO "Organization" (id, name, "tenantType") VALUES ($1, 'Acme', 'DemandCustomer'), ($2, 'Other', 'DemandCustomer')`,
       [org, otherOrg],
@@ -70,25 +65,23 @@ describe('GrantRepository against Postgres', () => {
   });
 
   afterAll(async () => {
-    await client.query('DELETE FROM plugin_netbird_zone_access.grants WHERE zone_id = ANY($1::uuid[])', [zones]);
-    await client.query('DELETE FROM "Zone" WHERE id = ANY($1)', [zones]);
-    await client.query('DELETE FROM "Organization" WHERE id = ANY($1)', [[org, otherOrg]]);
+    await client.query('ROLLBACK');
     await client.end();
   });
 
-  it("lists the org's active grants, scoped by zone, without expired, revoked or other-org grants", async () => {
+  it('lists the active grants of the zones of every organization, scoped by zone, without expired or revoked ones', async () => {
     const now = Date.now();
     const activeA = await grant(zoneA, new Date(now + 2 * HOUR));
     const activeB = await grant(zoneB, new Date(now + HOUR));
     await grant(zoneA, new Date(now - HOUR));
     const revoked = await grant(zoneA, new Date(now + HOUR));
     await repository.markRevoked(revoked.id);
-    await grant(otherZone, new Date(now + HOUR));
+    const activeOther = await grant(otherZone, new Date(now + 3 * HOUR));
 
-    const all = await repository.listActive(org);
-    expect(all.map((row) => row.id).sort()).toEqual([activeA.id, activeB.id].sort());
+    const all = (await repository.listActive()).filter((row) => zones.includes(row.zoneId));
+    expect(all.map((row) => row.id).sort()).toEqual([activeA.id, activeB.id, activeOther.id].sort());
 
-    const scoped = await repository.listActive(org, zoneA);
+    const scoped = await repository.listActive(zoneA);
     expect(scoped.map((row) => row.id)).toEqual([activeA.id]);
   });
 });

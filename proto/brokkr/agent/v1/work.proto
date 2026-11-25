@@ -5,9 +5,9 @@
 //   * WorkRequest is server→agent, pushed inside ServerMessage.work_request on
 //     the OpenSession stream (see agent.proto).
 //   * WorkResponse, WorkProgress, and PartialResult are agent→server, each
-//     sent via its own unary RPC so they can land on any bridge replica
-//     (results persist to shared Redis; the dispatching bridge reads results
-//     asynchronously, enabling master/master stateless bridges).
+//     sent via its own unary RPC so they can land on any zone controller
+//     replica (results persist to shared Redis; the dispatching zone
+//     controller reads results asynchronously, so every replica is stateless).
 //   * Operation-specific input/output payloads are carried as opaque `bytes`
 //     (JSON-encoded) for the initial port to match the current Zod-envelope
 //     design exactly. Future iteration will lift payloads into a typed
@@ -20,12 +20,13 @@ package brokkr.agent.v1;
 
 import "google/protobuf/duration.proto";
 
-// WorkRequest — dispatched by a bridge to a specific agent.
+// WorkRequest — dispatched by a zone controller to a specific agent.
 // Delivered via ServerMessage.work_request on the OpenSession stream.
 message WorkRequest {
   // Globally unique work identifier (UUIDv4 string). Idempotency key across
-  // BullMQ retries AND multi-bridge redispatch: agent caches completed
-  // results per work_id and returns the cached outcome on duplicate. A
+  // BullMQ retries AND redispatch through another zone controller: agent
+  // caches completed results per work_id and returns the cached outcome on
+  // duplicate. A
   // second dispatch that arrives while the first is still executing
   // receives STATUS_ALREADY_IN_PROGRESS immediately.
   string work_id = 1;
@@ -49,25 +50,26 @@ message WorkRequest {
   // keepalive + agent defaults.
   google.protobuf.Duration deadline = 5;
 
-  // Stable identifier of the bridge that dispatched this work. Informational;
-  // helps agent-side tracing when N bridges are active. NOT used by the
-  // agent for response routing — results go through ReportResult on whatever
-  // transport happens to be healthy (Redis does the cross-bridge handoff).
+  // Stable identifier of the zone controller that dispatched this work.
+  // Informational; helps agent-side tracing when N zone controllers are
+  // active. NOT used by the agent for response routing — results go through
+  // ReportResult on whatever transport happens to be healthy (Redis does the
+  // handoff between zone controllers).
   string server_id = 6;
 
   // W3C trace context (https://www.w3.org/TR/trace-context/) captured from
-  // the dispatching bridge's active span at enqueue time, so agent-side
-  // execution spans join the hub→bridge trace. Empty when the bridge runs
-  // with telemetry disabled. Agents that don't understand tracing ignore
-  // both fields.
+  // the dispatching zone controller's active span at enqueue time, so
+  // agent-side execution spans join the hub→zone controller trace. Empty when
+  // the zone controller runs with telemetry disabled. Agents that don't
+  // understand tracing ignore both fields.
   string traceparent = 7;
   string tracestate = 8;
 }
 
 // WorkResponse — terminal outcome of a WorkRequest.
 // Reported via the unary ReportResult RPC (see agent.proto). May land on
-// any bridge replica; the receiving bridge persists to shared Redis,
-// from which the dispatching bridge reads asynchronously.
+// any zone controller replica; the receiving zone controller persists to
+// shared Redis, from which the dispatching one reads asynchronously.
 message WorkResponse {
   enum Status {
     STATUS_UNSPECIFIED = 0;
@@ -79,9 +81,9 @@ message WorkResponse {
     STATUS_FAILURE = 2;
 
     // The work_id is already executing from an earlier (retried) dispatch.
-    // Bridge should NOT treat this as final — it should continue to wait
-    // on shared Redis for the eventual success/failure outcome reported
-    // by the first dispatch's execution.
+    // The zone controller should NOT treat this as final — it should keep
+    // waiting on shared Redis for the eventual success/failure outcome that
+    // the first dispatch's execution reports.
     STATUS_ALREADY_IN_PROGRESS = 3;
   }
 
@@ -113,8 +115,8 @@ message WorkProgress {
 }
 
 // PartialResult — streaming per-sub-unit output during a compound operation.
-// Reported via ReportPartialResult. Bridge persists each as it arrives
-// rather than waiting for the terminal WorkResponse.
+// Reported via ReportPartialResult. The zone controller persists each as it
+// arrives rather than waiting for the terminal WorkResponse.
 //
 // Used for:
 //   * collection.collectAll — one PartialResult per collector

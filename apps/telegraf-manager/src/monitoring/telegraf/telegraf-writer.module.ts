@@ -1,24 +1,18 @@
 import type { OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 import { Controller, Get, Injectable, Module, Req, Res } from '@nestjs/common';
+import { isCredentialsCaller } from '@repo/monitoring-common';
 import { getErrorMessage } from '@repo/utils';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
-import { BridgeProxyClient, undiciTransport } from '../../bridge/bridge-proxy.client';
 import { loadTelegrafManagerConfig } from '../../config/telegraf-manager.config';
 import { logWarning } from '../../logger';
+import { ZctrlProxyClient, undiciTransport } from '../../zctrl/zctrl-proxy.client';
 
 import { SnmpSecretStore } from './snmp-secret-store';
 import { TargetRegistry } from './target-registry';
 import { TargetsModule } from './targets.module';
 import { buildWriterConfig, withZoneConfig } from './telegraf-config';
 import { TelegrafConfigWriterService } from './telegraf-config-writer.service';
-
-const LOOPBACK_ADDRESSES = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
-
-// the manager listens on loopback and nothing proxies to it, so a direct local caller is telegraf
-export function isDirectLocalCaller(req: Pick<FastifyRequest, 'socket' | 'headers'>): boolean {
-  return LOOPBACK_ADDRESSES.has(req.socket.remoteAddress ?? '') && req.headers['x-forwarded-for'] === undefined;
-}
 
 @Injectable()
 class TelegrafWriterRuntime implements OnApplicationBootstrap, OnApplicationShutdown {
@@ -53,15 +47,18 @@ class TelegrafWriterRuntime implements OnApplicationBootstrap, OnApplicationShut
   }
 }
 
-// telegraf's [[secretstores.http]] reads this when it loads owned.conf; plaintext, so loopback only
+// telegraf's [[secretstores.http]] reads this when it loads owned.conf; plaintext, so it sits behind the same
+// gate as the zone controller's credential routes
 @Controller()
 class SnmpSecretsController {
+  private readonly token = loadTelegrafManagerConfig().credentialsToken;
+
   constructor(private readonly secrets: SnmpSecretStore) {}
 
   @Get('api/telegraf/secrets')
   async secretsForTelegraf(@Req() req: FastifyRequest, @Res() reply: FastifyReply): Promise<void> {
-    if (!isDirectLocalCaller(req)) {
-      await reply.status(403).send({ error: 'loopback only' });
+    if (!isCredentialsCaller(req, this.token)) {
+      await reply.status(403).send({ error: 'loopback and credentials token only' });
       return;
     }
     await reply.status(200).send(this.secrets.secrets());
@@ -76,8 +73,8 @@ class SnmpSecretsController {
     {
       provide: SnmpSecretStore,
       useFactory: () => {
-        const { bridgeApiUrl, credentialsToken } = loadTelegrafManagerConfig();
-        return new SnmpSecretStore(new BridgeProxyClient(undiciTransport(bridgeApiUrl, credentialsToken)));
+        const { zctrlApiUrl, credentialsToken } = loadTelegrafManagerConfig();
+        return new SnmpSecretStore(new ZctrlProxyClient(undiciTransport(zctrlApiUrl, credentialsToken)));
       },
     },
   ],

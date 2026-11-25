@@ -9,6 +9,8 @@ const ENV_NAMES = [
   'REDISCLOUD_DATABASE_NAME',
   'REDISCLOUD_ZONE_ACL_KEK',
   'REDISCLOUD_API_BASE_URL',
+  'REDISCLOUD_MODE',
+  'HYDRAOS_OPERATOR_ORG_ID',
 ];
 
 const KEK = 'a'.repeat(64);
@@ -20,6 +22,10 @@ const REQUIRED = {
   databaseName: 'brokkr-database',
   kek: KEK,
 };
+
+const ADMIN_ORG = '77777777-7777-4777-8777-777777777777';
+
+const DEFAULTED = { ...REQUIRED, mode: 'apply', adminOrganizationId: '' };
 
 const failingPaths = (settings: Record<string, unknown>): string[] =>
   RedisCloudZoneAclConfigSchema.safeParse(settings).error?.issues.map((issue) => issue.path.join('.')) ?? [];
@@ -41,16 +47,21 @@ describe('RedisCloudZoneAclConfigSchema environment defaults', () => {
     vi.stubEnv('REDISCLOUD_ZONE_ACL_KEK', KEK);
     vi.stubEnv('REDISCLOUD_API_BASE_URL', 'https://redis.example.com/v1');
 
+    vi.stubEnv('REDISCLOUD_MODE', 'plan');
+    vi.stubEnv('HYDRAOS_OPERATOR_ORG_ID', ADMIN_ORG);
+
     expect(RedisCloudZoneAclConfigSchema.parse({})).toEqual({
       ...REQUIRED,
       apiBaseUrl: 'https://redis.example.com/v1',
+      mode: 'plan',
+      adminOrganizationId: ADMIN_ORG,
     });
   });
 
   it("applies today's fallbacks when no variable is set", () => {
     expect(failingPaths({})).toEqual(['apiKey', 'apiSecret', 'subscriptionName', 'databaseName', 'kek']);
     expect(RedisCloudZoneAclConfigSchema.parse(REQUIRED)).toEqual({
-      ...REQUIRED,
+      ...DEFAULTED,
       apiBaseUrl: 'https://api.redislabs.com/v1',
     });
   });
@@ -69,5 +80,17 @@ describe('RedisCloudZoneAclConfigSchema environment defaults', () => {
 
   it('rejects an empty databaseName', () => {
     expect(failingPaths({ ...REQUIRED, databaseName: '' })).toEqual(['databaseName']);
+  });
+
+  it('treats an empty REDISCLOUD_MODE as unset and defaults to apply', () => {
+    vi.stubEnv('REDISCLOUD_MODE', '');
+
+    expect(RedisCloudZoneAclConfigSchema.parse(REQUIRED).mode).toBe('apply');
+  });
+
+  it.each(['Plan', 'dry-run', 'plan '])('refuses the mode %j instead of falling back to apply', (mode) => {
+    vi.stubEnv('REDISCLOUD_MODE', mode);
+
+    expect(failingPaths(REQUIRED)).toEqual(['mode']);
   });
 });

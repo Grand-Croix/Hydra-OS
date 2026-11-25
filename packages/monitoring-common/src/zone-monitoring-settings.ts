@@ -285,3 +285,9 @@ export function telegrafAtomFrom(settings: ZoneMonitoringSettings, pausedDeviceI
 export const TELEGRAF_CONFIG_PUBLISH_QUEUE = 'telegraf-config-publish';
 export const TELEGRAF_CONFIG_PUBLISH_JOB = 'publish-zone';
 export const telegrafConfigPublishJobSchema = z.object({ zoneId: z.string().min(1) });
+// admin-api writes telemetry atoms itself but has no event producer, so the hub announces its changes
+export const TELEGRAF_DEVICES_CHANGED_JOB = 'announce-devices';
+export const telegrafDevicesChangedJobSchema = z.object({
+  zoneId: z.string().min(1),
+  deviceIds: z.array(z.string().min(1)).min(1),
+});

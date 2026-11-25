@@ -1,6 +1,6 @@
 /**
  * IPAM status rule for every in-process netplan path: a DEPRECATED interface IP renders exactly as if it were not
- * assigned, the way bridge DHCP reservations and DNS already treat it, while RESERVED and DHCP addresses keep
+ * assigned, the way zone controller DHCP reservations and DNS already treat it, while RESERVED and DHCP addresses keep
  * rendering. Rendered through the real `NetplanService`, so a path that skips the filter fails here.
  */
 import { Logger } from '@nestjs/common';

@@ -102,7 +102,7 @@ The endpoint is a toggle. Read `isLocked` from the deployment detail before you 
 
 ## Log export
 
-`POST /deployments/:id/logs` retrieves the serial-over-LAN (SOL) console output the Bridge streamed during provisioning. The body selects the job: `{"jobType": "Provision"}` or `{"jobType": "Reprovision"}`. The response returns timestamped `entries` in order and a `complete` flag. The flag is `true` once the Bridge has finished streaming.
+`POST /deployments/:id/logs` retrieves the serial-over-LAN (SOL) console output the zone controller streamed during provisioning. The body selects the job: `{"jobType": "Provision"}` or `{"jobType": "Reprovision"}`. The response returns timestamped `entries` in order and a `complete` flag. The flag is `true` once the zone controller has finished streaming.
 
 <Note>
   Log export is available only for deployments provisioned with a custom iPXE script (`ipxeUrl`). For standard OS-slug

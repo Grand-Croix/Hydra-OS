@@ -1,0 +1,51 @@
+# Changelog
+
+All notable changes to `@hydrahost/plugin-rediscloud-zone-acl` are documented in this file.
+
+## [Unreleased]
+
+### Added
+
+- `mode` (`REDISCLOUD_MODE`, `plan` or `apply`, default `apply`; any other value fails the settings). In `plan` the
+  cron, the reconcile and provision routes and the zone events compute every provision, adoption, teardown and zone
+  secret and send none of them to RedisCloud, the ledger or the zone secrets. The API client refuses every non-GET and
+  the ledger refuses every write as a second wall. The result carries `mode`, and its zone id lists name the writes the
+  pass would have made. Run `plan` while another hub holds the same RedisCloud key.
+- `adminOrganizationId` (`HYDRAOS_OPERATOR_ORG_ID`, default empty). The organization whose API key admin-api calls the hub
+  with on a managed hub, where `isInstanceOperator` is false for every organization. Empty keeps the instance-operator
+  designation as the only grant.
+
+### Changed
+
+- A reconcile that stops because the progress callback threw now carries the original error as the `cause` of
+  `ReconcileStoppedError`. The recorded failure message is unchanged.
+
+- Every route except the credential reveal now accepts the instance operator or a member of `adminOrganizationId`,
+  through the SDK's `PluginOperatorGuard`, as netbird-zone-access does. Each route still needs its `rediscloud`
+  permission. The credential reveal stays instance-operator only, so the admin organization never reads a plaintext ACL
+  password.
+
+- Role and user create/delete now wait for the target RedisCloud database to report `active`
+  before changing it, up to 3 hours, and raise a dedicated error if it never does. A reconcile
+  pass that hits this error marks every remaining zone in the pass `Skipped` without further
+  RedisCloud calls. The resolved subscription/database target is cached for 10 minutes.
+- The plugin declares `rediscloud:reconcile` and `rediscloud:reveal-credential`, granted to the
+  Operator system role. The reconcile and credential routes require them on top of the
+  instance-operator guard. A caller in the operator organization whose role is not Owner, Admin or
+  Operator, such as a Member or a custom role, now gets a 403 unless it is granted the keys.
+- The ledger gains a `pending` state, added by migration `0002`. Before the plugin creates a zone's
+  RedisCloud user it stores the wrapped password and encryption key in a `pending` row, and it marks
+  the row `active` once the user exists. A later pass that finds a `pending` row resets the user's
+  password to the stored one, or creates the user with it, so a crash between the create and the
+  ledger write no longer leaves a user whose password exists nowhere, and such a user is never
+  adopted. A failed ledger write after the create no longer deletes the user. The credential route
+  answers 404 for a `pending` zone, and teardown deletes the ACLs RedisCloud lists for a `pending`
+  zone.
+
+### Added
+
+- The plugin ships an operator-only web console. The sidebar gains a `RedisCloud ACLs` entry under
+  Networking for instance operators. `/plugins/rediscloud-zone-acl` lists every live zone with its
+  ledger state, lets an operator filter to zones that are unprovisioned, adopted without a stored
+  credential, or errored in the last run, provision a zone and reveal its spoke credential, and
+  reconcile every zone, cancel the run in progress, and track its phase and progress live.

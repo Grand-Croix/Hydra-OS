@@ -12,6 +12,7 @@ export interface NavigationShortcut {
 }
 
 // Keys must be unique (case-insensitive): the hook navigates to the first entry whose key matches.
+// Entry ids are map keys only: nothing stores them, so 'dcim.bridges' keeps its id and points at the new route.
 export const navigationShortcuts: Record<string, NavigationShortcut> = {
   'rentals.deployments': {
     key: 'p',
@@ -78,7 +79,7 @@ export const navigationShortcuts: Record<string, NavigationShortcut> = {
     key: 'e',
     cmd: true,
     shift: true,
-    route: '/dcim/bridges',
+    route: '/dcim/zctrls',
     display: '\u21e7\u2318E',
   },
   'dcim.servers': {

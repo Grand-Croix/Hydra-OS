@@ -53,6 +53,7 @@ describe.skipIf(!connectionString)('organization settings event capture (integra
       null as never,
       { getAllowedOrgTypes: () => [] } as never,
       { resolveEffectivePermissions: vi.fn() } as never,
+      { isOperatorAudience: () => false } as never,
       prisma,
       eventLog,
       logger as never,

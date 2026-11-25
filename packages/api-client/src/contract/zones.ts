@@ -143,7 +143,7 @@ export const zonesRoutes = c.router({
     },
     summary: "Rotate a zone's Redis ACL credential",
     description:
-      "Generates a fresh password for the zone's Redis ACL user (brokkr-spoke-<zoneId>), applies it to Redis, and returns it EXACTLY ONCE — the hub stores only the password hash. Available only when the hub runs with REDIS_ACL_MANAGEMENT_ENABLED=true (returns 503 with error `RedisAclManagementDisabled` otherwise). Use this to recover a credential that was lost or never captured (e.g. zones created before the flag was enabled). Bridges using the old password lose access immediately.",
+      "Generates a fresh password for the zone's Redis ACL user (brokkr-spoke-<zoneId>), applies it to Redis, and returns it EXACTLY ONCE — the hub stores only the password hash. Available only when the hub runs with REDIS_ACL_MANAGEMENT_ENABLED=true (returns 503 with error `RedisAclManagementDisabled` otherwise). Use this to recover a credential that was lost or never captured (e.g. zones created before the flag was enabled). Zone controllers using the old password lose access immediately.",
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -265,7 +265,7 @@ export const zonesRoutes = c.router({
     },
     summary: 'List VRRP prefix summaries for a zone',
     description:
-      'Returns all prefixes in the zone that have a VRRP floating IP assigned, along with their VIP address and per-bridge interface bindings. Used by the zone VRRP card to show VIP assignment state.',
+      'Returns all prefixes in the zone that have a VRRP floating IP assigned, along with their VIP address and per zone controller interface bindings. Used by the zone VRRP card to show VIP assignment state.',
     metadata: { visibility: 'public' } as RouteMetadata,
   },
 });

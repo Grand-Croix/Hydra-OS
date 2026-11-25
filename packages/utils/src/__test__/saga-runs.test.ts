@@ -59,7 +59,7 @@ describe('groupSagaRuns', () => {
     expect(runs.map((r) => [r.sagaName, r.events.length])).toEqual([['provision', 52]]);
   });
 
-  it('lets the first bridge row adopt a hub-opened run', () => {
+  it('lets the first zctrl row adopt a hub-opened run', () => {
     const runs = groupSagaRuns([
       event({ sagaName: 'stuck_sweep', stepName: 'stuck_sweep', origin: 'hub' }),
       event({ stepName: 'a', status: 'running' }),

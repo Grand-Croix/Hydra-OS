@@ -140,7 +140,7 @@ export const dcimRoutes = c.router({
     responses: { ...authedErrorResponses, 200: DeviceInterfacesResponseSchema, 404: ErrorResponseSchema },
     summary: 'List a device’s interfaces',
     description:
-      'Returns every network interface on a device, each with its assigned IP addresses. Powers the server and bridge Interfaces tab.',
+      'Returns every network interface on a device, each with its assigned IP addresses. Powers the server and zone controller Interfaces tab.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   bulkUpdateDeviceInterfaces: {

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { IpxeBootUrlSchema } from './common';
 import { SelectableContractTypeSchema } from './contract-type';
 import { availableLayersFields } from './customizations';
+import { EgressTypeSchema } from './device-core';
 import { GpuTypeSchema } from './gpu';
 import { zodEnumFromPrisma } from './prisma-enum';
 import { customizationsField, provisionCommonFields, teeField } from './provision';
@@ -169,7 +170,9 @@ export const InventoryListingSchema = z.object({
     .object({
       ipv4: z.string().optional().nullable().describe('Primary IPv4 address'),
       ipv6: z.string().optional().nullable().describe('Primary IPv6 address'),
-      networkType: z.string().nullable().describe('Network connection type'),
+      egressType: EgressTypeSchema.nullable().describe(
+        'Internet egress: Public (own IP), NAT (1:1 public IP), Private (shared NAT); null when unclassified',
+      ),
       vpcCapable: z.boolean().describe('Whether the device supports VPC networking'),
     })
     .describe('Network configuration and capabilities'),

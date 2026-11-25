@@ -216,6 +216,7 @@ type Mirror = {
 const MAX_HUBS = 1;
 const SECRET_MASK = '***';
 const MAX_SPOKES = 8;
+const SEED_ATTEMPTS = 3;
 
 const clampCount = (v: unknown, max: number): number => {
   const x = Number(v);
@@ -251,6 +252,17 @@ const OVERLAY_FILE = 'stack.local.nix';
 function withOverlayWrite(files: readonly string[], mark: 'set' | 'dropped'): string[] {
   const kept = files.filter((file) => basename(file) !== OVERLAY_FILE);
   return mark === 'set' ? [...kept, OVERLAY_FILE] : kept;
+}
+
+/** Whether the overlay line was the only thing above the declared default at the last seed. With no
+ *  overlay line the eval value already is the one below it; with a second file that value is unknown. */
+function overlayAloneOverrode(entry: KnobCatalogEntry, provenance: Map<string, KnobProvenance>): boolean {
+  const keys = [entry.path.slice(entry.path.lastIndexOf('.') + 1), ...entry.alias];
+  const overrides = entry.overrideFrom ? provenance.get(entry.overrideFrom) : undefined;
+  const files = entry.overrideFrom
+    ? keys.flatMap((key) => overrides?.perKey[key] ?? [])
+    : (provenance.get(entry.path)?.files ?? []);
+  return files.length > 0 && files.every((file) => basename(file) === OVERLAY_FILE);
 }
 
 /** Every field a stack write can touch, so one pass over the patch can route each path without
@@ -664,12 +676,25 @@ export class OverlayStoreService implements OnModuleInit {
   }
 
   private async seedMirror(): Promise<void> {
+    for (let attempt = 0; attempt < SEED_ATTEMPTS; attempt += 1) if (await this.seedOnce()) return;
+    // the mirror already holds what the writes put on disk; only the eval-derived half is behind
+    this.provenanceStale = true;
+    this.log.warn(
+      `stack.local.nix changed during ${SEED_ATTEMPTS} seed evals in a row, so a write overtook each one; keeping the current mirror until the next read`,
+    );
+  }
+
+  /** False when the overlay changed while the eval ran: adopting that result would put back what the write replaced. */
+  private async seedOnce(): Promise<boolean> {
     // reseed() is single-flight, so a write after this point is one the eval may never have seen
     const seedSeq = this.writeSeq;
+    const overlayWrites = this.overlayWrites;
+    const mtimeMs = this.overlayMtimeMs();
     try {
       const { stdout } = await execFileP(
         'devenv',
         [
+          ...(this.seedRefreshEval ? ['--refresh-eval-cache'] : []),
           'eval',
           'stack.slot',
           'stackOverrides',
@@ -779,6 +804,11 @@ export class OverlayStoreService implements OnModuleInit {
               bridges: Math.max(1, Number(z.bridges ?? 1)),
             }))
         : [];
+      if (this.overlayWrites !== overlayWrites || this.overlayMtimeMs() !== mtimeMs) {
+        this.seedRefreshEval = true;
+        return false;
+      }
+      this.seedRefreshEval = false;
       this.mirror = {
         seeded: true,
         hub: so.hub ?? {},
@@ -827,6 +857,7 @@ export class OverlayStoreService implements OnModuleInit {
         `devenv eval stackOverrides failed; serving the last mirror, writes refused: ${getErrorMessage(e)}`,
       );
     }
+    return true;
   }
 
   /** Read on its own: modules/env-pins.nix may not be in this checkout, and a missing module means no
@@ -854,6 +885,9 @@ export class OverlayStoreService implements OnModuleInit {
   private provenanceStale = false;
   private writtenSinceSeed = new Map<string, { mark: 'set' | 'dropped'; seq: number }>();
   private writeSeq = 0;
+  private overlayWrites = 0;
+  // devenv caches an overtaken eval's result against the file the write left, so the next eval must bypass the cache
+  private seedRefreshEval = false;
 
   private current(): Mirror {
     return this.mirror ?? emptyMirror();
@@ -906,6 +940,7 @@ export class OverlayStoreService implements OnModuleInit {
       const tmp = `${path}.tmp`;
       writeFileSync(tmp, text);
       renameSync(tmp, path);
+      this.overlayWrites += 1;
       this.rendered.invalidateRenderedConfig();
       this.rendered.armRefreshEval();
       this.log.warn(`recovered stack.local.nix by dropping ${applied.join(', ')} — the mirror was unseeded`);
@@ -1066,10 +1101,18 @@ export class OverlayStoreService implements OnModuleInit {
 
   /** Weakest first: the last eval, the mirror's own fields, then derived. The eval layer covers every
    *  catalogued path, so a knob can no longer go missing here and report its default instead. */
-  private effectiveValues(cur: Mirror): Map<string, string | null> {
+  private effectiveValues(cur: Mirror, provenance: Map<string, KnobProvenance>): Map<string, string | null> {
     const values = new Map<string, string | null>();
     for (const { path, value } of cur.values) {
       values.set(path, value === null || value === undefined ? null : String(value));
+    }
+    // the eval layer still holds the line a save dropped, and no mirror field covers an env knob or an option
+    const byPath = catalogByPath(cur.catalog);
+    for (const [path, written] of this.writtenSinceSeed) {
+      const entry = byPath.get(path);
+      if (written.mark === 'dropped' && entry && overlayAloneOverrode(entry, provenance)) {
+        values.set(path, declaredDefault(entry));
+      }
     }
     const tracked: [string, string][] = [
       ['stack.slot', String(cur.slot)],
@@ -1132,7 +1175,7 @@ export class OverlayStoreService implements OnModuleInit {
       void this.reseed();
     } else this.reseedIfOverlayMoved();
     const provenance = new Map(cur.provenance.map((entry) => [entry.path, entry]));
-    const values = this.effectiveValues(cur);
+    const values = this.effectiveValues(cur, provenance);
     const entries: ConfigTreeEntry[] = cur.catalog.map((entry) => {
       const fallback = entry.default === null || entry.default === undefined ? null : String(entry.default);
       const value = values.has(entry.path) ? (values.get(entry.path) ?? null) : fallback;
@@ -1359,6 +1402,7 @@ export class OverlayStoreService implements OnModuleInit {
       const tmp = `${path}.tmp`;
       writeFileSync(tmp, this.renderOverlay(this.mirror));
       renameSync(tmp, path);
+      this.overlayWrites += 1;
       this.seededMtimeMs = this.overlayMtimeMs();
       // overlay changed → invalidate so the next read re-evals and no in-flight build caches its
       // pre-overlay result; armRefreshEval below arms the one-shot --refresh-eval-cache.

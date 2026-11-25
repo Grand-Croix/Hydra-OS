@@ -86,7 +86,7 @@ describe('validateTelegrafAddendum', () => {
     'http://169.254.169.254/latest/meta-data',
     'http://0x7f000001/',
     'http://127.1/',
-  ])('rejects %s, which would reach the bridge host or its metadata', (url) => {
+  ])('rejects %s, which would reach the zone controller host or its metadata', (url) => {
     expect(errorsOf(`[[inputs.http]]\nurls = ["${url}"]\n`)).toHaveLength(1);
   });
 
@@ -111,7 +111,7 @@ describe('validateTelegrafAddendum', () => {
     ]);
   });
 
-  // exec-mode ping runs this binary with these arguments, which would give an addendum a shell on the bridge host
+  // exec-mode ping runs this binary with these arguments, which would give an addendum a shell on the zone controller host
   it.each(['binary', 'arguments'])('rejects ping %s, which picks the program telegraf runs', (key) => {
     expect(errorsOf(`[[inputs.ping]]\nurls = ["10.0.0.9"]\n${key} = ["/bin/sh"]\n`)).toEqual([
       `inputs.ping[0].${key} is not allowed`,

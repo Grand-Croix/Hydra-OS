@@ -29,6 +29,7 @@ vi.mock('~/components/fk-comboboxes', () => ({
   ZoneCombobox: (props: { control: Control; name: 'zoneId' }) => <TextField {...props} label="Zone" />,
   PrefixCombobox: (props: { control: Control; name: 'prefixId' }) => <TextField {...props} label="Prefix" />,
   PrefixRoleCombobox: (props: { control: Control; name: 'roleId' }) => <TextField {...props} label="Role" />,
+  VrfCombobox: (props: { control: Control; name: 'vrfId' }) => <TextField {...props} label="VRF" />,
 }));
 
 import { CreateIpRangePage } from './create';
@@ -77,6 +78,7 @@ describe('CreateIpRangePage', () => {
         prefixId: 'prefix-1',
         zoneId: 'zone-1',
         roleId: 'role-1',
+        vrfId: undefined,
       },
     });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['ip-ranges'] });
@@ -92,6 +94,20 @@ describe('CreateIpRangePage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create IP Range' }));
 
     await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
-    expect(mutateAsync.mock.calls[0][0].body).toMatchObject({ zoneId: null, roleId: null });
+    expect(mutateAsync.mock.calls[0][0].body).toMatchObject({ zoneId: null, roleId: null, vrfId: undefined });
+  });
+
+  it('sends a chosen VRF', async () => {
+    renderPage();
+
+    fill('Start Address', '10.0.0.10');
+    fill('End Address', '10.0.0.20');
+    fill('Zone', 'zone-1');
+    fill('Prefix', 'prefix-1');
+    fill('VRF', 'vrf-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Create IP Range' }));
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalled());
+    expect(mutateAsync.mock.calls[0][0].body).toMatchObject({ vrfId: 'vrf-1' });
   });
 });

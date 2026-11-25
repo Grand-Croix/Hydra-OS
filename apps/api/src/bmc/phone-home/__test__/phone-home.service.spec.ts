@@ -6,11 +6,14 @@ import type { CreateDeviceDiagnosticsRequest } from '@repo/api-client';
 import { DeviceStatus, DeviceTokenContext, ServerLifecycleStatus, ServerPowerStatus } from '@repo/database';
 import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
-import { JobLogWriterService } from 'src/brokkr-bridge/job-logs/job-log-writer.service';
-import { BridgeInventoryCollectionService } from 'src/brokkr-bridge/lifecycle/inventory-collection.service';
-import { QualifyOrchestrationService } from 'src/brokkr-bridge/lifecycle/qualify-orchestration.service';
 import { ContextService } from 'src/common/context/context.service';
+import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
+import { currentPowerChangeSource } from 'src/devices/device-status-effects/power-change-source';
 import { LifecycleInboundService } from 'src/lifecycle/inbound/lifecycle-inbound.service';
+import { DeviceRecordPublisher } from 'src/zctrl/device-record/device-record-publisher.service';
+import { JobLogWriterService } from 'src/zctrl/job-logs/job-log-writer.service';
+import { ZctrlInventoryCollectionService } from 'src/zctrl/lifecycle/inventory-collection.service';
+import { QualifyOrchestrationService } from 'src/zctrl/lifecycle/qualify-orchestration.service';
 import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { PhoneHomeRepository } from '../phone-home.repository';
 import { PhoneHomeService } from '../phone-home.service';
@@ -50,9 +53,12 @@ describe('PhoneHomeService', () => {
     getDeploymentFailureContext: Mock;
   };
   let qualifyOrchestration: { handleDeviceProvisioned: Mock };
-  let bridgeInventoryCollection: { startInventoryCollection: Mock };
-  let contextService: { deviceIdentity?: { context: DeviceTokenContext } };
+  let zctrlInventoryCollection: { startInventoryCollection: Mock };
+  let contextService: { deviceIdentity?: { context: DeviceTokenContext; tokenId?: string } };
+  let deviceTokens: { hasOtherPendingDeploymentOsToken: Mock };
   let jobLogWriter: { write: Mock };
+  let writeForDevice: Mock;
+  let loggerWarn: Mock;
   let eventBus: { emit: Mock; on: Mock; off: Mock };
   let hhEnv: string;
   let constructionAdds: unknown[][];
@@ -83,11 +89,14 @@ describe('PhoneHomeService', () => {
       handleDeviceProvisioned: vi.fn().mockResolvedValue(undefined),
     };
 
-    bridgeInventoryCollection = {
+    zctrlInventoryCollection = {
       startInventoryCollection: vi.fn().mockResolvedValue({ jobId: 'inventory-cron-device-uuid-100' }),
     };
     contextService = {};
+    deviceTokens = { hasOtherPendingDeploymentOsToken: vi.fn().mockResolvedValue(false) };
     jobLogWriter = { write: vi.fn() };
+    writeForDevice = vi.fn().mockResolvedValue({ written: true });
+    loggerWarn = vi.fn();
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -98,17 +107,22 @@ describe('PhoneHomeService', () => {
         PhoneHomeService,
         { provide: PhoneHomeRepository, useValue: repo },
         { provide: QualifyOrchestrationService, useValue: qualifyOrchestration },
-        { provide: BridgeInventoryCollectionService, useValue: bridgeInventoryCollection },
+        { provide: ZctrlInventoryCollectionService, useValue: zctrlInventoryCollection },
         { provide: LifecycleInboundService, useValue: { applyPhoneHome: vi.fn() } },
         { provide: ContextService, useValue: contextService },
         { provide: JobLogWriterService, useValue: jobLogWriter },
+        { provide: DeviceTokensService, useValue: deviceTokens },
         { provide: ConfigService, useValue: { get: vi.fn((key: string) => (key === 'HH_ENV' ? hhEnv : undefined)) } },
         { provide: PLUGIN_EVENT_BUS, useValue: eventBus },
+        {
+          provide: DeviceRecordPublisher,
+          useValue: Object.assign(Object.create(DeviceRecordPublisher.prototype), { writeForDevice }),
+        },
         {
           provide: 'LoggerServicePhoneHomeService',
           useValue: {
             log: vi.fn(),
-            warn: vi.fn(),
+            warn: loggerWarn,
             error: vi.fn(),
             debug: vi.fn(),
             verbose: vi.fn(),
@@ -170,6 +184,7 @@ describe('PhoneHomeService', () => {
           operatingSystemName: 'Ubuntu 24.04',
           deployer: { email: 'ada@example.com', firstName: 'Ada', lastName: 'Lovelace' },
         },
+        device: null,
       });
     });
 
@@ -249,6 +264,59 @@ describe('PhoneHomeService', () => {
       await service.execute(deviceId);
 
       expect(repo.updateDevice).toHaveBeenCalledWith(device.id, expect.any(String), ServerPowerStatus.On);
+    });
+
+    it('attributes the power write to phone_home', async () => {
+      repo.getDeviceByUuid.mockResolvedValue(makeDevice());
+      let source: string | undefined;
+      repo.updateDevice.mockImplementation(async () => {
+        source = currentPowerChangeSource();
+        return { transitioned: false };
+      });
+
+      await service.execute(deviceId);
+
+      expect(source).toBe('phone_home');
+    });
+  });
+
+  describe('device_record republish', () => {
+    it('republishes the device_record after the provisioning → provisioned status write', async () => {
+      const device = makeDevice({ server: { lifecycleStatus: ServerLifecycleStatus.PROVISIONING } });
+      repo.getDeviceByUuid.mockResolvedValue(device);
+
+      await service.execute(deviceId);
+
+      expect(writeForDevice).toHaveBeenCalledExactlyOnceWith(device.id, { requestId: undefined });
+      expect(writeForDevice.mock.invocationCallOrder[0]).toBeGreaterThan(repo.updateDevice.mock.invocationCallOrder[0]);
+    });
+
+    it('republishes even when the status write did not flip the lifecycle status', async () => {
+      repo.getDeviceByUuid.mockResolvedValue(makeDevice());
+
+      await service.execute(deviceId);
+
+      expect(repo.updateDevice).toHaveResolvedWith({ transitioned: false });
+      expect(writeForDevice).toHaveBeenCalledOnce();
+    });
+
+    it('only warns when the republish fails, and still runs the provisioned orchestration', async () => {
+      const device = makeDevice({ server: { lifecycleStatus: ServerLifecycleStatus.PROVISIONING } });
+      repo.getDeviceByUuid.mockResolvedValue(device);
+      writeForDevice.mockRejectedValue(new Error('redis down'));
+
+      await expect(service.execute(deviceId)).resolves.toEqual({ deviceId });
+
+      expect(loggerWarn).toHaveBeenCalledWith(expect.stringContaining('Failed to republish device_record'), undefined);
+      expect(qualifyOrchestration.handleDeviceProvisioned).toHaveBeenCalledWith(device.id);
+    });
+
+    it('skips the republish for a zoneless device, which can never publish a device_record', async () => {
+      repo.getDeviceByUuid.mockResolvedValue(makeDevice({ zoneId: null }));
+
+      await expect(service.execute(deviceId)).resolves.toEqual({ deviceId });
+
+      expect(writeForDevice).not.toHaveBeenCalled();
     });
   });
 
@@ -331,6 +399,67 @@ describe('PhoneHomeService', () => {
 
         expect(repo.updateDevice).toHaveBeenCalledWith(device.id, 'provisioning', ServerPowerStatus.On);
         expect(qualifyOrchestration.handleDeviceProvisioned).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('superseded deployment OS token (a newer token is still PENDING)', () => {
+      it('is liveness only while PROVISIONING: stays provisioning, no handleDeviceProvisioned', async () => {
+        const device = makeDevice({ server: { lifecycleStatus: ServerLifecycleStatus.PROVISIONING } });
+        repo.getDeviceByUuid.mockResolvedValue(device);
+        contextService.deviceIdentity = { context: DeviceTokenContext.DEPLOYMENT_OS, tokenId: 'installed-os-token' };
+        deviceTokens.hasOtherPendingDeploymentOsToken.mockResolvedValue(true);
+
+        await service.execute(deviceId);
+
+        expect(deviceTokens.hasOtherPendingDeploymentOsToken).toHaveBeenCalledWith(device.id, 'installed-os-token');
+        expect(repo.updateDevice).toHaveBeenCalledWith(device.id, 'provisioning', ServerPowerStatus.On);
+        expect(qualifyOrchestration.handleDeviceProvisioned).not.toHaveBeenCalled();
+      });
+
+      it('completes the provision when the phoning token is the newest one', async () => {
+        const device = makeDevice({ server: { lifecycleStatus: ServerLifecycleStatus.PROVISIONING } });
+        repo.getDeviceByUuid.mockResolvedValue(device);
+        contextService.deviceIdentity = { context: DeviceTokenContext.DEPLOYMENT_OS, tokenId: 'new-os-token' };
+
+        await service.execute(deviceId);
+
+        expect(repo.updateDevice).toHaveBeenCalledWith(device.id, 'provisioned', ServerPowerStatus.On);
+      });
+
+      it('keeps the provisioned mapping for a legacy phone-home with no device token', async () => {
+        const device = makeDevice({ server: { lifecycleStatus: ServerLifecycleStatus.PROVISIONING } });
+        repo.getDeviceByUuid.mockResolvedValue(device);
+        deviceTokens.hasOtherPendingDeploymentOsToken.mockResolvedValue(true);
+
+        await service.execute(deviceId, DeviceTokenContext.DEPLOYMENT_OS);
+
+        expect(deviceTokens.hasOtherPendingDeploymentOsToken).not.toHaveBeenCalled();
+        expect(repo.updateDevice).toHaveBeenCalledWith(device.id, 'provisioned', ServerPowerStatus.On);
+      });
+
+      it('ignores an ambient device token when the caller passes an explicit tokenContext', async () => {
+        const device = makeDevice({ server: { lifecycleStatus: ServerLifecycleStatus.PROVISIONING } });
+        repo.getDeviceByUuid.mockResolvedValue(device);
+        contextService.deviceIdentity = { context: DeviceTokenContext.DEPLOYMENT_OS, tokenId: 'installed-os-token' };
+        deviceTokens.hasOtherPendingDeploymentOsToken.mockResolvedValue(true);
+
+        await service.execute(deviceId, DeviceTokenContext.DEPLOYMENT_OS);
+
+        expect(deviceTokens.hasOtherPendingDeploymentOsToken).not.toHaveBeenCalled();
+        expect(repo.updateDevice).toHaveBeenCalledWith(device.id, 'provisioned', ServerPowerStatus.On);
+        expect(qualifyOrchestration.handleDeviceProvisioned).toHaveBeenCalledWith(device.id);
+      });
+
+      it('uses the normal mapping outside PROVISIONING (OFFLINE with a deployment → provisioned)', async () => {
+        const device = makeDevice({ server: { lifecycleStatus: ServerLifecycleStatus.OFFLINE } });
+        repo.getDeviceByUuid.mockResolvedValue(device);
+        repo.hasActiveDeployment.mockResolvedValue(true);
+        contextService.deviceIdentity = { context: DeviceTokenContext.DEPLOYMENT_OS, tokenId: 'installed-os-token' };
+        deviceTokens.hasOtherPendingDeploymentOsToken.mockResolvedValue(true);
+
+        await service.execute(deviceId);
+
+        expect(repo.updateDevice).toHaveBeenCalledWith(device.id, 'provisioned', ServerPowerStatus.On);
       });
     });
 
@@ -579,7 +708,7 @@ describe('PhoneHomeService', () => {
 
       await service.execute(deviceId);
 
-      expect(bridgeInventoryCollection.startInventoryCollection).not.toHaveBeenCalled();
+      expect(zctrlInventoryCollection.startInventoryCollection).not.toHaveBeenCalled();
     });
 
     it('enqueues inventory_collection when OFFLINE → inventory (no active deployment)', async () => {
@@ -589,7 +718,7 @@ describe('PhoneHomeService', () => {
 
       await service.execute(deviceId);
 
-      expect(bridgeInventoryCollection.startInventoryCollection).toHaveBeenCalledTimes(1);
+      expect(zctrlInventoryCollection.startInventoryCollection).toHaveBeenCalledTimes(1);
     });
 
     it('does not enqueue when OFFLINE → provisioned (active deployment exists)', async () => {
@@ -599,7 +728,7 @@ describe('PhoneHomeService', () => {
 
       await service.execute(deviceId);
 
-      expect(bridgeInventoryCollection.startInventoryCollection).not.toHaveBeenCalled();
+      expect(zctrlInventoryCollection.startInventoryCollection).not.toHaveBeenCalled();
     });
 
     it('enqueues inventory_collection when status is inventory', async () => {
@@ -608,7 +737,7 @@ describe('PhoneHomeService', () => {
 
       await service.execute(deviceId);
 
-      expect(bridgeInventoryCollection.startInventoryCollection).toHaveBeenCalledExactlyOnceWith(
+      expect(zctrlInventoryCollection.startInventoryCollection).toHaveBeenCalledExactlyOnceWith(
         device.id,
         'zone-abc',
         'phone-home',
@@ -621,13 +750,13 @@ describe('PhoneHomeService', () => {
 
       await service.execute(deviceId);
 
-      expect(bridgeInventoryCollection.startInventoryCollection).not.toHaveBeenCalled();
+      expect(zctrlInventoryCollection.startInventoryCollection).not.toHaveBeenCalled();
     });
 
     it('swallows enqueue errors without failing phone-home', async () => {
       const device = makeDevice({ server: { lifecycleStatus: ServerLifecycleStatus.INVENTORY } });
       repo.getDeviceByUuid.mockResolvedValue(device);
-      bridgeInventoryCollection.startInventoryCollection.mockRejectedValue(new Error('redis down'));
+      zctrlInventoryCollection.startInventoryCollection.mockRejectedValue(new Error('redis down'));
 
       const result = await service.execute(deviceId);
 

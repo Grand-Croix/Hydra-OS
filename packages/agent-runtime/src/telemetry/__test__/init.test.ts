@@ -1,4 +1,5 @@
 import { context, trace } from '@opentelemetry/api';
+import { setLevel, setLogSink, type BufferedEntry } from '@repo/agent-channel-client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { extractDispatchContext, initAgentTelemetry, shutdownAgentTelemetry } from '../init';
@@ -6,6 +7,7 @@ import { extractDispatchContext, initAgentTelemetry, shutdownAgentTelemetry } fr
 const TRACEPARENT = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01';
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await shutdownAgentTelemetry();
   trace.disable();
   context.disable();
@@ -42,6 +44,29 @@ describe('initAgentTelemetry', () => {
     span.end();
   });
 
+  it('logs the exporter field value with its original bytes', () => {
+    const captured: BufferedEntry[] = [];
+    // Ambient AGENT_LOG_LEVEL would override setLevel and hide the info entry asserted below.
+    vi.stubEnv('AGENT_LOG_LEVEL', '');
+    setLevel('info');
+    setLogSink((entry) => captured.push(entry));
+    try {
+      initAgentTelemetry({
+        enabled: true,
+        serviceName: 'brokkr-agent',
+        serviceVersion: '0.0.0-test',
+        deviceId: 'dev-1',
+        zoneId: 'z-1',
+        sender: async () => undefined,
+      });
+    } finally {
+      setLogSink(null);
+    }
+    expect(
+      captured.some((e) => e.message.includes('agent tracing enabled') && e.message.includes('exporter=bridge-relay')),
+    ).toBe(true);
+  });
+
   it('ships ended spans to the sender as OTLP bytes on shutdown flush', async () => {
     const sender = vi.fn(async (_bytes: Uint8Array) => undefined);
     initAgentTelemetry({
@@ -65,7 +90,7 @@ describe('initAgentTelemetry', () => {
 
   it('is fail-soft: a throwing sender never propagates', async () => {
     const sender = vi.fn(async () => {
-      throw new Error('all bridges down');
+      throw new Error('all zone controllers down');
     });
     initAgentTelemetry({
       enabled: true,

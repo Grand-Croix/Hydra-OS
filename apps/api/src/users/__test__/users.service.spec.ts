@@ -1,5 +1,6 @@
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Test, type TestingModule } from '@nestjs/testing';
+import { UserKind } from '@repo/database';
 import { OrganizationInvitationsService } from 'src/organizations/invitations/organization-invitations.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -57,6 +58,13 @@ describe('UsersService.updateUser', () => {
     const data = mockPrisma.user.update.mock.calls[0][0].data;
     expect(data).not.toHaveProperty('email');
     expect(data).not.toHaveProperty('emailVerified');
+  });
+
+  it('refuses to rename a service user', async () => {
+    mockPrisma.user.findUnique.mockResolvedValue({ firstName: 'ci', lastName: null, kind: UserKind.Service });
+
+    await expect(service.updateUser('svc', { firstName: 'Jane' })).rejects.toBeInstanceOf(ForbiddenException);
+    expect(mockPrisma.user.update).not.toHaveBeenCalled();
   });
 
   it('throws NotFoundException when the user does not exist', async () => {
@@ -394,7 +402,6 @@ describe('UsersService.getAuthenticatedUser', () => {
     banReason: null,
     banExpires: null,
     phoneNumber: '+15550001111',
-    auth0Id: 'auth0|abc',
     stripeCustomerId: 'cus_123',
   };
 
@@ -435,7 +442,6 @@ describe('UsersService.getAuthenticatedUser', () => {
       banExpires: null,
     });
     expect(result).not.toHaveProperty('phoneNumber');
-    expect(result).not.toHaveProperty('auth0Id');
     expect(result).not.toHaveProperty('stripeCustomerId');
   });
 

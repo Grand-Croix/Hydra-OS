@@ -1,6 +1,6 @@
 ---
 title: 'IPAM'
-description: The built-in source of truth for prefixes, IP addresses, IP ranges, VLANs, VRFs, and ASNs. Bridges converge on IPAM records directly.
+description: The built-in source of truth for prefixes, IP addresses, IP ranges, VLANs, VRFs, and ASNs. Zone controllers converge on IPAM records directly.
 section: network
 order: 1
 slug: network/ipam
@@ -8,7 +8,7 @@ slug: network/ipam
 
 import { BRAND_NAME } from '~/lib/branding';
 
-{BRAND_NAME} builds IPAM into Brokkr (the hub) as a NetBox-class source of truth, so you do not need to run a separate IPAM next to your provisioning system. It provides native CIDR prefix trees, overlap detection, atomic allocation, VRFs for overlapping tenant space, and an audit changelog. The record you edit is also the configuration the zone's Bridges converge on. When you set a gateway or a DHCP mode on a prefix, the Bridges reconcile to it. There is no export step and no sync job, because there is nothing to sync to.
+{BRAND_NAME} builds IPAM into Brokkr (the hub) as a NetBox-class source of truth, so you do not need to run a separate IPAM next to your provisioning system. It provides native CIDR prefix trees, overlap detection, atomic allocation, VRFs for overlapping tenant space, and an audit changelog. The record you edit is also the configuration the zone's zone controllers converge on. When you set a gateway or a DHCP mode on a prefix, the zone controllers reconcile to it. There is no export step and no sync job, because there is nothing to sync to.
 
 ## The data model
 
@@ -43,7 +43,7 @@ Creating a prefix checks for CIDR overlap against every other prefix in the same
 
 ```bash
 curl -X POST https://<hub>/api/v1/ipam/prefixes/overlap-check \
-  -H "x-api-key: $BROKKR_API_KEY" \
+  -H "x-api-key: $HYDRAOS_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"prefix": "10.20.0.0/24"}'
 ```
@@ -58,7 +58,7 @@ Allocation runs inside a database transaction holding a per-prefix advisory lock
 
 ```bash
 curl -X POST https://<hub>/api/v1/ipam/prefixes/<parentId>/allocate-prefix \
-  -H "x-api-key: $BROKKR_API_KEY" \
+  -H "x-api-key: $HYDRAOS_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"targetMask": 26}'
 ```
@@ -88,13 +88,13 @@ A VLAN group carries an optional zone and a `minVid`/`maxVid` window (defaults 2
 
 ## Derived configuration
 
-The prefix row carries the network's operational intent. Brokkr derives per-prefix configuration from it, and each zone's Bridges reconcile to that configuration:
+The prefix row carries the network's operational intent. Brokkr derives per-prefix configuration from it, and each zone's zone controllers reconcile to that configuration:
 
 - **Gateway IP**: the subnet's default route, validated to be an address inside the prefix.
 - **DHCP policy**: serving mode, lease TTL, extra options, and iPXE build target live on the prefix. Pools, routers, and reservations derive from IPAM. See [DHCP and PXE](/network/dhcp-and-pxe).
-- **VRRP VIP**: the floating IP the zone's leader Bridge binds is a tracked IP address, so it gets containment and conflict checks like any other address. See [Gateways, VRRP, and BGP](/network/gateways-vrrp-bgp-circuits).
+- **VRRP VIP**: the floating IP the zone's leader zone controller binds is a tracked IP address, so it gets containment and conflict checks like any other address. See [Gateways, VRRP, and BGP](/network/gateways-vrrp-bgp-circuits).
 
-When you edit the prefix, the Bridges converge on the new configuration. When you delete the setting, they release it.
+When you edit the prefix, the zone controllers converge on the new configuration. When you delete the setting, they release it.
 
 ## Audit changelog
 

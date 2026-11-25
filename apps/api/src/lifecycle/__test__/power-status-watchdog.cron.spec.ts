@@ -2,6 +2,7 @@ import { ServerPowerStatus } from '@repo/database';
 import { TRANSITIONAL_SERVER_POWER_STATUSES } from '@repo/device-domain';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { currentPowerChangeSource } from '../../devices/device-status-effects/power-change-source';
 import type { LoggerService } from '../../logger/logger.service';
 import type { PrismaClient } from '../../prisma/prisma.client';
 import { PowerStatusWatchdogCron } from '../power-status-watchdog.cron';
@@ -45,6 +46,19 @@ describe('PowerStatusWatchdogCron', () => {
       },
       data: { powerStatus: null },
     });
+  });
+
+  it('attributes the clear to the watchdog', async () => {
+    const { cron, updateMany } = buildCron();
+    let source: string | undefined;
+    updateMany.mockImplementation(async () => {
+      source = currentPowerChangeSource();
+      return { count: 1 };
+    });
+
+    await cron.handleCron();
+
+    expect(source).toBe('watchdog');
   });
 
   it('logs a query error', async () => {

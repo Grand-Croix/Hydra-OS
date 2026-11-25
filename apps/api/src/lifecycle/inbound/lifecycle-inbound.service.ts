@@ -1,15 +1,8 @@
 import { PLUGIN_EVENT_BUS, type PluginEventBus } from '@hydrahost/plugin-sdk';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Inject, Injectable } from '@nestjs/common';
-import {
-  DeviceTokenRevocationReason,
-  JobType,
-  LifecycleJobPhase,
-  Prisma,
-  ServerLifecycleStatus,
-  ServerPowerStatus,
-} from '@repo/database';
-import type { JobResultEnvelope } from '@repo/hub-bridge-protocol';
+import { JobType, LifecycleJobPhase, Prisma, ServerLifecycleStatus, ServerPowerStatus } from '@repo/database';
+import type { JobResultEnvelope } from '@repo/hub-zctrl-protocol';
 import {
   DeviceTelemetrySync,
   LIFECYCLE_WATCHDOG_QUEUE,
@@ -29,18 +22,28 @@ import {
 import { getTelemetryMeter } from '@repo/telemetry';
 import { SAGA_PLAN_STEP_NAME } from '@repo/utils';
 import { Queue } from 'bullmq';
-import { bridgeTimestampToDate, jobBlockedDetail, type JobCompletedData } from 'src/brokkr-bridge/types/queue.types';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
+import { withPowerChangeSource } from 'src/devices/device-status-effects/power-change-source';
 import { withTransitionCause } from 'src/devices/device-status-effects/transition-cause';
+import { readEventDevice } from 'src/events/event-device';
 import { JOB_EVENT_RECORDED } from 'src/events/events.types';
 import { RedisPubSubService } from 'src/events/redis-pubsub.service';
+import {
+  emitLifecycleOutcome,
+  failureReason,
+  jobDurationMs,
+  type LifecycleFailureCause,
+} from 'src/lifecycle/lifecycle-outcome-events';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { ReservationRecord } from 'src/reservations/reservation.record';
 import { createDeviceLifecycleTransitionsCounter } from 'src/telemetry/domain-metrics';
+import { DeviceRecordPublisher } from 'src/zctrl/device-record/device-record-publisher.service';
+import { jobBlockedDetail, zctrlTimestampToDate, type JobCompletedData } from 'src/zctrl/types/queue.types';
 import { Logger } from '../../common/decorators/logger.decorator';
 import { getErrorMessage } from '../../common/error-utils';
 import { LoggerService } from '../../logger/logger.service';
+import { endOpenRentalWithRevocation } from '../end-open-rental';
 import { LifecycleService } from '../lifecycle.service';
 
 const PHONE_HOME_DEADLINE_MS = 30 * 60 * 1000;
@@ -81,6 +84,7 @@ export class LifecycleInboundService {
     private readonly lifecycleService: LifecycleService,
     private readonly deviceTokensService: DeviceTokensService,
     private readonly redisPubSub: RedisPubSubService,
+    private readonly deviceRecordPublisher: DeviceRecordPublisher,
     @Logger(LifecycleInboundService.name) private readonly logger: LoggerService,
     private readonly deviceTelemetrySync: DeviceTelemetrySync,
   ) {
@@ -91,14 +95,14 @@ export class LifecycleInboundService {
 
   private static readonly STAMP_DRIFT_TOLERANCE_MS = 24 * 60 * 60 * 1000;
 
-  /** A bridge stamp is only ever a moment ago; anything a day out means the unit changed on the
+  /** A zone controller stamp is only ever a moment ago; anything a day out means the unit changed on the
    *  wire again, which is worth a line in the log rather than silent decades-off audit rows. */
-  private bridgeStamp(seconds: number, planId: string): Date {
-    const at = bridgeTimestampToDate(seconds);
+  private zctrlStamp(seconds: number, planId: string): Date {
+    const at = zctrlTimestampToDate(seconds);
     const drift = Math.abs(Date.now() - at.getTime());
     if (drift > LifecycleInboundService.STAMP_DRIFT_TOLERANCE_MS) {
       this.logger.warn(
-        `bridge timestamp ${seconds} for plan ${planId} resolves to ${at.toISOString()}, ${Math.round(drift / 86_400_000)}d from now — check the wire unit`,
+        `zone controller timestamp ${seconds} for plan ${planId} resolves to ${at.toISOString()}, ${Math.round(drift / 86_400_000)}d from now — check the wire unit`,
       );
     }
     return at;
@@ -112,7 +116,7 @@ export class LifecycleInboundService {
       jobId: job.data.id,
       sagaName: data.action_type,
       stepName: data.step_name,
-      // the lock wait step carries no bridge label, so its row names what the job waits on
+      // the lock wait step carries no zone controller label, so its row names what the job waits on
       operation: data.event_type === 'job_blocked' ? jobBlockedDetail(data.result) : (data.operation ?? null),
       eventType: data.event_type,
       status: data.status,
@@ -122,7 +126,7 @@ export class LifecycleInboundService {
       deadlineAt: data.deadline_at_ms != null ? new Date(data.deadline_at_ms) : null,
       // this app compiles the protocol schema without strictNullChecks, so it types code and message as optional
       warning: data.warning ? { code: data.warning.code, message: data.warning.message } : null,
-      occurredAt: this.bridgeStamp(data.timestamp, data.plan_id),
+      occurredAt: this.zctrlStamp(data.timestamp, data.plan_id),
     });
 
     const next = nextPhaseForBridge(job.data.jobType, job.data.phase, data.event_type, data.status, data.step_name);
@@ -148,7 +152,7 @@ export class LifecycleInboundService {
       eventType: 'job_completed',
       status: data.status,
       error: data.error?.message ?? null,
-      occurredAt: this.bridgeStamp(data.timestamp, data.plan_id),
+      occurredAt: this.zctrlStamp(data.timestamp, data.plan_id),
     });
 
     const next = nextPhaseForBridge(
@@ -246,7 +250,7 @@ export class LifecycleInboundService {
       occurredAt: new Date(),
     });
 
-    if (await this.transition(job, LifecycleJobPhase.FAILED, 'phone-home deadline exceeded')) {
+    if (await this.transition(job, LifecycleJobPhase.FAILED, 'phone-home deadline exceeded', 'deadline_exceeded')) {
       this.watchdogTimeouts.add(1);
       await this.publishJobEvent(
         job.data.id,
@@ -285,7 +289,7 @@ export class LifecycleInboundService {
       occurredAt: new Date(),
     });
 
-    if (await this.transition(job, LifecycleJobPhase.FAILED, 'power saga deadline exceeded')) {
+    if (await this.transition(job, LifecycleJobPhase.FAILED, 'power saga deadline exceeded', 'deadline_exceeded')) {
       this.watchdogTimeouts.add(1);
       await this.publishJobEvent(
         job.data.id,
@@ -375,7 +379,7 @@ export class LifecycleInboundService {
     }
 
     await this.applySideEffects(job, verdict.to);
-    this.emitForPhase(job, verdict.to);
+    await this.emitForPhase(job, verdict.to, 'deadline_exceeded');
     await this.chainLinkedJob(job, verdict.to);
     this.logger.warn(
       `Stuck sweep: job ${job.data.id} (${job.data.jobType}) ${from} → ${verdict.to}: ${verdict.reason}`,
@@ -401,13 +405,13 @@ export class LifecycleInboundService {
 
       case LifecycleJobPhase.DISPATCHED:
         if (now - updatedAt.getTime() < DISPATCHED_STUCK_MS) return null;
-        return { to: LifecycleJobPhase.FAILED, reason: 'no bridge response after dispatch' };
+        return { to: LifecycleJobPhase.FAILED, reason: 'no zone controller response after dispatch' };
 
       case LifecycleJobPhase.RUNNING: {
         if (now - updatedAt.getTime() < RUNNING_IDLE_STUCK_MS) return null;
         const lastEventAt = lastEventByJob.get(job.data.id);
         if (lastEventAt && now - lastEventAt.getTime() < RUNNING_IDLE_STUCK_MS) return null;
-        return { to: LifecycleJobPhase.FAILED, reason: 'no bridge activity while running' };
+        return { to: LifecycleJobPhase.FAILED, reason: 'no zone controller activity while running' };
       }
 
       case LifecycleJobPhase.AWAITING_PHONE_HOME: {
@@ -457,6 +461,7 @@ export class LifecycleInboundService {
     job: LifecycleJobRecord,
     target: LifecycleJobPhase | null,
     error?: string,
+    cause: LifecycleFailureCause = 'bridge_failed',
   ): Promise<boolean> {
     if (!target || target === job.data.phase) return false;
     if (TERMINAL_PHASES.has(job.data.phase)) {
@@ -490,19 +495,19 @@ export class LifecycleInboundService {
     const fromPhase = job.data.phase;
 
     if (fromPhase === LifecycleJobPhase.AWAITING_PHONE_HOME && TERMINAL_PHASES.has(target)) {
-      const failError = target === LifecycleJobPhase.FAILED ? (error ?? 'bridge reported failure') : error;
+      const failError = target === LifecycleJobPhase.FAILED ? (error ?? 'zone controller reported failure') : error;
       const claimed = await LifecycleJobRecord.claimTransition(job.data.id, fromPhase, target, failError);
       if (!claimed) return false;
       if (target === LifecycleJobPhase.COMPLETED) job.complete();
       else job.fail(failError!);
 
       await this.applySideEffects(job, target);
-      this.emitForPhase(job, target);
+      await this.emitForPhase(job, target, cause);
       await this.chainLinkedJob(job, target);
       return true;
     }
 
-    // Bridge results are facts about work already done, so the job is at least DISPATCHED: SCHEDULED/AUTHORIZING means a resume retry rewound it after a partial dispatch (re-walk forward edges); job.completed can also arrive before any stage_changed.
+    // Zone controller results are facts about work already done, so the job is at least DISPATCHED: SCHEDULED/AUTHORIZING means a resume retry rewound it after a partial dispatch (re-walk forward edges); job.completed can also arrive before any stage_changed.
     if (job.data.phase === LifecycleJobPhase.SCHEDULED) job.authorize();
     if (job.data.phase === LifecycleJobPhase.AUTHORIZING) job.dispatch();
 
@@ -519,7 +524,7 @@ export class LifecycleInboundService {
         job.complete();
         break;
       case LifecycleJobPhase.FAILED:
-        job.fail(error ?? 'bridge reported failure');
+        job.fail(error ?? 'zone controller reported failure');
         break;
       default:
         return false;
@@ -527,7 +532,7 @@ export class LifecycleInboundService {
     await job.save();
 
     await this.applySideEffects(job, target);
-    this.emitForPhase(job, target);
+    await this.emitForPhase(job, target, cause);
     await this.chainLinkedJob(job, target);
 
     if (target === LifecycleJobPhase.AWAITING_PHONE_HOME) {
@@ -601,21 +606,10 @@ export class LifecycleInboundService {
     if (!wasOpen && !record.data.reservationId) return;
     try {
       if (wasOpen) {
-        // Match DeprovisionOperation.dispatch: ending an open rental must revoke DEPLOYMENT_OS tokens.
-        await this.deviceTokensService.runWithDeploymentTokenRevocation(
-          {
-            deviceId: job.data.deviceId,
-            reason: DeviceTokenRevocationReason.DEPLOYMENT_ENDED,
-            note: `Deployment ended by deprovision job ${job.data.id} (completion converge)`,
-          },
-          async (tx) => {
-            record.endDeployment();
-            await record.save({ tx });
-            if (record.data.reservationId) {
-              await ReservationRecord.endActiveByIdUnscoped(record.data.reservationId, tx);
-            }
-          },
-        );
+        await endOpenRentalWithRevocation(this.deviceTokensService, record, {
+          deviceId: job.data.deviceId,
+          note: `Deployment ended by deprovision job ${job.data.id} (completion converge)`,
+        });
       } else {
         const reservationId = record.data.reservationId;
         if (!reservationId) return;
@@ -637,38 +631,47 @@ export class LifecycleInboundService {
   private async writeServer(deviceId: string, jobId: string, write: ServerStatusWrite): Promise<void> {
     // Only a write that itself fails the server names this job as the transition's cause (see withTransitionCause).
     const cause = write.lifecycleStatus === ServerLifecycleStatus.FAILED ? { jobId } : null;
-    await withTransitionCause(cause, async () => {
-      const newStatus = write.lifecycleStatus;
-      // Detect a real transition atomically for the metric: the conditional updateMany
-      // matches (count 1) only on an actual change, so a re-write can't double-count.
-      let transitioned = false;
-      if (newStatus !== undefined) {
-        // First-write detection must be atomic: the unique deviceId lets exactly one
-        // concurrent creator win createMany; the rest fall to the conditional change check.
-        const { count: created } = await this.prisma.server.createMany({
-          data: [{ deviceId, ...write, lifecycleStatus: newStatus }],
-          skipDuplicates: true,
-        });
-        transitioned = created === 1;
-        if (!transitioned) {
-          const { count } = await this.prisma.server.updateMany({
-            where: { deviceId, lifecycleStatus: { not: newStatus } },
-            data: { lifecycleStatus: newStatus },
+    await withTransitionCause(cause, () =>
+      withPowerChangeSource('lifecycle', async () => {
+        const newStatus = write.lifecycleStatus;
+        // Detect a real transition atomically for the metric: the conditional updateMany
+        // matches (count 1) only on an actual change, so a re-write can't double-count.
+        let transitioned = false;
+        if (newStatus !== undefined) {
+          // First-write detection must be atomic: the unique deviceId lets exactly one
+          // concurrent creator win createMany; the rest fall to the conditional change check.
+          const { count: created } = await this.prisma.server.createMany({
+            data: [{ deviceId, ...write, lifecycleStatus: newStatus }],
+            skipDuplicates: true,
           });
-          transitioned = count === 1;
+          transitioned = created === 1;
+          if (!transitioned) {
+            const { count } = await this.prisma.server.updateMany({
+              where: { deviceId, lifecycleStatus: { not: newStatus } },
+              data: { lifecycleStatus: newStatus },
+            });
+            transitioned = count === 1;
+          }
+          // Count before the auxiliary write: the status already landed, and an upsert
+          // failure would otherwise strand the transition forever (retry detects nothing).
+          if (transitioned) {
+            this.lifecycleTransitions.add(1, { to_status: newStatus, source: 'lifecycle_engine' });
+          }
         }
-        // Count before the auxiliary write: the status already landed, and an upsert
-        // failure would otherwise strand the transition forever (retry detects nothing).
-        if (transitioned) {
-          this.lifecycleTransitions.add(1, { to_status: newStatus, source: 'lifecycle_engine' });
-        }
-      }
-      await this.prisma.device.update({
-        where: { id: deviceId },
-        data: { lastJobId: jobId, server: { upsert: { create: write, update: write } } },
-      });
-    });
+        await this.prisma.device.update({
+          where: { id: deviceId },
+          data: { lastJobId: jobId, server: { upsert: { create: write, update: write } } },
+        });
+      }),
+    );
     if (write.powerStatus !== undefined) this.deviceTelemetrySync.markDirty([deviceId]);
+    if (write.lifecycleStatus !== undefined)
+      await this.deviceRecordPublisher.republishBestEffort(
+        this.logger,
+        deviceId,
+        `lifecycle ${write.lifecycleStatus}`,
+        jobId,
+      );
   }
 
   private async chainLinkedJob(job: LifecycleJobRecord, phase: LifecycleJobPhase): Promise<void> {
@@ -687,7 +690,11 @@ export class LifecycleInboundService {
     }
   }
 
-  private emitForPhase(job: LifecycleJobRecord, phase: LifecycleJobPhase): void {
+  private async emitForPhase(
+    job: LifecycleJobRecord,
+    phase: LifecycleJobPhase,
+    cause: LifecycleFailureCause,
+  ): Promise<void> {
     const jobType = job.data.jobType;
     const outcome = {
       jobId: job.data.id,
@@ -695,11 +702,15 @@ export class LifecycleInboundService {
       deviceId: job.data.deviceId,
       deploymentId: job.data.deploymentId,
       organizationId: job.data.organizationId,
+      device: await readEventDevice(job.data.deviceId),
     };
+    const reason = failureReason(phase, cause);
+    emitLifecycleOutcome(this.eventBus, job, cause, outcome.device);
 
     if (phase === LifecycleJobPhase.COMPLETED) {
-      if (jobType === JobType.Provision) this.eventBus.emit('provision.completed', outcome);
-      else if (jobType === JobType.Reprovision) this.eventBus.emit('reprovision.completed', outcome);
+      if (jobType === JobType.Provision) {
+        this.eventBus.emit('provision.completed', { ...outcome, durationMs: jobDurationMs(job) });
+      } else if (jobType === JobType.Reprovision) this.eventBus.emit('reprovision.completed', outcome);
       else if (jobType === JobType.Deprovision) {
         this.eventBus.emit('deprovision.completed', outcome);
         if (job.data.scheduledAt && job.data.deploymentId) {
@@ -713,17 +724,24 @@ export class LifecycleInboundService {
     }
 
     if (phase === LifecycleJobPhase.FAILED && PROVISION_FAMILY.has(jobType)) {
-      this.eventBus.emit('provision.failed', { ...outcome, error: job.data.error ?? 'bridge reported failure' });
+      this.eventBus.emit('provision.failed', {
+        ...outcome,
+        reason,
+        error: job.data.error ?? 'zone controller reported failure',
+      });
       return;
     }
 
     if (phase === LifecycleJobPhase.FAILED && jobType === JobType.Deprovision) {
-      this.eventBus.emit('deprovision.failed', { ...outcome, error: job.data.error ?? 'bridge reported failure' });
+      this.eventBus.emit('deprovision.failed', {
+        ...outcome,
+        error: job.data.error ?? 'zone controller reported failure',
+      });
       return;
     }
 
     if (phase === LifecycleJobPhase.ABORTED && PROVISION_FAMILY.has(jobType) && job.data.deploymentId) {
-      this.eventBus.emit('provision.failed', { ...outcome, error: job.data.error ?? 'lifecycle job aborted' });
+      this.eventBus.emit('provision.failed', { ...outcome, reason, error: job.data.error ?? 'lifecycle job aborted' });
     }
   }
 

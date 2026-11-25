@@ -64,7 +64,7 @@ export function CreateRegionPage() {
       await queryClient.invalidateQueries({ queryKey: ['regions'] });
       navigate({ to: '/dcim/regions' });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Invalid form values');
+      if (error instanceof Error) toast.error(error.message);
     }
   };
 

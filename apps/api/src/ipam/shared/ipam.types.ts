@@ -1,13 +1,4 @@
-import {
-  AssignedObjectType,
-  IpamRole,
-  IpRangeStatus,
-  IpStatus,
-  PrefixStatus,
-  Vlan,
-  VlanStatus,
-  Vrf,
-} from '@repo/api-client';
+import { IpamRole, IpRangeStatus, IpStatus, PrefixStatus, Vlan, VlanStatus, Vrf } from '@repo/api-client';
 
 interface PrefixRow {
   id: string;
@@ -19,7 +10,6 @@ interface PrefixRow {
   vrfId: string | null;
   parentId: string | null;
   vlanId: string | null;
-  gatewayIpId: string | null;
   vrrpVipId: string | null;
   prefixRoleId: string | null;
   bondParameters: Record<string, unknown> | null;
@@ -37,8 +27,6 @@ interface IpAddressRow {
   dnsName: string | null;
   organizationId: string;
   vrfId: string | null;
-  assignedObjectType: AssignedObjectType | null;
-  assignedObjectId: string | null;
   interfaceId: string | null;
   natInsideId: string | null;
   createdAt: Date;
@@ -109,6 +97,7 @@ interface PrefixReadRow extends PrefixRow {
   parentPrefix: string | null;
   associatedPrefix: string | null;
   gatewayIpAddress: string | null;
+  gatewayIpId: string | null;
   vrrpVipAddress: string | null;
   usedCount: number;
   childCount: number;

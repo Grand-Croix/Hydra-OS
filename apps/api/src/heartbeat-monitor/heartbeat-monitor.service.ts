@@ -7,9 +7,9 @@ import { REDIS_CLIENT, scanKeys } from 'src/common/redis';
 import { REDIS_KEYS } from 'src/common/redis/redis-keys';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
-import { BridgeAlertingService } from './bridge-alerting.service';
 import { formatZone } from './heartbeat-monitor.constants';
 import { continuesObservation, type HeartbeatObservationState } from './heartbeat-observation';
+import { ZctrlAlertingService } from './zctrl-alerting.service';
 import { ZoneAlertingService } from './zone-alerting.service';
 import { ZoneFlapAlertingService } from './zone-flap-alerting.service';
 
@@ -19,7 +19,7 @@ interface ZonePresenceStatus {
   zoneId: string;
   zoneName: string;
   isOnline: boolean;
-  bridgeCount: number;
+  zctrlCount: number;
   /** Offline zones only: whether flap detection suppressed the human alert. */
   flapSuppressed?: boolean;
 }
@@ -41,7 +41,7 @@ export class HeartbeatMonitorService {
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     private readonly zoneAlertingService: ZoneAlertingService,
     private readonly zoneFlapAlertingService: ZoneFlapAlertingService,
-    private readonly bridgeAlertingService: BridgeAlertingService,
+    private readonly zctrlAlertingService: ZctrlAlertingService,
     @Logger(HeartbeatMonitorService.name) private readonly logger: LoggerService,
   ) {
     this.zonesOnline.addCallback((observable) => {
@@ -54,14 +54,14 @@ export class HeartbeatMonitorService {
     this.zoneStatusChanges.add(0, { to: 'offline', suppressed: 'true' });
   }
 
-  async checkBridgePresence(): Promise<ZonePresenceStatus[]> {
-    this.logger.debug('Checking bridge presence via Redis keys');
+  async checkZctrlPresence(): Promise<ZonePresenceStatus[]> {
+    this.logger.debug('Checking zone controller presence via Redis keys');
 
     try {
-      const allKeys = await scanKeys(this.redis, REDIS_KEYS.bridgeInstanceScanAll);
+      const allKeys = await scanKeys(this.redis, REDIS_KEYS.zctrlInstanceScanAll);
 
       const zoneSet = new Set<string>();
-      // Live per-zone instance view for the bridge-level presence reconcile below.
+      // Live per-zone instance view for the zone-controller-level presence reconcile below.
       const presentByZone = new Map<string, Set<string>>();
       for (const key of allKeys) {
         const [prefix, instanceId] = key.split(':bridge:instance:');
@@ -109,7 +109,7 @@ export class HeartbeatMonitorService {
             zoneId,
             zoneName,
             isOnline: keys.length > 0,
-            bridgeCount: keys.length,
+            zctrlCount: keys.length,
           });
 
           if (keys.length > 0) {
@@ -121,7 +121,6 @@ export class HeartbeatMonitorService {
                     zoneId,
                     instanceId: data.instance_id || key.split(':bridge:instance:')[1] || 'unknown',
                     isLeader: data.is_leader === 'True',
-                    netbirdIp: data.netbird_ip || '',
                     brokkrWorkerVersion: data.brokkr_worker_version || '',
                     brokkrLiveVersion: data.brokkr_live_version || '',
                     osImageVersion: data.os_image_version || '',
@@ -155,7 +154,7 @@ export class HeartbeatMonitorService {
           // the metric's series all share one label set.
           if (wasOnline.get(zoneId) !== true) this.zoneStatusChanges.add(1, { to: 'online', suppressed: 'false' });
 
-          this.logger.debug(`Zone ${zoneStr} (${zoneId}) online (${keys.length} bridges)`);
+          this.logger.debug(`Zone ${zoneStr} (${zoneId}) online (${keys.length} zone controllers)`);
         }),
       );
 
@@ -167,7 +166,7 @@ export class HeartbeatMonitorService {
       for (const zone of knownZones) {
         if (!seenZoneIds.has(zone.zoneId)) {
           const zoneStr = formatZone(zone.zoneId, zone.zone?.name);
-          this.logger.warn(`Zone ${zoneStr} has no active bridges — marking offline`);
+          this.logger.warn(`Zone ${zoneStr} has no active zone controllers — marking offline`);
 
           await this.prisma.zoneStatus.update({
             where: { zoneId: zone.zoneId },
@@ -185,18 +184,18 @@ export class HeartbeatMonitorService {
             zoneId: zone.zoneId,
             zoneName: zone.zone?.name ?? zone.zoneId,
             isOnline: false,
-            bridgeCount: 0,
+            zctrlCount: 0,
             flapSuppressed,
           });
         }
       }
 
-      // Bridge-level granularity rides the same sweep; isolated so a failure
+      // Zone-controller-level granularity rides the same sweep; isolated so a failure
       // here can't break zone status handling or the offline-event publishing.
       try {
-        await this.bridgeAlertingService.reconcileBridgePresence(presentByZone);
+        await this.zctrlAlertingService.reconcileZctrlPresence(presentByZone);
       } catch (error) {
-        this.logger.error(`Bridge-level presence reconcile failed: ${getErrorMessage(error)}`);
+        this.logger.error(`Zone controller presence reconcile failed: ${getErrorMessage(error)}`);
       }
 
       this.latestOnlineZoneCount = results.filter((z) => z.isOnline).length;
@@ -212,7 +211,7 @@ export class HeartbeatMonitorService {
 
       return results;
     } catch (error) {
-      this.logger.error(`Failed to check bridge presence: ${getErrorMessage(error)}`);
+      this.logger.error(`Failed to check zone controller presence: ${getErrorMessage(error)}`);
       throw error;
     }
   }

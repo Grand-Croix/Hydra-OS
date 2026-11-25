@@ -1,4 +1,5 @@
 import type { Asn } from '@repo/api-client';
+import { ListingTabs } from '@repo/domain-ui/components/listing-tabs';
 import { ServerDataTable } from '@repo/domain-ui/components/server-data-table';
 import type { ServerColumnDef } from '@repo/domain-ui/hooks/use-server-table';
 import { useServerTable } from '@repo/domain-ui/hooks/use-server-table';
@@ -14,6 +15,7 @@ import { entityIcon } from '~/components/entity-chip';
 import { EntityPanel } from '~/components/entity-panel';
 import { AsnChip, SummaryChip } from '~/components/summary-chips';
 import { tsr } from '~/lib/api';
+import { BGP_GROUP_TABS } from '~/lib/listing-tabs';
 
 const AsnIcon = entityIcon('asn');
 
@@ -75,7 +77,9 @@ function AsnsPage() {
         title="ASNs"
         description="Autonomous system numbers your BGP sessions peer from and to."
         actions={createButton}
-      />
+      >
+        <ListingTabs tabs={BGP_GROUP_TABS} />
+      </PageHeader>
       {isBlankSlate ? (
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">

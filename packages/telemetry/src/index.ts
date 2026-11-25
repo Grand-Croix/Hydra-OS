@@ -27,7 +27,7 @@ export type ObservableGaugeCallback = Parameters<
   ReturnType<ReturnType<typeof getTelemetryMeter>['createObservableGauge']>['addCallback']
 >[0];
 
-/** Every Queue/Worker construction must pass this — a missed site silently severs the hub→bridge trace chain. */
+/** Every Queue/Worker construction must pass this — a missed site silently severs the hub→zone controller trace chain. */
 export function getBullMqTelemetry(name: string): BullMQOtel | undefined {
   return isTelemetryEnabled() ? new BullMQOtel({ tracerName: name, meterName: name }) : undefined;
 }

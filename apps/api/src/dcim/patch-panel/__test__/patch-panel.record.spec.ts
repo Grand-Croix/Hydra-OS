@@ -33,7 +33,7 @@ describe('PatchPanelRecord', () => {
     description: null,
     role: DeviceRole.PatchPanel,
     status: DeviceStatus.ACTIVE,
-    networkType: null,
+    egressType: null,
     architecture: null,
     uefiBoot: null,
     secureBootEnabled: null,

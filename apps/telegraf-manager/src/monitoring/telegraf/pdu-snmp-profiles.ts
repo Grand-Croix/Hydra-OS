@@ -300,11 +300,69 @@ const EATON: PduSnmpProfile = {
   ],
 };
 
+// BayTech MMP: current, voltage and temperature in tenths (float(1)), energy in kWh (float(-3) = ×1000).
+// The outlet name column is space-padded, so rows are labelled from the index.
+const BAYTECH: PduSnmpProfile = {
+  vendor: 'baytech',
+  sysobjectid_prefix: '1.3.6.1.4.1.4779',
+  fields: [
+    { name: 'uptime_seconds', oid: '1.3.6.1.2.1.1.3.0', conversion: 'float(2)' },
+    { name: 'total_power_watts', oid: '1.3.6.1.4.1.4779.1.3.5.2.1.7.1' },
+    { name: 'total_energy_wh', oid: '1.3.6.1.4.1.4779.1.3.5.2.1.25.1', conversion: 'float(-3)' },
+    { name: 'temperature_celsius', oid: '1.3.6.1.4.1.4779.1.3.5.2.1.8.1', conversion: 'float(1)' },
+  ],
+  tables: [
+    {
+      name: 'pdu_phase',
+      index_as_tag: true,
+      fields: [{ name: 'current_amps', oid: '1.3.6.1.4.1.4779.1.3.5.14.1.3', conversion: 'float(1)' }],
+      row_label: { pattern: '^(\\d+)\\.(\\d+)$', replacement: 'Unit ${1} Phase ${2}' },
+    },
+    {
+      name: 'pdu_branch',
+      index_as_tag: true,
+      fields: [
+        { name: 'current_amps', oid: '1.3.6.1.4.1.4779.1.3.5.9.1.4', conversion: 'float(1)' },
+        { name: 'voltage_volts', oid: '1.3.6.1.4.1.4779.1.3.5.9.1.6', conversion: 'float(1)' },
+        { name: 'power_watts', oid: '1.3.6.1.4.1.4779.1.3.5.9.1.7' },
+        { name: 'power_va', oid: '1.3.6.1.4.1.4779.1.3.5.9.1.8' },
+        { name: 'power_factor_percent', oid: '1.3.6.1.4.1.4779.1.3.5.9.1.10' },
+      ],
+      row_label: { pattern: '^(\\d+)\\.(\\d+)$', replacement: 'Unit ${1} Breaker ${2}' },
+    },
+    {
+      name: 'pdu_outlet',
+      index_as_tag: true,
+      fields: [
+        { name: 'state', oid: '1.3.6.1.4.1.4779.1.3.5.3.1.3' },
+        { name: 'current_amps', oid: '1.3.6.1.4.1.4779.1.3.5.3.1.5', conversion: 'float(1)' },
+        { name: 'voltage_volts', oid: '1.3.6.1.4.1.4779.1.3.5.3.1.7', conversion: 'float(1)' },
+        { name: 'power_watts', oid: '1.3.6.1.4.1.4779.1.3.5.3.1.8' },
+        { name: 'power_va', oid: '1.3.6.1.4.1.4779.1.3.5.3.1.9' },
+        { name: 'power_factor_percent', oid: '1.3.6.1.4.1.4779.1.3.5.3.1.10' },
+        { name: 'energy_wh', oid: '1.3.6.1.4.1.4779.1.3.5.3.1.14', conversion: 'float(-3)' },
+      ],
+      row_label: { pattern: '^(\\d+)\\.(\\d+)$', replacement: 'U${1}-Outlet ${2}' },
+    },
+  ],
+};
+
+// every series name a profile emits: `pdu_<field>` for scalars, `<table>_<field>` for table columns
+export function pduProfileMetricNames(profile: PduSnmpProfile): string[] {
+  return [
+    ...profile.fields.map((field) => `pdu_${field.name}`),
+    ...profile.tables.flatMap((table) =>
+      table.fields.filter((tf) => tf.is_tag !== true).map((tf) => `${table.name}_${tf.name}`),
+    ),
+  ];
+}
+
 export const PDU_PROFILES: Readonly<Record<string, PduSnmpProfile>> = {
   'vertiv-geist': VERTIV_GEIST,
   apc: APC,
   enconnex: ENCONNEX,
   eaton: EATON,
+  baytech: BAYTECH,
 };
 
 // Order matters only in that each needle set is disjoint; eaton (.534) must not fall through to
@@ -314,6 +372,7 @@ const VENDOR_MATCHERS: ReadonlyArray<readonly [readonly string[], string]> = [
   [['apc', 'schneider'], 'apc'],
   [['enconnex'], 'enconnex'],
   [['eaton'], 'eaton'],
+  [['baytech', 'bay technical'], 'baytech'],
 ];
 
 export function deviceTypeStrings(deviceData: unknown): string[] {

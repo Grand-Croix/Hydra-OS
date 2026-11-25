@@ -14,6 +14,7 @@ import {
 const row: DeviceCoreRow = {
   status: DeviceStatus.ACTIVE,
   systemSerial: null,
+  chassisSerial: 'CH-1',
   serial: 'LEGACY-1',
   assetTag: 'AT-7',
   description: 'Feeds row 3',
@@ -42,6 +43,8 @@ describe('presentDeviceCore', () => {
     expect(presentDeviceCore(row, tags, 3)).toEqual({
       status: DeviceStatus.ACTIVE,
       serial: 'LEGACY-1',
+      systemSerial: null,
+      chassisSerial: 'CH-1',
       assetTag: 'AT-7',
       description: 'Feeds row 3',
       zone: { id: 'zone-1', name: 'Andromeda', uuidSuffix: 'abcde', region: { id: 'region-1', name: 'US East' } },

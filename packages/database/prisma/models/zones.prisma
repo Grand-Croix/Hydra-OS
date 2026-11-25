@@ -48,6 +48,9 @@ model Zone {
 
   networkType ZoneNetworkType @default(FLAT)
 
+  // egress for devices whose egressType is null; gates egress-derived NAT mappings in discovery
+  defaultEgressType EgressType @default(NAT)
+
   // East-west fabric type. Read by the netplan generator's deploy template
   // to decide whether east-west-tagged interfaces participate in the
   // rendered config (ROCE devices need /31 peer IPs in netplan).

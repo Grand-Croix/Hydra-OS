@@ -1,11 +1,11 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { BillingFrequency, LayerKind, RequestSource, StorageDriveType } from '@repo/database';
-import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
 import { ContextService } from 'src/common/context/context.service';
 import { DEPLOYMENTS_SERVICE } from 'src/deployments/deployments.tokens';
 import { ProvisionValidatorService } from 'src/provision/processors';
 import { ReservationProvisioningService } from 'src/reservations/reservation-provisioning.service';
+import { DeviceContextService } from 'src/zctrl/device-context.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LifecycleRepository } from '../lifecycle.repository';
 import { ProvisionDispatcher } from '../operations/provision-dispatch';
@@ -192,7 +192,7 @@ describe('ProvisionOperation', () => {
       });
     });
 
-    it('rejects a device whose bridge dispatch context does not resolve, before any write', async () => {
+    it('rejects a device whose zone-controller dispatch context does not resolve, before any write', async () => {
       repo.fetchProvisionableDevice.mockResolvedValue(provisionableDevice);
       deviceContext.resolve.mockRejectedValueOnce(ipmiError);
 
@@ -244,7 +244,7 @@ describe('ProvisionOperation', () => {
       });
     });
 
-    it('rejects an operator or linked provision whose bridge dispatch context does not resolve', async () => {
+    it('rejects an operator or linked provision whose zone-controller dispatch context does not resolve', async () => {
       repo.fetchProvisionableDevice.mockResolvedValue(provisionableDevice);
       deviceContext.resolve.mockRejectedValueOnce(ipmiError);
 
@@ -266,9 +266,9 @@ describe('ProvisionOperation', () => {
     it('rejects a RAID group that became heterogeneous during deferral', async () => {
       repo.fetchStorageDrives.mockResolvedValueOnce(storageDrives(StorageDriveType.HDD));
 
-      await expect(
-        operation.assembleContextForResume({ ...input, diskLayouts: [raidLayout] }),
-      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(operation.assembleContextForResume({ ...input, diskLayouts: [raidLayout] })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
     });
   });
 

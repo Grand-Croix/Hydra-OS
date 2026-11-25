@@ -1,5 +1,9 @@
 import { defineConfig } from 'vitest/config';
 
+// vitest lets VITEST_MAX_WORKERS replace the single worker that fileParallelism: false sets, so a CI worker cap
+// would run the files in parallel again.
+delete process.env.VITEST_MAX_WORKERS;
+
 export default defineConfig({
   test: {
     globals: true,

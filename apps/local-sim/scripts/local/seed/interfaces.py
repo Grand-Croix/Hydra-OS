@@ -162,9 +162,7 @@ def emit_ip_on_interface(device_id: str, nic: SeededNic, address: str, org: str)
     """Delete-then-insert ``address`` on this device's live ``nic``, as three separate statements.
 
     ``address`` must already carry any prefix length. ``org`` is emitted verbatim, so callers pass a
-    ``Zone`` subquery rather than a literal. ``assignedObjectType``/``Id`` mirror the discovery
-    write-path (``common/ipam ensureIpAddress``): ``interfaceId`` is the canonical FK, but the
-    polymorphic pair is dual-written for IPAM reads.
+    ``Zone`` subquery rather than a literal.
     """
     return _ip_on(_by_name(device_id, nic), address, org)
 
@@ -179,8 +177,8 @@ def _ip_on(where: str, address: str, org: str) -> list[str]:
         _ip_delete(where),
         emit_ip_address_clear(address, org),
         f"""INSERT INTO "IpAddress"
-    (id, address, status, "organizationId", "interfaceId", "assignedObjectType", "assignedObjectId", "updatedAt")
+    (id, address, status, "organizationId", "interfaceId", "updatedAt")
 SELECT gen_random_uuid(), {q(address)}::inet, 'ACTIVE'::"IpStatus", {org},
-    id, 'Interface'::"AssignedObjectType", id, NOW()
+    id, NOW()
 FROM "Interface" WHERE {where};""",
     ]

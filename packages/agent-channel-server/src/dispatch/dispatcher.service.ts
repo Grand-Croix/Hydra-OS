@@ -1,4 +1,4 @@
-import type { OperationName, OperationOutput } from '@repo/bridge-agent-protocol';
+import type { OperationName, OperationOutput } from '@repo/zctrl-agent-protocol';
 
 import {
   buildDispatchEnvelope,
@@ -395,7 +395,7 @@ export class Dispatcher {
       }
 
       await this.logger.warn(
-        `agent session for device ${args.deviceId} torn down while awaiting work_id=${args.workIdStr}; abandoning dispatch so the job reschedules to a bridge with a live session`,
+        `agent session for device ${args.deviceId} torn down while awaiting work_id=${args.workIdStr}; abandoning dispatch so the job reschedules to a zone controller with a live session`,
         { jobId: args.jobId },
       );
       throw new AgentNotConnected(args.deviceId);

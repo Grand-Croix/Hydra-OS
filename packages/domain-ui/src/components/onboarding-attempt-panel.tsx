@@ -63,7 +63,7 @@ const FLAVOR_REASON_LABEL: Record<DiscoveryFlavorReason, string> = {
   tag: 'device tag',
   'zone-tag': 'zone tag',
 };
-// read by string so a reason a newer bridge records still renders as itself
+// read by string so a reason a newer zone controller records still renders as itself
 const FLAVOR_REASON_LOOKUP: Partial<Record<string, string>> = FLAVOR_REASON_LABEL;
 
 export function flavorReasonLabel(reason: string): string {
@@ -91,7 +91,7 @@ export function handoffEvidence(trail: CommissioningBootTrailResponse): string[]
   const subject = trail.pxeMac === null ? '' : ` from ${trail.pxeMac}`;
   const lines = [
     pxe === null
-      ? `No PXE request${subject} has reached the bridge in this window · ${PXE_WINDOW_NOTE}`
+      ? `No PXE request${subject} has reached the zone controller in this window · ${PXE_WINDOW_NOTE}`
       : `marker ${pxe.outcome} at ${time(pxe.atMs)} · ${PXE_WINDOW_NOTE}`,
   ];
   if (chainReached === true) {
@@ -118,7 +118,7 @@ export function handoffEvidence(trail: CommissioningBootTrailResponse): string[]
   );
   lines.push(handoff.isoFetchedAt === null ? 'no ISO fetch seen' : `ISO fetched at ${time(handoff.isoFetchedAt)}`);
   lines.push(
-    `${handoff.liveContactAt === null ? 'no contact seen' : `live OS reached the bridge at ${time(handoff.liveContactAt)}`} · ${HANDOFF_WINDOW_NOTE}`,
+    `${handoff.liveContactAt === null ? 'no contact seen' : `live OS reached the zone controller at ${time(handoff.liveContactAt)}`} · ${HANDOFF_WINDOW_NOTE}`,
   );
   return lines;
 }
@@ -165,7 +165,7 @@ function elapsedSince(job: LifecycleJobSummary, untilMs: number): string {
 function stateLine(state: OnboardingState): string | null {
   switch (state.kind) {
     case 'starting':
-      return 'Asking the bridge to reboot into discovery';
+      return 'Asking the zone controller to reboot into discovery';
     case 'stopped':
       return `Enrichment stopped: ${state.message}`;
     case 'failed':

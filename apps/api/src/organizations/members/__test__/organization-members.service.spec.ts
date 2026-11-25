@@ -2,6 +2,7 @@ import { HttpStatus } from '@nestjs/common';
 import { OrganizationMembershipRole } from '@repo/database';
 import { describe, expect, it, vi } from 'vitest';
 
+import type { SsoLockGateInfo } from '../../sso/organization-sso.repository';
 import { OrganizationMembershipsService } from '../organization-members.service';
 
 const assignedRole = {
@@ -14,7 +15,7 @@ const assignedRole = {
 
 function build(
   membership: object | null = { id: 'member-1', userId: 'target', assignedRole, user: { email: 'target@example.com' } },
-  ssoLockGate: { domain: string; enabled: boolean; rolesClaimName: string | null; roleMappingCount: number } | null = null,
+  ssoLockGate: SsoLockGateInfo | null = null,
 ) {
   const deleted = {
     id: 'member-1',
@@ -152,6 +153,7 @@ describe('OrganizationMembershipsService', () => {
   it("rejects a manual role edit when the member's role is managed by the organization's IdP role mapping", async () => {
     const { service, rbac, repo } = build(undefined, {
       domain: 'example.com',
+      exactDomain: false,
       enabled: true,
       rolesClaimName: 'roles',
       roleMappingCount: 1,
@@ -168,6 +170,7 @@ describe('OrganizationMembershipsService', () => {
   it('allows a manual role edit when SSO is enabled but role-mapping is not configured', async () => {
     const { service, rbac } = build(undefined, {
       domain: 'example.com',
+      exactDomain: false,
       enabled: true,
       rolesClaimName: null,
       roleMappingCount: 0,
@@ -181,6 +184,7 @@ describe('OrganizationMembershipsService', () => {
   it("allows a manual role edit when the member's email domain does not match the SSO provider's domain", async () => {
     const { service, rbac } = build(undefined, {
       domain: 'someoneelse.example',
+      exactDomain: false,
       enabled: true,
       rolesClaimName: 'roles',
       roleMappingCount: 1,
@@ -194,6 +198,7 @@ describe('OrganizationMembershipsService', () => {
   it("flags a member's roleLockedByIdp when their role is IdP-managed, per-member for a mixed page", async () => {
     const { service, repo, context } = build(undefined, {
       domain: 'example.com',
+      exactDomain: false,
       enabled: true,
       rolesClaimName: 'roles',
       roleMappingCount: 1,

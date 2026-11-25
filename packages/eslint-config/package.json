@@ -8,6 +8,7 @@
     "./base": "./base.js",
     "./nest-js": "./nest.js",
     "./plugin-frontend": "./plugin-frontend.js",
+    "./plugin-frontend-specimens": "./plugin-frontend-specimens.js",
     "./react": "./react.js",
     "./prettier-base": "./prettier-base.js"
   },

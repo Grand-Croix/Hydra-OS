@@ -153,7 +153,9 @@ describe('JobLogViewer', () => {
   it('reads an empty stream on a finished job as no retained log', () => {
     useJobLogTail.mockReturnValue(tail());
     renderViewer(false);
-    expect(screen.getByText('No log stream is retained for this job.')).toBeInTheDocument();
+    expect(
+      screen.getByText('No log stream is retained for this job. Job logs expire 30 days after their last line.'),
+    ).toBeInTheDocument();
     expect(screen.queryByText('Following live output')).not.toBeInTheDocument();
   });
 
@@ -200,7 +202,9 @@ describe('JobLogViewer', () => {
   it('reads a missing stream as no retained log', () => {
     useJobLogTail.mockReturnValue(tail({ isError: true, error: { status: 404 } }));
     renderViewer();
-    expect(screen.getByText('No log stream is retained for this job.')).toBeInTheDocument();
+    expect(
+      screen.getByText('No log stream is retained for this job. Job logs expire 30 days after their last line.'),
+    ).toBeInTheDocument();
   });
 
   it('does not open the stream without the job log gate', () => {

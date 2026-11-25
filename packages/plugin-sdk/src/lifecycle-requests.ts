@@ -1,10 +1,10 @@
-/** Host-provided token for requesting device lifecycle operations from a plugin; the host binds the core lifecycle engine, which owns gating, bridge dispatch, and billing compensation.
+/** Host-provided token for requesting device lifecycle operations from a plugin; the host binds the core lifecycle engine, which owns gating, zone controller dispatch, and billing compensation.
  * Trust boundary: an unrestricted cross-tenant surface — identity is not checked against the request context, so the plugin must gate callers (e.g. `PluginRequestContext.requireInstanceOperator()`). */
 export const PLUGIN_LIFECYCLE_REQUESTS = Symbol.for('@hydrahost/plugin-sdk/PLUGIN_LIFECYCLE_REQUESTS');
 
 // Mirrors Prisma `enum RequestSource` (`packages/database/prisma/models/deployment.prisma`).
 // Update both in the same commit when adding or renaming members.
-export type PluginRequestSource = 'UI' | 'API' | 'DEVICE' | 'ADMIN' | 'SYSTEM';
+export type PluginRequestSource = 'UI' | 'API' | 'DEVICE' | 'ADMIN' | 'SYSTEM' | 'DATABASE';
 
 /** Structural mirror of the host's provision disk layout — a convenience shape, not the enforcement
  * boundary: the host re-validates every request against its own Zod schemas (shell-injection hardening included). */
@@ -115,7 +115,7 @@ export interface PluginLifecycleJobRef {
 }
 
 /** Request-side lifecycle operations. Every method creates a `LifecycleJob`, runs the engine's
- * authorization gates, and dispatches the bridge saga; failures reject with the engine's own exceptions. */
+ * authorization gates, and dispatches the zone controller saga; failures reject with the engine's own exceptions. */
 export interface PluginLifecycleRequests {
   /** Provision a device. Creates the Reservation + Deployment before gating (identity is not checked — see the token's trust boundary). */
   requestProvision(input: PluginProvisionRequest): Promise<PluginLifecycleJobRef>;

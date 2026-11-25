@@ -5,6 +5,9 @@ import { Test } from '@nestjs/testing';
 import { RbacResolverService } from '@repo/auth/rbac';
 import { OrganizationMembershipRole } from '@repo/database';
 import { randomUUID } from 'crypto';
+import { OperatorAudienceService } from 'src/common/authz/operator-audience';
+import { DesignationOperatorPolicy } from 'src/common/authz/operator-policy';
+import { NoStaffPolicy } from 'src/common/authz/staff-policy';
 import { ContextService } from 'src/common/context/context.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { describe, expect, it, vi } from 'vitest';
@@ -99,6 +102,10 @@ async function makeGuard() {
       { provide: Reflector, useValue: reflector },
       { provide: ContextService, useValue: contextService },
       { provide: RbacResolverService, useValue: rbacResolver },
+      {
+        provide: OperatorAudienceService,
+        useValue: new OperatorAudienceService(new DesignationOperatorPolicy(), new NoStaffPolicy()),
+      },
       { provide: ConfigService, useValue: { get: vi.fn() } },
       { provide: `LoggerService${UnifiedIdentityGuard.name}`, useValue: logger },
     ],

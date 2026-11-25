@@ -123,7 +123,7 @@ describe('DeploymentPresenter', () => {
       const aggregate = createMockDeploymentAggregate({
         server: {
           device: {
-            networkType: 'NAT',
+            egressType: 'NAT',
             interfaces: [
               {
                 mgmtOnly: false,

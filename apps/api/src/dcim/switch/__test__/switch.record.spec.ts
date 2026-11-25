@@ -1,4 +1,4 @@
-import { NotFoundException } from '@nestjs/common';
+import { ConflictException, NotFoundException } from '@nestjs/common';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { DeviceRole, DeviceStatus, SwitchPowerStatus } from '@repo/database';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -33,7 +33,7 @@ describe('SwitchRecord', () => {
     description: null,
     role: DeviceRole.Switch,
     status: DeviceStatus.ACTIVE,
-    networkType: null,
+    egressType: null,
     architecture: null,
     uefiBoot: null,
     secureBootEnabled: null,
@@ -241,6 +241,38 @@ describe('SwitchRecord', () => {
 
       const call = mockDelegate.update.mock.calls[0][0];
       expect(call.data.nickname).toBeNull();
+    });
+
+    it('writes the shared device fields on the device row and returns the zone it was in', async () => {
+      mockDelegate.findFirst.mockResolvedValueOnce(fullSwitch).mockResolvedValueOnce(null);
+      mockDelegate.update.mockResolvedValue({ ...fullSwitch, name: 'PHX1-SW-2', systemSerial: 'SN-9' });
+
+      const { change } = await SwitchRecord.updateByDeviceId(deviceId, {
+        name: 'PHX1-SW-2',
+        systemSerial: 'SN-9',
+        assetTag: null,
+        status: DeviceStatus.MAINTENANCE,
+      });
+
+      const call = mockDelegate.update.mock.calls[0][0];
+      expect(call.data).toEqual({
+        name: 'PHX1-SW-2',
+        systemSerial: 'SN-9',
+        assetTag: null,
+        status: DeviceStatus.MAINTENANCE,
+      });
+      expect(change).toEqual({ deviceId, fields: ['name', 'systemSerial', 'status'], displayFields: [], previousZoneId: 'zone-1' });
+    });
+
+    it('refuses a serial another live device holds, before writing', async () => {
+      mockDelegate.findFirst
+        .mockResolvedValueOnce(fullSwitch)
+        .mockResolvedValueOnce({ systemSerial: 'SN-9', chassisSerial: null, assetTag: null });
+
+      await expect(SwitchRecord.updateByDeviceId(deviceId, { systemSerial: 'SN-9' })).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(mockDelegate.update).not.toHaveBeenCalled();
     });
 
     it('rejects when the caller lacks device:update', async () => {

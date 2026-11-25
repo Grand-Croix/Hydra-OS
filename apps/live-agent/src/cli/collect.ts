@@ -1,4 +1,4 @@
-import { operations } from '@repo/bridge-agent-protocol';
+import { operations } from '@repo/zctrl-agent-protocol';
 
 import { getErrorMessage } from '@repo/utils';
 import type { AgentConfig } from '../config';

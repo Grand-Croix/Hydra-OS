@@ -127,11 +127,11 @@ export function ZoneTelemetryDevicesCard({
           Device states
         </CardTitle>
         <CardDescription>
-          Collection state each device&apos;s bridge last reported. Unreachable and credentials rejected mean the BMC,
-          PDU or switch stopped answering or refused its credentials, and collection backs off until it recovers. A PDU
-          with SNMP v3 credentials that only answers v2c also shows credentials rejected, and a switch without SNMP
-          credentials shows no data. Pausing stops all collection for a device; it reaches the bridges within about two
-          minutes.
+          Collection state each device&apos;s zone controller last reported. Unreachable and credentials rejected mean
+          the BMC, PDU or switch stopped answering or refused its credentials, and collection backs off until it
+          recovers. A PDU with SNMP v3 credentials that only answers v2c also shows credentials rejected, and a switch
+          without SNMP credentials shows no data. Pausing stops all collection for a device; it reaches the zone
+          controllers within about two minutes.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

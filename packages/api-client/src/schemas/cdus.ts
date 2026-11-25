@@ -1,7 +1,7 @@
 import { Airflow, CduPowerStatus } from '@repo/database/enums';
 import { z } from 'zod';
 import { BooleanQueryParamSchema, INT4_MAX } from './common';
-import { DeviceCoreSchema, DeviceDescriptionUpdateSchema, DeviceListFiltersSchema } from './device-core';
+import { DeviceCoreSchema, DeviceCoreUpdateSchema, DeviceListFiltersSchema } from './device-core';
 import { PaginationQuerySchema, createPaginatedResponseSchema } from './pagination';
 import { zodEnumFromPrisma } from './prisma-enum';
 
@@ -30,9 +30,7 @@ export const CduSchema = z.object({
 });
 export type Cdu = z.infer<typeof CduSchema>;
 
-export const UpdateCduRequestSchema = z.object({
-  nickname: z.string().trim().min(1).nullable().optional().describe('Operator-supplied display nickname.'),
-  description: DeviceDescriptionUpdateSchema,
+export const UpdateCduRequestSchema = DeviceCoreUpdateSchema.extend({
   coolantType: z
     .string()
     .trim()

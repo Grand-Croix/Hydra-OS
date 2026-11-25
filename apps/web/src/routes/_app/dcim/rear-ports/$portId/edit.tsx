@@ -70,7 +70,7 @@ function EditRearPortPage() {
         name: formData.name,
         type: formData.type,
         positions: formData.positions,
-        description: formData.description || undefined,
+        description: formData.description || null,
       },
     });
     await queryClient.invalidateQueries({ queryKey: ['dcim-rear-ports'] });

@@ -117,7 +117,7 @@ brokkr login --api-key brk_...
 brokkr login -k
 
 # API key (environment variable, no login needed)
-BROKKR_API_KEY=brk_... brokkr deployments --json
+HYDRAOS_API_KEY=brk_... brokkr deployments --json
 ```
 
 Verify with `brokkr whoami`.
@@ -126,7 +126,7 @@ Verify with `brokkr whoami`.
 
 When making API requests, the CLI resolves credentials in this order:
 
-1. `BROKKR_API_KEY` environment variable
+1. `HYDRAOS_API_KEY` environment variable
 2. Session file API key (`session-{env}.json`)
 3. Session file cookie (`session-{env}.json`)
 4. Config file API key (`config.json` environment entry)
@@ -178,7 +178,7 @@ Session and org files are scoped per-environment and cleared by `brokkr logout`.
 
 | Variable                  | Effect                                                                                 |
 | ------------------------- | -------------------------------------------------------------------------------------- |
-| `BROKKR_API_KEY`          | Use this key for all requests; bypasses session and config files.                      |
+| `HYDRAOS_API_KEY`         | Use this key for all requests; bypasses session and config files.                      |
 | `BROKKR_DEFAULT_ENV`      | Sets the default active environment on first run (baked to `brokkr` for npm installs). |
 | `BROKKR_BRIDGE`           | `1` puts the CLI in bridge mode (browser bundle).                                      |
 | `BROKKR_SKIP_POSTINSTALL` | `1` disables the npm-install auto-completion step.                                     |
@@ -205,7 +205,7 @@ claude mcp add --scope project brokkr -- brokkr-mcp
 claude mcp list
 ```
 
-The MCP server shares auth state with the CLI. Either run `brokkr login` first, or set `BROKKR_API_KEY` in the shell or MCP client config. API-key auth is recommended — it needs no login flow and survives restarts.
+The MCP server shares auth state with the CLI. Either run `brokkr login` first, or set `HYDRAOS_API_KEY` in the shell or MCP client config. API-key auth is recommended — it needs no login flow and survives restarts.
 
 Tool registrations live in `src/mcp/tools/` (`deployments.ts`, `dcim.ts`, `org.ts`, `inventory.ts`, `account.ts`) and are wired up in `src/mcp/index.ts`.
 
@@ -213,7 +213,7 @@ Tool registrations live in `src/mcp/tools/` (`deployments.ts`, `dcim.ts`, `org.t
 
 `build:browser` produces `dist/brokkr-browser.mjs`, a single ESM bundle with every Node.js builtin replaced by browser shims (`src/shims/`). The web app loads it via the `@repo/cli/browser` subpath export and drives it through `runBrokkrCommand` in `src/browser-entry.ts`, which proxies stdout/stderr/stdin to an xterm terminal.
 
-The browser bundle hard-sets `BROKKR_BRIDGE=1`, so it always runs in bridge mode: auth comes from the browser's Better Auth session cookie, and the bridge transport forwards API calls as `fetch()` requests instead of going through the Node-only child-process bridge.
+The browser bundle hard-sets `BROKKR_BRIDGE=1`, so it always runs in bridge mode: auth comes from the browser's Better Auth session cookie, and the browser transport forwards API calls as `fetch()` requests instead of going through the Node-only child-process transport.
 
 The in-browser terminal is gated in production by a per-org feature flag — end users need the flag enabled on their org before the web terminal surfaces in the UI.
 
@@ -228,12 +228,18 @@ The full reference with every flag and JSON schema lives in [`LLM_CLI_REFERENCE.
 | Organizations                | `org select`, `org current`, `org members`, `org invitations`, `org api-keys`, `org webhooks`, `org billing`, `org settings`, plus `org invite`, `org create-api-key`, `org create-webhook`, `org update-settings`, `org set-default-payment`, … |
 | Account                      | `account profile`, `account ssh-keys` (and their mutation subcommands)                                                                                                                                                                           |
 | Deployments                  | `deployments` (list/detail), `deployments:power`, `deployments:rescue`, `deployments:lock`, `deployments:rename`, `deployments:deprovision`, `deployments:reprovision`, `deployments:create-project`, `deployments:delete-project`               |
-| DC management (`dcim` group) | `dcim datacenters`, `dcim devices`, `dcim decommissioned-devices`, `dcim bridges`, `dcim bridge-requests`, plus device mutations `dcim devices:provision`, `dcim devices:decommission`, `dcim devices:settings`, `dcim devices:listing`          |
+| DC management (`dcim` group) | `dcim datacenters`, `dcim devices`, `dcim decommissioned-devices`, `dcim zctrls`, plus device mutations `dcim devices:provision`, `dcim devices:decommission`, `dcim devices:settings`, `dcim devices:listing`                                   |
 | Inventory                    | `inventory`, `inventory:rent`                                                                                                                                                                                                                    |
 | Docs                         | `docs` (prints the full LLM reference)                                                                                                                                                                                                           |
 | Completion                   | `completion install`, `completion uninstall`, `completion script`                                                                                                                                                                                |
 
 Every list command accepts `--json`, `--page`, `--page-size`, `--sort`, `--search`, plus any command-specific `--filter-*` flags. Every detail command accepts `--json`.
+
+### Retired command names
+
+`brokkr dcim bridges` is now `brokkr dcim zctrls`: the platform calls that device a zone controller. The old name keeps working as an alias and prints one deprecation line to stderr. Stdout is byte-identical either way, so a script that parses `--json` needs no change. The MCP tools follow the same rule: `list_zctrls` is the canonical name and `list_bridges` stays registered with a description that starts with Deprecated.
+
+Upgrade the hub before you install this CLI release. `brokkr dcim zctrls`, its deprecated alias `brokkr dcim bridges`, and the MCP tools `list_zctrls` and `list_bridges` call `GET /api/v1/zctrls`. The detail command calls `GET /api/v1/zctrls/:zctrlId`. A hub older than this release serves only the `/api/v1/bridges` routes and answers `404` on the new paths.
 
 ## Project structure
 

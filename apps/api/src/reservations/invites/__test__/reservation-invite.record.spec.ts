@@ -199,6 +199,7 @@ describe('ReservationInviteRecord', () => {
       const tx = {
         reservationInvite: mockDelegate,
         serversInReservationInvite: { findFirst: vi.fn() },
+        server: { findMany: vi.fn() },
         $executeRaw: vi.fn(),
         $queryRaw: vi.fn(),
       };
@@ -216,13 +217,25 @@ describe('ReservationInviteRecord', () => {
         ActiveRecordRegistry.configureForTest(
           {
             reservationInvite: mockDelegate,
-            server: { findMany: vi.fn().mockResolvedValue([{ id: 'server-1', deviceId: 'device-1' }]) },
             $transaction: (run: (client: typeof tx) => Promise<unknown>) => run(tx),
           },
           () => ({ organizationId: supplierOrgId, permissions: new Set<string>() }),
         );
+        tx.server.findMany.mockResolvedValue([{ id: 'server-1', deviceId: 'device-1' }]);
         tx.serversInReservationInvite.findFirst.mockResolvedValue(null);
         tx.$queryRaw.mockResolvedValue([]);
+      });
+
+      it('resolves the server on the transaction client', async () => {
+        mockDelegate.create.mockResolvedValue({ id: 'invite-1' });
+
+        await ReservationInviteRecord.createInviteWithDeviceLinks(dto);
+
+        expect(tx.server.findMany).toHaveBeenCalledTimes(1);
+        expect(tx.server.findMany).toHaveBeenCalledWith({
+          where: { deviceId: { in: ['device-1'] } },
+          select: { id: true, deviceId: true },
+        });
       });
 
       it('refuses a server whose latest burn-in failed', async () => {
@@ -258,6 +271,7 @@ describe('ReservationInviteRecord', () => {
       const tx = {
         reservationInvite: mockDelegate,
         serversInReservationInvite: { findFirst: vi.fn(), findMany: vi.fn() },
+        server: { findMany: vi.fn() },
         $executeRaw: vi.fn(),
         $queryRaw: vi.fn(),
       };
@@ -265,27 +279,34 @@ describe('ReservationInviteRecord', () => {
         dateExpires: new Date('2099-01-01'),
         price: 1,
         billingFrequency: 'WEEKLY',
-        deviceIds: ['device-1', 'device-2'],
+        deviceIds: ['device-2'],
       } as unknown as Parameters<typeof ReservationInviteRecord.applyEditWithDeviceLinks>[1];
 
       beforeEach(() => {
         ActiveRecordRegistry.configureForTest(
           {
             reservationInvite: mockDelegate,
-            server: {
-              findMany: vi.fn().mockResolvedValue([
-                { id: 'server-1', deviceId: 'device-1' },
-                { id: 'server-2', deviceId: 'device-2' },
-              ]),
-            },
             $transaction: (run: (client: typeof tx) => Promise<unknown>) => run(tx),
           },
           () => ({ organizationId: supplierOrgId, permissions: new Set<string>() }),
         );
         mockDelegate.findUnique.mockResolvedValue(baseInvite);
+        tx.server.findMany.mockResolvedValue([{ id: 'server-2', deviceId: 'device-2' }]);
         tx.serversInReservationInvite.findFirst.mockResolvedValue(null);
         tx.serversInReservationInvite.findMany.mockResolvedValue([{ serverId: 'server-1' }]);
         tx.$queryRaw.mockResolvedValue([]);
+      });
+
+      it('resolves the server on the transaction client', async () => {
+        mockDelegate.update.mockResolvedValue({ id: 'invite-1' });
+
+        await ReservationInviteRecord.applyEditWithDeviceLinks('invite-1', dto);
+
+        expect(tx.server.findMany).toHaveBeenCalledTimes(1);
+        expect(tx.server.findMany).toHaveBeenCalledWith({
+          where: { deviceId: { in: ['device-2'] } },
+          select: { id: true, deviceId: true },
+        });
       });
 
       it('refuses moving the invite onto a server another invite claimed, ignoring itself', async () => {
@@ -300,7 +321,7 @@ describe('ReservationInviteRecord', () => {
         expect(mockDelegate.update).not.toHaveBeenCalled();
       });
 
-      it('refuses adding a server whose latest burn-in failed', async () => {
+      it('refuses moving to a server whose latest burn-in failed', async () => {
         tx.$queryRaw.mockResolvedValue([{ deviceId: 'device-2', testPassed: false }]);
 
         await expect(ReservationInviteRecord.applyEditWithDeviceLinks('invite-1', dto)).rejects.toThrow(
@@ -310,10 +331,12 @@ describe('ReservationInviteRecord', () => {
       });
 
       it('keeps editing an invite whose already-linked server later failed its burn-in', async () => {
-        tx.serversInReservationInvite.findMany.mockResolvedValue([{ serverId: 'server-1' }, { serverId: 'server-2' }]);
+        tx.server.findMany.mockResolvedValue([{ id: 'server-1', deviceId: 'device-1' }]);
         mockDelegate.update.mockResolvedValue({ id: 'invite-1' });
 
-        await expect(ReservationInviteRecord.applyEditWithDeviceLinks('invite-1', dto)).resolves.toEqual({
+        await expect(
+          ReservationInviteRecord.applyEditWithDeviceLinks('invite-1', { ...dto, deviceIds: ['device-1'] }),
+        ).resolves.toEqual({
           id: 'invite-1',
         });
         expect(tx.$queryRaw).not.toHaveBeenCalled();

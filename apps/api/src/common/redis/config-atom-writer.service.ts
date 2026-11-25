@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { isScannedConfigKey, zoneConfigGenerationKey } from '@repo/utils';
 import type Redis from 'ioredis';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
@@ -7,7 +8,7 @@ import { z } from 'zod';
 import { rawAtomEnvelopeSchema, type AtomEnvelope, type AtomEnvelopeFailed } from './atom-envelope.types';
 import { REDIS_CLIENT } from './redis.tokens';
 
-// GET→compare→SET runs server-side so writers can't race; ARGV[2]=written_at millis, ARGV[3]=ttl seconds (<=0 = none); returns 'STALE' when the existing valid envelope is same-or-newer.
+// GET→compare→SET runs server-side so writers can't race; ARGV[2]=written_at millis, ARGV[3]=ttl seconds (<=0 = none), KEYS[2]=optional generation counter; returns 'STALE' when the existing valid envelope is same-or-newer.
 const SET_ENVELOPED_LUA = `
 local existing = redis.call('GET', KEYS[1])
 if existing then
@@ -21,6 +22,7 @@ if tonumber(ARGV[3]) > 0 then
 else
   redis.call('SET', KEYS[1], ARGV[1])
 end
+if KEYS[2] then redis.call('INCR', KEYS[2]) end
 return 'OK'
 `;
 
@@ -55,6 +57,7 @@ export class ConfigAtomWriter {
   ) {}
 
   async setString(zoneId: string, unprefixedKey: string, value: string, ttlSeconds: number): Promise<void> {
+    this.assertNotScanned('setString', [unprefixedKey]);
     const key = this.prefix(zoneId, unprefixedKey);
     try {
       if (ttlSeconds > 0) {
@@ -71,8 +74,20 @@ export class ConfigAtomWriter {
 
   async delKey(zoneId: string, unprefixedKey: string): Promise<void> {
     const key = this.prefix(zoneId, unprefixedKey);
+    const generationKey = this.generationKeyFor(zoneId, unprefixedKey);
     try {
-      await this.redis.del(key);
+      if (generationKey === null) {
+        await this.redis.del(key);
+      } else {
+        const results = await this.redis.multi().del(key).incr(generationKey).exec();
+        if (results === null) {
+          throw new Error('transaction discarded');
+        }
+        const failed = results.find(([err]) => err !== null);
+        if (failed) {
+          throw failed[0];
+        }
+      }
     } catch (error) {
       throw new Error(`Failed to delete key (key=${key}): ${getErrorMessage(error)}`, { cause: error });
     }
@@ -80,6 +95,7 @@ export class ConfigAtomWriter {
   }
 
   async writeStringNx(zoneId: string, unprefixedKey: string, value: string, ttlSeconds: number): Promise<boolean> {
+    this.assertNotScanned('writeStringNx', [unprefixedKey]);
     const key = this.prefix(zoneId, unprefixedKey);
     try {
       const result = await this.redis.set(key, value, 'EX', ttlSeconds, 'NX');
@@ -108,7 +124,7 @@ export class ConfigAtomWriter {
       written_at: Date.now(),
       request_id: opts.request_id,
     };
-    return this.setEnveloped(key, envelope, ttlSeconds);
+    return this.setEnveloped(key, envelope, ttlSeconds, this.generationKeyFor(zoneId, unprefixedKey));
   }
 
   async writeAtomString(
@@ -125,7 +141,7 @@ export class ConfigAtomWriter {
       written_at: Date.now(),
       request_id: opts.request_id,
     };
-    return this.setEnveloped(key, envelope, ttlSeconds);
+    return this.setEnveloped(key, envelope, ttlSeconds, this.generationKeyFor(zoneId, unprefixedKey));
   }
 
   async writeAtomError(
@@ -142,7 +158,7 @@ export class ConfigAtomWriter {
       written_at: Date.now(),
       request_id: opts.request_id,
     };
-    return this.setEnveloped(key, envelope, ttlSeconds);
+    return this.setEnveloped(key, envelope, ttlSeconds, this.generationKeyFor(zoneId, unprefixedKey));
   }
 
   async readAtom<T>(zoneId: string, unprefixedKey: string, valueSchema: z.ZodSchema<T>): Promise<T | null> {
@@ -180,6 +196,10 @@ export class ConfigAtomWriter {
     zoneId: string,
     operations: Array<{ op: 'set' | 'del'; key: string; value?: string; ttl?: number }>,
   ): Promise<void> {
+    this.assertNotScanned(
+      'writeMulti',
+      operations.map((operation) => operation.key),
+    );
     if (operations.length === 0) return;
     const pipeline = this.redis.multi();
     for (const operation of operations) {
@@ -246,6 +266,7 @@ export class ConfigAtomWriter {
     ttlSeconds: number,
     options: { maxRetries?: number } = {},
   ): Promise<{ updated: true; attempts: number }> {
+    this.assertNotScanned('watchAndExecMulti', [unprefixedKey]);
     const maxRetries = options.maxRetries ?? 5;
     const key = this.prefix(zoneId, unprefixedKey);
     const conn = this.redis.duplicate();
@@ -277,6 +298,16 @@ export class ConfigAtomWriter {
         if (!revalidated.success) {
           await conn.unwatch();
           throw new Error(`Refusing to write malformed atom after mutation (key=${key}): ${revalidated.error.message}`);
+        }
+
+        try {
+          this.assertNotScanned(
+            'watchAndExecMulti',
+            extraOps.map((operation) => operation.key),
+          );
+        } catch (error) {
+          await conn.unwatch();
+          throw error;
         }
 
         const serialized = JSON.stringify(revalidated.data);
@@ -328,6 +359,7 @@ export class ConfigAtomWriter {
   }
 
   async deleteKeys(zoneId: string, unprefixedKeys: string[]): Promise<void> {
+    this.assertNotScanned('deleteKeys', unprefixedKeys);
     if (unprefixedKeys.length === 0) return;
     const prefixedKeys = unprefixedKeys.map((k) => this.prefix(zoneId, k));
     try {
@@ -340,6 +372,7 @@ export class ConfigAtomWriter {
 
   /** One EVAL, atomic across the keys: a key re-owned by another value (a pointer a new device claimed) is left alone. */
   async deleteKeysIfValue(zoneId: string, unprefixedKeys: string[], expectedValue: string): Promise<number> {
+    this.assertNotScanned('deleteKeysIfValue', unprefixedKeys);
     if (unprefixedKeys.length === 0) return 0;
     const prefixedKeys = unprefixedKeys.map((k) => this.prefix(zoneId, k));
     let result: unknown;
@@ -375,18 +408,20 @@ export class ConfigAtomWriter {
   }
 
   /** Plain SET would be racy — a later-landing writer can carry an EARLIER `written_at`, rolling the atom back in time; STALE propagates so losing writers skip derived side-effects. */
-  private async setEnveloped<T>(key: string, envelope: AtomEnvelope<T>, ttlSeconds: number): Promise<AtomWriteResult> {
+  private async setEnveloped<T>(
+    key: string,
+    envelope: AtomEnvelope<T>,
+    ttlSeconds: number,
+    generationKey: string | null,
+  ): Promise<AtomWriteResult> {
     const payload = JSON.stringify(envelope);
+    const args = [payload, String(envelope.written_at), String(ttlSeconds)];
     let result: unknown;
     try {
-      result = await this.redis.eval(
-        SET_ENVELOPED_LUA,
-        1,
-        key,
-        payload,
-        String(envelope.written_at),
-        String(ttlSeconds),
-      );
+      result =
+        generationKey === null
+          ? await this.redis.eval(SET_ENVELOPED_LUA, 1, key, ...args)
+          : await this.redis.eval(SET_ENVELOPED_LUA, 2, key, generationKey, ...args);
     } catch (error) {
       throw new Error(`Failed to write atom (key=${key}): ${getErrorMessage(error)}`, { cause: error });
     }
@@ -399,6 +434,20 @@ export class ConfigAtomWriter {
       `Wrote atom (key=${key}, status=${envelope.status}, bytes=${payload.length}, ttl=${ttlLabel}, request_id=${envelope.request_id ?? 'null'})`,
     );
     return { written: true };
+  }
+
+  private generationKeyFor(zoneId: string, unprefixedKey: string): string | null {
+    return isScannedConfigKey(unprefixedKey) ? zoneConfigGenerationKey(zoneId) : null;
+  }
+
+  // only writeAtom* and delKey carry the INCR; a scanned key through any other path would leave bridges on stale config
+  private assertNotScanned(method: string, unprefixedKeys: string[]): void {
+    const key = unprefixedKeys.find(isScannedConfigKey);
+    if (key !== undefined) {
+      throw new Error(
+        `${method} cannot write a scanned config key (key=${key}): use writeAtomJson or delKey so the zone config generation moves`,
+      );
+    }
   }
 
   private prefix(zoneId: string, unprefixedKey: string): string {

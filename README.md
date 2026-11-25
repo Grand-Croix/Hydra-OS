@@ -12,9 +12,9 @@ Brokkr is Hydra's bare-metal orchestration platform. This is a **Turborepo monor
 Brokkr is **hub-and-spoke**:
 
 - **Hub** (`apps/api`) — the customer-facing NestJS backend + React SPA. Owns the database, auth, billing, and the provisioning sagas. Enqueues work to zones over BullMQ (shared Redis).
-- **Spoke / bridge** (`apps/bridge`) — a NestJS gateway that runs in each zone, consumes `saga.run` jobs from the hub, and dispatches operations to devices over gRPC. (A line-for-line TypeScript port of the legacy Python `bridge-api`.)
-- **Device agent** (`apps/live-agent`, package `live-agent`) — runs on each device, holds a persistent gRPC session to its zone's bridges, and executes named operations.
-- **Shared protocol** (`packages/bridge-agent-protocol`) — the Zod schemas for every bridge↔agent operation; the single source of truth for request/response shapes.
+- **Spoke / zone controller** (`apps/zctrl`) — a NestJS gateway that runs in each zone, consumes `saga.run` jobs from the hub, and dispatches operations to devices over gRPC. It is a line-for-line TypeScript port of the legacy Python service.
+- **Device agent** (`apps/live-agent`, package `live-agent`) — runs on each device, holds a persistent gRPC session to its zone's zone controllers, and executes named operations.
+- **Shared protocol** (`packages/zctrl-agent-protocol`) — the Zod schemas for every zone controller↔agent operation; the single source of truth for request/response shapes.
 
 Results flow hub-ward through a shared `results:inbox` queue. See [`docs/architecture.md`](./docs/architecture.md) for diagrams (product topology, the local-dev stack, and the bring-up DAG), and [`docs/architecture/`](./docs/architecture/) for the deploy-side models of record (the pipeline, the sandbox, the preview and rc instances).
 
@@ -26,7 +26,7 @@ Results flow hub-ward through a shared `results:inbox` queue. See [`docs/archite
 .
 ├── apps/
 │   ├── api/             # NestJS backend (the hub) + serves the web SPA in prod
-│   ├── bridge/          # NestJS spoke gateway (Fastify) — zone-side, gRPC dispatch
+│   ├── zctrl/           # NestJS spoke gateway (Fastify) — zone-side, gRPC dispatch
 │   ├── live-agent/      # Device-side agent (package name: live-agent)
 │   ├── cli/             # Brokkr CLI (interactive TUI + one-shot --json commands)
 │   ├── web/             # Main React SPA (Vite, TanStack Router/Query, shadcn/ui)
@@ -37,7 +37,7 @@ Results flow hub-ward through a shared `results:inbox` queue. See [`docs/archite
 │   ├── active-record/   # Tenant-scoped active-record pattern over Prisma
 │   ├── api-client/      # Type-safe API client (ts-rest contracts + client)
 │   ├── auth/            # Better Auth configuration
-│   ├── bridge-agent-protocol/  # Shared Zod schemas for bridge↔agent gRPC envelopes
+│   ├── zctrl-agent-protocol/  # Shared Zod schemas for zone controller↔agent gRPC envelopes
 │   ├── crypto/          # Crypto primitives (authenticated DH, AEAD/AAD helpers)
 │   ├── database/        # Prisma client + schema (multi-file)
 │   ├── ipam/            # IP address management models
@@ -76,7 +76,7 @@ The flow: **run the bootstrap once → your shell auto-loads the toolchain → `
 
 ### From scratch (a fresh machine)
 
-One command does everything below — verify the host, install `git`, Nix, direnv, devenv and the virt stack, clone the repo into `./boss`, and bring the whole stack up:
+One command does everything below — verify the host, install `git`, Nix, direnv, devenv and the virt stack, clone the repo into `./hydra-os`, and bring the whole stack up:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Hydra-Host/Hydra-OS/master/install.sh | sh
@@ -92,7 +92,7 @@ Tune it with environment variables (or flags, via `| sh -s -- --no-up`):
 | ----------------- | ---------- | -------------------------------------------- | ---------------------------------- |
 | `BROKKR_REPO_URL` | `--repo`   | `https://github.com/Hydra-Host/Hydra-OS.git` | Clone a fork or another remote     |
 | `BROKKR_REPO_REF` | `--ref`    | the default branch                           | Clone a branch or tag              |
-| `BROKKR_DIR`      | `--dir`    | `./boss`                                     | Clone somewhere else               |
+| `BROKKR_DIR`      | `--dir`    | `./hydra-os`                                 | Clone somewhere else               |
 | `BROKKR_NO_UP=1`  | `--no-up`  | unset                                        | Stop once the environment is ready |
 | `BROKKR_YES=1`    | `--yes`    | unset                                        | Never prompt (unattended)          |
 | `BROKKR_LOG`      | `--log`    | `~/.local/state/brokkr-local/logs/`          | Write the run log somewhere else   |
@@ -159,7 +159,7 @@ task up
 | http://localhost:5173             | Hub web (customer SPA)                                    |
 | http://localhost:3000             | Hub API                                                   |
 | http://localhost:3000/api/swagger | Hub OpenAPI docs (ReDoc at `/api/redoc`)                  |
-| :8000 · :9082                     | Spoke (bridge) HTTP · gRPC                                |
+| :8000 · :9082                     | Spoke (zone controller) HTTP · gRPC                       |
 | :5432 · :6379 · :8888             | Postgres · Redis · nginx OS-layer cache                   |
 
 Ports are declared once in `devenv/modules/ports.nix`. By default the control-center web and API bind `127.0.0.1`, so nothing off this box reaches them. The hub API, the admin API, the spoke and the nginx cache bind every interface in every mode. To reach the control center from another device, read [Reaching the stack from another device](#reaching-the-stack-from-another-device) first. Open **http://localhost:5175** and drive everything — process supervision, fleet power/console, the e2e test suite — from the UI. The cockpit is mobile-responsive.
@@ -255,12 +255,12 @@ When you just want the app processes against datastores you already have running
 
 ```bash
 pnpm dev                         # hub api + web (ports 3000 / 5173)
-pnpm --filter bridge dev         # the spoke gateway (watch)
+pnpm --filter zctrl dev          # the spoke gateway (watch)
 pnpm --filter live-agent dev     # the device agent (watch)
 pnpm brokkr <command>            # run the CLI (tsx apps/cli/src/index.ts)
 ```
 
-`pnpm dev` does **not** start the bridge or live-agent — run those per-filter.
+`pnpm dev` does **not** start the zone controller or live-agent — run those per-filter.
 
 ### Database
 
@@ -375,6 +375,7 @@ const { data: session } = useSession();
 ```bash
 BETTER_AUTH_SECRET="your-secret-key-min-32-chars"   # openssl rand -base64 32
 BASE_URL="http://localhost:3000"                    # the hub's public origin (CORS + auth origin)
+WEB_BASE_URL="http://localhost:5173"                # the Vite origin of a direct `pnpm dev` run, so the hub trusts it too
 ```
 
 Organizations can additionally enable OIDC single sign-on against their own identity provider (Okta, Entra, Google, authentik, ...). Owners configure it under Organization settings → SSO — enabling SSO is a data operation, no redeploy. See [`docs/sso.md`](./docs/sso.md).
@@ -409,7 +410,7 @@ cd apps/api && npx vitest run src/path/to/file.spec.ts   # a single file
 ```
 
 - Unit tests live beside source as `*.spec.ts` / `*.test.ts`.
-- The bridge has a composition-root integration suite (`pnpm --filter bridge test:integration`).
+- The zone controller has a composition-root integration suite (`pnpm --filter zctrl test:integration`).
 - **Type errors don't surface in `pnpm dev`** (the API runs under SWC with type-checking off). Always run `pnpm typecheck` before committing.
 
 ## Adding shadcn/ui components
@@ -443,7 +444,7 @@ via [SECURITY.md](./SECURITY.md) — do not open a public issue for vulnerabilit
 ## Tech stack
 
 - **Runtime / tooling**: Node.js ≥ 18, pnpm workspaces, Turborepo, devenv/Nix for local-dev
-- **Backend**: NestJS 11 — hub on Express, spoke (bridge) on Fastify
+- **Backend**: NestJS 11 — hub on Express, spoke (zone controller) on Fastify
 - **Frontend**: React 19, TanStack Router + Query, Vite 7, Tailwind CSS v4, shadcn/ui
 - **Inter-service**: BullMQ over Redis (hub↔spoke), gRPC (spoke↔agent), Zod-validated envelopes
 - **API client**: ts-rest with Zod validation and `@ts-rest/react-query`

@@ -5,8 +5,8 @@
 // writeFstab, installGrub, etc.) exist so the compound handler can orchestrate
 // in-process and tests can drive individual steps.
 //
-// Phone-home credential encryption stays on the bridge side of the trust
-// boundary. Image pulls are device-initiated — no archive bytes flow through
+// Phone-home credential encryption stays on the zone controller side of the
+// trust boundary. Image pulls are device-initiated — no archive bytes flow
 // the gRPC stream.
 
 syntax = "proto3";
@@ -26,7 +26,7 @@ enum DeployArchitecture {
 
 // Tarball compression algorithm. Wire integers stable: 1=gzip, 2=zstd.
 // Names align with what the hub sends in lifecycle_data.os_layers[*].compression
-// so bridge passes the value through without translation.
+// so the zone controller passes the value through without translation.
 enum DeployCompression {
   DEPLOY_COMPRESSION_UNSPECIFIED = 0;
   DEPLOY_COMPRESSION_GZIP = 1;
@@ -37,9 +37,10 @@ enum DeployCompression {
 // Reusable messages
 // ---------------------------------------------------------------------------
 
-// One entry for the LUKS rekey/unlock/lock scripts. Matches the fields
-// referenced by luks-*.sh.j2 templates: device, mapper, mountpoint, fs_type,
-// label. Bridge builds this list from CurtinService's encrypted_volumes +
+// One entry for the LUKS rekey/unlock/lock scripts. Matches the fields the
+// luks-*.sh.j2 templates reference: device, mapper, mountpoint, fs_type,
+// label. The zone controller builds this list from CurtinService's
+// encrypted_volumes +
 // prepareStorage's preserved_encrypted_volumes.
 message DeployEncryptedVolumeConfig {
   // Leaf LUKS device path, e.g. /dev/nvme0n1p3 or /dev/md0.
@@ -71,9 +72,9 @@ message DeployImageSource {
 
 message DeployImageSourceHttps {
   // Fully-qualified URL for the tarball. Content-addressed:
-  // {OS_LAYER_URL}/sha256:<hash>. Typically a per-bridge nginx caching proxy
-  // in front of the upstream blob origin (see brokkr-host-manager nginx.conf
-  // for cache config). Runtime constraint: must be https:// or http:// scheme.
+  // {OS_LAYER_URL}/sha256:<hash>. Typically a per zone controller nginx
+  // caching proxy in front of the upstream blob origin. Runtime constraint:
+  // must be https:// or http:// scheme.
   string url = 1;
 
   // Tarball compression; selects between `tar -z` and `tar --zstd`.
@@ -86,14 +87,14 @@ message DeployImageSourceHttps {
 }
 
 // Optional customization overlay set applied after the base image restore.
-// Bridge pre-resolves URLs + stack positions from the hub-provided os_layers
-// list; agent applies the already-sorted list in order.
+// The zone controller pre-resolves URLs + stack positions from the hub's
+// os_layers list; agent applies the already-sorted list in order.
 message DeployCustomizations {
   DeployCustomizationsHttps https = 1;
 }
 
 message DeployCustomizationsHttps {
-  // Ordered list of customization layers (bridge-sorted by stack_position).
+  // Ordered list of customization layers (sorted by stack_position).
   repeated DeployHttpsLayer layers = 1;
 }
 
@@ -121,8 +122,8 @@ message DeployHttpsLayer {
 // ---------------------------------------------------------------------------
 // Typed render-vars messages (agent-side rendering)
 //
-// The bridge ships typed variables for these; the agent renders the 9
-// lifecycle templates locally via nunjucks. Output verified byte-identical
+// The zone controller ships typed variables for these; the agent renders the
+// 9 lifecycle templates locally via nunjucks. Output verified byte-identical
 // to the pre-migration Jinja2 rendering across 19 branch-covering test
 // vectors AND against captured production fixtures from a live device
 // before the cutover (lc-test cloud.cfg / meta-data / grub).
@@ -135,7 +136,8 @@ message DeployHttpsLayer {
 // device-tokens service (DEPLOYMENT_OS context).
 message DeployPhoneHomeCreds {
   // Retired Vault-Transit cipher/signature pair. Reserved so a skewed
-  // bridge/agent pair fails loudly instead of misreading the new token.
+  // zone controller/agent pair fails loudly instead of misreading the new
+  // token.
   reserved 1, 2;
   reserved "cipher", "signature";
 
@@ -147,8 +149,9 @@ message DeployPhoneHomeCreds {
 }
 
 // Serial console configuration for grub.cfg's serial console block.
-// Bridge resolves from the hub-rendered device atom's serial_port field. Only
-// `recommended` is consumed by templates today; room to grow if needed.
+// The zone controller resolves it from the hub-rendered device atom's
+// serial_port field. Only `recommended` is consumed by templates today; room
+// to grow if needed.
 message DeploySerialPorts {
   // Recommended serial port, e.g. "ttyS1". Drives:
   //   - GRUB_CMDLINE_LINUX: console=ttyS1,115200n8 earlyprintk= earlycon=
@@ -158,7 +161,8 @@ message DeploySerialPorts {
 }
 
 // Inputs for cloud-init renderer: produces 6 files under target_path.
-// Maps to bridge/assets/lifecycle/cloud-init-*.j2 + cloud.cfg.j2.
+// Maps to the cloud-init-*.j2 and cloud.cfg.j2 templates that the zone
+// controller rendered before the agent-side rendering migration.
 //
 // Field mapping (template -> field):
 //   cloud-init-meta-data.j2:       device_id
@@ -171,8 +175,9 @@ message DeploySerialPorts {
 //   phone-home-creds.json sidecar: phone_home_creds (serialized to JSON on
 //                                  the agent side)
 message DeployCloudInitVars {
-  // Bridge-side device id used as cloud-init's `instance-id`. String-typed
-  // for forward-compat with the planned UUID transition; bridge today
+  // Zone controller-side device id used as cloud-init's `instance-id`.
+  // String-typed for forward-compat with the planned UUID transition; the
+  // zone controller today
   // stringifies its int device id (capture: `instance-id: 452`). Renderer
   // emits verbatim; output is byte-identical to today.
   string device_id = 1;
@@ -186,9 +191,9 @@ message DeployCloudInitVars {
   // user-data template emits `lock_passwd: true` (no password login).
   optional string password_hash = 3;
 
-  // Pre-rendered netplan YAML body. Bridge resolves from the Redis netplan
-  // tier or the hub render-config fallback (see _apply_netplan_resolution
-  // in DeviceService). Agent writes verbatim to
+  // Pre-rendered netplan YAML body. The zone controller resolves it from the
+  // Redis netplan tier or the hub render-config fallback (see
+  // _apply_netplan_resolution in DeviceService). Agent writes verbatim to
   // /var/lib/cloud/seed/nocloud/network-config.
   string netplan_yaml = 4;
 
@@ -197,7 +202,8 @@ message DeployCloudInitVars {
 
   // Optional operator-supplied cloud-init override as YAML. When set, the
   // agent's renderUserData merges this dict into the rendered user-data
-  // before writing -- mirrors the bridge's prior custom_user_data merge
+  // before writing -- mirrors the zone controller's prior custom_user_data
+  // merge
   // in cloud_init_payload._render_user_data. `bootcmd` is union-merged
   // (existing entries kept, new entries appended in declaration order);
   // every other top-level key is overwritten by the custom dict.
@@ -253,26 +259,28 @@ message DeployGrubVars {
 
 // Inputs for RoCE east-west fabric configuration. The bundled .service
 // and .sh assets live on the agent (no engine needed -- they're static
-// byte payloads). Bridge provides the enable flag and DOCA URL.
+// byte payloads). The zone controller provides the enable flag and DOCA URL.
 //
 // When enabled=true, agent's cloud-init renderer emits the
 // etc/cloud/cloud.cfg.d/02-brokkr-roce.cfg fragment with:
 //   write_files:
 //     - /etc/apt/preferences.d/doca-pin (static)
-//     - /etc/systemd/system/hydra-roce-qos.service (bundled)
 //   runcmd (DOCA repo + install, enable --now of the units). The seed
 //   user-data's runcmd replaces it on the provisioning boot, so it does not
 //   run there.
-// The PCIe ACS-disable and RoCE ECMP units are not part of this fragment:
-// applyRoceChrootConfig installs and enables them (with the ECMP script and
-// networkd drop-in) under DeployDeployOsInput.roce_iommu.
+// The PCIe ACS-disable, RoCE ECMP and RoCE QoS units are not part of this
+// fragment: applyRoceChrootConfig installs and enables them (with the ECMP
+// and QoS scripts and the networkd drop-in) under
+// DeployDeployOsInput.roce_iommu.
 message DeployRoceVars {
   // Drives the RoCE cloud-init fragment above. Derived from
-  // Zone.eastWestNetworkType == ROCE, but the bridge clears it when the DOCA
+  // Zone.eastWestNetworkType == ROCE, but the zone controller clears it when
+  // the DOCA
   // repo lookup fails (roce_iommu stays set).
   bool enabled = 1;
 
-  // Bridge-resolved DOCA APT repository URL for this device's OS + arch.
+  // Zone controller-resolved DOCA APT repository URL for this device's OS +
+  // arch.
   // Computed via get_doca_repo_url(os_codename, curtin_arch). Empty
   // string when enabled=false. Format example:
   //   https://linux.mellanox.com/public/repo/doca/3.0.0/ubuntu24.04/amd64
@@ -283,7 +291,7 @@ message DeployRoceVars {
 // 03-brokkr-infiniband.cfg cloud.cfg.d fragment (write_files only).
 message DeployInfinibandVars {
   // False unless the zone's east-west fabric type is infiniband and
-  // node_desc passes bridge-side validation.
+  // node_desc passes zone controller-side validation.
   bool enabled = 1;
 
   // Written to /sys/class/infiniband/<dev>/node_desc as "<node_desc> <dev>". Empty when disabled.
@@ -391,13 +399,13 @@ message DeployConfigureMdadmOutput {
 }
 
 // deploy.writeFstab -- write /etc/fstab under target_path. Content is already
-// cleaned/deduped on the bridge (EFI mount normalization lives in bridge-side
-// rendering, not the agent).
+// cleaned and deduped on the zone controller (EFI mount normalization lives
+// on the zone controller side, not in the agent).
 message DeployWriteFstabInput {
   // Runtime constraint: must match ^/(target|mnt)(/.*)?$.
   string target_path = 1;
 
-  // Full /etc/fstab body, rendered on the bridge.
+  // Full /etc/fstab body, rendered on the zone controller.
   string content = 2;
 }
 
@@ -424,9 +432,9 @@ message DeployWriteCrypttabOutput {
 // deploy.installLuksScripts -- install three executables (rekey, unlock, lock)
 // into /usr/local/bin under target_path, chmod 755. Script-injection hardening:
 // the agent owns the fixed luks-{rekey,unlock,lock} templates and renders them
-// itself from these validated PARAMETERS. Script bodies are never accepted from
-// the bridge, so a compromised bridge cannot plant arbitrary executable code in
-// the LUKS/crypto path.
+// itself from these validated PARAMETERS. Script bodies are never accepted
+// from the zone controller, so a compromised zone controller cannot plant
+// arbitrary executable code in the LUKS/crypto path.
 message DeployInstallLuksScriptsInput {
   // Runtime constraint: must match ^/(target|mnt)(/.*)?$.
   string target_path = 1;
@@ -454,9 +462,9 @@ message DeployInstallLuksScriptsOutput {
 // optional purge_ttys sed, update-grub, final grub-install. For Legacy:
 // per-disk grub-install against grub_disks, then defaults + update-grub.
 //
-// Everything runs inside the chroot at target_path. Bridge renders both the
-// grub defaults content and (for UEFI) the fallback_cfg; agent never reaches
-// for template data.
+// Everything runs inside the chroot at target_path. The zone controller
+// renders both the grub defaults content and (for UEFI) the fallback_cfg;
+// agent never reaches for template data.
 //
 // Cross-field constraints (runtime-enforced by handler):
 // - When uefi=true, config.fallback_cfg should be set.
@@ -479,7 +487,7 @@ message DeployInstallGrubInput {
 
   // Field 6 (DeployGrubConfig config) was inlined into 7-9 during the
   // agent-side rendering migration. The agent now renders the strings
-  // locally; the bridge no longer ships them as a nested message.
+  // locally; the zone controller no longer ships them as a nested message.
   reserved 6;
   reserved "config";
 
@@ -527,9 +535,10 @@ message DeployFinalizeEfiOutput {
 // the phone-home script. Creates parent dirs as needed.
 //
 // SEC-deploy: the phone-home script and creds sidecar are NOT
-// accepted as bodies from the bridge. The agent owns their templates
+// accepted as bodies from the zone controller. The agent owns their templates
 // (render/cloudinit.ts) and renders them from the validated device_id +
-// phone_home_creds parameters, so a compromised bridge cannot plant arbitrary
+// phone_home_creds parameters, so a compromised zone controller cannot plant
+// arbitrary
 // per-boot executable content or creds. Mirrors the LUKS pattern.
 message DeployWriteCloudInitFilesInput {
   // Runtime constraint: must match ^/(target|mnt)(/.*)?$.
@@ -537,14 +546,16 @@ message DeployWriteCloudInitFilesInput {
 
   // Field 2 (DeployCloudInitPayload payload) was inlined into 3-6 during
   // the agent-side rendering migration. The agent now renders the
-  // strings locally via render/cloudinit.ts; the bridge no longer ships
+  // strings locally via render/cloudinit.ts; the zone controller no longer
+  // ships
   // them as a nested message.
   reserved 2;
   reserved "payload";
 
   // Fields 7-8 (phone_home_script, phone_home_creds_json) carried the
-  // bridge-rendered script + creds BODIES. Removed: bodies are
-  // never accepted from the bridge; the agent renders them from the typed
+  // zone controller-rendered script + creds BODIES. Removed: bodies are
+  // never accepted from the zone controller; the agent renders them from the
+  // typed
   // device_id + phone_home_creds below. Reserved so a skewed pair fails loudly.
   reserved 7, 8;
   reserved "phone_home_script", "phone_home_creds_json";
@@ -636,11 +647,12 @@ message DeployPowerCycleCleanupOutput {
 //   Post-chroot:
 //    13. powerCycleCleanup
 //
-// The bridge's force_boot_device (still SSH -> efibootmgr until Phase 4)
-// runs on the bridge after this compound returns. See P3-D8.
+// The zone controller's force_boot_device (still SSH -> efibootmgr until
+// Phase 4) runs on the zone controller after this compound returns. See P3-D8.
 //
 // Timeout budget: 30 minutes. Progress emitted at each numbered step boundary
-// via work.progress envelopes so the bridge can relay coarse status to job
+// via work.progress envelopes so the zone controller can relay coarse status
+// to job
 // logs.
 //
 // Cross-field constraints (runtime-enforced by handler):
@@ -688,7 +700,7 @@ message DeployDeployOsInput {
   // device has no LUKS.
   repeated DeployEncryptedVolumeConfig encrypted_volumes = 11;
 
-  // Fields 12-14 carried the bridge-rendered string payloads
+  // Fields 12-14 carried the zone controller-rendered string payloads
   // (luks_scripts, grub, cloud_init). Removed in the agent-side
   // rendering migration; the agent now renders these locally from the
   // typed-vars fields 16-19 below. Numbers reserved so they can never
@@ -719,8 +731,8 @@ message DeployDeployOsInput {
   bool luks_already_keyed = 18;
 
   // RoCE east-west fabric configuration. Static .service + .sh assets are
-  // bundled on the agent side; bridge ships only the enable flag plus the
-  // bridge-resolved DOCA repo URL.
+  // bundled on the agent side; the zone controller ships only the enable flag
+  // plus the zone controller-resolved DOCA repo URL.
   DeployRoceVars roce = 19;
 
   // Newly-provisioned encrypted volumes the rekey script may luksFormat.
@@ -728,7 +740,8 @@ message DeployDeployOsInput {
   // reformats preserved data.
   repeated DeployEncryptedVolumeConfig rekey_volumes = 20;
 
-  // Optional so payloads from bridges predating the field validate as disabled.
+  // Optional so payloads from zone controllers predating the field validate
+  // as disabled.
   optional DeployInfinibandVars infiniband = 21;
 }
 

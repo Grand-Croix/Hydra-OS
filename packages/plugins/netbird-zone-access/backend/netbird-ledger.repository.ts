@@ -1,10 +1,13 @@
 import { PLUGIN_PRISMA_CLIENT, type PluginDb } from '@hydrahost/plugin-sdk';
 import { Inject, Injectable } from '@nestjs/common';
+import { z } from 'zod';
 
 import { type LedgerKind, LedgerListResponseSchema, type LedgerRow, LedgerRowSchema } from '../schemas';
 
 const SELECT_COLUMNS =
   'id, zone_id AS "zoneId", kind, external_id AS "externalId", created_at AS "createdAt", updated_at AS "updatedAt"';
+
+const ZoneIdRowsSchema = z.array(z.object({ zoneId: z.string().uuid() }));
 
 @Injectable()
 export class LedgerRepository {
@@ -25,6 +28,22 @@ export class LedgerRepository {
       zoneId,
     );
     return LedgerListResponseSchema.parse(rows);
+  }
+
+  async listByKind(kind: LedgerKind): Promise<LedgerRow[]> {
+    const rows = await this.db.$queryRawUnsafe<unknown[]>(
+      `SELECT ${SELECT_COLUMNS} FROM plugin_netbird_zone_access.external_id_ledger WHERE kind = $1 ORDER BY zone_id`,
+      kind,
+    );
+    return LedgerListResponseSchema.parse(rows);
+  }
+
+  async listZoneIds(kinds: readonly LedgerKind[]): Promise<string[]> {
+    const rows = await this.db.$queryRawUnsafe<unknown[]>(
+      'SELECT DISTINCT zone_id AS "zoneId" FROM plugin_netbird_zone_access.external_id_ledger WHERE kind = ANY($1::text[]) ORDER BY 1',
+      kinds,
+    );
+    return ZoneIdRowsSchema.parse(rows).map((row) => row.zoneId);
   }
 
   async upsert(zoneId: string, kind: LedgerKind, externalId: string): Promise<LedgerRow> {

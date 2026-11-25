@@ -6,7 +6,7 @@
 # seal the admin/admin loopback BMC creds into the DB (device-context is fail-closed post-cutover,
 # so without a keyed hub + enrollment, BMC/power/SOL ops have no creds to dispatch). Empty leaves
 # it DORMANT (hub /enroll returns 503; every bridge stays in the pre-S1 plaintext path with no
-# BROKKR_HUB_URL), matching prod where this module is never imported and BROKKR_HUB_PRIVATE_KEY is
+# BROKKR_HUB_URL), matching prod where this module is never imported and HYDRAOS_HUB_PRIVATE_KEY is
 # unset.
 #
 # OVERRIDING: the keys are plain option defaults, so devenv.local.nix (gitignored, auto-imported)
@@ -30,13 +30,13 @@
       # the hub so the sim self-enrolls and the admin/admin loopback BMC creds seal into the DB; it
       # protects nothing of value (admin/admin against ipmi_sim/sushy on host loopback). Committed
       # deliberately. Inert outside local dev: prod/stg/dev deployments never import this devenv
-      # module, so their hub's BROKKR_HUB_PRIVATE_KEY stays unset (dormant). A devenv.local.nix config
+      # module, so their hub's HYDRAOS_HUB_PRIVATE_KEY stays unset (dormant). A devenv.local.nix config
       # assignment overrides this default to "" (dormant) or another key. Its derived hub_pub is
       # 306d628de48ea331b993774cd9cd40f64915b750c657b93ae503cb2a7d6a8c7f — cross-check it against the
       # hub boot log ("Hub crypto loaded; hub_pub=<hex>") to confirm the committed key loaded.
       default = "CLgn641z7sEoBORwcShY+RdjAUnrluM/y+dzOa3oEko=";
       description = ''
-        Hub private key (base64) → the hub's BROKKR_HUB_PRIVATE_KEY, and the master switch for the
+        Hub private key (base64) → the hub's HYDRAOS_HUB_PRIVATE_KEY, and the master switch for the
         whole subsystem. Defaults to a committed NON-SECRET local-dev key so a fresh
         offline `task up` keys the hub and the sim self-enrolls. Set to "" to go dormant (hub /enroll
         returns 503; every bridge stays in the pre-S1 plaintext path with no BROKKR_HUB_URL). One key

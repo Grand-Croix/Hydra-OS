@@ -353,6 +353,10 @@ export const ScenarioRunModeSchema = z
 export const ScenarioRunStatusSchema = z
   .enum(['running', 'stopped', 'passed', 'failed', 'cancelled'])
   .describe('stopped = verify found a difference and the run waits for "Run steps anyway" or a cancel');
+export const ScenarioLastResultSchema = ScenarioRunStatusSchema.extract(['passed', 'failed', 'cancelled']).describe(
+  'How a finished run ended',
+);
+export type ScenarioLastResult = z.infer<typeof ScenarioLastResultSchema>;
 
 export const LayerChangeSchema = z.object({
   layer: BaselineLayerIdSchema,
@@ -445,7 +449,9 @@ export const ScenarioLibraryEntrySchema = z.object({
   requires: ScenarioRequiresSchema.describe('What the bundle needs'),
   params: ParamsDocSchema.describe('The bundle parameter schema'),
   disabledReason: z.string().nullable().describe('Why the bundle cannot run yet; null when it can'),
-  lastResult: ResultStatusSchema.nullable().describe('Outcome of the newest run of this bundle; null before the first'),
+  lastResult: ScenarioLastResultSchema.nullable().describe(
+    'Outcome of the newest run of this bundle; null before the first',
+  ),
 });
 export type ScenarioLibraryEntry = z.infer<typeof ScenarioLibraryEntrySchema>;
 

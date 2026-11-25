@@ -1,0 +1,8 @@
+{
+  "//": "Subpath redirector so `@repo/agent-channel-client/config` resolves under classic `node` moduleResolution (Nest apps), which ignores the package `exports` map. Test-only consumers; the module is source-exported like the rest of this package.",
+  "name": "@repo/agent-channel-client-config",
+  "license": "Apache-2.0",
+  "private": true,
+  "main": "../src/config.ts",
+  "types": "../src/config.ts"
+}

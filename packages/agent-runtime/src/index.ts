@@ -38,6 +38,7 @@ export {
 export * from './exec';
 export * from './fs-utils';
 export {
+  AGENT_TELEMETRY_SHUTDOWN_TIMEOUT_MS,
   extractDispatchContext,
   initAgentTelemetry,
   shutdownAgentTelemetry,

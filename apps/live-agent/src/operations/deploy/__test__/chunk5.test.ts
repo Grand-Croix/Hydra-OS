@@ -1,4 +1,4 @@
-import { getOperation } from '@repo/bridge-agent-protocol';
+import { getOperation } from '@repo/zctrl-agent-protocol';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

@@ -85,11 +85,11 @@ describe('LifecycleProgressCard', () => {
   it('lists the scope it was given and opens the newest job without any log pane', async () => {
     listJobs.mockResolvedValue(pageOf([summary(NEWER_ID), summary(OLDER_ID)]));
     jobEvents.mockResolvedValue(events);
-    renderCard({ description: 'Steps the bridge ran for this attempt.' });
+    renderCard({ description: 'Steps the zone controller ran for this attempt.' });
 
     expect(await screen.findByText('power_off')).toBeInTheDocument();
     expect(screen.getByText('Enrich attempts')).toBeInTheDocument();
-    expect(screen.getByText('Steps the bridge ran for this attempt.')).toBeInTheDocument();
+    expect(screen.getByText('Steps the zone controller ran for this attempt.')).toBeInTheDocument();
     expect(listJobs).toHaveBeenCalledWith({ zoneId: ZONE_ID }, { page: 1, pageSize: 20 });
     expect(jobEvents).toHaveBeenCalledWith(NEWER_ID);
     expect(screen.getByRole('combobox')).toHaveValue(NEWER_ID);

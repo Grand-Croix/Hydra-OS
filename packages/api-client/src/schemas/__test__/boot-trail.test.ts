@@ -1,6 +1,6 @@
 import { LIVE_OS_SOURCES } from '@repo/utils';
 import { describe, expect, it } from 'vitest';
-import { DeviceBootReadinessSchema, ZoneBootReadinessSchema, ZoneBridgeDhcpHealthSchema } from '../boot-readiness';
+import { DeviceBootReadinessSchema, ZoneBootReadinessSchema, ZoneControllerDhcpHealthSchema } from '../boot-readiness';
 import {
   BootHandoffSchema,
   BootTrailSchema,
@@ -29,8 +29,8 @@ const trail = {
   handoff: EMPTY_BOOT_HANDOFF,
 };
 
-const bridgeWithDhcp = {
-  instanceId: 'bridge-b',
+const zctrlWithDhcp = {
+  instanceId: 'zctrl-b',
   online: true,
   isLeader: false,
   dhcp: { isLeader: false, hydrated: true, answering: false, pxePortBound: true },
@@ -115,7 +115,7 @@ describe('boot trail schemas', () => {
     expect(BootTrailSchema.safeParse({ ...trail, handoff: undefined }).success).toBe(false);
   });
 
-  it('parses the marker values the bridge writes past the chain', () => {
+  it('parses the marker values the zctrl writes past the chain', () => {
     expect(IpxeGiveUpValueSchema.parse({ atMs: 1_789_500_020_000, attempts: 3 })).toEqual({
       atMs: 1_789_500_020_000,
       attempts: 3,
@@ -170,7 +170,7 @@ describe('boot trail schemas', () => {
     const finding = {
       code: 'PXE-105',
       severity: 'error',
-      message: 'no bridge',
+      message: 'no zone controller',
       source: 'bridge-health',
       prefixId: null,
     };
@@ -178,7 +178,7 @@ describe('boot trail schemas', () => {
       zoneId: ZONE,
       ready: false,
       zoneServesDhcp: false,
-      bridges: [{ instanceId: 'bridge-a', online: true, isLeader: true, dhcp: null }, bridgeWithDhcp],
+      bridges: [{ instanceId: 'zctrl-a', online: true, isLeader: true, dhcp: null }, zctrlWithDhcp],
       prefixes: [
         {
           prefixId: '33333333-3333-3333-3333-333333333333',
@@ -192,15 +192,15 @@ describe('boot trail schemas', () => {
       evaluated: { bridgeHealth: true, gateway: true, checkedAt: NOW },
     });
     expect(parsed.findings[0]?.source).toBe('bridge-health');
-    expect(parsed.bridges[1]?.dhcp).toEqual(bridgeWithDhcp.dhcp);
+    expect(parsed.bridges[1]?.dhcp).toEqual(zctrlWithDhcp.dhcp);
     expect(ZoneBootReadinessSchema.safeParse({ ...parsed, findings: [{ ...finding, source: 'ops' }] }).success).toBe(
       false,
     );
   });
 
-  it('round-trips a bridge dhcp health block and accepts null for a bridge that predates it', () => {
-    expect(ZoneBridgeDhcpHealthSchema.parse(bridgeWithDhcp)).toEqual(bridgeWithDhcp);
-    expect(ZoneBridgeDhcpHealthSchema.parse({ ...bridgeWithDhcp, dhcp: null }).dhcp).toBeNull();
+  it('round-trips a zctrl dhcp health block and accepts null for a zctrl that predates it', () => {
+    expect(ZoneControllerDhcpHealthSchema.parse(zctrlWithDhcp)).toEqual(zctrlWithDhcp);
+    expect(ZoneControllerDhcpHealthSchema.parse({ ...zctrlWithDhcp, dhcp: null }).dhcp).toBeNull();
   });
 });
 

@@ -279,7 +279,7 @@ export class BootTrailReader {
     }
   }
 
-  /** Every marker the bridge writes for one MAC; a null device id skips the device-identity check and reads the ISO marker under the device the chain marker names. */
+  /** Every marker the zone controller writes for one MAC; a null device id skips the device-identity check and reads the ISO marker under the device the chain marker names. */
   async readMarkersFor(zoneId: string, mac: string, deviceId: string | null): Promise<BootTrail> {
     try {
       const first = this.redis
@@ -294,7 +294,7 @@ export class BootTrailReader {
       const [pxeRaw, chainRaw, pendingRaw, giveUpRaw, fetchRaw, sessionRaw, isoRaw] = await execAll(first);
 
       const pxeParsed = PxeDecisionHashSchema.safeParse(pxeRaw);
-      // hgetall answers {} for a missing key; a hash with fields this hub cannot parse is a bridge it cannot read, not silence
+      // hgetall answers {} for a missing key; a hash with fields this hub cannot parse is a zone controller it cannot read, not silence
       if (!pxeParsed.success && isRecord(pxeRaw) && Object.keys(pxeRaw).length > 0) {
         const issues = pxeParsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ');
         return UNREADABLE(`pxe decision hash did not parse: ${issues}`);
@@ -305,7 +305,7 @@ export class BootTrailReader {
       const chainHit = chainExists ? parseChainHit(chainRaw) : null;
       const pending = pendingRaw === 1;
 
-      // the ISO marker keys on the device the bridge matched and the contact marker on the address it rendered, so both wait for the chain marker
+      // the ISO marker keys on the device the zone controller matched and the contact marker on the address it rendered, so both wait for the chain marker
       const isoDeviceId = deviceId === null ? (chainHit?.deviceId ?? null) : null;
       const kernelIp = chainHit?.kernelIp ?? null;
       let secondIso: unknown = isoRaw;
@@ -333,7 +333,7 @@ export class BootTrailReader {
           kernelIp,
           imagesFetchedAt: parseMarker(DiscoveryFetchValueSchema, fetchRaw)?.atMs ?? null,
           isoFetchedAt: parseMarker(MarkerAtValueSchema, secondIso)?.atMs ?? null,
-          // kernel address contact wins; the agent session covers a live os that never reached the bridge from it
+          // kernel address contact wins; the agent session covers a live os that never reached the zone controller from it
           liveContactAt:
             parseMarker(MarkerAtValueSchema, contactRaw)?.atMs ??
             parseMarker(MarkerAtValueSchema, sessionRaw)?.atMs ??

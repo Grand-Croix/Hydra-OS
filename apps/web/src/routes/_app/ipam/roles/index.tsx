@@ -14,7 +14,7 @@ import { EmptyCell } from '~/components/empty-cell';
 import { EntityChip, entityIcon } from '~/components/entity-chip';
 import { EntityPanel } from '~/components/entity-panel';
 import { tsr } from '~/lib/api';
-import { PREFIX_GROUP_TABS } from '~/lib/listing-tabs';
+import { ADDRESSING_GROUP_TABS } from '~/lib/listing-tabs';
 
 const RoleIcon = entityIcon('ipamRole');
 
@@ -87,7 +87,7 @@ function IpamRolesPage() {
         description="Functions a prefix or IP range serves, such as access, management or storage."
         actions={createButton}
       >
-        <ListingTabs tabs={PREFIX_GROUP_TABS} />
+        <ListingTabs tabs={ADDRESSING_GROUP_TABS} />
       </PageHeader>
       {isBlankSlate ? (
         <Card>

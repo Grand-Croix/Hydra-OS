@@ -1,10 +1,4 @@
-import {
-  JobType,
-  LifecycleJobPhase,
-  RequestSource,
-  type LifecycleJob,
-  type LifecycleJobEvent,
-} from '@repo/database';
+import { JobType, LifecycleJobPhase, RequestSource, type LifecycleJob, type LifecycleJobEvent } from '@repo/database';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   readJobEvents,
@@ -28,6 +22,7 @@ const jobRow = (overrides: Partial<LifecycleJob> = {}): LifecycleJob => ({
   source: RequestSource.UI,
   performedBy: 'user-1',
   scheduledAt: null,
+  dispatchedAt: null,
   phoneHomeDeadline: null,
   linkedJobId: null,
   deferredBy: null,
@@ -148,7 +143,7 @@ describe('toCustomerJobSummary', () => {
 });
 
 describe('toCustomerJobEvent', () => {
-  it('nulls the step result, the bridge error and the warning and keeps the attempt, deadline, origin and both clocks', () => {
+  it('nulls the step result, the zone controller error and the warning and keeps the attempt, deadline, origin and both clocks', () => {
     const event = toLifecycleJobEvent(
       eventRow({
         result: { wwn: '0x5000' },

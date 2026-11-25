@@ -10,10 +10,18 @@ import type { z } from 'zod';
 
 import { type DiscoveredPackage, HUB_SDK_VERSION, type PackageKey, type PluginLoadLogger } from './discover.js';
 import { enableOf } from './enable.js';
-import { errorMessage, type HydraosConfigEntry, type LoadedHydraosConfig, mergeLayer } from './hydraos-config.js';
+import {
+  errorMessage,
+  type HydraosConfigEntry,
+  type LoadedHydraosConfig,
+  mergeGrants,
+  mergeLayer,
+} from './hydraos-config.js';
 import {
   assertDistinctOverlayKeys,
+  invalidOverlayGrants,
   overlayEntry,
+  overlayGrants,
   overlayKey,
   type OverlayValue,
   readOverlay,
@@ -25,6 +33,12 @@ import {
   type ContractPlugin,
   resolveContractBindings,
 } from './resolve-contracts.js';
+import {
+  type CapabilityGrantTable,
+  type GrantPlugin,
+  type PluginCapabilities,
+  resolveCapabilityGrants,
+} from './resolve-grants.js';
 import {
   byPluginId,
   configLayers,
@@ -46,6 +60,9 @@ export interface AssembledRegistry {
   enabledFrontendPlugins: readonly EnabledFrontendPlugin[];
   status: PluginStatusReport;
   contracts: ContractBindingTable;
+  // grants.capabilities, kept beside entries because PluginConfigEntry is a stable SDK type
+  capabilities: ReadonlyMap<string, PluginCapabilities>;
+  grants: CapabilityGrantTable;
 }
 
 // plugins require zod, and its esm build defines other classes, so instanceof needs the cjs build.
@@ -85,7 +102,8 @@ export function assemblePluginsConfig(options: {
     merged,
     packages.flatMap((pkg) => {
       const override = overlayOf(pkg);
-      return override === undefined ? [] : [overlayEntry(pkg.name, pkg.meta.id, override, labelOf)];
+      if (override === undefined || (override.enabled === undefined && override.settings === undefined)) return [];
+      return [overlayEntry(pkg.name, pkg.meta.id, override, labelOf)];
     }),
   );
   const installedKeys = new Set(ids.map(overlayKey));
@@ -127,6 +145,32 @@ export function assemblePluginsConfig(options: {
     ),
     settings: { bind: config.bind, prefer: config.preferLists, file: config.file },
   });
+  const grantPlugins = packages.flatMap((pkg): GrantPlugin[] =>
+    pkg.manifest === undefined
+      ? []
+      : [
+          {
+            id: pkg.meta.id,
+            enabled: enabled.get(pkg.name) === true && pkg.stub !== true,
+            manifest: pkg.manifest,
+            usesRecords: pkg.usesRecords,
+          },
+        ],
+  );
+  const grantSettings = mergeGrants(
+    config.grants,
+    packages.flatMap((pkg) => {
+      const override = overlayOf(pkg);
+      return override === undefined ? [] : overlayGrants(pkg.meta.id, override, labelOf);
+    }),
+  );
+  const grants = resolveCapabilityGrants({
+    plugins: grantPlugins,
+    installedIds: new Set(ids),
+    grants: grantSettings,
+    file: config.file,
+    invalid: invalidOverlayGrants(overlay),
+  });
 
   const entries: AssembledRegistry['entries'] = [];
   const frontendKinds = new Map<string, 'bundled'>();
@@ -159,10 +203,13 @@ export function assemblePluginsConfig(options: {
     frontendKinds,
     enabledFrontendPlugins,
     contracts,
+    capabilities: grants.capabilities,
+    grants,
     status: {
       sdkVersion: HUB_SDK_VERSION,
       configLayers: configLayers(config, env, overlayLayers),
       plugins: plugins.sort(byPluginId),
+      grants: grants.rows,
     },
   };
 }

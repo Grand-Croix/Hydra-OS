@@ -7,7 +7,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } fr
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { parseNegations, parsePathsManifest, published } from '../../../scripts/lib/public-paths.mjs';
+import { isPublicMirror, parseNegations, parsePathsManifest, published } from '../../../scripts/lib/public-paths.mjs';
 
 export const DOC = 'apps/docs/content/extend/installing-plugins.mdx';
 export const START = '{/* plugin-catalog:start */}';
@@ -27,9 +27,8 @@ function hubCandidates(root) {
 
 // the public mirror ships no .public-paths, so every package there is public.
 function publicFilter(root) {
-  const file = join(root, '.public-paths');
-  if (!existsSync(file)) return () => true;
-  const raw = readFileSync(file, 'utf8');
+  if (isPublicMirror(root)) return () => true;
+  const raw = readFileSync(join(root, '.public-paths'), 'utf8');
   const allow = parsePathsManifest(raw);
   const deny = parseNegations(raw);
   return (path) => published(path, allow, deny);

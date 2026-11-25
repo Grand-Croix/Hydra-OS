@@ -33,7 +33,7 @@ const SECTIONS: MenuSection[] = [
     supplierOnly: true,
     items: [
       { label: 'Data Centers', screen: 'datacenters', title: 'Data Centers' },
-      { label: 'Bridges', screen: 'bridges', title: 'Bridges' },
+      { label: 'Zone Controllers', screen: 'zctrls', title: 'Zone Controllers' },
       { label: 'Servers (Active)', screen: 'servers', title: 'Servers (Active)' },
       { label: 'Servers (Decommissioned)', screen: 'decommissioned-servers', title: 'Servers (Decommissioned)' },
     ],

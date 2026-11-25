@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { Warehouse } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { Chip, LinkChip } from '../link-chip';
+import { Chip, ChipsAsText, LinkChip } from '../link-chip';
 
 window.scrollTo = vi.fn();
 
@@ -29,5 +29,18 @@ describe('Chip', () => {
     render(<Chip icon={Warehouse} label="us-east" />);
     expect(screen.queryByRole('link')).toBeNull();
     expect(screen.getByText('us-east')).toBeInTheDocument();
+  });
+});
+
+describe('ChipsAsText', () => {
+  it('renders a chip as plain text', () => {
+    render(
+      <ChipsAsText>
+        <Chip icon={Warehouse} label="us-east" />
+      </ChipsAsText>,
+    );
+    const label = screen.getByText('us-east');
+    expect(label.closest('span.border')).toBeNull();
+    expect(document.querySelector('svg')).toBeNull();
   });
 });

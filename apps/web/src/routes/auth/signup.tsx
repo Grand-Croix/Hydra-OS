@@ -54,6 +54,7 @@ type SignupFormData = z.infer<typeof signupSchema>;
 
 const searchSchema = z.object({
   redirect: z.string().optional(),
+  email: z.string().optional(),
 });
 
 export const Route = createFileRoute('/auth/signup')({
@@ -70,12 +71,13 @@ interface DetailsFormProps {
 }
 
 function SignupDetailsForm({ onSubmit, pending, error, initial, safeRedirect }: DetailsFormProps) {
+  const { email: invitedEmail } = useSearch({ from: '/auth/signup' });
   const form = useForm<SignupFormData>({
     resolver: zodResolver(signupSchema),
     defaultValues: initial ?? {
       firstName: '',
       lastName: '',
-      email: '',
+      email: invitedEmail ?? '',
       password: '',
     },
   });
@@ -94,7 +96,15 @@ function SignupDetailsForm({ onSubmit, pending, error, initial, safeRedirect }: 
 
         <FormInput control={form.control} name="lastName" label="Last Name" placeholder="Doe" />
 
-        <FormInput control={form.control} name="email" label="Email" type="email" placeholder="m@example.com" />
+        <FormInput
+          control={form.control}
+          name="email"
+          label="Email"
+          type="email"
+          placeholder="m@example.com"
+          readOnly={!!invitedEmail}
+          description={invitedEmail ? 'Your invitation can only be accepted with this email address.' : undefined}
+        />
 
         <FormPasswordInput
           control={form.control}

@@ -2,6 +2,7 @@ import { Link, useLocation } from '@tanstack/react-router';
 import { Bookmark, History } from 'lucide-react';
 import { type ComponentType, type DragEvent, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
+import { getUiBrandLogo } from '../lib/brand';
 import {
   type FlatLeaf,
   type NavLeaf,
@@ -90,6 +91,7 @@ export function AppSidebar({
   );
 
   const dashboardActive = dashboard ? isLeafActive(pathname, dashboard) : false;
+  const BrandLogo = getUiBrandLogo() ?? Logo;
 
   return (
     <Sidebar collapsible="offcanvas">
@@ -97,7 +99,7 @@ export function AppSidebar({
         <span data-slot="nav-logo-retro" className="contents">
           <AnimatedSidebarLogo />
         </span>
-        <Logo data-slot="nav-logo-modern" className="hidden h-12 w-auto" />
+        <BrandLogo data-slot="nav-logo-modern" className="hidden h-12 w-auto" />
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">

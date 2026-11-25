@@ -28,7 +28,7 @@ export const JobEventRecordedFrameSchema = z.object({
 export const DeviceHealthRecordedFrameSchema = z.object({
   type: z.literal(DEVICE_HEALTH_RECORDED).describe('Event kind'),
   deviceId,
-  healthCheckId: z.string().describe('Health check row the bridge result produced'),
+  healthCheckId: z.string().describe('Health check row the zone controller result produced'),
   testedAt: z.string().describe('ISO 8601 time the change was recorded'),
 });
 

@@ -59,8 +59,8 @@ def _stamped_chain_url(root: Path | None = None) -> str | None:
 
 
 def _newest_input_mtime(spoke_repo: Path) -> float:
-    ipxe_dir = spoke_repo / "apps" / "bridge" / "boot" / "ipxe"
-    dockerfile = spoke_repo / "apps" / "bridge" / "Dockerfile"
+    ipxe_dir = spoke_repo / "apps" / "zctrl" / "boot" / "ipxe"
+    dockerfile = spoke_repo / "apps" / "zctrl" / "Dockerfile"
     mtimes = [dockerfile.stat().st_mtime] if dockerfile.exists() else []
     if ipxe_dir.is_dir():
         for p in ipxe_dir.rglob("*"):
@@ -83,11 +83,11 @@ def build_ipxe_binaries(force: bool = False, chain_base_url: str | None = None, 
     ``stage`` writes the set and its stamp under ``.staged/`` for ``promote_staged`` instead.
     """
     spoke_repo = get_settings().bridge.api_repo
-    bridge_dir = spoke_repo / "apps" / "bridge"
+    bridge_dir = spoke_repo / "apps" / "zctrl"
     if not (bridge_dir / "boot" / "ipxe").is_dir():
-        raise IpxeBuildError(f"apps/bridge/boot/ipxe not found at {spoke_repo}. Set HUB_REPO_PATH.")
+        raise IpxeBuildError(f"apps/zctrl/boot/ipxe not found at {spoke_repo}. Set HUB_REPO_PATH.")
     if not (bridge_dir / "Dockerfile").is_file():
-        raise IpxeBuildError(f"apps/bridge/Dockerfile not found at {spoke_repo}. Set HUB_REPO_PATH.")
+        raise IpxeBuildError(f"apps/zctrl/Dockerfile not found at {spoke_repo}. Set HUB_REPO_PATH.")
 
     effective_url = chain_base_url if chain_base_url is not None else _DEFAULT_CHAIN_BASE_URL
     root = _staged_dir() if stage else _IPXE_BUILDS_DIR

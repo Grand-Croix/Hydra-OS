@@ -17,6 +17,7 @@ const row = {
   isFullDepth: true,
   heightU: 2,
   maxPowerW: 1400,
+  airflow: null,
   _count: { devices: 4 },
   createdAt: new Date('2026-09-01T00:00:00Z'),
   updatedAt: new Date('2026-09-02T00:00:00Z'),

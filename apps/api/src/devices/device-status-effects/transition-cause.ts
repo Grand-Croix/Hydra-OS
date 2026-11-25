@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-/** The job whose outcome a status write records: a LifecycleJob id, or a legacy Job id (bridge plan_id). */
+/** The job whose outcome a status write records: a LifecycleJob id, or a legacy Job id (zone controller plan_id). */
 export type TransitionCause = { jobId: string; revert?: true };
 
 const causeStorage = new AsyncLocalStorage<TransitionCause>();

@@ -1,4 +1,4 @@
-import type { BootReadinessFinding, ZoneBootReadiness, ZoneBridgeDhcpHealth } from '@repo/api-client';
+import type { BootReadinessFinding, ZoneBootReadiness, ZoneControllerDhcpHealth } from '@repo/api-client';
 import { BOOT_CODES, PREFIX_FINDING_CODES } from '@repo/utils';
 import { cleanup, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -7,11 +7,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DiagnosticsApi } from '../../hooks/use-diagnostics-api';
 import { fakeDiagnosticsApi, renderWithDiagnostics } from '../../test/diagnostics-harness';
 import {
-  bridgeChipLabel,
   FINDING_LINKS,
-  NO_BRIDGE_MESSAGE,
+  NO_ZONE_CONTROLLER_MESSAGE,
   PREFIX_CHECKS_FORBIDDEN_MESSAGE,
   ZoneBootReadinessCard,
+  zoneControllerChipLabel,
   zoneReadinessVerdict,
 } from '../zone-boot-readiness-card';
 
@@ -22,8 +22,8 @@ vi.mock('@tanstack/react-router', () => ({
 const ZONE = '44444444-4444-4444-8444-444444444444';
 const PREFIX = '33333333-3333-4333-8333-333333333333';
 
-const bridge = (over: Partial<ZoneBridgeDhcpHealth> = {}): ZoneBridgeDhcpHealth => ({
-  instanceId: 'bridge-a',
+const zctrlHealth = (over: Partial<ZoneControllerDhcpHealth> = {}): ZoneControllerDhcpHealth => ({
+  instanceId: 'zctrl-a',
   online: true,
   isLeader: true,
   dhcp: { isLeader: true, hydrated: true, answering: true, pxePortBound: true },
@@ -41,7 +41,7 @@ const gatewayless: BootReadinessFinding = {
 const notAnswering: BootReadinessFinding = {
   code: 'PXE-105',
   severity: 'error',
-  message: 'No online bridge answers DHCP.',
+  message: 'No online zone controller answers DHCP.',
   source: 'bridge-health',
   prefixId: null,
 };
@@ -66,7 +66,7 @@ const readiness = (over: Partial<ZoneBootReadiness> = {}): ZoneBootReadiness => 
   zoneId: ZONE,
   ready: true,
   zoneServesDhcp: true,
-  bridges: [bridge(), bridge({ instanceId: 'bridge-b', isLeader: false, dhcp: null })],
+  bridges: [zctrlHealth(), zctrlHealth({ instanceId: 'zctrl-b', isLeader: false, dhcp: null })],
   prefixes: [
     { prefixId: PREFIX, cidr: '10.99.1.0/24', role: 'PRIMARY', dhcpMode: 'PROXY', gatewayAddress: '10.99.1.1' },
   ],
@@ -110,10 +110,10 @@ describe('zoneReadinessVerdict', () => {
       zoneReadinessVerdict(
         readiness({ ready: false, bridges: [], evaluated: { bridgeHealth: false, gateway: true, checkedAt: 'x' } }),
       ),
-    ).toEqual({ kind: 'unknown', reason: 'the bridge presence hash could not be read' });
+    ).toEqual({ kind: 'unknown', reason: 'the zone controller presence hash could not be read' });
     expect(zoneReadinessVerdict(readiness({ ready: false, zoneServesDhcp: null }))).toEqual({
       kind: 'unknown',
-      reason: 'no online bridge has reported whether it answers DHCP',
+      reason: 'no online zone controller has reported whether it answers DHCP',
     });
   });
 
@@ -129,23 +129,27 @@ describe('zoneReadinessVerdict', () => {
     ).toEqual({ kind: 'blocked', first: gatewayless });
   });
 
-  it('separates no bridge, warnings only and ready', () => {
+  it('separates no zone controller, warnings only and ready', () => {
     expect(zoneReadinessVerdict(readiness({ ready: false, bridges: [], zoneServesDhcp: null }))).toEqual({
-      kind: 'noBridge',
+      kind: 'noZctrl',
     });
     expect(zoneReadinessVerdict(readiness({ findings: [proxyPeer] }))).toEqual({ kind: 'warnings' });
     expect(zoneReadinessVerdict(readiness())).toEqual({ kind: 'ready' });
   });
 });
 
-describe('bridgeChipLabel', () => {
+describe('zoneControllerChipLabel', () => {
   it('names the role and the dhcp health, with health unknown for a missing snapshot', () => {
-    expect(bridgeChipLabel(bridge())).toBe('bridge-a · leader · answering');
-    expect(bridgeChipLabel(bridge({ isLeader: false, dhcp: null }))).toBe('bridge-a · standby · health unknown');
+    expect(zoneControllerChipLabel(zctrlHealth())).toBe('zctrl-a · leader · answering');
+    expect(zoneControllerChipLabel(zctrlHealth({ isLeader: false, dhcp: null }))).toBe(
+      'zctrl-a · standby · health unknown',
+    );
     expect(
-      bridgeChipLabel(bridge({ dhcp: { isLeader: false, hydrated: false, answering: false, pxePortBound: false } })),
-    ).toBe('bridge-a · leader · idle');
-    expect(bridgeChipLabel(bridge({ online: false }))).toBe('bridge-a · leader · offline');
+      zoneControllerChipLabel(
+        zctrlHealth({ dhcp: { isLeader: false, hydrated: false, answering: false, pxePortBound: false } }),
+      ),
+    ).toBe('zctrl-a · leader · idle');
+    expect(zoneControllerChipLabel(zctrlHealth({ online: false }))).toBe('zctrl-a · leader · offline');
   });
 });
 
@@ -189,12 +193,15 @@ describe('ZoneBootReadinessCard', () => {
     );
   });
 
-  it("links PXE-105 to the zone's bridges", async () => {
+  it("links PXE-105 to the zone's zone controllers", async () => {
     zoneReadiness.mockResolvedValue(readiness({ ready: false, zoneServesDhcp: false, findings: [notAnswering] }));
     renderCard();
 
     await screen.findByText(/This zone cannot network boot: PXE-105/);
-    expect(screen.getByRole('link', { name: "Open the zone's bridges" })).toHaveAttribute('href', `/zones/${ZONE}`);
+    expect(screen.getByRole('link', { name: "Open the zone's zone controllers" })).toHaveAttribute(
+      'href',
+      `/zones/${ZONE}`,
+    );
   });
 
   it('says the prefix checks did not run instead of showing no findings', async () => {
@@ -212,22 +219,25 @@ describe('ZoneBootReadinessCard', () => {
     expect(screen.getByText(/prefix checks 0 of 1/)).toBeInTheDocument();
   });
 
-  it('says when the zone has no bridge and links its bridges card', async () => {
+  it('says when the zone has no zone controller and links its card', async () => {
     zoneReadiness.mockResolvedValue(readiness({ ready: false, bridges: [], zoneServesDhcp: null }));
     renderCard();
 
-    expect(await screen.findByText(NO_BRIDGE_MESSAGE)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: "Open the zone's bridges" })).toHaveAttribute('href', `/zones/${ZONE}`);
+    expect(await screen.findByText(NO_ZONE_CONTROLLER_MESSAGE)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: "Open the zone's zone controllers" })).toHaveAttribute(
+      'href',
+      `/zones/${ZONE}`,
+    );
   });
 
-  it('shows the ready verdict with one chip per bridge and the windows it evaluated', async () => {
+  it('shows the ready verdict with one chip per zone controller and the windows it evaluated', async () => {
     zoneReadiness.mockResolvedValue(readiness());
     renderCard();
 
     expect(await screen.findByText('This zone can network boot.')).toBeInTheDocument();
-    expect(screen.getByText('bridge-a · leader · answering')).toBeInTheDocument();
-    expect(screen.getByText('bridge-b · standby · health unknown')).toBeInTheDocument();
-    expect(screen.getByText('Evaluated: bridge presence 2 of 2 · prefix checks 1 of 1')).toBeInTheDocument();
+    expect(screen.getByText('zctrl-a · leader · answering')).toBeInTheDocument();
+    expect(screen.getByText('zctrl-b · standby · health unknown')).toBeInTheDocument();
+    expect(screen.getByText('Evaluated: zone controller presence 2 of 2 · prefix checks 1 of 1')).toBeInTheDocument();
     expect(screen.getByText(/Checked just now/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Re-check' })).toBeInTheDocument();
   });

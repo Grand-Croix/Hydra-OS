@@ -5,12 +5,14 @@ import { Test } from '@nestjs/testing';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { LifecycleJobPhase, RequestSource } from '@repo/database';
 import { LIFECYCLE_SCHEDULED_QUEUE, LIFECYCLE_WATCHDOG_QUEUE, POWER_WATCHDOG_JOB } from '@repo/lifecycle';
-import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
-import { BridgeQueueService } from 'src/brokkr-bridge/queue/bridge-queue.service';
+import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
 import { HOST_CONTRACT_REGISTRY } from 'src/plugin-host/host-contract-registry';
 import { HostPluginGateBus } from 'src/plugin-host/host-plugin-gate-bus';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { ReservationsService } from 'src/reservations/reservations.service';
+import { DeviceContextService } from 'src/zctrl/device-context.service';
+import { DeviceRecordPublisher } from 'src/zctrl/device-record/device-record-publisher.service';
+import { ZctrlQueueService } from 'src/zctrl/queue/zctrl-queue.service';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClusterNetworkService } from '../cluster-network.service';
 import { DeviceLifecycleClaim } from '../device-lifecycle-claim';
@@ -34,6 +36,7 @@ function makeMockClient() {
           id: `job-${++nextJobId}`,
           deploymentId: null,
           scheduledAt: null,
+          dispatchedAt: null,
           phoneHomeDeadline: null,
           linkedJobId: null,
           deferredBy: null,
@@ -89,7 +92,7 @@ describe('LifecycleService.requestDeprovision when the VPC unassign throws the 4
     assertDeviceNotUnderMaintenance: vi.fn().mockResolvedValue(undefined),
     activeWindowMessage: vi.fn().mockResolvedValue(null),
   };
-  const bridgeQueue = { findLiveDeviceLockSaga: vi.fn().mockResolvedValue(null) };
+  const zctrlQueue = { findLiveDeviceLockSaga: vi.fn().mockResolvedValue(null) };
   const deviceContext = { getDeviceZoneId: vi.fn().mockResolvedValue(null) };
   const deviceClaim = { acquire: vi.fn().mockResolvedValue('claim-1'), release: vi.fn().mockResolvedValue(undefined) };
   const scheduledQueue = { add: vi.fn().mockResolvedValue({ id: 'bull-1' }) };
@@ -103,7 +106,7 @@ describe('LifecycleService.requestDeprovision when the VPC unassign throws the 4
     vi.clearAllMocks();
     gateBus.runGate.mockResolvedValue(undefined);
     maintenanceGate.assertDeviceNotUnderMaintenance.mockResolvedValue(undefined);
-    bridgeQueue.findLiveDeviceLockSaga.mockResolvedValue(null);
+    zctrlQueue.findLiveDeviceLockSaga.mockResolvedValue(null);
     deviceClaim.acquire.mockResolvedValue('claim-1');
     deviceClaim.release.mockResolvedValue(undefined);
     deprovisionOperation.assembleContext.mockResolvedValue({ deploymentId: 'dep-1' });
@@ -126,9 +129,11 @@ describe('LifecycleService.requestDeprovision when the VPC unassign throws the 4
         { provide: getQueueToken(LIFECYCLE_SCHEDULED_QUEUE), useValue: scheduledQueue },
         { provide: getQueueToken(LIFECYCLE_WATCHDOG_QUEUE), useValue: watchdogQueue },
         { provide: MaintenanceGateService, useValue: maintenanceGate },
-        { provide: BridgeQueueService, useValue: bridgeQueue },
+        { provide: ZctrlQueueService, useValue: zctrlQueue },
         { provide: DeviceContextService, useValue: deviceContext },
         { provide: DeviceLifecycleClaim, useValue: deviceClaim },
+        { provide: DeviceTokensService, useValue: {} },
+        { provide: DeviceRecordPublisher, useValue: {} },
         { provide: 'LoggerServiceLifecycleService', useValue: logger },
       ],
     }).compile();
@@ -202,9 +207,11 @@ describe('LifecycleService.requestDeprovision when the VPC unassign throws the 4
         { provide: getQueueToken(LIFECYCLE_SCHEDULED_QUEUE), useValue: scheduledQueue },
         { provide: getQueueToken(LIFECYCLE_WATCHDOG_QUEUE), useValue: watchdogQueue },
         { provide: MaintenanceGateService, useValue: maintenanceGate },
-        { provide: BridgeQueueService, useValue: bridgeQueue },
+        { provide: ZctrlQueueService, useValue: zctrlQueue },
         { provide: DeviceContextService, useValue: deviceContext },
         { provide: DeviceLifecycleClaim, useValue: deviceClaim },
+        { provide: DeviceTokensService, useValue: {} },
+        { provide: DeviceRecordPublisher, useValue: {} },
         { provide: 'LoggerServiceLifecycleService', useValue: logger },
         { provide: 'LoggerServiceClusterNetworkService', useValue: logger },
       ],
@@ -226,6 +233,5 @@ describe('LifecycleService.requestDeprovision when the VPC unassign throws the 4
 
     const lastSave = client.saves[client.saves.length - 1];
     expect(lastSave).toEqual(expect.objectContaining({ phase: LifecycleJobPhase.FAILED, error: MESSAGE }));
-
   });
 });

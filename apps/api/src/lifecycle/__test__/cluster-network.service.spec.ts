@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClusterNetworkService } from '../cluster-network.service';
 
 const EAST_WEST = 'hydraos/east-west-fabric/v1';
+const NO_SDN_CUSTOMER_ERROR = 'VPC networking is not available for this server. Contact support.';
 const MESSAGE = 'Zone zone-1 has no prefix tagged default-host-primary; add one and retry End Rental.';
 
 interface SdnCandidate {
@@ -80,7 +81,8 @@ describe('ClusterNetworkService', () => {
           : { status: 'chosen', pluginId: match.pluginId, implementation: match.implementation };
       }
       if (sdn.length === 0) return { status: 'off' };
-      if (sdn.length === 1) return { status: 'chosen', pluginId: sdn[0].pluginId, implementation: sdn[0].implementation };
+      if (sdn.length === 1)
+        return { status: 'chosen', pluginId: sdn[0].pluginId, implementation: sdn[0].implementation };
       return { status: 'required', candidates: sdn.map((candidate) => candidate.pluginId) };
     },
   };
@@ -146,7 +148,11 @@ describe('ClusterNetworkService', () => {
 
     await expect(service.detach('dep-1', 'device-1')).resolves.toBeUndefined();
 
-    expect(netris.detach).toHaveBeenCalledWith({ deploymentId: 'dep-1', deviceId: 'device-1', organizationId: 'org-1' });
+    expect(netris.detach).toHaveBeenCalledWith({
+      deploymentId: 'dep-1',
+      deviceId: 'device-1',
+      organizationId: 'org-1',
+    });
     expect(logger.warn).toHaveBeenCalledWith(
       "No cluster membership for deployment dep-1; falling back to provider 'netris' for detach cleanup",
     );
@@ -181,14 +187,46 @@ describe('ClusterNetworkService', () => {
     expect(calls).toEqual(['ufm.attach', 'netris.attach']);
   });
 
-  it('attaches nothing and logs nothing when no sdn provider is enabled', async () => {
+  it('fails a vpcCapable attach in a VPC zone with a generic error and logs the detail when no sdn provider is enabled', async () => {
+    sdn = [];
+
+    await expect(service.attach('dep-1', 'device-1')).rejects.toThrow(new Error(NO_SDN_CUSTOMER_ERROR));
+
+    expect(logger.error).toHaveBeenCalledTimes(1);
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('device-1'));
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('zone-1'));
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('hydraos/sdn-provider/v1'));
+    expect(calls).toEqual([]);
+    expect(eventBus.emit).not.toHaveBeenCalled();
+  });
+
+  it('releases the ufm attach when no sdn provider is enabled for a vpcCapable device in a VPC zone', async () => {
+    eastWest = { INFINIBAND: ufm };
+    sdn = [];
+
+    await expect(service.attach('dep-1', 'device-1')).rejects.toThrow(new Error(NO_SDN_CUSTOMER_ERROR));
+
+    expect(calls).toEqual(['ufm.attach', 'ufm.detach']);
+  });
+
+  it('attaches nothing in a flat zone with no sdn provider', async () => {
+    deviceIn(ZoneNetworkType.FLAT, null);
     sdn = [];
 
     await expect(service.attach('dep-1', 'device-1')).resolves.toEqual({ pendingReason: null });
 
     expect(calls).toEqual([]);
-    expect(eventBus.emit).not.toHaveBeenCalled();
-    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  it('attaches nothing for a server that is not vpcCapable in a VPC zone with no sdn provider', async () => {
+    deviceIn(ZoneNetworkType.VPC, null, false);
+    sdn = [];
+
+    await expect(service.attach('dep-1', 'device-1')).resolves.toEqual({ pendingReason: null });
+
+    expect(calls).toEqual([]);
+    expect(logger.error).not.toHaveBeenCalled();
   });
 
   it('fails the provision when several sdn candidates remain', async () => {
@@ -241,14 +279,19 @@ describe('ClusterNetworkService', () => {
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
-  it('skips the sdn detach with no log when nothing is stored and no sdn provider is enabled', async () => {
+  it('warns once, skips the sdn detach and still releases the fabric when no sdn provider is enabled', async () => {
     prisma.clusterDeployment.findFirst.mockResolvedValueOnce(null);
+    eastWest = { INFINIBAND: ufm };
     sdn = [];
 
     await expect(service.detach('dep-1', 'device-1')).resolves.toBeUndefined();
 
-    expect(calls).toEqual([]);
-    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'No hydraos/sdn-provider/v1 provider is enabled. Skipping the SDN detach of device device-1 ' +
+        '(deployment dep-1) in a VPC zone. The wipe continues.',
+    );
+    expect(calls).toEqual(['ufm.detach']);
   });
 
   it('warns and skips the sdn detach when several candidates remain and nothing is stored', async () => {
@@ -389,11 +432,11 @@ describe('ClusterNetworkService', () => {
   it('never lets a ufm detach failure block the wipe', async () => {
     deviceIn(ZoneNetworkType.FLAT, 'INFINIBAND', false);
     eastWest = { INFINIBAND: ufm };
-    ufm.detach.mockRejectedValueOnce(new Error('bridge queue down'));
+    ufm.detach.mockRejectedValueOnce(new Error('zone controller queue down'));
 
     await expect(service.detach('dep-1', 'device-1')).resolves.toBeUndefined();
 
-    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('bridge queue down'));
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('zone controller queue down'));
   });
 
   it('fails the attach when the bound fabric provider is not attached', async () => {

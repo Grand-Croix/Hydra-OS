@@ -29,10 +29,23 @@ const registry: PluginRegistry = {
   slots: new Map(),
   publicRoutes: [],
   routes: new Map([
-    ['known-plugin', { pluginId: 'known-plugin', route: { component: KnownPluginPage, label: 'Known' }, table: [] }],
+    [
+      'known-plugin',
+      {
+        pluginId: 'known-plugin',
+        route: { component: KnownPluginPage, label: 'Known' },
+        table: [],
+        audience: 'tenant',
+      },
+    ],
     [
       'broken-plugin',
-      { pluginId: 'broken-plugin', route: { component: BrokenPluginPage, label: 'Broken' }, table: [] },
+      {
+        pluginId: 'broken-plugin',
+        route: { component: BrokenPluginPage, label: 'Broken' },
+        table: [],
+        audience: 'tenant',
+      },
     ],
   ]),
 };

@@ -34,8 +34,8 @@ export function ZoneRedisCredentialDialog({
         <DialogHeader>
           <DialogTitle>Zone Redis credential</DialogTitle>
           <DialogDescription>
-            Configure the zone&apos;s bridge with this credential via <code>REDIS_URL</code>. Access is scoped to this
-            zone&apos;s key namespace.
+            Configure the zone&apos;s zone controller with this credential via <code>REDIS_URL</code>. Access is scoped
+            to this zone&apos;s key namespace.
           </DialogDescription>
         </DialogHeader>
 

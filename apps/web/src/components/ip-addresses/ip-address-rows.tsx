@@ -20,7 +20,7 @@ export function IpAddressRows({ ipAddress }: { ipAddress: IpAddressRead }) {
       </SummaryRow>
       <SummaryRow label="NAT outside">
         {ipAddress.natOutside.length > 0 ? (
-          <div className="flex flex-wrap gap-1">
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
             {ipAddress.natOutside.map((outside) => (
               <AddressChip key={outside.id} summary={outside} />
             ))}

@@ -161,6 +161,36 @@ describe('refineDeviceSecretMaterial', () => {
     expect(issuePaths(body)).toEqual([path]);
   });
 
+  it.each([
+    [
+      'v2c with an empty community (1.14.2 parity: rejected on secret.community)',
+      { purpose: 'SNMP', kind: 'SNMP_V2C', secret: { community: '' } },
+      ['secret.community'],
+    ],
+    [
+      'v2c with an extra key (1.14.2 parity: rejected on secret)',
+      { purpose: 'SNMP', kind: 'SNMP_V2C', secret: { community: 'c', version: '2c' } },
+      ['secret'],
+    ],
+    [
+      'v3 with privPass but no privProtocol (1.14.2 parity: rejected on secret)',
+      { purpose: 'SNMP', kind: 'SNMP_V3', secret: { ...V3, privPass: 'priv-pass-1' } },
+      ['secret'],
+    ],
+    [
+      'v3 with an unknown authProtocol (enforced but untested in 1.14.2: rejected on secret.authProtocol)',
+      { purpose: 'SNMP', kind: 'SNMP_V3', secret: { ...V3, authProtocol: 'SHA1' } },
+      ['secret.authProtocol'],
+    ],
+    [
+      'MGMT_ADMIN with SNMP_V2C (1.14.2 parity: rejected on kind)',
+      { purpose: 'MGMT_ADMIN', kind: 'SNMP_V2C', secret: { community: 'c' } },
+      ['kind'],
+    ],
+  ])('rejects %s', (_label, body, paths) => {
+    expect(issuePaths(body)).toEqual(paths);
+  });
+
   it('stores every Prisma purpose except the token-atom ones', () => {
     expect([...StoredDeviceSecretPurposeSchema.options, 'BROKKR_LIVE', 'DEPLOYMENT_OS'].sort()).toEqual(
       Object.values(DeviceSecretPurpose).sort(),
@@ -181,6 +211,10 @@ describe('refineZoneSecretMaterial', () => {
     ['SNMP_DEFAULT', { community: 'zbx' }],
     ['NETRIS_CREDENTIALS', { address: '10.0.0.1', username: 'netris', password: 'p' }],
     ['THANOS_CREDENTIALS', { url: 'https://thanos.test', username: 'z', password: 'p', note: 'extra keys pass' }],
+    [
+      'REDISCLOUD_ZONE_ACL',
+      { redis_url: 'rediss://zone-acl:p@db.example.com:6380', prefix: 'zone-1', encryption_key: 'k' },
+    ],
   ])('accepts %s with the keys its consumer reads', (purpose, secret) => {
     expect(issuePaths({ purpose, secret })).toEqual([]);
   });
@@ -197,12 +231,21 @@ describe('refineZoneSecretMaterial', () => {
       { purpose: 'NETRIS_CREDENTIALS', secret: { address: 'a', username: 'u', password: '' } },
       'secret.password',
     ],
-    ['THANOS_CREDENTIALS with no url', { purpose: 'THANOS_CREDENTIALS', secret: { username: 'u', password: 'p' } }, 'secret.url'],
+    [
+      'REDISCLOUD_ZONE_ACL with no prefix',
+      { purpose: 'REDISCLOUD_ZONE_ACL', secret: { redis_url: 'rediss://u:p@h:1', encryption_key: 'k' } },
+      'secret.prefix',
+    ],
+    [
+      'THANOS_CREDENTIALS with no url',
+      { purpose: 'THANOS_CREDENTIALS', secret: { username: 'u', password: 'p' } },
+      'secret.url',
+    ],
   ])('rejects %s', (_label, body, path) => {
     expect(issuePaths(body)).toEqual([path]);
   });
 
-  // the bridge serves zone snmp defaults by kind, so a v2c body stored as SNMP_V3 would reach telegraf as a broken v3 user
+  // the zone controller serves zone snmp defaults by kind, so a v2c body stored as SNMP_V3 would reach telegraf as a broken v3 user
   describe('zone snmp defaults', () => {
     const KindedZoneWriteSchema = z
       .object({ purpose: ZoneSecretPurposeSchema, kind: DeviceSecretKindSchema, secret: z.record(z.string()) })

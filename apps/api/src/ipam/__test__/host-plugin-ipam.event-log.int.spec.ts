@@ -14,6 +14,7 @@ import { EventLogRepository } from 'src/event-log/event-log.repository';
 import { EventLogService } from 'src/event-log/event-log.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GatewayRepository } from '../gateway/gateway.repository';
 import { HostPluginIpamProvisioning } from '../host-plugin-ipam-provisioning';
 import { IpamRoleRepository } from '../ipam-role/ipam-role.repository';
 import { PrefixRepository } from '../prefix/prefix.repository';
@@ -92,6 +93,7 @@ describe.skipIf(!connectionString)('system event capture for plugin IPAM writes 
 
     const prefixService = new PrefixService(
       new PrefixRepository(prisma, contextService),
+      new GatewayRepository(prisma),
       contextService,
       {} as never,
       {} as never,

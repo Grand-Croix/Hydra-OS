@@ -1,7 +1,7 @@
 /**
  * VRRP VIP failover functional e2e.
  *
- * Wraps the apps/bridge/scripts/vrrp-e2e.ts harness so it runs in the local-sim ts-e2e
+ * Wraps the apps/zctrl/scripts/vrrp-e2e.ts harness so it runs in the local-sim ts-e2e
  * suite and surfaces in the control center Results tab. The harness drives the REAL
  * VrrpReconcilerService against LIVE Redis using the sim `ip` shim
  * (devenv/pkgs/vrrp-sim/ip.py): leader binds the VIP, follower binds nothing, failover
@@ -9,7 +9,7 @@
  * prefix + temp state dir, no real interfaces touched) and needs only a reachable Redis.
  *
  * Reused by SPAWNING the script, not importing it — ts-e2e is black-box and can't import
- * apps/bridge source. Harness exit codes: 0 = all checks green, 1 = a check failed,
+ * apps/zctrl source. Harness exit codes: 0 = all checks green, 1 = a check failed,
  * 2 = Redis unreachable (→ skip, matching how smoke tolerates an absent stack).
  */
 
@@ -20,7 +20,7 @@ import { describe, expect, it } from 'vitest';
 
 // apps/local-sim/tests/ts-e2e -> repo root is four levels up.
 const REPO_ROOT = path.resolve(__dirname, '../../../..');
-const BRIDGE_DIR = path.join(REPO_ROOT, 'apps/bridge');
+const BRIDGE_DIR = path.join(REPO_ROOT, 'apps/zctrl');
 const HARNESS = path.join(BRIDGE_DIR, 'scripts/vrrp-e2e.ts');
 const REDIS_URL = process.env.REDIS_URL ?? 'redis://127.0.0.1:6379/0';
 
@@ -48,7 +48,7 @@ function redisReachable(url: string, timeoutMs = 1500): Promise<boolean> {
 
 function runHarness(): Promise<{ code: number; output: string }> {
   return new Promise((resolve, reject) => {
-    // cwd = apps/bridge so tsx picks up the bridge tsconfig (experimentalDecorators);
+    // cwd = apps/zctrl so tsx picks up the bridge tsconfig (experimentalDecorators);
     // the harness imports NestJS-decorated services. Its shim path resolves via __dirname,
     // so cwd doesn't affect anything else.
     const child = spawn('npx', ['tsx', HARNESS], {

@@ -9,6 +9,10 @@ AgentPluginConfigEntry
 AgentPluginContext
 AppBannerSlotContribution
 AppBannerSlotProps
+AppHeaderActionsContribution
+AppHeaderActionsSlotProps
+AppSearchContribution
+AppSearchResult
 BRIDGE_AGENT_DISPATCH
 BRIDGE_PLUGIN_KV
 BRIDGE_PLUGIN_SAGAS
@@ -35,8 +39,11 @@ DashboardWidgetContribution
 DeploymentHeaderActionsContribution
 DeploymentOverviewCardsContribution
 DeploymentSlotProps
+DetailTabEntity
 EmailMessage
 EmailSender
+EntityDetailTabSlotProps
+EntityDetailTabsContribution
 EnvDefault
 ExactEntry
 ExtensionSlot
@@ -63,6 +70,7 @@ LifecycleGateDeferral
 LifecycleGateRejection
 LifecycleGateRejectionKind
 MergedPluginCsp
+NavView
 OrganizationMembershipRole
 OrganizationSettingsExtrasContribution
 OrganizationSettingsExtrasSlotProps
@@ -70,8 +78,12 @@ OverlayNetworkRangeProvider
 PLUGIN_AUTH_CLIENT
 PLUGIN_BRIDGE_RESULTS
 PLUGIN_BRIDGE_SAGAS
+PLUGIN_COMMISSIONING_OPERATIONS
+PLUGIN_COMMISSIONING_REQUESTS
 PLUGIN_CSP_DIRECTIVES
 PLUGIN_DEVICE_OPS_REQUESTS
+PLUGIN_DHCP_REQUESTS
+PLUGIN_DNS_REQUESTS
 PLUGIN_EMAIL
 PLUGIN_EVENT_BUS
 PLUGIN_FIREWALL_RENDERER
@@ -89,6 +101,8 @@ PLUGIN_PRISMA_CLIENT
 PLUGIN_RATE_LIMITER
 PLUGIN_REDIS_CLIENT
 PLUGIN_REQUEST_CONTEXT
+PLUGIN_ZONE_CONTROLLER_RESULTS
+PLUGIN_ZONE_CONTROLLER_SAGAS
 PluginActivateRescueModeRequest
 PluginAuthClient
 PluginAuthType
@@ -100,6 +114,10 @@ PluginBridgeSagaEnqueueResult
 PluginBridgeSagaResult
 PluginBridgeSagaStepResult
 PluginBridgeSagas
+PluginClearPrefixVrrpVipInput
+PluginCommissioningOperation
+PluginCommissioningRequest
+PluginCommissioningRequests
 PluginConfigEntry
 PluginCreateIpAddressInput
 PluginCreateIpRangeInput
@@ -113,6 +131,10 @@ PluginDb
 PluginDeactivateRescueModeRequest
 PluginDeprovisionRequest
 PluginDeviceOpsRequests
+PluginDhcpRepublishResult
+PluginDhcpRequests
+PluginDnsRepublishResult
+PluginDnsRequests
 PluginEmail
 PluginEntry
 PluginEventBus
@@ -134,6 +156,7 @@ PluginLifecycleControl
 PluginLifecycleDeprovisionRequest
 PluginLifecycleJobRef
 PluginLifecycleRequests
+PluginListPrefixDhcpReservationsRequest
 PluginLiveOsOption
 PluginLiveOsSettings
 PluginManifest
@@ -167,12 +190,16 @@ PluginRenderNetplanRequest
 PluginRenderNetplanResult
 PluginReprovisionDiskLayout
 PluginReprovisionRequest
+PluginRepublishPrefixDhcpRequest
+PluginRepublishZoneDhcpOpsRequest
+PluginRepublishZoneDnsRequest
 PluginRequestContext
 PluginRequestDeviceHealthCheckRequest
 PluginRequestDeviceHealthCheckResult
 PluginRequestSource
 PluginRequiredPermission
 PluginRetryAttribution
+PluginRoleGrants
 PluginRoute
 PluginRouteProps
 PluginRunGpuValidationRequest
@@ -180,10 +207,23 @@ PluginRunGpuValidationResult
 PluginSagaName
 PluginSetPlatformLiveOsRequest
 PluginSetPrefixGatewayInput
+PluginSetPrefixVrrpVipInput
+PluginSetZoneLiveOsRequest
 PluginSettings
 PluginTransactionalDb
 PluginVerifiedApiKey
 PluginVerifyApiKeyResult
+PluginVrrpBinding
+PluginZoneControllerResultHandler
+PluginZoneControllerResults
+PluginZoneControllerSagaCompletedResult
+PluginZoneControllerSagaEnqueueRequest
+PluginZoneControllerSagaEnqueueResult
+PluginZoneControllerSagaResult
+PluginZoneControllerSagaStepResult
+PluginZoneControllerSagas
+PluginZoneLiveOs
+PluginZoneLiveOsRequest
 PublicNavbarContribution
 ResolvedAddress
 RouteMetadata
@@ -192,7 +232,19 @@ SidebarNavContribution
 SidebarNavTab
 SlotContributionMap
 TenantType
+ZONE_CONTROLLER_AGENT_DISPATCH
+ZONE_CONTROLLER_PLUGIN_KV
+ZONE_CONTROLLER_PLUGIN_SAGAS
+ZoneControllerAgentDispatch
+ZoneControllerAgentDispatchOptions
+ZoneControllerPluginKv
+ZoneControllerPluginSagaContext
+ZoneControllerPluginSagaDef
+ZoneControllerPluginSagaStep
+ZoneControllerPluginSagaStepError
+ZoneControllerPluginSagas
 collectEnvNames
+collectPluginRoleGrants
 defineAgentPlugin
 defineAgentPluginsConfig
 defineBrand
@@ -209,6 +261,8 @@ hydraosPackageMetaSchema
 isPluginSagaName
 mergePluginCsp
 mergePluginPermissions
+operatorOrgIdDefault
+operatorOrgIdFrom
 parsePluginSagaName
 pluginSagaName
 readHydraosPackageMeta
@@ -258,133 +312,6 @@ export interface BrandModule {
 }
 export declare function defineBrand(brand: BrandModule): BrandModule;
 
-## dist/bridge-dispatch.d.ts
-
-export declare const BRIDGE_AGENT_DISPATCH: unique symbol;
-export interface BridgeAgentDispatchOptions {
-    timeoutS?: number;
-    signal?: AbortSignal;
-}
-export interface BridgeAgentDispatch {
-    dispatch(deviceId: string, operation: string, input: unknown, options?: BridgeAgentDispatchOptions): Promise<unknown>;
-}
-
-## dist/bridge-events.d.ts
-
-declare module './events' {
-    interface BrokkrEventMap {
-        'bridge.leadership.changed': {
-            instanceId: string;
-            isLeader: boolean;
-        };
-        'bridge.saga.step.completed': {
-            sagaName: string;
-            stepName: string;
-            planId: string;
-        };
-        'bridge.saga.completed': {
-            sagaName: string;
-            planId: string;
-        };
-        'bridge.saga.failed': {
-            sagaName: string;
-            planId: string;
-            error: string | null;
-        };
-    }
-}
-
-## dist/bridge-kv.d.ts
-
-export declare const BRIDGE_PLUGIN_KV: unique symbol;
-export interface BridgePluginKv {
-    get(key: string): Promise<string | null>;
-    set(key: string, value: string, ttlSeconds?: number): Promise<void>;
-    delete(key: string): Promise<boolean>;
-    scan(pattern: string): Promise<string[]>;
-}
-
-## dist/bridge-sagas.d.ts
-
-export type PluginSagaName = `plugin:${string}:${string}`;
-export declare function isPluginSagaName(name: string): name is PluginSagaName;
-export declare function pluginSagaName(pluginId: string, saga: string): PluginSagaName;
-export declare function parsePluginSagaName(name: string): {
-    pluginId: string;
-    saga: string;
-} | null;
-export declare const PLUGIN_BRIDGE_SAGAS: unique symbol;
-export interface PluginBridgeSagaEnqueueRequest {
-    zoneId: string;
-    saga: string;
-    payload: Record<string, unknown>;
-    lockKey?: string;
-    planId?: string;
-}
-export interface PluginBridgeSagaEnqueueResult {
-    sagaName: PluginSagaName;
-    planId: string;
-}
-export interface PluginBridgeSagas {
-    enqueue(request: PluginBridgeSagaEnqueueRequest): Promise<PluginBridgeSagaEnqueueResult>;
-}
-export declare const PLUGIN_BRIDGE_RESULTS: unique symbol;
-interface PluginBridgeSagaResultBase {
-    planId: string;
-    zoneId: string;
-    saga: string;
-    status: string;
-    error: string | null;
-    metadata: Record<string, unknown> | null;
-}
-export interface PluginBridgeSagaStepResult extends PluginBridgeSagaResultBase {
-    kind: 'step';
-    stepName: string;
-    eventType: 'stage_changed' | 'job_failed' | 'job_completed' | 'job_blocked';
-    attempt: number;
-    result: Record<string, unknown> | null;
-}
-export interface PluginBridgeSagaCompletedResult extends PluginBridgeSagaResultBase {
-    kind: 'completed';
-    durationSeconds: number | null;
-}
-export type PluginBridgeSagaResult = PluginBridgeSagaStepResult | PluginBridgeSagaCompletedResult;
-export type PluginBridgeResultHandler = (result: PluginBridgeSagaResult) => void | Promise<void>;
-export interface PluginBridgeResults {
-    onResult(saga: string, handler: PluginBridgeResultHandler): () => void;
-}
-export declare const BRIDGE_PLUGIN_SAGAS: unique symbol;
-export interface BridgePluginSagaContext {
-    planId: string;
-    stepName: string;
-    payload: Record<string, unknown>;
-    attempt: number;
-    metadata: Record<string, unknown>;
-    stepResults: Record<string, unknown>;
-    signal?: AbortSignal;
-}
-export interface BridgePluginSagaStep {
-    name: string;
-    operation?: string;
-    execute(ctx: BridgePluginSagaContext): Promise<unknown>;
-    maxAttempts?: number;
-    recovery?: ReadonlyArray<{
-        rewindTo: string;
-        description: string;
-    }>;
-}
-export interface BridgePluginSagaDef {
-    name: string;
-    steps: readonly BridgePluginSagaStep[];
-}
-export interface BridgePluginSagas {
-    register(def: BridgePluginSagaDef, payloadSchema: ZodTypeAny): void;
-}
-export declare class BridgePluginSagaStepError extends Error {
-    readonly stepResult: Record<string, unknown>;
-    constructor(message: string, stepResult: Record<string, unknown>);
-}
-
 ## dist/cluster-provider.d.ts
 
 export interface ClusterAttachRequest {
@@ -406,6 +333,41 @@ export interface ClusterNetworkProvider {
     readonly provider: string;
     attach(request: ClusterAttachRequest): Promise<ClusterAttachResult>;
     detach(request: ClusterDetachRequest): Promise<void>;
+}
+
+## dist/commissioning-requests.d.ts
+
+export declare const PLUGIN_COMMISSIONING_REQUESTS: unique symbol;
+export declare const PLUGIN_COMMISSIONING_OPERATIONS: readonly [
+    "scanZoneManagementSubnets",
+    "listZoneManagementSubnets",
+    "pollCommissioningScan",
+    "enrichCommissioningDevice",
+    "pollCommissioningEnrichment",
+    "cancelCommissioningEnrichment",
+    "refreshCommissioningEnrichment",
+    "validateCommissioning",
+    "commissionDevices",
+    "getCommissioningProgress",
+    "acknowledgeCommissioning",
+    "retryCommissioning",
+    "retryCommissioningStep",
+    "cancelCommissioning",
+    "getCommissioningPreflight",
+    "getCommissioningBootTrail",
+    "listCommissioningAttempts",
+    "listCommissioningAttemptEvents",
+    "getCommissioningAttemptLogs"
+];
+export type PluginCommissioningOperation = (typeof PLUGIN_COMMISSIONING_OPERATIONS)[number];
+export interface PluginCommissioningRequest {
+    operation: PluginCommissioningOperation;
+    params: Record<string, string>;
+    body?: unknown;
+    query?: unknown;
+}
+export interface PluginCommissioningRequests {
+    request(input: PluginCommissioningRequest): Promise<unknown>;
 }
 
 ## dist/config-types.d.ts
@@ -494,6 +456,40 @@ export interface PluginDeviceOpsRequests {
     requestActivateRescueMode(input: PluginActivateRescueModeRequest): Promise<void>;
     requestDeactivateRescueMode(input: PluginDeactivateRescueModeRequest): Promise<void>;
     requestDeviceHealthCheck(input: PluginRequestDeviceHealthCheckRequest): Promise<PluginRequestDeviceHealthCheckResult>;
+}
+
+## dist/dhcp-requests.d.ts
+
+export declare const PLUGIN_DHCP_REQUESTS: unique symbol;
+export interface PluginRepublishPrefixDhcpRequest {
+    prefixId: string;
+}
+export interface PluginRepublishZoneDhcpOpsRequest {
+    zoneId: string;
+}
+export interface PluginDhcpRepublishResult {
+    published: boolean;
+}
+export interface PluginListPrefixDhcpReservationsRequest {
+    prefixId: string;
+}
+export interface PluginDhcpRequests {
+    listPrefixReservations(input: PluginListPrefixDhcpReservationsRequest): Promise<unknown[]>;
+    republishPrefix(input: PluginRepublishPrefixDhcpRequest): Promise<PluginDhcpRepublishResult>;
+    republishZoneOps(input: PluginRepublishZoneDhcpOpsRequest): Promise<PluginDhcpRepublishResult>;
+}
+
+## dist/dns-requests.d.ts
+
+export declare const PLUGIN_DNS_REQUESTS: unique symbol;
+export interface PluginRepublishZoneDnsRequest {
+    zoneId: string;
+}
+export interface PluginDnsRepublishResult {
+    published: boolean;
+}
+export interface PluginDnsRequests {
+    republishZone(input: PluginRepublishZoneDnsRequest): Promise<PluginDnsRepublishResult>;
 }
 
 ## dist/email-transport.d.ts
@@ -658,12 +654,28 @@ export interface PluginSetPrefixGatewayInput {
     prefixId: string;
     gatewayIpId: string;
 }
+export interface PluginVrrpBinding {
+    bridgeId: string;
+    iface: string;
+}
+export interface PluginSetPrefixVrrpVipInput {
+    organizationId: string;
+    prefixId: string;
+    vrrpVipId: string;
+    bindings: PluginVrrpBinding[];
+}
+export interface PluginClearPrefixVrrpVipInput {
+    organizationId: string;
+    prefixId: string;
+}
 export interface PluginIpamProvisioning {
     createPrefix(input: PluginCreatePrefixInput): Promise<PluginCreatedPrefix>;
     createIpAddress(input: PluginCreateIpAddressInput): Promise<PluginCreatedIpAddress>;
     setPrefixGateway(input: PluginSetPrefixGatewayInput): Promise<void>;
     createIpRange(input: PluginCreateIpRangeInput): Promise<PluginCreatedIpRange>;
     rollbackProvisioned(input: PluginIpamRollbackInput): Promise<void>;
+    setPrefixVrrpVip(input: PluginSetPrefixVrrpVipInput): Promise<void>;
+    clearPrefixVrrpVip(input: PluginClearPrefixVrrpVipInput): Promise<void>;
 }
 
 ## dist/lifecycle-control.d.ts
@@ -679,7 +691,7 @@ export interface PluginLifecycleControl {
 ## dist/lifecycle-requests.d.ts
 
 export declare const PLUGIN_LIFECYCLE_REQUESTS: unique symbol;
-export type PluginRequestSource = 'UI' | 'API' | 'DEVICE' | 'ADMIN' | 'SYSTEM';
+export type PluginRequestSource = 'UI' | 'API' | 'DEVICE' | 'ADMIN' | 'SYSTEM' | 'DATABASE';
 export interface PluginProvisionDiskLayout {
     config: string;
     format: string;
@@ -769,9 +781,23 @@ export interface PluginSetPlatformLiveOsRequest {
     liveOs: string | null;
     triggeredByEmail: string;
 }
+export interface PluginZoneLiveOs {
+    liveOs: string | null;
+    platformDefault: string;
+    options: PluginLiveOsOption[];
+}
+export interface PluginZoneLiveOsRequest {
+    zoneId: string;
+}
+export interface PluginSetZoneLiveOsRequest extends PluginZoneLiveOsRequest {
+    liveOs: string | null;
+    triggeredByEmail: string;
+}
 export interface PluginLiveOsSettings {
     getPlatformLiveOs(): Promise<PluginPlatformLiveOs>;
     setPlatformLiveOs(input: PluginSetPlatformLiveOsRequest): Promise<PluginPlatformLiveOs>;
+    getZoneLiveOs(input: PluginZoneLiveOsRequest): Promise<PluginZoneLiveOs>;
+    setZoneLiveOs(input: PluginSetZoneLiveOsRequest): Promise<PluginZoneLiveOs>;
 }
 
 ## dist/nest.d.ts
@@ -826,6 +852,11 @@ export declare class PluginOperatorGuard implements CanActivate {
     constructor(ctx: PluginRequestContext, adminOrganizationId?: string | undefined);
     canActivate(): boolean;
 }
+
+## dist/operator-org-env.d.ts
+
+export declare function operatorOrgIdDefault(): EnvDefault<string>;
+export declare function operatorOrgIdFrom(env: Readonly<Record<string, string | undefined>>): string | undefined;
 
 ## dist/overlay-network-range.d.ts
 
@@ -1109,6 +1140,7 @@ export interface PluginManifest<TConfigSchema extends z.ZodTypeAny | undefined =
     configSchema?: TConfigSchema;
     allowedGates?: readonly BrokkrGateName[];
     permissions?: readonly PluginPermissionDefinition[];
+    roleGrants?: PluginRoleGrants;
     bridgeModule?: () => Promise<{
         default: Type<unknown>;
     } | Type<unknown>>;
@@ -1144,13 +1176,16 @@ export interface PluginPermissionDefinition {
     description: string;
     audit: 'mutating' | 'read-only';
 }
+export type PluginRoleGrants = Readonly<Record<string, readonly string[]>>;
 export interface PluginPermissionSource {
     plugin: {
         id: string;
         permissions?: readonly PluginPermissionDefinition[];
+        roleGrants?: PluginRoleGrants;
     };
 }
 export declare function mergePluginPermissions(core: readonly PluginPermissionDefinition[], plugins: readonly PluginPermissionSource[]): PluginPermissionDefinition[];
+export declare function collectPluginRoleGrants(plugins: readonly PluginPermissionSource[]): ReadonlyMap<string, readonly string[]>;
 
 ## dist/plugin-rate-limiter.d.ts
 
@@ -1245,7 +1280,7 @@ export type TenantType = 'SupplyCustomer' | 'DemandCustomer';
 
 ## dist/slots.d.ts
 
-export type ExtensionSlot = 'dashboard-widget' | 'sidebar-nav' | 'public-navbar' | 'inventory-page-extras' | 'inventory-item-cta' | 'inventory-device-provision' | 'app-banner' | 'deployment-header-actions' | 'deployment-overview-cards' | 'organization-settings-extras';
+export type ExtensionSlot = 'dashboard-widget' | 'sidebar-nav' | 'public-navbar' | 'inventory-page-extras' | 'inventory-item-cta' | 'inventory-device-provision' | 'app-banner' | 'deployment-header-actions' | 'deployment-overview-cards' | 'organization-settings-extras' | 'app-header-actions' | 'entity-detail-tabs' | 'app-search';
 export interface PluginRouteProps {
     pluginId: string;
     splat: string;
@@ -1279,6 +1314,7 @@ export interface PluginRequiredPermission {
     resource: string;
     action: string;
 }
+export type NavView = 'tenant' | 'operator';
 export interface SidebarNavContribution {
     label: string;
     to: string;
@@ -1293,6 +1329,7 @@ export interface SidebarNavContribution {
     popup?: boolean;
     requiredPermission?: PluginRequiredPermission;
     tabs?: SidebarNavTab[];
+    view?: NavView;
 }
 export interface SidebarNavTab {
     label: string;
@@ -1380,6 +1417,37 @@ export interface OrganizationSettingsExtrasSlotProps {
 export interface OrganizationSettingsExtrasContribution {
     component: ComponentType<OrganizationSettingsExtrasSlotProps>;
 }
+export interface AppHeaderActionsSlotProps {
+    view: NavView;
+    organizationId: string;
+}
+export interface AppHeaderActionsContribution {
+    component: ComponentType<AppHeaderActionsSlotProps>;
+}
+export type DetailTabEntity = 'device' | 'zone';
+export interface EntityDetailTabSlotProps {
+    entity: DetailTabEntity;
+    entityId: string;
+    organizationId: string;
+}
+export interface EntityDetailTabsContribution {
+    entity: DetailTabEntity;
+    segment: string;
+    label: string;
+    component: ComponentType<EntityDetailTabSlotProps>;
+    requiredPermission?: PluginRequiredPermission;
+}
+export interface AppSearchResult {
+    label: string;
+    group: string;
+    to: string;
+    description?: string;
+}
+export interface AppSearchContribution {
+    load(query: string, options: {
+        signal: AbortSignal;
+    }): Promise<readonly AppSearchResult[]>;
+}
 export interface SlotContributionMap {
     'dashboard-widget': DashboardWidgetContribution;
     'sidebar-nav': SidebarNavContribution;
@@ -1391,6 +1459,9 @@ export interface SlotContributionMap {
     'deployment-header-actions': DeploymentHeaderActionsContribution;
     'deployment-overview-cards': DeploymentOverviewCardsContribution;
     'organization-settings-extras': OrganizationSettingsExtrasContribution;
+    'app-header-actions': AppHeaderActionsContribution;
+    'entity-detail-tabs': EntityDetailTabsContribution;
+    'app-search': AppSearchContribution;
 }
 type PluginFrontendSlots = {
     slots?: {
@@ -1411,3 +1482,152 @@ export declare function defineFrontendModule(module: PluginFrontendModule): Plug
 ## dist/version.d.ts
 
 export declare const API_PREFIX = "/api/v1";
+
+## dist/zctrl-dispatch.d.ts
+
+export declare const ZONE_CONTROLLER_AGENT_DISPATCH: unique symbol;
+export interface ZoneControllerAgentDispatchOptions {
+    timeoutS?: number;
+    signal?: AbortSignal;
+}
+export interface ZoneControllerAgentDispatch {
+    dispatch(deviceId: string, operation: string, input: unknown, options?: ZoneControllerAgentDispatchOptions): Promise<unknown>;
+}
+export declare const BRIDGE_AGENT_DISPATCH: typeof ZONE_CONTROLLER_AGENT_DISPATCH;
+export type BridgeAgentDispatchOptions = ZoneControllerAgentDispatchOptions;
+export type BridgeAgentDispatch = ZoneControllerAgentDispatch;
+
+## dist/zctrl-events.d.ts
+
+declare module './events' {
+    interface BrokkrEventMap {
+        'bridge.leadership.changed': {
+            instanceId: string;
+            isLeader: boolean;
+        };
+        'bridge.saga.step.completed': {
+            sagaName: string;
+            stepName: string;
+            planId: string;
+        };
+        'bridge.saga.completed': {
+            sagaName: string;
+            planId: string;
+        };
+        'bridge.saga.failed': {
+            sagaName: string;
+            planId: string;
+            error: string | null;
+        };
+    }
+}
+
+## dist/zctrl-kv.d.ts
+
+export declare const ZONE_CONTROLLER_PLUGIN_KV: unique symbol;
+export interface ZoneControllerPluginKv {
+    get(key: string): Promise<string | null>;
+    set(key: string, value: string, ttlSeconds?: number): Promise<void>;
+    delete(key: string): Promise<boolean>;
+    scan(pattern: string): Promise<string[]>;
+}
+export declare const BRIDGE_PLUGIN_KV: typeof ZONE_CONTROLLER_PLUGIN_KV;
+export type BridgePluginKv = ZoneControllerPluginKv;
+
+## dist/zctrl-sagas.d.ts
+
+export type PluginSagaName = `plugin:${string}:${string}`;
+export declare function isPluginSagaName(name: string): name is PluginSagaName;
+export declare function pluginSagaName(pluginId: string, saga: string): PluginSagaName;
+export declare function parsePluginSagaName(name: string): {
+    pluginId: string;
+    saga: string;
+} | null;
+export declare const PLUGIN_ZONE_CONTROLLER_SAGAS: unique symbol;
+export interface PluginZoneControllerSagaEnqueueRequest {
+    zoneId: string;
+    saga: string;
+    payload: Record<string, unknown>;
+    lockKey?: string;
+    planId?: string;
+}
+export interface PluginZoneControllerSagaEnqueueResult {
+    sagaName: PluginSagaName;
+    planId: string;
+}
+export interface PluginZoneControllerSagas {
+    enqueue(request: PluginZoneControllerSagaEnqueueRequest): Promise<PluginZoneControllerSagaEnqueueResult>;
+}
+export declare const PLUGIN_ZONE_CONTROLLER_RESULTS: unique symbol;
+interface PluginZoneControllerSagaResultBase {
+    planId: string;
+    zoneId: string;
+    saga: string;
+    status: string;
+    error: string | null;
+    metadata: Record<string, unknown> | null;
+}
+export interface PluginZoneControllerSagaStepResult extends PluginZoneControllerSagaResultBase {
+    kind: 'step';
+    stepName: string;
+    eventType: 'stage_changed' | 'job_failed' | 'job_completed' | 'job_blocked';
+    attempt: number;
+    result: Record<string, unknown> | null;
+}
+export interface PluginZoneControllerSagaCompletedResult extends PluginZoneControllerSagaResultBase {
+    kind: 'completed';
+    durationSeconds: number | null;
+}
+export type PluginZoneControllerSagaResult = PluginZoneControllerSagaStepResult | PluginZoneControllerSagaCompletedResult;
+export type PluginZoneControllerResultHandler = (result: PluginZoneControllerSagaResult) => void | Promise<void>;
+export interface PluginZoneControllerResults {
+    onResult(saga: string, handler: PluginZoneControllerResultHandler): () => void;
+}
+export declare const ZONE_CONTROLLER_PLUGIN_SAGAS: unique symbol;
+export interface ZoneControllerPluginSagaContext {
+    planId: string;
+    stepName: string;
+    payload: Record<string, unknown>;
+    attempt: number;
+    metadata: Record<string, unknown>;
+    stepResults: Record<string, unknown>;
+    signal?: AbortSignal;
+}
+export interface ZoneControllerPluginSagaStep {
+    name: string;
+    operation?: string;
+    execute(ctx: ZoneControllerPluginSagaContext): Promise<unknown>;
+    maxAttempts?: number;
+    recovery?: ReadonlyArray<{
+        rewindTo: string;
+        description: string;
+    }>;
+}
+export interface ZoneControllerPluginSagaDef {
+    name: string;
+    steps: readonly ZoneControllerPluginSagaStep[];
+}
+export interface ZoneControllerPluginSagas {
+    register(def: ZoneControllerPluginSagaDef, payloadSchema: ZodTypeAny): void;
+}
+export declare class ZoneControllerPluginSagaStepError extends Error {
+    readonly stepResult: Record<string, unknown>;
+    constructor(message: string, stepResult: Record<string, unknown>);
+}
+export declare const PLUGIN_BRIDGE_SAGAS: typeof PLUGIN_ZONE_CONTROLLER_SAGAS;
+export declare const PLUGIN_BRIDGE_RESULTS: typeof PLUGIN_ZONE_CONTROLLER_RESULTS;
+export declare const BRIDGE_PLUGIN_SAGAS: typeof ZONE_CONTROLLER_PLUGIN_SAGAS;
+export type PluginBridgeSagaEnqueueRequest = PluginZoneControllerSagaEnqueueRequest;
+export type PluginBridgeSagaEnqueueResult = PluginZoneControllerSagaEnqueueResult;
+export type PluginBridgeSagas = PluginZoneControllerSagas;
+export type PluginBridgeSagaStepResult = PluginZoneControllerSagaStepResult;
+export type PluginBridgeSagaCompletedResult = PluginZoneControllerSagaCompletedResult;
+export type PluginBridgeSagaResult = PluginZoneControllerSagaResult;
+export type PluginBridgeResultHandler = PluginZoneControllerResultHandler;
+export type PluginBridgeResults = PluginZoneControllerResults;
+export type BridgePluginSagaContext = ZoneControllerPluginSagaContext;
+export type BridgePluginSagaStep = ZoneControllerPluginSagaStep;
+export type BridgePluginSagaDef = ZoneControllerPluginSagaDef;
+export type BridgePluginSagas = ZoneControllerPluginSagas;
+export declare const BridgePluginSagaStepError: typeof ZoneControllerPluginSagaStepError;
+export type BridgePluginSagaStepError = ZoneControllerPluginSagaStepError;

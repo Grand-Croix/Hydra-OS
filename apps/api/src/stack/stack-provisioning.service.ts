@@ -5,12 +5,12 @@ import { ConfigService } from '@nestjs/config';
 import { DeploymentType, LayerKind, RequestSource } from '@repo/database';
 import { ServerSpecHelper } from '@repo/device-domain';
 import { LayerRecord } from '@repo/layers';
-import { LifecyclePreparationService } from 'src/brokkr-bridge/lifecycle/lifecycle-preparation.service';
-import { BridgeProvisionService } from 'src/brokkr-bridge/lifecycle/provision.service';
 import { getErrorMessage } from 'src/common/error-utils';
 import { DeploymentsService } from 'src/deployments/services/deployments.service';
 import { LifecycleService } from 'src/lifecycle/lifecycle.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { LifecyclePreparationService } from 'src/zctrl/lifecycle/lifecycle-preparation.service';
+import { ZctrlProvisionService } from 'src/zctrl/lifecycle/provision.service';
 
 // Acquires a stack host like a rental (STACK Deployment, then native provision) so the
 // deployment-OS phone-home can flip the Server to PROVISIONED.
@@ -21,7 +21,7 @@ export class StackProvisioningService {
   constructor(
     private readonly prisma: PrismaClient,
     private readonly config: ConfigService,
-    private readonly bridgeProvision: BridgeProvisionService,
+    private readonly zctrlProvision: ZctrlProvisionService,
     private readonly deployments: DeploymentsService,
     private readonly lifecyclePrep: LifecyclePreparationService,
     private readonly lifecycle: LifecycleService,
@@ -65,7 +65,7 @@ export class StackProvisioningService {
       return;
     }
 
-    // An empty layout fails the bridge's prepare_storage, so bail before creating a deployment.
+    // An empty layout fails the zone controller's prepare_storage, so bail before creating a deployment.
     const diskLayouts = ServerSpecHelper.defaultDiskLayouts({ server: { storageLayouts: server.storageLayouts } }).map(
       (l) => ({
         ...l,
@@ -98,7 +98,7 @@ export class StackProvisioningService {
       // prepareForProvision sets the deployment's rescue OS, so it must run after createDeployment.
       await this.lifecyclePrep.prepareForProvision(server.deviceId, jobId);
 
-      await this.bridgeProvision.provisionDevice(
+      await this.zctrlProvision.provisionDevice(
         server.deviceId,
         jobId,
         'provisioning',

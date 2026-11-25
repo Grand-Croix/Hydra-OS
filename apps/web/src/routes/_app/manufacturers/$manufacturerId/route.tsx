@@ -1,13 +1,13 @@
 import type { Manufacturer } from '@repo/api-client';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { MANUFACTURER_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
-import { Badge } from '@repo/ui/components/badge';
+import { HeaderFact, HeaderFactLink } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
-import { Pencil, Trash2 } from 'lucide-react';
+import { Code, Cpu, Pencil, Trash2 } from 'lucide-react';
 import { PermissionButtonLink } from '~/components/permission-button-link';
 import { tsr } from '~/lib/api';
 
@@ -54,12 +54,22 @@ function ManufacturerLayout() {
   return (
     <div className="space-y-6">
       <PageHeader
+        variant="detail"
         title={<TypewriterText text={manufacturer.name} />}
-        description={manufacturer.description ?? undefined}
-        meta={
+        description={manufacturer.description}
+        facts={
           <>
-            <Badge variant="secondary">Device models {manufacturer.deviceModelCount}</Badge>
-            {manufacturer.slug && <span>Slug: {manufacturer.slug}</span>}
+            <HeaderFactLink
+              to="/manufacturers/$manufacturerId/device-models"
+              params={{ manufacturerId }}
+              label="Device models"
+              icon={Cpu}
+            >
+              {manufacturer.deviceModelCount}
+            </HeaderFactLink>
+            <HeaderFact label="Slug" icon={Code}>
+              {manufacturer.slug}
+            </HeaderFact>
           </>
         }
         actions={

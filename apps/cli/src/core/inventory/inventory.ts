@@ -63,7 +63,7 @@ export interface InventoryDetail {
   networking: {
     ipv4: string | null;
     ipv6: string | null;
-    networkType: string;
+    egressType: string;
     vpcCapable: boolean;
   };
   pricing: {
@@ -151,7 +151,7 @@ export async function getInventoryItem(client: CliApiClient, id: string): Promis
     networking: {
       ipv4: d.networking?.ipv4 ?? null,
       ipv6: d.networking?.ipv6 ?? null,
-      networkType: d.networking?.networkType ?? '—',
+      egressType: d.networking?.egressType ?? '—',
       vpcCapable: d.networking?.vpcCapable ?? false,
     },
     pricing: {

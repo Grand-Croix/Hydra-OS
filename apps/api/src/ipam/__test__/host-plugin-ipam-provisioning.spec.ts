@@ -16,6 +16,8 @@ describe('HostPluginIpamProvisioning', () => {
   const prefixService = {
     createPrefix: vi.fn(),
     setPrefixGateway: vi.fn(),
+    setPrefixVrrpVip: vi.fn(),
+    clearPrefixVrrpVip: vi.fn(),
   };
   const ipAddressService = {
     createIpAddress: vi.fn(),
@@ -72,6 +74,18 @@ describe('HostPluginIpamProvisioning', () => {
     expect(result).toEqual({ id: 'p1', prefix: '10.0.0.0/24' });
   });
 
+  it('sets and clears a prefix VRRP VIP through the prefix service under the org system scope', async () => {
+    const bindings = [{ bridgeId: 'b1', iface: 'eth1' }];
+
+    await adapter.setPrefixVrrpVip({ organizationId: ORG, prefixId: 'p1', vrrpVipId: 'ip1', bindings });
+    await adapter.clearPrefixVrrpVip({ organizationId: ORG, prefixId: 'p1' });
+
+    expect(prefixService.setPrefixVrrpVip).toHaveBeenCalledWith('p1', 'ip1', bindings);
+    expect(prefixService.clearPrefixVrrpVip).toHaveBeenCalledWith('p1');
+    expect(contextService.runAsSystem).toHaveBeenNthCalledWith(1, ORG, expect.any(Function));
+    expect(contextService.runAsSystem).toHaveBeenNthCalledWith(2, ORG, expect.any(Function));
+  });
+
   it('createIpAddress and setPrefixGateway run under the org system scope', async () => {
     ipAddressService.createIpAddress.mockResolvedValue({ id: 'ip1', address: '10.0.0.1/24' });
     prefixService.setPrefixGateway.mockResolvedValue({});
@@ -112,7 +126,7 @@ describe('HostPluginIpamProvisioning', () => {
     expect(prefix.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ id: { in: ['p1'] }, organizationId: ORG }),
-        data: expect.objectContaining({ gatewayIpId: null }),
+        data: expect.objectContaining({ deletedAt: expect.any(Date) }),
       }),
     );
     expect(ipAddress.updateMany).toHaveBeenCalledWith(

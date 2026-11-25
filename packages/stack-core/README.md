@@ -25,5 +25,5 @@ packages which export `src`. The engine predates `noUncheckedIndexedAccess`, so
 we relax that one flag here and let consumers use the built declarations (see `tsconfig.json`).
 Turbo's `typecheck`/`test` tasks depend on `^build`, so `dist` is always present first.
 
-The standalone HTTP server, SQLite store, and the bridge-Redis inventory
+The standalone HTTP server, SQLite store, and the zone-controller-Redis inventory
 "break-in" were intentionally **not** brought over.

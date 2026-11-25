@@ -1,4 +1,5 @@
 import { SummaryRow } from '@repo/ui/components/detail-section';
+import { FactGrid } from '@repo/ui/components/fact-grid';
 import { ipRangeUtilization } from '@repo/utils';
 import { createFileRoute } from '@tanstack/react-router';
 import { Network } from 'lucide-react';
@@ -24,7 +25,7 @@ function IpRangeOverview() {
   const ipRange = data.body;
 
   return (
-    <div className="grid gap-4 sm:grid-cols-2">
+    <FactGrid>
       <FactCard icon={IpRangeIcon} title="IP range" description="Bounds, size and how much of it is in use.">
         <SummaryRow label="Start">
           <span className="font-mono">{ipRange.start}</span>
@@ -53,6 +54,6 @@ function IpRangeOverview() {
           <SummaryChip kind="ipamRole" summary={ipRange.role} empty={null} />
         </SummaryRow>
       </FactCard>
-    </div>
+    </FactGrid>
   );
 }

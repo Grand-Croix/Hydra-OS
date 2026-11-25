@@ -1,4 +1,4 @@
-// the live OS layers layer-forge publishes in its liveOS group, and the bridge image tree each one boots
+// the live OS layers layer-forge publishes in its liveOS group, and the zone controller image tree each one boots
 export const LIVE_OS_FLAVORS = ['light', 'full'] as const;
 export type LiveOsFlavor = (typeof LIVE_OS_FLAVORS)[number];
 

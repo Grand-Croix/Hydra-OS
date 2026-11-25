@@ -1,6 +1,6 @@
 {
   "extends": "@repo/typescript-config/base.json",
-  "//": "Code extracted verbatim from apps/bridge, which compiles under the loose nestjs preset; mirror that here until the package is tightened in a dedicated pass.",
+  "//": "Code extracted verbatim from apps/zctrl, which compiles under the loose nestjs preset; mirror that here until the package is tightened in a dedicated pass.",
   "compilerOptions": {
     "lib": ["ES2022"],
     "sourceMap": true,

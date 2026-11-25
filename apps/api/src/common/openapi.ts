@@ -1,7 +1,8 @@
-import { OPERATING_SYSTEM_SLUG_PATTERN, type RouteMetadata, type RouteVisibility } from '@repo/api-client';
+import { OPERATING_SYSTEM_SLUG_PATTERN, type RouteVisibility } from '@repo/api-client';
 import { isRecord } from '@repo/utils';
 import { generateOpenApi } from '@ts-rest/open-api';
 import { BRAND_NAME } from 'src/common/branding';
+import { openApiOperationKey, publicContractOperationKeys } from 'src/common/public-openapi-routes';
 import { getPluginIdForPath, mergedContract } from 'src/plugin-host/merged-contract';
 import type { PrismaClient } from 'src/prisma/prisma.client';
 
@@ -15,7 +16,7 @@ The API is rate limited to 100 requests per minute. If you exceed this limit, re
 
 ## Authentication
 
-All API requests must be authenticated using an API key. Here's how to get started:
+Requests require an API key except operations that declare no security requirement. Here's how to get started:
 
 ### Getting Your API Key
 
@@ -38,6 +39,10 @@ x-api-key: YOUR_API_KEY
 const TAG_OVERRIDES: Record<string, string> = {
   sshkeys: 'SSH Keys',
   me: 'Authentication',
+  // One concept, one section: the retired /bridges pair sits beside its published replacement so a
+  // reader sees the deprecation next to the canonical route instead of in a stale second section.
+  zctrls: 'Zone Controllers',
+  bridges: 'Zone Controllers',
 };
 
 function deriveTagFromPath(path: string): string {
@@ -60,10 +65,17 @@ function titleize(segment: string): string {
     .join(' ');
 }
 
+function routeVisibility(metadata: unknown): RouteVisibility {
+  if (!isRecord(metadata)) return 'internal';
+  if (metadata.visibility === 'public' || metadata.visibility === 'internal') return metadata.visibility;
+  return 'internal';
+}
+
 export async function generateApiDocument(
   prisma: PrismaClient | null,
   visibilityFilter: RouteVisibility[] = ['public'],
 ) {
+  const anonymous = await publicContractOperationKeys();
   const doc = generateOpenApi(
     mergedContract,
     {
@@ -93,15 +105,15 @@ export async function generateApiDocument(
     {
       setOperationId: true,
       operationMapper: (operation, appRoute) => {
-        const meta = appRoute.metadata as RouteMetadata | undefined;
         // Fail closed: missing visibility metadata is treated as 'internal' so a forgotten tag never leaks an endpoint into the public doc.
-        const routeVisibility = meta?.visibility ?? 'internal';
-        if (!visibilityFilter.includes(routeVisibility)) {
+        if (!visibilityFilter.includes(routeVisibility(appRoute.metadata))) {
           return { ...operation, 'x-internal': true };
         }
+        const security = anonymous.has(openApiOperationKey(appRoute.method, appRoute.path)) ? { security: [] } : {};
         return {
           ...operation,
           tags: [deriveTagFromPath(appRoute.path)],
+          ...security,
         };
       },
     },

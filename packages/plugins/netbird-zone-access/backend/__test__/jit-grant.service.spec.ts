@@ -1,11 +1,19 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { GrantRow, LedgerRow } from '../../schemas';
+import type { GrantRow, LedgerRow, NetbirdZoneAccessConfig } from '../../schemas';
 import { JitGrantService } from '../jit-grant.service';
 
+const CONFIG: NetbirdZoneAccessConfig = {
+  apiBaseUrl: 'https://netbird.example.com',
+  apiToken: 'token',
+  sharedGroupBridges: 'Brokkr Bridges',
+  sharedGroupSupport: 'Support Agents',
+  mode: 'apply',
+  adminOrganizationId: '',
+};
+
 const ZONE = '33333333-3333-4333-8333-333333333333';
-const ORG = '99999999-9999-4999-8999-999999999999';
 const GRANT_ID = '11111111-1111-4111-8111-111111111111';
 const PLAINTEXT_KEY = 'nb-plaintext-setup-key-value';
 
@@ -61,7 +69,6 @@ describe('JitGrantService', () => {
     listAll: vi.fn(),
   };
   const state = {
-    assertZoneOwnedBy: vi.fn(),
     getZoneById: vi.fn(),
   };
 
@@ -71,26 +78,29 @@ describe('JitGrantService', () => {
     );
   }
 
+  function makeService(config: NetbirdZoneAccessConfig): JitGrantService {
+    return new JitGrantService(netbird as never, grants as never, ledger as never, state as never, config);
+  }
+
   let service: JitGrantService;
 
   beforeEach(() => {
     vi.clearAllMocks();
-    state.assertZoneOwnedBy.mockResolvedValue(undefined);
     state.getZoneById.mockResolvedValue(ZONE_ROW);
-    service = new JitGrantService(netbird as never, grants as never, ledger as never, state as never);
+    service = makeService(CONFIG);
   });
 
   describe('requestGrant', () => {
     it('mints group + policy + setup key and persists the setupKeyId not the plaintext key', async () => {
-      stubGroups({ bridgeGroup: 'grp-bridges', hostsGroup: 'grp-hosts' });
+      stubGroups({ zoneGroup: 'grp-zone' });
       netbird.createGroup.mockResolvedValue({ id: 'grp-eph', name: 'eph' });
       netbird.createPolicy.mockResolvedValue({ id: 'pol-eph', name: 'eph', enabled: true });
       netbird.createSetupKey.mockResolvedValue({ id: 'sk-eph', key: PLAINTEXT_KEY });
       grants.create.mockResolvedValue(grantRow());
 
-      const result = await service.requestGrant(ZONE, 2, { userId: 'user-1', email: 'user@example.com' }, ORG);
+      const result = await service.requestGrant(ZONE, 2, { userId: 'user-1', email: 'user@example.com' });
 
-      expect(state.assertZoneOwnedBy).toHaveBeenCalledWith(ZONE, ORG);
+      expect(state.getZoneById).toHaveBeenCalledExactlyOnceWith(ZONE);
       expect(netbird.createGroup).toHaveBeenCalledTimes(1);
       expect(netbird.createPolicy).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -99,7 +109,7 @@ describe('JitGrantService', () => {
             expect.objectContaining({
               action: 'accept',
               sources: ['grp-eph'],
-              destinations: ['grp-bridges', 'grp-hosts'],
+              destinations: ['grp-zone'],
             }),
           ],
         }),
@@ -121,14 +131,14 @@ describe('JitGrantService', () => {
     });
 
     it('names the group, policy and setup key after the zone and requester with a unique suffix', async () => {
-      stubGroups({ bridgeGroup: 'grp-bridges', hostsGroup: 'grp-hosts' });
+      stubGroups({ zoneGroup: 'grp-zone' });
       netbird.createGroup.mockResolvedValue({ id: 'grp-eph', name: 'eph' });
       netbird.createPolicy.mockResolvedValue({ id: 'pol-eph', name: 'eph', enabled: true });
       netbird.createSetupKey.mockResolvedValue({ id: 'sk-eph', key: PLAINTEXT_KEY });
       grants.create.mockResolvedValue(grantRow());
 
-      await service.requestGrant(ZONE, 2, { userId: 'user-1', email: 'user@example.com' }, ORG);
-      await service.requestGrant(ZONE, 2, { userId: 'user-1', email: 'user@example.com' }, ORG);
+      await service.requestGrant(ZONE, 2, { userId: 'user-1', email: 'user@example.com' });
+      await service.requestGrant(ZONE, 2, { userId: 'user-1', email: 'user@example.com' });
 
       const [first, second] = netbird.createGroup.mock.calls.map((call) => String(call[0]));
       expect(first).toMatch(/^Brokkr JIT \(a1b2c3\) - zone-a - user@example\.com - [0-9a-f]{8}$/);
@@ -138,13 +148,13 @@ describe('JitGrantService', () => {
     });
 
     it('falls back to the user id when the requester has no email', async () => {
-      stubGroups({ bridgeGroup: 'grp-bridges', hostsGroup: 'grp-hosts' });
+      stubGroups({ zoneGroup: 'grp-zone' });
       netbird.createGroup.mockResolvedValue({ id: 'grp-eph', name: 'eph' });
       netbird.createPolicy.mockResolvedValue({ id: 'pol-eph', name: 'eph', enabled: true });
       netbird.createSetupKey.mockResolvedValue({ id: 'sk-eph', key: PLAINTEXT_KEY });
       grants.create.mockResolvedValue(grantRow());
 
-      await service.requestGrant(ZONE, 2, { userId: 'user-1', email: '' }, ORG);
+      await service.requestGrant(ZONE, 2, { userId: 'user-1', email: '' });
 
       expect(String(netbird.createGroup.mock.calls[0]?.[0])).toMatch(/^Brokkr JIT \(a1b2c3\) - zone-a - user-1 - /);
     });
@@ -152,43 +162,31 @@ describe('JitGrantService', () => {
     it('rejects with 404 when the zone is gone', async () => {
       state.getZoneById.mockResolvedValue(null);
 
-      await expect(service.requestGrant(ZONE, 2, { userId: 'user-1', email: 'user@example.com' }, ORG)).rejects.toThrow(
+      await expect(service.requestGrant(ZONE, 2, { userId: 'user-1', email: 'user@example.com' })).rejects.toThrow(
         NotFoundException,
       );
       expect(netbird.createGroup).not.toHaveBeenCalled();
     });
 
-    it('rejects with 400 when the zone groups are not reconciled yet', async () => {
-      stubGroups({ bridgeGroup: 'grp-bridges' });
+    it('rejects with 400 when the zone group is not reconciled yet', async () => {
+      stubGroups({ bridgeGroup: 'grp-bridges', hostsGroup: 'grp-hosts' });
 
-      await expect(service.requestGrant(ZONE, 2, { userId: 'user-1', email: 'user@example.com' }, ORG)).rejects.toThrow(
+      await expect(service.requestGrant(ZONE, 2, { userId: 'user-1', email: 'user@example.com' })).rejects.toThrow(
         BadRequestException,
       );
       expect(netbird.createGroup).not.toHaveBeenCalled();
       expect(grants.create).not.toHaveBeenCalled();
     });
 
-    it('rejects before touching NetBird when the zone belongs to another organization', async () => {
-      stubGroups({ bridgeGroup: 'grp-bridges', hostsGroup: 'grp-hosts' });
-      state.assertZoneOwnedBy.mockRejectedValue(new NotFoundException('Zone not found'));
-
-      await expect(service.requestGrant(ZONE, 2, { userId: 'user-1', email: 'user@example.com' }, ORG)).rejects.toThrow(
-        NotFoundException,
-      );
-      expect(ledger.get).not.toHaveBeenCalled();
-      expect(netbird.createGroup).not.toHaveBeenCalled();
-      expect(grants.create).not.toHaveBeenCalled();
-    });
-
     it('deletes the freshly minted policy, setup key, and group when the grant persist fails', async () => {
-      stubGroups({ bridgeGroup: 'grp-bridges', hostsGroup: 'grp-hosts' });
+      stubGroups({ zoneGroup: 'grp-zone' });
       netbird.createGroup.mockResolvedValue({ id: 'grp-eph', name: 'eph' });
       netbird.createPolicy.mockResolvedValue({ id: 'pol-eph', name: 'eph', enabled: true });
       netbird.createSetupKey.mockResolvedValue({ id: 'sk-eph', key: PLAINTEXT_KEY });
       const persistError = new Error('unique constraint');
       grants.create.mockRejectedValue(persistError);
 
-      await expect(service.requestGrant(ZONE, 2, { userId: 'user-1', email: 'user@example.com' }, ORG)).rejects.toBe(
+      await expect(service.requestGrant(ZONE, 2, { userId: 'user-1', email: 'user@example.com' })).rejects.toBe(
         persistError,
       );
 
@@ -198,12 +196,12 @@ describe('JitGrantService', () => {
     });
 
     it('tears down the ephemeral group when policy creation fails', async () => {
-      stubGroups({ bridgeGroup: 'grp-bridges', hostsGroup: 'grp-hosts' });
+      stubGroups({ zoneGroup: 'grp-zone' });
       netbird.createGroup.mockResolvedValue({ id: 'grp-eph', name: 'eph' });
       const policyError = new Error('policy boom');
       netbird.createPolicy.mockRejectedValue(policyError);
 
-      await expect(service.requestGrant(ZONE, 2, { userId: 'user-1', email: 'user@example.com' }, ORG)).rejects.toBe(
+      await expect(service.requestGrant(ZONE, 2, { userId: 'user-1', email: 'user@example.com' })).rejects.toBe(
         policyError,
       );
 
@@ -214,13 +212,13 @@ describe('JitGrantService', () => {
     });
 
     it('tears down the ephemeral group and policy when setup key creation fails', async () => {
-      stubGroups({ bridgeGroup: 'grp-bridges', hostsGroup: 'grp-hosts' });
+      stubGroups({ zoneGroup: 'grp-zone' });
       netbird.createGroup.mockResolvedValue({ id: 'grp-eph', name: 'eph' });
       netbird.createPolicy.mockResolvedValue({ id: 'pol-eph', name: 'eph', enabled: true });
       const setupKeyError = new Error('setup key boom');
       netbird.createSetupKey.mockRejectedValue(setupKeyError);
 
-      await expect(service.requestGrant(ZONE, 2, { userId: 'user-1', email: 'user@example.com' }, ORG)).rejects.toBe(
+      await expect(service.requestGrant(ZONE, 2, { userId: 'user-1', email: 'user@example.com' })).rejects.toBe(
         setupKeyError,
       );
 
@@ -332,15 +330,64 @@ describe('JitGrantService', () => {
       const active = [grantRow()];
       grants.listActive.mockResolvedValue(active);
 
-      const result = await service.listGrants(ORG, ZONE);
+      const result = await service.listGrants(ZONE);
 
-      expect(grants.listActive).toHaveBeenCalledWith(ORG, ZONE);
+      expect(grants.listActive).toHaveBeenCalledExactlyOnceWith(ZONE);
       expect(grants.findExpiredUnrevoked).not.toHaveBeenCalled();
       expect(grants.markRevoked).not.toHaveBeenCalled();
       expect(netbird.deletePolicy).not.toHaveBeenCalled();
       expect(netbird.deleteSetupKey).not.toHaveBeenCalled();
       expect(netbird.deleteGroup).not.toHaveBeenCalled();
       expect(result).toBe(active);
+    });
+
+    it('lists the active grants of every zone when no zone is given', async () => {
+      grants.listActive.mockResolvedValue([]);
+
+      await service.listGrants();
+
+      expect(grants.listActive).toHaveBeenCalledExactlyOnceWith(undefined);
+    });
+  });
+
+  describe('in plan mode', () => {
+    let planning: JitGrantService;
+
+    function expectNoWrite() {
+      for (const write of Object.values(netbird)) expect(write).not.toHaveBeenCalled();
+      expect(grants.create).not.toHaveBeenCalled();
+      expect(grants.markRevoked).not.toHaveBeenCalled();
+    }
+
+    beforeEach(() => {
+      planning = makeService({ ...CONFIG, mode: 'plan' });
+    });
+
+    it('refuses a grant with 503 before it reads the zone', async () => {
+      stubGroups({ zoneGroup: 'grp-zone' });
+
+      const request = planning.requestGrant(ZONE, 24, { userId: 'user-1', email: 'user@example.com' });
+
+      await expect(request).rejects.toBeInstanceOf(ServiceUnavailableException);
+      await expect(request).rejects.toThrow('A JIT grant is refused: the NetBird plugin runs in plan mode');
+      expect(state.getZoneById).not.toHaveBeenCalled();
+      expectNoWrite();
+    });
+
+    it('keeps expired grants unrevoked', async () => {
+      grants.findExpiredUnrevoked.mockResolvedValue([grantRow()]);
+
+      await planning.cleanup();
+
+      expectNoWrite();
+    });
+
+    it('keeps the active grants of a zone unrevoked', async () => {
+      grants.findActiveByZone.mockResolvedValue([grantRow({ id: 'g-1' }), grantRow({ id: 'g-2' })]);
+
+      await planning.revokeActiveForZone(ZONE);
+
+      expectNoWrite();
     });
   });
 });

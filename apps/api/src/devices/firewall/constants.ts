@@ -1,10 +1,10 @@
-// Static, non-device firewall inputs ported from brokkr-host-manager's ufw-config.yml playbook —
+// Static, non-device firewall inputs: the port lists and the subnet sources of the host firewall plan —
 // unlike subnets (read from the device's zone prefixes; see planner.ts), these have no data-model row.
 
 import { PrefixRole } from '@repo/database';
 
-/** Prefix role slugs that count as "bridge networks" (allow + port-block src); sourced from the `PrefixRole` enum so it stays in lockstep with the schema. */
-export const BRIDGE_NETWORK_ROLE_SLUGS: ReadonlySet<string> = new Set(Object.values(PrefixRole));
+/** Prefix role slugs that count as "zone controller networks" (allow + port-block src); sourced from the `PrefixRole` enum so it stays in lockstep with the schema. */
+export const ZCTRL_NETWORK_ROLE_SLUGS: ReadonlySet<string> = new Set(Object.values(PrefixRole));
 
 /** Blanket-allowed Hydra datacenter source subnets; env-sourced (not hardcoded) so this module carries none of the company's real CIDRs, and empty by default for self-hosters. */
 export const HYDRA_DATACENTER_SUBNETS: readonly string[] = (process.env.HYDRA_DATACENTER_SUBNETS ?? '')
@@ -12,12 +12,12 @@ export const HYDRA_DATACENTER_SUBNETS: readonly string[] = (process.env.HYDRA_DA
   .map((v) => v.trim())
   .filter(Boolean);
 
-/** Ports opened to the public (any source) on every bridge. */
+/** Ports opened to the public (any source) on every zone controller. */
 export const PUBLIC_ACCESS_PORTS: readonly { port: string; comment: string }[] = [
   { port: '22', comment: 'SSH access' },
 ];
 
-/** Internal service ports denied from bridge (primary/management) subnets on non-VPC networks; applied per containing prefix. */
+/** Internal service ports denied from zone controller (primary/management) subnets on non-VPC networks; applied per containing prefix. */
 export const NON_VPC_BLOCKED_PORTS: readonly { port: string; comment: string }[] = [
   { port: '8080', comment: 'UFM REST API Internal' },
   { port: '9001', comment: 'UFM Primary Telemetry' },

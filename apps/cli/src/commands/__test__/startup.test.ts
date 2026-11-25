@@ -12,7 +12,7 @@ function runCli(args: string[]) {
   return spawnSync(process.execPath, [tsxCli, 'src/index.ts', ...args], {
     cwd: cliRoot,
     encoding: 'utf8',
-    env: { ...process.env, BROKKR_API_URL: 'http://127.0.0.1:9/api/v1', BROKKR_API_KEY: 'unused' },
+    env: { ...process.env, BROKKR_API_URL: 'http://127.0.0.1:9/api/v1', HYDRAOS_API_KEY: 'unused' },
     timeout: 60_000,
   });
 }

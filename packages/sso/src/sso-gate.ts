@@ -29,27 +29,33 @@ const SsoStateValueSchema = z
   })
   .passthrough();
 
-export const domainMatches = (searchDomain: string, providerDomain: string): boolean => {
+export interface SsoDomainRule {
+  domain: string;
+  exactDomain: boolean;
+}
+
+export const domainMatches = (searchDomain: string, rule: SsoDomainRule): boolean => {
   const search = searchDomain.trim().toLowerCase();
-  const domain = providerDomain.trim().toLowerCase();
-  return search === domain || search.endsWith(`.${domain}`);
+  const domain = rule.domain.trim().toLowerCase();
+  return search === domain || (!rule.exactDomain && search.endsWith(`.${domain}`));
 };
 
 const longestDomainFirst = (providers: SsoProvider[]): SsoProvider | null =>
   [...providers].sort((a, b) => b.domain.length - a.domain.length)[0] ?? null;
 
+type SignInSsoBody = z.infer<typeof SignInSsoBodySchema>;
+
+const signInSearchDomain = ({ email, domain }: SignInSsoBody): string | undefined => domain || email?.split('@')[1];
+
 /** Prefers a verified claim: unverified claims may share a domain and must never shadow the owner's. */
-const resolveSignInProvider = async (prismaClient: PrismaClient, body: unknown): Promise<SsoProvider | null> => {
-  const parsed = SignInSsoBodySchema.safeParse(body);
-  if (!parsed.success) return null;
-  const { email, providerId, domain } = parsed.data;
-  if (providerId) {
-    return prismaClient.ssoProvider.findUnique({ where: { providerId } });
+const resolveSignInProvider = async (prismaClient: PrismaClient, body: SignInSsoBody): Promise<SsoProvider | null> => {
+  if (body.providerId) {
+    return prismaClient.ssoProvider.findUnique({ where: { providerId: body.providerId } });
   }
-  const searchDomain = domain || email?.split('@')[1];
+  const searchDomain = signInSearchDomain(body);
   if (!searchDomain) return null;
   const matches = (await prismaClient.ssoProvider.findMany()).filter((provider) =>
-    domainMatches(searchDomain, provider.domain),
+    domainMatches(searchDomain, provider),
   );
   return longestDomainFirst(matches.filter((provider) => provider.domainVerifiedAt)) ?? longestDomainFirst(matches);
 };
@@ -79,10 +85,17 @@ export const rejectSsoOrganizationSlugRequest = (body: unknown): void => {
 
 /** Returns the provider to pin on a domain-routed request so better-auth cannot pick another claim. */
 export const rejectUnavailableSsoSignIn = async (prismaClient: PrismaClient, body: unknown): Promise<string | null> => {
-  const provider = await resolveSignInProvider(prismaClient, body);
-  rejectUnavailable(provider);
   const parsed = SignInSsoBodySchema.safeParse(body);
-  return provider && parsed.success && !parsed.data.providerId ? provider.providerId : null;
+  if (!parsed.success) return null;
+  const provider = await resolveSignInProvider(prismaClient, parsed.data);
+  rejectUnavailable(provider);
+  if (parsed.data.providerId) return null;
+  if (provider) return provider.providerId;
+  // better-auth would otherwise run its own suffix lookup, which ignores exactDomain
+  if (signInSearchDomain(parsed.data)) {
+    throw new APIError('NOT_FOUND', { message: 'No SSO provider is configured for this email domain' });
+  }
+  return null;
 };
 
 export const rejectUnavailableSsoCallback = async (prismaClient: PrismaClient, params: unknown): Promise<void> => {
@@ -92,7 +105,7 @@ export const rejectUnavailableSsoCallback = async (prismaClient: PrismaClient, p
 };
 
 /** `state` is a signed, single-use, server-stored lookup key, not client content — peeking its ssoProviderId
- * here (non-destructive) is as safe as the per-provider path param; returns it (or `null`) for diagnostics. */
+ * here (non-destructive) is as safe as the per-provider path param. Security: the returned id stamps the session. */
 export const rejectUnavailableSharedSsoCallback = async (
   prismaClient: PrismaClient,
   query: unknown,

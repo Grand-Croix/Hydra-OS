@@ -2,7 +2,10 @@ import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { JobType, LifecycleJobPhase, Prisma, RequestSource } from '@repo/database';
 import { LifecycleJobRecord } from '@repo/lifecycle';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CommissioningDiagnosticsService } from '../commissioning-diagnostics.service';
+import {
+  CommissioningDiagnosticsService,
+  OperatorCommissioningDiagnosticsService,
+} from '../commissioning-diagnostics.service';
 import { DiscoveryPendingReader } from '../discovery-pending.reader';
 
 const ZONE_ID = '550e8400-e29b-41d4-a716-446655440000';
@@ -54,6 +57,7 @@ function setup(opts: {
   markerExecs?: Reply[][];
   zone?: { id: string; organizationId: string } | null;
   requirePermission?: () => void;
+  operator?: boolean;
 }) {
   const presence = opts.presence ?? {};
   const pendingKeys = (opts.pending ?? []).map((_, i) => `${ZONE_ID}:discovery:pending:mac-${i}`);
@@ -120,7 +124,8 @@ function setup(opts: {
   const jobEvents = { read: vi.fn(async () => ({ data: [], meta: { truncated: false, cap: 500 } })) };
   const logger = { log: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const pendingReader = new DiscoveryPendingReader(redis as never, logger);
-  const service = new CommissioningDiagnosticsService(
+  const Service = opts.operator ? OperatorCommissioningDiagnosticsService : CommissioningDiagnosticsService;
+  const service = new Service(
     redis as never,
     prisma as never,
     contextService as never,
@@ -138,11 +143,11 @@ afterEach(() => {
 });
 
 describe('CommissioningDiagnosticsService.getPreflight', () => {
-  it('composes bridge health, prefix findings and the gateway check into one zone verdict', async () => {
+  it('composes zone-controller health, prefix findings and the gateway check into one zone verdict', async () => {
     const { service, prisma } = setup({
       presence: {
-        [`${ZONE_ID}:bridge:instance:bridge-a`]: {
-          instance_id: 'bridge-a',
+        [`${ZONE_ID}:bridge:instance:zctrl-a`]: {
+          instance_id: 'zctrl-a',
           registered_at: String(Date.now() / 1000),
           is_leader: 'True',
           dhcp_standby_health: standby(true),
@@ -161,7 +166,7 @@ describe('CommissioningDiagnosticsService.getPreflight', () => {
     });
     expect(out.bridges).toEqual([
       {
-        instanceId: 'bridge-a',
+        instanceId: 'zctrl-a',
         online: true,
         isLeader: true,
         dhcp: { isLeader: true, hydrated: true, answering: true, pxePortBound: true },
@@ -183,7 +188,7 @@ describe('CommissioningDiagnosticsService.getPreflight', () => {
   it('raises PXE-117 for a gateway-less PRIMARY prefix and reports health unknown without the standby field', async () => {
     const { service } = setup({
       presence: {
-        [`${ZONE_ID}:bridge:instance:bridge-a`]: { instance_id: 'bridge-a', registered_at: String(Date.now() / 1000) },
+        [`${ZONE_ID}:bridge:instance:zctrl-a`]: { instance_id: 'zctrl-a', registered_at: String(Date.now() / 1000) },
       },
       prefixRows: [{ ...READY_ROW, dhcpMode: null }],
       gatewayRows: [],
@@ -201,8 +206,8 @@ describe('CommissioningDiagnosticsService.getPreflight', () => {
   it('raises PXE-117 when the gateway read finds no live address, even on a prefix the zone serves DHCP on', async () => {
     const { service } = setup({
       presence: {
-        [`${ZONE_ID}:bridge:instance:bridge-a`]: {
-          instance_id: 'bridge-a',
+        [`${ZONE_ID}:bridge:instance:zctrl-a`]: {
+          instance_id: 'zctrl-a',
           registered_at: String(Date.now() / 1000),
           is_leader: 'True',
           dhcp_standby_health: standby(true),
@@ -221,7 +226,7 @@ describe('CommissioningDiagnosticsService.getPreflight', () => {
     expect(out.prefixes[0]?.gatewayAddress).toBeNull();
   });
 
-  it('reports the bridge health as not evaluated when redis cannot be read', async () => {
+  it('reports the zone-controller health as not evaluated when redis cannot be read', async () => {
     const { service, logger } = setup({
       presence: new Error('ECONNREFUSED'),
       prefixRows: [READY_ROW],
@@ -246,6 +251,26 @@ describe('CommissioningDiagnosticsService.getPreflight', () => {
     const foreign = setup({ zone: { id: ZONE_ID, organizationId: 'org-2' } });
     await expect(foreign.service.getPreflight(ZONE_ID)).rejects.toBeInstanceOf(NotFoundException);
     expect(foreign.redis.scan).not.toHaveBeenCalled();
+  });
+});
+
+describe('OperatorCommissioningDiagnosticsService zone scope', () => {
+  const OTHER_ORG = 'org-2';
+
+  it('reads a zone the caller org does not own, as the zone org, without the tenant permission', async () => {
+    const operator = setup({ operator: true, zone: { id: ZONE_ID, organizationId: OTHER_ORG } });
+    await expect(operator.service.getPreflight(ZONE_ID)).resolves.toMatchObject({ zoneId: ZONE_ID });
+    expect(operator.contextService.requirePermission).not.toHaveBeenCalled();
+    const queriedOrgs = operator.prisma.$queryRaw.mock.calls.flatMap(
+      ([strings, ...values]) => Prisma.sql(strings, ...values).values,
+    );
+    expect(queriedOrgs).toContain(OTHER_ORG);
+  });
+
+  it('answers 404 for a missing zone', async () => {
+    const operator = setup({ operator: true, zone: null });
+    await expect(operator.service.getPreflight(ZONE_ID)).rejects.toBeInstanceOf(NotFoundException);
+    expect(operator.redis.scan).not.toHaveBeenCalled();
   });
 });
 

@@ -2,7 +2,7 @@
 # expose to an untrusted network. Same contract as the fully-commented
 # fixtures/docker-compose/hub/.env.example; every key must stay PRESENT (empty ok).
 
-# ---- image (BROKKR_APP_IMAGE; override for a private registry) ----
+# ---- image (HYDRAOS_HUB_IMAGE; override for a private registry) ----
 image:
   repository: hydrahost/hydra-os-hub
   # Mutable tag, so pullPolicy is Always (IfNotPresent would silently pin the
@@ -19,9 +19,9 @@ postgres:
   enabled: true
   image: postgres:16-alpine
   auth:
-    username: thor
+    username: hydraos
     password: password
-    database: thor
+    database: hydraos
   persistence:
     enabled: true
     size: 10Gi
@@ -77,7 +77,6 @@ secrets:
   # Optional integration credentials: keep present, leave empty to disable.
   AIVEN_THANOS_USERNAME: ''
   AIVEN_THANOS_PASSWORD: ''
-  GRAVWELL_API_TOKEN: ''
   HUBSPOT_ACCESS_TOKEN: ''
   KAFKA_USERNAME: ''
   KAFKA_SERVICE_URI: ''
@@ -92,6 +91,8 @@ secrets:
   NETBOX_API_TOKEN: ''
   PYLON_API_TOKEN: ''
   RADAR_SECRET_KEY: ''
+  NETRIS_USERNAME: ''
+  NETRIS_PASSWORD: ''
   S3_ACCESS_KEY_ID: ''
   S3_SECRET_ACCESS_KEY: ''
   TURNSTILE_SECRET_KEY: ''
@@ -124,6 +125,13 @@ env:
   # Extra comma-separated trusted origins for better-auth/SSO; usually empty.
   BETTER_AUTH_TRUSTED_ORIGINS: ''
 
+  # Hydra Connect (hydra-connect plugin): on by default, reporting to https://connect.hydrahost.com
+  # (HYDRA_CONNECT_URL overrides); it shares usage data with Hydra Host.
+  # HYDRA_CONNECT_ENABLED "false" turns reporting off; HYDRAOS_PLUGIN_HYDRA_CONNECT_ENABLED "false"
+  # turns the plugin off.
+  # HYDRA_CONNECT_URL: ''
+  # HYDRA_CONNECT_ENABLED: ''
+
   HYDRAHOST_ORGANIZATION_ID: 00000000-0000-0000-0000-000000000000
 
   # Path to a CA file for rediss:// (mount the cert into the pod; the app reads the file).
@@ -155,7 +163,6 @@ env:
   # ---- optional integrations: keep present, leave empty to disable ----
   # (credential-typed keys for these integrations live under `secrets:`)
   AIVEN_THANOS_BASE_URL: ''
-  GRAVWELL_BASE_URL: ''
   HUBSPOT_CONTACT_OWNER_ID: ''
   HUBSPOT_FORM_ID_DEMAND_REQUEST: ''
   HUBSPOT_DEMAND_REQUEST_OBJECT_TYPE_ID: ''
@@ -170,6 +177,7 @@ env:
   EMAIL_FROM: ''
   MAILGUN_API_URL: ''
   NETBOX_API_URL: ''
+  NETRIS_API_URL: ''
   PYLON_ACCOUNT_ID: ''
   S3_ENDPOINT_URL: ''
   S3_BUCKET: ''

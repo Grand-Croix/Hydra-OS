@@ -237,7 +237,7 @@ describe('retired role key', () => {
     auth: { token: 'deadbeef' },
   };
 
-  it('strips the role key already rendered into installed bridge-host agent.yaml files', () => {
+  it('strips the role key already rendered into installed zone controller agent.yaml files', () => {
     const parsed = AgentConfig.parse({ ...BASE, role: 'bridge-host' });
     expect('role' in parsed).toBe(false);
   });

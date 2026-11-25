@@ -132,7 +132,8 @@ function isHostSystemPath(path: string): boolean {
 
 export interface RedfishProbeClient {
   authRejected: boolean;
-  resetAuth(): void;
+  // no id clears every device; discovery shares one client, so it clears only the device it is about to read
+  resetAuth(deviceId?: string): void;
   get(
     bmcIp: string,
     path: string,
@@ -232,14 +233,21 @@ export class RedfishDeviceVendorHints {
   constructor(private readonly probe: RedfishProbeClient) {}
 
   // deviceId is the only key the proxy transport needs; bmcIp/username/password are threaded empty
-  // and ignored downstream (the bridge proxy resolves creds by device_id, via jobId=deviceId).
+  // and ignored downstream (the zone controller proxy resolves creds by device_id, via jobId=deviceId).
   async get(deviceId: string): Promise<VendorHints> {
-    return this.discover({
-      bmcIp: '',
-      username: '',
-      password: '',
-      deviceId: String(deviceId),
-    });
+    this.probe.resetAuth(String(deviceId));
+    try {
+      return await this.discover({
+        bmcIp: '',
+        username: '',
+        password: '',
+        deviceId: String(deviceId),
+      });
+    } finally {
+      // this client outlives every device, so a departed one would otherwise keep its state, and the
+      // refreshed credentials it holds, until the process ends
+      this.probe.resetAuth(String(deviceId));
+    }
   }
 
   private async discover(args: {

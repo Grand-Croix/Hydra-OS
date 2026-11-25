@@ -129,7 +129,7 @@ export class GrpcServerService implements AgentChannelLifecycle {
         `FATAL: gRPC AgentService failed to bind ${config.internalHost}:${config.internalPort} (${message}); failing module init so the application bootstrap exits non-zero`,
         { appClassName: APP_CLASS_NAME, jobId: NIL_JOB_ID },
       );
-      // Libraries throw, applications exit: apps/bridge's bootstrap().catch already does process.exit(1).
+      // Libraries throw, applications exit: apps/zctrl's bootstrap().catch already does process.exit(1).
       throw error;
     }
   }

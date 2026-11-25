@@ -1,17 +1,16 @@
-// setup.* operations — bridge-bootstrap setup jobs (DEB replacement).
+// setup.* operations — zone controller bootstrap setup jobs (DEB replacement).
 //
-// Dispatched by Brokkr over the agent channel after a bridge agent
-// connects with its per-bridge credentials. Each job delivers one class
-// of bootstrap material; the agent-side handlers (Phase 4 of the
-// DEB / zone-service decoupling plan) apply it on the host.
+// Dispatched by Brokkr over the agent channel after a zone controller agent
+// connects with its per zone controller credentials. Each job delivers one
+// class of bootstrap material; the agent-side handlers apply it on the host.
 //
 // SECURITY: every input here carries secret material or facts that gate
 // secret issuance. These payloads ride ONLY on the agent channel
-// (TLS + per-bridge bearer token). They must never be placed in a Nomad
-// dispatch payload, log line, or install command.
+// (TLS + per zone controller bearer token). They must never be placed in a
+// Nomad dispatch payload, log line, or install command.
 //
 // Handlers are idempotent: re-delivering the same values must converge
-// to the same host state (the bridge may re-dispatch on retry).
+// to the same host state (the zone controller may re-dispatch on retry).
 
 syntax = "proto3";
 
@@ -28,9 +27,12 @@ enum SetupSecretKind {
   reserved 5;
   reserved "SETUP_SECRET_KIND_VAULT_SECRET_ID";
 
+  reserved 4;
+  reserved "SETUP_SECRET_KIND_NETBIRD_SETUP_KEY";
+
   SETUP_SECRET_KIND_UNSPECIFIED = 0;
 
-  // The bridge user password (USER_PASSWORD in the DEB era).
+  // The zone controller user password (USER_PASSWORD in the DEB era).
   SETUP_SECRET_KIND_USER_PASSWORD = 1;
 
   // The IPMI/BMC password (IPMI_PASSWORD in the DEB era).
@@ -39,9 +41,6 @@ enum SetupSecretKind {
   // The root SSH keypair. Rotation carries both halves:
   // new_value = private key (PEM), new_public_value = public key.
   SETUP_SECRET_KIND_SSH_KEYPAIR = 3;
-
-  // The NetBird setup key.
-  SETUP_SECRET_KIND_NETBIRD_SETUP_KEY = 4;
 }
 
 // ---------------------------------------------------------------------------
@@ -49,8 +48,9 @@ enum SetupSecretKind {
 // ---------------------------------------------------------------------------
 
 // Input for setup.deliverZoneFacts — the values the DEB reads from the
-// Vault login entity metadata today. After this job the bridge stops the
-// metadata read; identity comes from the zone UUID, never from a hostname.
+// Vault login entity metadata today. After this job the zone controller stops
+// the metadata read; identity comes from the zone UUID, never from a
+// hostname.
 message SetupDeliverZoneFactsInput {
   // vault_addr fed the retired agent-side issuance; the field number is
   // reserved to keep the wire format stable.
@@ -58,17 +58,17 @@ message SetupDeliverZoneFactsInput {
   reserved "vault_addr";
 
   // The zone identity. The zone UUID is the identity in all new
-  // interfaces (plan assumption 7).
+  // interfaces.
   string zone_uuid = 1;
 
-  // Nomad node pool the bridge's Nomad client joins.
+  // Nomad node pool the zone controller's Nomad client joins.
   string nomad_node_pool = 2;
 
-  // Nomad datacenter string for the bridge's Nomad client.
+  // Nomad datacenter string for the zone controller's Nomad client.
   string nomad_datacenter = 3;
 
   // Name of the per-zone JWT role used for workload identity; equals the
-  // AppRole role_id (plan assumption 8). Feeds create_from_role in the
+  // AppRole role_id. Feeds create_from_role in the
   // Nomad vault {} stanza.
   string nomad_create_from_role = 4;
 }
@@ -84,9 +84,9 @@ message SetupDeliverZoneFactsOutput {
 // ---------------------------------------------------------------------------
 
 // Input for setup.deliverStaticSecrets — the static secrets that move
-// from Vault KV to the Brokkr database (plan section 3, surface 3).
+// from Vault KV to the Brokkr database.
 message SetupDeliverStaticSecretsInput {
-  // Bridge user password (USER_PASSWORD).
+  // Zone controller user password (USER_PASSWORD).
   string user_password = 1;
 
   // IPMI/BMC password (IPMI_PASSWORD).
@@ -107,11 +107,11 @@ message SetupDeliverStaticSecretsOutput {
 // setup.deliverNetbirdSetupKey
 // ---------------------------------------------------------------------------
 
-// Input for setup.deliverNetbirdSetupKey — replaces the bridge's own
-// Vault read of netbird/creds/bridge-<zone>. The NetBird plugin creates
-// the key through the NetBird API; Brokkr delivers it here.
+// Input for setup.deliverNetbirdSetupKey — replaces the zone controller's own
+// Vault read of `netbird/creds/bridge-<zone>`. The NetBird plugin creates the
+// key through the NetBird API; Brokkr delivers it here.
 message SetupDeliverNetbirdSetupKeyInput {
-  // NetBird setup key the bridge enrolls with.
+  // NetBird setup key the zone controller enrolls with.
   string setup_key = 1;
 
   // NetBird management URL (NB_MANAGEMENT_URL in the DEB era).
@@ -144,6 +144,83 @@ message SetupCollectNetworkPathOutput {
   // Preferred source address the kernel picked for the hub path; empty when
   // the route lookup reported none.
   string source_address = 3;
+}
+
+// --- setup.inspectNetworkConfig --------------------------------------------
+
+// Input for setup.inspectNetworkConfig — no parameters. The agent reports the
+// netplan state it already holds; nothing is created, moved, or modified.
+message SetupInspectNetworkConfigInput {}
+
+// Content-free fingerprint of one netplan file. The hub compares staged
+// against installed bytes without receiving them, so identity is a sha256
+// and a length and never the content: a receipt cannot leak a config.
+message SetupNetplanFileDigest {
+  // Basename of the file, e.g. "00-hydra.yaml"; never a directory.
+  string name = 1;
+
+  // True exactly when the file exists on the host. A zone controller that has never
+  // had a config installed reports false — a normal state, not an error.
+  bool present = 2;
+
+  // Lowercase hex sha256 of the file bytes; empty when the file is absent.
+  string sha256 = 3;
+
+  // Size of the file in bytes; 0 when the file is absent.
+  int64 size_bytes = 4;
+}
+
+// One netplan file on both sides of a delivery: what the hub staged and
+// what netplan reads.
+message SetupNetplanFilePair {
+  // The hub-staged render under the agent state dir.
+  SetupNetplanFileDigest staged = 1;
+
+  // The copy netplan reads from /etc/netplan.
+  SetupNetplanFileDigest installed = 2;
+
+  // True exactly when both files are present and byte-identical; false when
+  // either is absent. The per-file `present` flags separate "nothing
+  // installed" from "installed bytes differ".
+  bool matches = 3;
+}
+
+// Trial state read from the persisted confirm-or-revert marker. `open` means
+// the last apply never reached a terminal outcome, so the host may still
+// revert: no apply or fan-out may start underneath it.
+message SetupNetplanTrialState {
+  // True when the pending-trial marker exists.
+  bool open = 1;
+
+  // Marker mechanism, one of "netplan-try" or "timer"; empty when no marker,
+  // or when the marker is unreadable (the JSON wire carries these names
+  // verbatim, hyphens included).
+  string kind = 2;
+
+  // ISO 8601 instant after which the trial reverts; empty when no marker, or
+  // the marker carries none.
+  string deadline = 3;
+
+  // The file the trial keeps or restores; empty when no marker, or the
+  // marker is unreadable.
+  string target_path = 4;
+}
+
+message SetupInspectNetworkConfigOutput {
+  // File A: hub-staged render vs the installed 00-hydra.yaml.
+  SetupNetplanFilePair netplan = 1;
+
+  // File B: hub-staged protected render vs the installed
+  // 01-hydra-protected.yaml.
+  SetupNetplanFilePair protected_netplan = 2;
+
+  // The confirm-or-revert marker, so the hub can report an open trial.
+  SetupNetplanTrialState pending_trial = 3;
+
+  // Basenames of other *.yaml files in /etc/netplan that the agent does not
+  // manage, sorted ascending; a stale legacy file is visible here before an
+  // apply.
+  repeated string unmanaged_netplan_files = 4;
 }
 
 // --- setup.deliverNetworkConfig --------------------------------------------
@@ -244,8 +321,9 @@ message SetupDeliverNetworkConfigOutput {
 // setup.deliverNomadCerts
 // ---------------------------------------------------------------------------
 
-// Input for setup.deliverNomadCerts — hub-issued Nomad mTLS client material. The hub holds the
-// only PKI credential; the bridge never talks to the PKI backend. Renewal re-delivers this job.
+// Input for setup.deliverNomadCerts — hub-issued Nomad mTLS client material.
+// The hub holds the only PKI credential; the zone controller never talks to the
+// PKI backend. Renewal re-delivers this job.
 message SetupDeliverNomadCertsInput {
   // Leaf certificate, PEM-encoded.
   string certificate = 1;
@@ -272,9 +350,8 @@ message SetupDeliverNomadCertsOutput {
 // setup.rotateSecret
 // ---------------------------------------------------------------------------
 
-// Input for setup.rotateSecret — replaces one static secret on a live
-// bridge (plan assumption 12: rotation is a dispatch job, not a separate
-// milestone).
+// Input for setup.rotateSecret — replaces one static secret on a live zone
+// controller; rotation is a dispatch job, not a separate milestone.
 message SetupRotateSecretInput {
   // Which secret to replace.
   SetupSecretKind secret = 1;
@@ -319,23 +396,24 @@ message SetupCaCertificate {
 // Bootstrap input: bare Ubuntu host to configured Nomad client (packages,
 // hostname, CA trust, users, nomad.hcl render). Dispatched first; idempotent.
 message SetupBootstrapHostInput {
-  // The zone identity (plan assumption 7).
+  // The zone identity.
   string zone_uuid = 1;
 
-  // Nomad node pool the bridge's Nomad client joins.
+  // Nomad node pool the zone controller's Nomad client joins.
   string nomad_node_pool = 2;
 
-  // Nomad datacenter string for the bridge's Nomad client.
+  // Nomad datacenter string for the zone controller's Nomad client.
   string nomad_datacenter = 3;
 
   // Per-zone JWT role name; equals the AppRole role_id (immutable).
   // Feeds create_from_role in the rendered vault {} stanza.
   string nomad_create_from_role = 4;
 
-  // Canonical bare bridge hostname: bridge-{last 5 of zone UUID}-{last 5 of
-  // device UUID}, no env/domain suffix (2026-10 naming decision). The agent
-  // applies it only when it passes the strict bridge-{zone5}-{device5} gate;
-  // the Nomad client name and metric/host identity derive from it.
+  // Canonical bare zone controller host name:
+  // bridge-{last 5 of zone UUID}-{last 5 of device UUID}, no env/domain
+  // suffix (2026-10 naming decision). The agent applies it only when it
+  // passes the strict bridge-{zone5}-{device5} gate; the Nomad client name
+  // and metric/host identity derive from it.
   string hostname = 5;
 
   // Vault address for the rendered vault {} stanza.

@@ -14,6 +14,7 @@ const READY_CONFIG: PrefixDhcpConfig = {
   dhcpProxyAllowedMacs: [PXE_MAC],
   dhcpProxyPeerAuthoritative: true,
   dhcpRelayAgentIp: null,
+  gatewayIp: null,
 };
 
 describe('PrefixBootReadinessService', () => {

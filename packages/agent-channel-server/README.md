@@ -1,6 +1,6 @@
 # @repo/agent-channel-server
 
-Server side of the bridge ↔ agent gRPC channel, extracted from `apps/bridge`
+Server side of the zone controller ↔ agent gRPC channel, extracted from `apps/zctrl`
 so a future hub-side server can terminate the same channel (DEB / zone-service
 decoupling plan, Phase 3).
 
@@ -15,7 +15,7 @@ decoupling plan, Phase 3).
   bearer-token auth interceptor, gRPC server lifecycle service, transport
   factory (`@grpc/grpc-js` + proto-loader bindings), env config parsing, and
   peer-IP parsing.
-- `topology/` — wire types for bridge topology plus `buildEndpoints`.
+- `topology/` — wire types for zone-controller topology plus `buildEndpoints`.
 - `agent-log/` — normalization of agent-shipped log entries.
 - `logging.ts` — process-wide logger port. Defaults to `console`; the host app
   installs its structured logger via `setAgentChannelLogger` at bootstrap.
@@ -32,5 +32,5 @@ decoupling plan, Phase 3).
 
 ## Consumers
 
-- `apps/bridge` — the current bridge server.
-- (planned) the hub-side agent-channel server for bridge bootstrap setup jobs.
+- `apps/zctrl` — the current zone controller server.
+- (planned) the hub-side agent-channel server for zone-controller bootstrap setup jobs.

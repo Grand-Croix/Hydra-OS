@@ -48,6 +48,8 @@ describe('bridge-services jobspec', () => {
     expect(hcl).not.toContain('job "${var.job_name}"');
     expect(hcl).toContain('variable "datacenter"');
     expect(hcl).toContain('variable "bridge_api_image"');
+    expect(hcl).toContain('group "zone"');
+    expect(hcl).toContain('task "controller"');
     expect(hcl).toContain('HOST           = "0.0.0.0"');
     expect(hcl).not.toContain('task "nginx"');
   });

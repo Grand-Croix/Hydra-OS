@@ -14,6 +14,7 @@ export const helloWorldManifest = definePlugin({
   backendModule: () => import('./backend'),
   contract: contractFragment,
   configSchema: HelloWorldConfigSchema,
+  routePolicy: { default: 'tenant' },
 });
 
 export default helloWorldManifest;

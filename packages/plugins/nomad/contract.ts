@@ -46,7 +46,7 @@ export const contractFragment = c.router(
       summary: 'Parse and validate a Nomad job',
       description:
         'Loads a shipped jobspec (or uses jobHCL/job), parses when needed, and calls Nomad validate. ' +
-        'Failures are returned as status:error bodies when possible. Instance-operator only.',
+        'Failures are returned as status:error bodies when possible. Instance-operator only, and requires the nomad:inspect permission.',
       metadata: { visibility: 'internal' as const },
     },
     nomadPlan: {
@@ -57,7 +57,7 @@ export const contractFragment = c.router(
       summary: 'Dry-run plan a Nomad job',
       description:
         'Parses when needed, then plans against the Nomad scheduler. failedPlacements is informational. ' +
-        'Instance-operator only.',
+        'Instance-operator only, and requires the nomad:inspect permission.',
       metadata: { visibility: 'internal' as const },
     },
     nomadSubmit: {
@@ -68,7 +68,7 @@ export const contractFragment = c.router(
       summary: 'Register or update a Nomad job',
       description:
         'Parses when needed, then POSTs to /v1/jobs (create-or-update by job ID from the Job JSON). ' +
-        'Instance-operator only.',
+        'Instance-operator only, and requires the nomad:manage permission.',
       metadata: { visibility: 'internal' as const },
     },
     nomadStatus: {
@@ -79,7 +79,7 @@ export const contractFragment = c.router(
       summary: 'One-shot job startup status snapshot',
       description:
         'Reads allocations + job spec once and returns a startup verdict. Caller owns polling cadence. ' +
-        'Instance-operator only.',
+        'Instance-operator only, and requires the nomad:inspect permission.',
       metadata: { visibility: 'internal' as const },
     },
     nomadDispatch: {
@@ -90,7 +90,7 @@ export const contractFragment = c.router(
       summary: 'Dispatch a parameterized Nomad job',
       description:
         'POST /v1/job/:jobId/dispatch with optional Meta and a base64-encoded Payload. Returns the ' +
-        'dispatched child job ID and evaluation ID. Instance-operator only.',
+        'dispatched child job ID and evaluation ID. Instance-operator only, and requires the nomad:run permission.',
       metadata: { visibility: 'internal' as const },
     },
     nomadLogs: {
@@ -101,7 +101,7 @@ export const contractFragment = c.router(
       summary: 'Single-shot task log tail for an allocation',
       description:
         'GET /v1/client/fs/logs/:allocId with plain=true, follow=false — a bounded text read, not a ' +
-        'stream. origin=start|end (default end) and offset bytes (default 16384). Instance-operator only.',
+        'stream. origin=start|end (default end) and offset bytes (default 16384). Instance-operator only, and requires the nomad:inspect permission.',
       metadata: { visibility: 'internal' as const },
     },
     nomadAllocs: {
@@ -112,7 +112,7 @@ export const contractFragment = c.router(
       summary: 'List allocations for a Nomad job',
       description:
         'GET /v1/job/:jobId/allocations with per-task state summaries. Supports dispatched child job ' +
-        'IDs (path segments are URL-encoded). Instance-operator only.',
+        'IDs (path segments are URL-encoded). Instance-operator only, and requires the nomad:inspect permission.',
       metadata: { visibility: 'internal' as const },
     },
     nomadJob: {
@@ -123,7 +123,7 @@ export const contractFragment = c.router(
       summary: 'Read a registered Nomad job spec',
       description:
         'GET /v1/job/:jobId mapped to task-group task Config/Resources/Env for deploy prefill ' +
-        '("read from server"). Path segments are URL-encoded. Instance-operator only.',
+        '("read from server"). Path segments are URL-encoded. Instance-operator only, and requires the nomad:inspect permission.',
       metadata: { visibility: 'internal' as const },
     },
     nomadNodes: {
@@ -134,7 +134,7 @@ export const contractFragment = c.router(
       summary: 'List Nomad client nodes (or read one with meta)',
       description:
         'GET /v1/nodes list stubs (no meta). With nodeId, reads GET /v1/node/:id and returns a ' +
-        'single-element list including node Meta. Instance-operator only.',
+        'single-element list including node Meta. Instance-operator only, and requires the nomad:inspect permission.',
       metadata: { visibility: 'internal' as const },
     },
     nomadVarUpsert: {
@@ -146,7 +146,7 @@ export const contractFragment = c.router(
       description:
         'Reads the variable, writes only when the stored Items differ, and verifies the write by ' +
         'read-back equality. The response reports status only — variable values never appear in it. ' +
-        'Instance-operator only.',
+        'Instance-operator only, and requires the nomad:manage permission.',
       metadata: { visibility: 'internal' as const },
     },
     nomadStop: {
@@ -157,7 +157,7 @@ export const contractFragment = c.router(
       summary: 'Stop/deregister a Nomad job',
       description:
         'DELETE /v1/job/{jobId} on the customer Nomad cluster. purge=false stops and deregisters ' +
-        '(same ID can be re-registered); purge=true also removes GC history. Instance-operator only.',
+        '(same ID can be re-registered); purge=true also removes GC history. Instance-operator only, and requires the nomad:manage permission.',
       metadata: { visibility: 'internal' as const },
     },
   },

@@ -19,11 +19,11 @@ const InterfaceIpAddressSchema = z.object({
   prefix: InterfaceIpPrefixSchema.nullable()
     .optional()
     .describe(
-      "Longest-match containing Prefix within the device's zone, or null when none contains this IP. Only enriched on the bridge detail read; absent on server detail and all list endpoints.",
+      "Longest-match containing Prefix within the device's zone, or null when none contains this IP. Only enriched on the zone controller detail read; absent on server detail and all list endpoints.",
     ),
 });
 
-// Shared network-interface shape for device detail responses (bridges + servers).
+// Shared network-interface shape for device detail responses (zone controllers + servers).
 export const InterfaceSchema = z.object({
   name: z.string().describe('Name of the network interface'),
   type: z

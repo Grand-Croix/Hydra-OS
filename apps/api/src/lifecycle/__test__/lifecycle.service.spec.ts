@@ -4,7 +4,14 @@ import { BadRequestException, ConflictException, NotFoundException } from '@nest
 import { Test } from '@nestjs/testing';
 import { ActiveRecordRegistry } from '@repo/active-record';
 import { MAINTENANCE_GATED_JOB_TYPES } from '@repo/api-client';
-import { BillingFrequency, JobType, LifecycleJobPhase, RequestSource } from '@repo/database';
+import {
+  BillingFrequency,
+  DeviceTokenRevocationReason,
+  JobType,
+  LifecycleJobPhase,
+  RequestSource,
+  ZoneNetworkType,
+} from '@repo/database';
 import { TRANSITIONAL_SERVER_POWER_STATUSES } from '@repo/device-domain';
 import {
   LIFECYCLE_SCHEDULED_QUEUE,
@@ -14,11 +21,16 @@ import {
   START_LINKED_PROVISION_JOB,
 } from '@repo/lifecycle';
 import { ContractType, reservedRollingOnlyRejectionMessage } from '@repo/utils';
-import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
-import { BridgeQueueService } from 'src/brokkr-bridge/queue/bridge-queue.service';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
+import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
+import { HOST_CONTRACT_REGISTRY } from 'src/plugin-host/host-contract-registry';
 import { AttributedGateDeferral, GateUnavailableError, HostPluginGateBus } from 'src/plugin-host/host-plugin-gate-bus';
+import { PrismaClient } from 'src/prisma/prisma.client';
+import { ReservationRecord } from 'src/reservations/reservation.record';
 import { ReservationsService } from 'src/reservations/reservations.service';
+import { DeviceContextService } from 'src/zctrl/device-context.service';
+import { DeviceRecordPublisher } from 'src/zctrl/device-record/device-record-publisher.service';
+import { ZctrlQueueService } from 'src/zctrl/queue/zctrl-queue.service';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClusterNetworkService } from '../cluster-network.service';
 import { DeviceLifecycleClaim } from '../device-lifecycle-claim';
@@ -29,17 +41,20 @@ import { PowerControlOperation } from '../operations/power-control.operation';
 import { ProvisionOperation } from '../operations/provision.operation';
 import { RebootOperation } from '../operations/reboot.operation';
 import { ReprovisionOperation } from '../operations/reprovision.operation';
+import { EVENT_DEVICE_ROW } from './test-helpers';
 
 function makeMockClient() {
   let row: Record<string, unknown> = {};
   let nextJobId = 0;
   return {
+    device: { findUnique: vi.fn().mockResolvedValue(null) },
     lifecycleJob: {
       create: vi.fn((args: { data: Record<string, unknown> }) => {
         row = {
           id: `job-${++nextJobId}`,
           deploymentId: null,
           scheduledAt: null,
+          dispatchedAt: null,
           phoneHomeDeadline: null,
           linkedJobId: null,
           deferredBy: null,
@@ -138,8 +153,13 @@ describe('LifecycleService', () => {
     assertDeviceNotUnderMaintenance: vi.fn().mockResolvedValue(undefined),
     activeWindowMessage: vi.fn<(deviceId: string) => Promise<string | null>>().mockResolvedValue(null),
   };
-  const bridgeQueue = { findLiveDeviceLockSaga: vi.fn() };
+  const zctrlQueue = { findLiveDeviceLockSaga: vi.fn() };
   const deviceContext = { getDeviceZoneId: vi.fn() };
+  const tx = { tx: true };
+  const deviceTokens = {
+    runWithDeploymentTokenRevocation: vi.fn(),
+  };
+  const deviceRecordPublisher = { writeForDevice: vi.fn() };
   const scheduledQueue = { add: vi.fn().mockResolvedValue({ id: 'bull-1' }) };
   const watchdogQueue = { add: vi.fn().mockResolvedValue({ id: 'bull-2' }) };
 
@@ -183,8 +203,12 @@ describe('LifecycleService', () => {
     reservationsService.endReservation.mockResolvedValue(undefined);
     maintenanceGate.assertDeviceNotUnderMaintenance.mockResolvedValue(undefined);
     maintenanceGate.activeWindowMessage.mockResolvedValue(null);
-    bridgeQueue.findLiveDeviceLockSaga.mockResolvedValue(null);
+    zctrlQueue.findLiveDeviceLockSaga.mockResolvedValue(null);
     deviceContext.getDeviceZoneId.mockResolvedValue(null);
+    deviceTokens.runWithDeploymentTokenRevocation.mockImplementation(
+      async (_args: unknown, action: (t: unknown) => Promise<unknown>) => action(tx),
+    );
+    deviceRecordPublisher.writeForDevice.mockResolvedValue({ written: true });
     client = makeMockClient();
     deviceClaim = makeDeviceClaim();
     ActiveRecordRegistry.configureForTest(client, null);
@@ -201,9 +225,11 @@ describe('LifecycleService', () => {
         { provide: ReservationsService, useValue: reservationsService },
         { provide: ClusterNetworkService, useValue: clusterNetwork },
         { provide: MaintenanceGateService, useValue: maintenanceGate },
-        { provide: BridgeQueueService, useValue: bridgeQueue },
+        { provide: ZctrlQueueService, useValue: zctrlQueue },
         { provide: DeviceContextService, useValue: deviceContext },
         { provide: DeviceLifecycleClaim, useValue: deviceClaim },
+        { provide: DeviceTokensService, useValue: deviceTokens },
+        { provide: DeviceRecordPublisher, useValue: deviceRecordPublisher },
         { provide: getQueueToken(LIFECYCLE_SCHEDULED_QUEUE), useValue: scheduledQueue },
         { provide: getQueueToken(LIFECYCLE_WATCHDOG_QUEUE), useValue: watchdogQueue },
         { provide: 'LoggerServiceLifecycleService', useValue: logger },
@@ -295,7 +321,7 @@ describe('LifecycleService', () => {
   });
 
   it('does not arm the power watchdog when dispatch fails', async () => {
-    rebootOperation.dispatch.mockRejectedValueOnce(new Error('bridge pickup timeout'));
+    rebootOperation.dispatch.mockRejectedValueOnce(new Error('zone controller pickup timeout'));
     await expect(
       service.requestReboot({
         deviceId: 'device-1',
@@ -303,12 +329,12 @@ describe('LifecycleService', () => {
         organizationId: 'org-1',
         source: RequestSource.API,
       }),
-    ).rejects.toThrow('bridge pickup timeout');
+    ).rejects.toThrow('zone controller pickup timeout');
     expect(watchdogQueue.add).not.toHaveBeenCalled();
   });
 
   it('resets the transitional powerStatus when a power-op enqueue fails', async () => {
-    const error = new Error('bridge enqueue failed');
+    const error = new Error('zone controller enqueue failed');
     rebootOperation.dispatch.mockRejectedValueOnce(error);
     await expect(
       service.requestReboot({
@@ -388,8 +414,9 @@ describe('LifecycleService', () => {
     expect(client.server.updateMany).not.toHaveBeenCalled();
   });
 
-  it('fails the job and rethrows when dispatch throws, without emitting', async () => {
-    rebootOperation.dispatch.mockRejectedValueOnce(new Error('bridge pickup timeout'));
+  it('fails the job and rethrows when dispatch throws, emitting only lifecycle.failed with the device', async () => {
+    rebootOperation.dispatch.mockRejectedValueOnce(new Error('zone controller pickup timeout'));
+    client.device.findUnique.mockResolvedValueOnce(EVENT_DEVICE_ROW);
     await expect(
       service.requestReboot({
         deviceId: 'device-1',
@@ -397,8 +424,20 @@ describe('LifecycleService', () => {
         organizationId: 'org-1',
         source: RequestSource.API,
       }),
-    ).rejects.toThrow('bridge pickup timeout');
-    expect(eventBus.emit).not.toHaveBeenCalled();
+    ).rejects.toThrow('zone controller pickup timeout');
+    expect(eventBus.emit.mock.calls).toEqual([
+      [
+        'lifecycle.failed',
+        expect.objectContaining({
+          jobType: JobType.Reboot,
+          aborted: false,
+          reason: 'dispatch_failed',
+          error: 'zone controller pickup timeout',
+          device: expect.objectContaining({ serverId: 'server-1', gpuModel: 'NVIDIA H100 80GB HBM3', gpuCount: 1 }),
+        }),
+      ],
+    ]);
+    expect(client.device.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'device-1' } }));
   });
 
   it('reprovision assembles context and dispatches (no gate; reuses the reservation)', async () => {
@@ -484,7 +523,7 @@ describe('LifecycleService', () => {
   });
 
   it('emits provision.failed when reprovision fails after the deployment row is updated', async () => {
-    reprovisionOperation.dispatch.mockRejectedValueOnce(new Error('bridge enqueue failed'));
+    reprovisionOperation.dispatch.mockRejectedValueOnce(new Error('zone controller enqueue failed'));
 
     await expect(
       service.requestReprovision({
@@ -500,11 +539,11 @@ describe('LifecycleService', () => {
         customizations: null,
         source: RequestSource.API,
       }),
-    ).rejects.toThrow('bridge enqueue failed');
+    ).rejects.toThrow('zone controller enqueue failed');
 
     expect(eventBus.emit).toHaveBeenCalledWith(
       'provision.failed',
-      expect.objectContaining({ jobId: 'job-1', deviceId: 'device-1', error: 'bridge enqueue failed' }),
+      expect.objectContaining({ jobId: 'job-1', deviceId: 'device-1', error: 'zone controller enqueue failed' }),
     );
     expect(eventBus.emit).not.toHaveBeenCalledWith('lifecycle.dispatched', expect.anything());
   });
@@ -827,17 +866,59 @@ describe('LifecycleService', () => {
       expect(eventBus.emit).not.toHaveBeenCalledWith('lifecycle.dispatched', expect.anything());
     });
 
-    it('emits provision.failed when the bridge publish fails after the deployment is created', async () => {
-      provisionOperation.publish.mockRejectedValueOnce(new Error('bridge enqueue failed'));
+    it('emits provision.failed when the zone-controller publish fails after the deployment is created', async () => {
+      provisionOperation.publish.mockRejectedValueOnce(new Error('zone controller enqueue failed'));
 
-      await expect(service.requestProvision(input)).rejects.toThrow('bridge enqueue failed');
+      await expect(service.requestProvision(input)).rejects.toThrow('zone controller enqueue failed');
 
       expect(clusterNetwork.detach).toHaveBeenCalledWith('dep-1', 'device-1');
       expect(eventBus.emit).toHaveBeenCalledWith(
         'provision.failed',
-        expect.objectContaining({ jobId: 'job-1', deploymentId: 'dep-1', error: 'bridge enqueue failed' }),
+        expect.objectContaining({ jobId: 'job-1', deploymentId: 'dep-1', error: 'zone controller enqueue failed' }),
       );
       expect(eventBus.emit).not.toHaveBeenCalledWith('lifecycle.dispatched', expect.anything());
+    });
+
+    it('tells the customer only a generic reason when a VPC hold finds no sdn provider', async () => {
+      const guardRef = await Test.createTestingModule({
+        providers: [
+          ClusterNetworkService,
+          {
+            provide: PrismaClient,
+            useValue: {
+              device: {
+                findUnique: vi.fn().mockResolvedValue({
+                  zoneId: 'zone-1',
+                  zone: { networkType: ZoneNetworkType.VPC, eastWestNetworkType: null },
+                  server: { vpcCapable: true },
+                }),
+              },
+              deployment: { findUnique: vi.fn().mockResolvedValue({ customerId: 'org-1' }) },
+            },
+          },
+          { provide: PLUGIN_EVENT_BUS, useValue: { emit: vi.fn(), on: vi.fn(), off: vi.fn() } },
+          {
+            provide: HOST_CONTRACT_REGISTRY,
+            useValue: { provider: () => undefined, choose: () => ({ status: 'off' }) },
+          },
+          { provide: 'LoggerServiceClusterNetworkService', useValue: { log: vi.fn(), warn: vi.fn(), error: vi.fn() } },
+        ],
+      }).compile();
+      const guard = guardRef.get(ClusterNetworkService);
+      clusterNetwork.attach.mockImplementationOnce((deploymentId: string, deviceId: string) =>
+        guard.attach(deploymentId, deviceId),
+      );
+
+      await expect(service.requestProvision(input)).rejects.toThrow(
+        'VPC networking is not available for this server. Contact support.',
+      );
+
+      const failed = eventBus.emit.mock.calls.find(([name]) => name === 'provision.failed');
+      expect(failed?.[1]).toEqual(
+        expect.objectContaining({ error: 'VPC networking is not available for this server. Contact support.' }),
+      );
+      expect(failed?.[1].error).not.toMatch(/device-1|zone-1|hydraos\//);
+      expect(provisionOperation.publish).not.toHaveBeenCalled();
     });
 
     it('fails before dispatch when prepare does not return a deployment id', async () => {
@@ -860,6 +941,119 @@ describe('LifecycleService', () => {
       expect(provisionOperation.publish).not.toHaveBeenCalled();
       expect(eventBus.emit).not.toHaveBeenCalledWith('provision.failed', expect.anything());
       expect(eventBus.emit).not.toHaveBeenCalledWith('lifecycle.dispatched', expect.anything());
+    });
+
+    describe('failure after prepare created the deployment', () => {
+      type FindOne = typeof DeploymentRecord.findOneUnscoped;
+      let record: {
+        data: { reservationId: string | null };
+        endDeployment: ReturnType<typeof vi.fn>;
+        save: ReturnType<typeof vi.fn>;
+      };
+      let findOne: ReturnType<typeof vi.spyOn>;
+      let endActive: ReturnType<typeof vi.spyOn>;
+
+      beforeEach(() => {
+        record = {
+          data: { reservationId: 'res-1' },
+          endDeployment: vi.fn(),
+          save: vi.fn().mockResolvedValue(undefined),
+        };
+        findOne = vi
+          .spyOn(DeploymentRecord, 'findOneUnscoped')
+          .mockResolvedValue(record as unknown as Awaited<ReturnType<FindOne>>);
+        endActive = vi.spyOn(ReservationRecord, 'endActiveByIdUnscoped').mockResolvedValue(true);
+      });
+
+      const expectRentalEndedInOneTransaction = () => {
+        expect(findOne).toHaveBeenCalledWith({ where: { id: 'dep-1', endDate: null } });
+        expect(deviceTokens.runWithDeploymentTokenRevocation).toHaveBeenCalledWith(
+          {
+            deviceId: 'device-1',
+            reason: DeviceTokenRevocationReason.DEPLOYMENT_ENDED,
+            note: 'Deployment ended by failed provision job job-1',
+          },
+          expect.any(Function),
+        );
+        expect(record.endDeployment).toHaveBeenCalled();
+        expect(record.save).toHaveBeenCalledWith({ tx });
+        expect(endActive).toHaveBeenCalledWith('res-1', tx);
+        expect(reservationsService.endReservation).not.toHaveBeenCalled();
+      };
+
+      it('ends the deployment, its tokens and the reservation, then republishes, when the fabric attach throws', async () => {
+        clusterNetwork.attach.mockRejectedValueOnce(new Error('fabric refused'));
+
+        await expect(service.requestProvision(input)).rejects.toThrow('fabric refused');
+
+        expectRentalEndedInOneTransaction();
+        expect(deviceRecordPublisher.writeForDevice).toHaveBeenCalledWith('device-1', { requestId: 'job-1' });
+        expect(endActive.mock.invocationCallOrder[0]).toBeLessThan(
+          deviceRecordPublisher.writeForDevice.mock.invocationCallOrder[0],
+        );
+      });
+
+      it('keeps the original error and skips the fallback when the republish fails', async () => {
+        clusterNetwork.attach.mockRejectedValueOnce(new Error('fabric refused'));
+        deviceRecordPublisher.writeForDevice.mockRejectedValueOnce(new Error('redis down'));
+
+        await expect(service.requestProvision(input)).rejects.toThrow('fabric refused');
+
+        expectRentalEndedInOneTransaction();
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('redis down'), 'job-1');
+      });
+
+      it('ends the rental when the zone controller enqueue fails', async () => {
+        provisionOperation.publish.mockRejectedValueOnce(new Error('zone controller enqueue failed'));
+
+        await expect(service.requestProvision(input)).rejects.toThrow('zone controller enqueue failed');
+
+        expectRentalEndedInOneTransaction();
+        expect(deviceRecordPublisher.writeForDevice).toHaveBeenCalledWith('device-1', { requestId: 'job-1' });
+      });
+
+      it('falls back to ending the reservation when the deployment is already closed', async () => {
+        findOne.mockResolvedValueOnce(null);
+        clusterNetwork.attach.mockRejectedValueOnce(new Error('fabric refused'));
+
+        await expect(service.requestProvision(input)).rejects.toThrow('fabric refused');
+
+        expect(deviceTokens.runWithDeploymentTokenRevocation).not.toHaveBeenCalled();
+        expect(deviceRecordPublisher.writeForDevice).not.toHaveBeenCalled();
+        expect(reservationsService.endReservation).toHaveBeenCalledWith('res-1');
+      });
+
+      it('falls back to ending the reservation and keeps the original error when the transaction fails', async () => {
+        deviceTokens.runWithDeploymentTokenRevocation.mockRejectedValueOnce(new Error('tx aborted'));
+        clusterNetwork.attach.mockRejectedValueOnce(new Error('fabric refused'));
+
+        await expect(service.requestProvision(input)).rejects.toThrow('fabric refused');
+
+        expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('tx aborted'));
+        expect(deviceRecordPublisher.writeForDevice).not.toHaveBeenCalled();
+        expect(reservationsService.endReservation).toHaveBeenCalledWith('res-1');
+      });
+
+      it('leaves the live rental alone when a reprovision dispatch fails', async () => {
+        reprovisionOperation.dispatch.mockRejectedValueOnce(new Error('zone controller enqueue failed'));
+
+        await expect(service.requestReprovision({ ...input, operatingSystemSlug: 'ubuntu-22' })).rejects.toThrow(
+          'zone controller enqueue failed',
+        );
+
+        expect(findOne).not.toHaveBeenCalled();
+        expect(deviceTokens.runWithDeploymentTokenRevocation).not.toHaveBeenCalled();
+        expect(deviceRecordPublisher.writeForDevice).not.toHaveBeenCalled();
+      });
+
+      it('does not touch tokens when prepare returned no deployment id', async () => {
+        provisionOperation.createDeployment.mockResolvedValueOnce(undefined);
+
+        await expect(service.requestProvision(input)).rejects.toThrow('Missing deployment id');
+
+        expect(deviceTokens.runWithDeploymentTokenRevocation).not.toHaveBeenCalled();
+        expect(reservationsService.endReservation).toHaveBeenCalledWith('res-1');
+      });
     });
   });
 
@@ -973,7 +1167,7 @@ describe('LifecycleService', () => {
       );
     });
 
-    it('parks a provision in DEFERRED while the fabric apply is pending — the bridge never hears of it', async () => {
+    it('parks a provision in DEFERRED while the fabric apply is pending — the zone controller never hears of it', async () => {
       clusterNetwork.attach.mockResolvedValueOnce({
         pendingReason: 'waiting for the InfiniBand partition 0x1000 apply',
       });
@@ -997,12 +1191,23 @@ describe('LifecycleService', () => {
     });
 
     it('aborts the provision and compensates when the fabric refuses the host', async () => {
+      const record = {
+        data: { reservationId: 'res-1' },
+        endDeployment: vi.fn(),
+        save: vi.fn().mockResolvedValue(undefined),
+      };
+      vi.spyOn(DeploymentRecord, 'findOneUnscoped').mockResolvedValue(
+        record as unknown as Awaited<ReturnType<typeof DeploymentRecord.findOneUnscoped>>,
+      );
+      const endActive = vi.spyOn(ReservationRecord, 'endActiveByIdUnscoped').mockResolvedValue(true);
       clusterNetwork.attach.mockRejectedValueOnce(new Error('host gpu-0001 has no InfiniBand GUIDs recorded'));
 
       await expect(service.requestProvision(provisionInput)).rejects.toThrow('no InfiniBand GUIDs');
 
       expect(provisionOperation.publish).not.toHaveBeenCalled();
-      expect(reservationsService.endReservation).toHaveBeenCalledWith('res-1');
+      expect(record.endDeployment).toHaveBeenCalled();
+      expect(endActive).toHaveBeenCalledWith('res-1', tx);
+      expect(reservationsService.endReservation).not.toHaveBeenCalled();
       expect(eventBus.emit).toHaveBeenCalledWith(
         'provision.failed',
         expect.objectContaining({ jobId: 'job-1', deploymentId: 'dep-1', error: expect.stringContaining('GUIDs') }),
@@ -1328,7 +1533,12 @@ describe('LifecycleService', () => {
       gateBus.runGate.mockRejectedValueOnce(new LifecycleGateRejection('payment failed'));
       await expect(service.requestDeprovision(input)).rejects.toBeInstanceOf(LifecycleGateRejection);
       expect(deprovisionOperation.dispatch).not.toHaveBeenCalled();
-      expect(eventBus.emit).not.toHaveBeenCalled();
+      expect(eventBus.emit.mock.calls).toEqual([
+        [
+          'lifecycle.failed',
+          expect.objectContaining({ jobType: JobType.Deprovision, aborted: true, error: 'payment failed' }),
+        ],
+      ]);
     });
 
     it('converts a gate deferral into a rejection — a deprovision cannot be parked/resumed', async () => {
@@ -1517,6 +1727,10 @@ describe('LifecycleService', () => {
       expect(deployment.clearScheduledInterruptionTime).toHaveBeenCalled();
       expect(deployment.save).toHaveBeenCalled();
       expect(job.data.phase).toBe(LifecycleJobPhase.ABORTED);
+      expect(eventBus.emit).toHaveBeenCalledWith(
+        'lifecycle.failed',
+        expect.objectContaining({ jobType: JobType.Deprovision, aborted: true, error: 'not allowed' }),
+      );
     });
 
     it('aborts and clears the interruption when a fail-closed gate is unavailable (permanent, no retry)', async () => {
@@ -1562,10 +1776,10 @@ describe('LifecycleService', () => {
     it('reschedules (keeps the interruption, rethrows) when dispatch fails transiently', async () => {
       const job = scheduledJob(LifecycleJobPhase.SCHEDULED);
       vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
-      deprovisionOperation.dispatch.mockRejectedValueOnce(new Error('bridge unreachable'));
+      deprovisionOperation.dispatch.mockRejectedValueOnce(new Error('zone controller unreachable'));
       const clearSpy = vi.spyOn(DeploymentRecord, 'findOneUnscoped');
 
-      await expect(service.resumeScheduled('job-1')).rejects.toThrow('bridge unreachable');
+      await expect(service.resumeScheduled('job-1')).rejects.toThrow('zone controller unreachable');
 
       expect(job.data.phase).toBe(LifecycleJobPhase.SCHEDULED);
       expect(clearSpy).not.toHaveBeenCalled();
@@ -1995,12 +2209,12 @@ describe('LifecycleService', () => {
       expect(eventBus.emit).not.toHaveBeenCalledWith('provision.failed', expect.anything());
     });
 
-    it('rethrows (no abort) on a transient bridge enqueue failure', async () => {
+    it('rethrows (no abort) on a transient zone-controller enqueue failure', async () => {
       const job = parkedJob(LifecycleJobPhase.REQUESTED);
       vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(job);
-      provisionOperation.publish.mockRejectedValueOnce(new Error('bridge unreachable'));
+      provisionOperation.publish.mockRejectedValueOnce(new Error('zone controller unreachable'));
 
-      await expect(service.startLinkedProvision('incoming-1')).rejects.toThrow('bridge unreachable');
+      await expect(service.startLinkedProvision('incoming-1')).rejects.toThrow('zone controller unreachable');
 
       expect(client.interruptibleClaim.delete).not.toHaveBeenCalled();
     });
@@ -2153,6 +2367,12 @@ describe('LifecycleService', () => {
           data: expect.objectContaining({ phase: LifecycleJobPhase.FAILED, error: 'queue down' }),
         }),
       );
+      expect(eventBus.emit.mock.calls).toEqual([
+        [
+          'lifecycle.failed',
+          expect.objectContaining({ jobType: JobType.Benchmarks, aborted: false, error: 'queue down' }),
+        ],
+      ]);
     });
   });
 
@@ -2267,7 +2487,7 @@ describe('LifecycleService', () => {
     });
   });
 
-  describe('bridge saga guard', () => {
+  describe('zone-controller saga guard', () => {
     const ZONE_ID = 'zone-1';
     const DEVICE_ID = 'device-1';
     const provisionInput = {
@@ -2318,7 +2538,7 @@ describe('LifecycleService', () => {
     });
 
     it.each(entrypoints)('%s refuses with 409 before any write while a lock saga is live', async (_name, call) => {
-      bridgeQueue.findLiveDeviceLockSaga.mockResolvedValue('power_off');
+      zctrlQueue.findLiveDeviceLockSaga.mockResolvedValue('power_off');
 
       const error = await call().catch((e: unknown) => e);
 
@@ -2327,7 +2547,7 @@ describe('LifecycleService', () => {
         message: 'A previous power off is still running on this server. Try again once it has finished.',
       });
       expect(deviceContext.getDeviceZoneId).toHaveBeenCalledWith(DEVICE_ID);
-      expect(bridgeQueue.findLiveDeviceLockSaga).toHaveBeenCalledWith(ZONE_ID, DEVICE_ID);
+      expect(zctrlQueue.findLiveDeviceLockSaga).toHaveBeenCalledWith(ZONE_ID, DEVICE_ID);
       expect(client.lifecycleJob.create).not.toHaveBeenCalled();
       expect(provisionOperation.createReservation).not.toHaveBeenCalled();
       for (const dispatch of dispatchMocks()) expect(dispatch).not.toHaveBeenCalled();
@@ -2337,7 +2557,7 @@ describe('LifecycleService', () => {
       await call();
 
       expect(deviceContext.getDeviceZoneId).toHaveBeenCalledWith(DEVICE_ID);
-      expect(bridgeQueue.findLiveDeviceLockSaga).toHaveBeenCalledWith(ZONE_ID, DEVICE_ID);
+      expect(zctrlQueue.findLiveDeviceLockSaga).toHaveBeenCalledWith(ZONE_ID, DEVICE_ID);
       expect(client.lifecycleJob.create).toHaveBeenCalledTimes(1);
     });
 
@@ -2346,7 +2566,7 @@ describe('LifecycleService', () => {
 
       await call();
 
-      expect(bridgeQueue.findLiveDeviceLockSaga).not.toHaveBeenCalled();
+      expect(zctrlQueue.findLiveDeviceLockSaga).not.toHaveBeenCalled();
       expect(client.lifecycleJob.create).toHaveBeenCalledTimes(1);
     });
   });

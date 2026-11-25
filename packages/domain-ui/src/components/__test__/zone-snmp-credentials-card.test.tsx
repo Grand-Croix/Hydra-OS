@@ -25,7 +25,7 @@ describe('ZoneSnmpCredentialsCard', () => {
   });
 
   it('applies the credentials as the default for the chosen roles', async () => {
-    onApply.mockResolvedValue({ ok: true, usingDefault: 3, notPushed: 0 });
+    onApply.mockResolvedValue({ ok: true, usingDefault: 3 });
     await applyV3Credentials();
 
     expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ roles: ['PDU'] }));
@@ -37,7 +37,7 @@ describe('ZoneSnmpCredentialsCard', () => {
   });
 
   it('still confirms the save when no device without its own credentials matched, since the default covers later devices', async () => {
-    onApply.mockResolvedValue({ ok: true, usingDefault: 0, notPushed: 0 });
+    onApply.mockResolvedValue({ ok: true, usingDefault: 0 });
     await applyV3Credentials();
 
     await waitFor(() =>
@@ -48,18 +48,36 @@ describe('ZoneSnmpCredentialsCard', () => {
   });
 
   it('confirms a save whose device count the app cannot report', async () => {
-    onApply.mockResolvedValue({ ok: true, usingDefault: null, notPushed: 0 });
+    onApply.mockResolvedValue({ ok: true, usingDefault: null });
     await applyV3Credentials();
 
     await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('Saved the zone default'));
   });
 
-  it('says why the default cannot be stored when the zone has no enrolled bridge key', async () => {
+  it('says so when a default was stored before another failed, instead of reporting a plain failure', async () => {
+    onApply.mockResolvedValue({ ok: false, status: 500, partlySaved: true });
+    await applyV3Credentials();
+
+    expect(
+      await screen.findByText('At least one default was saved before another failed. Apply again to save all of them.'),
+    ).toBeInTheDocument();
+    expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it('shows a failure when the save call itself throws, so the form never just stops with no message', async () => {
+    onApply.mockRejectedValue(new Error('network down'));
+    await applyV3Credentials();
+
+    expect(await screen.findByText('Failed to save the credentials.')).toBeInTheDocument();
+    expect(toastSuccess).not.toHaveBeenCalled();
+  });
+
+  it('says why the default cannot be stored when the zone has no enrolled zone controller key', async () => {
     onApply.mockResolvedValue({ ok: false, status: 409 });
     await applyV3Credentials();
 
     expect(
-      await screen.findByText('This zone has no enrolled bridge key yet, so its SNMP default cannot be stored.'),
+      await screen.findByText('This zone has no enrolled zone controller key yet, so its SNMP default cannot be stored.'),
     ).toBeInTheDocument();
     expect(toastSuccess).not.toHaveBeenCalled();
   });

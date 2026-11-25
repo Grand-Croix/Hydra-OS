@@ -63,8 +63,8 @@ describe('JobStepsPane', () => {
   });
 
   it('lets the caller replace the note that follows the no-events sentence', () => {
-    render(<JobStepsPane state={ready([])} emptyNote="The bridge has not started this attempt yet." />);
-    expect(screen.getByText(/The bridge has not started this attempt yet\./)).toBeInTheDocument();
+    render(<JobStepsPane state={ready([])} emptyNote="The zone controller has not started this attempt yet." />);
+    expect(screen.getByText(/The zone controller has not started this attempt yet\./)).toBeInTheDocument();
     expect(screen.queryByText(new RegExp(RECORDED_SAGAS_NOTE.slice(0, 40)))).not.toBeInTheDocument();
   });
 

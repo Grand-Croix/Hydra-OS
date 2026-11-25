@@ -97,12 +97,17 @@ describe('EmailService send gating', () => {
 describe('EmailService organization invite', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('links the invitee to the login page', async () => {
+  it('links the invitee to the accept page for their invitation', async () => {
     const { service } = await buildService({ IS_LOCAL: 'false', BASE_URL: 'https://app.example.com' }, true);
-    await service.send.organizationInvite({ email: 'a@example.com', inviterName: 'Ada', organizationName: 'Acme' });
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ to: 'a@example.com', subject: 'Join your team!' }));
+    await service.send.organizationInvite({
+      email: 'a+b@example.com',
+      invitationId: 'inv_1',
+      inviterName: 'Ada',
+      organizationName: 'Acme',
+    });
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ to: 'a+b@example.com', subject: 'Join your team!' }));
     const html = String(send.mock.calls[0]?.[0]?.html ?? '');
-    expect(html).toContain('href="https://app.example.com/auth/login"');
+    expect(html).toContain('href="https://app.example.com/accept-invitation/inv_1?email=a%2Bb%40example.com"');
   });
 });
 

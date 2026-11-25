@@ -12,10 +12,13 @@ const TARGETS: { value: string; label: string; roles: ZoneSnmpCredentialsRequest
   { value: 'both', label: 'All PDUs and switches', roles: ['PDU', 'Switch', 'NetworkSwitch'] },
 ];
 
-/** `usingDefault` counts the devices without their own credentials that now use it; null when the caller cannot tell. */
+/**
+ * `usingDefault` counts the devices without their own credentials that now use it; null when the caller cannot tell.
+ * `partlySaved` marks a failure after one of several defaults was already stored.
+ */
 export type ZoneSnmpDefaultResult =
-  | { ok: true; usingDefault: number | null; notPushed: number }
-  | { ok: false; status: number };
+  | { ok: true; usingDefault: number | null }
+  | { ok: false; status: number; partlySaved?: boolean };
 
 export function ZoneSnmpCredentialsCard({
   onApply,
@@ -57,14 +60,14 @@ export function ZoneSnmpCredentialsCard({
           onSubmit={async (credentials) => {
             const res = await onApply({ roles: target.roles, credentials });
             if (!res.ok) {
+              if (res.partlySaved) {
+                return 'At least one default was saved before another failed. Apply again to save all of them.';
+              }
               return res.status === 403
                 ? 'You do not have permission to set the zone SNMP default.'
                 : res.status === 409
-                  ? 'This zone has no enrolled bridge key yet, so its SNMP default cannot be stored.'
+                  ? 'This zone has no enrolled zone controller key yet, so its SNMP default cannot be stored.'
                   : 'Failed to save the zone default.';
-            }
-            if (res.notPushed > 0) {
-              return `Saved the zone default. ${res.notPushed} devices did not get it yet; their bridge picks it up on its next lookup.`;
             }
             toast.success(
               res.usingDefault === null

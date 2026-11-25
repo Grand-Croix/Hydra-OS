@@ -3,89 +3,118 @@ import { BadRequestException, Inject, Injectable, Logger, NotFoundException } fr
 import { getTelemetryMeter } from '@repo/telemetry';
 import { getErrorMessage } from '@repo/utils';
 
-import { type BridgeSetupKeyResponse, BridgeSetupKeyResponseSchema, type NetbirdZoneAccessConfig } from '../schemas';
+import {
+  ZoneControllerSetupKeyResponseSchema,
+  type BridgeSetupKeyRow,
+  type NetbirdZoneAccessConfig,
+  type ZoneControllerSetupKeyRequest,
+  type ZoneControllerSetupKeyResponse,
+} from '../schemas';
 
+import { ZctrlSetupKeyRepository } from './bridge-setup-key.repository';
 import { BrokkrStateReader } from './brokkr-state.reader';
 import { NetbirdApiClient } from './netbird-api.client';
 import { LedgerRepository } from './netbird-ledger.repository';
-import { bridgeSetupKeyName } from './netbird-names';
+import { isPlanMode, NetbirdPlanModeException } from './netbird-mode';
+import { zctrlSetupKeyName } from './netbird-names';
 import { findSharedGroupId, ignoreMissing } from './netbird-utils';
 
 const NETBIRD_CONFIG_TOKEN = getPluginConfigToken('netbird-zone-access');
 
-export const BRIDGE_SETUP_KEY_EXPIRES_SECONDS = 86_400;
+export const ZCTRL_SETUP_KEY_EXPIRES_SECONDS = 3_600;
+
+export const ZCTRL_SETUP_KEY_USAGE_LIMIT = 1;
 
 @Injectable()
-export class BridgeSetupKeyService {
-  private readonly logger = new Logger(BridgeSetupKeyService.name);
+export class ZctrlSetupKeyService {
+  private readonly logger = new Logger(ZctrlSetupKeyService.name);
 
   private readonly keysMinted = getTelemetryMeter('brokkr-hub').createCounter(
     'brokkr.netbird.bridge_setup_keys_minted',
-    { description: 'Persistent bridge enrollment setup keys minted' },
+    { description: 'NetBird setup keys minted for one zone controller each' },
   );
 
   constructor(
-    private readonly netbird: NetbirdApiClient,
-    private readonly ledger: LedgerRepository,
-    private readonly state: BrokkrStateReader,
+    @Inject(NetbirdApiClient)
+    private readonly netbird: Pick<NetbirdApiClient, 'listGroups' | 'createSetupKey' | 'deleteSetupKey'>,
+    @Inject(LedgerRepository) private readonly ledger: Pick<LedgerRepository, 'get'>,
+    @Inject(ZctrlSetupKeyRepository)
+    private readonly keys: Pick<ZctrlSetupKeyRepository, 'insert' | 'listOlder' | 'delete'>,
+    @Inject(BrokkrStateReader) private readonly state: Pick<BrokkrStateReader, 'getZoneById' | 'getZoneZctrl'>,
     @Inject(NETBIRD_CONFIG_TOKEN) private readonly config: NetbirdZoneAccessConfig,
   ) {}
 
-  async mintForOrg(zoneId: string, organizationId: string, bridgeName?: string): Promise<BridgeSetupKeyResponse> {
-    await this.state.assertZoneOwnedBy(zoneId, organizationId);
-    return this.mint(zoneId, bridgeName);
-  }
-
-  async mint(zoneId: string, bridgeName?: string): Promise<BridgeSetupKeyResponse> {
+  async mint(zoneId: string, request: ZoneControllerSetupKeyRequest): Promise<ZoneControllerSetupKeyResponse> {
+    if (isPlanMode(this.config)) throw new NetbirdPlanModeException('A zone controller setup key');
     const zone = await this.state.getZoneById(zoneId);
     if (!zone) throw new NotFoundException('Zone not found');
+    const zctrl = await this.state.getZoneZctrl(zone.id, request.bridgeId);
+    if (!zctrl) throw new NotFoundException('Zone controller not found in the zone');
 
-    const [zoneGroup, bridgeGroup] = await Promise.all([
-      this.ledger.get(zoneId, 'zoneGroup'),
-      this.ledger.get(zoneId, 'bridgeGroup'),
-    ]);
-    const zoneGroupId = zoneGroup?.externalId;
-    const bridgeGroupId = bridgeGroup?.externalId;
-    if (!zoneGroupId || !bridgeGroupId) {
-      throw new BadRequestException('Zone NetBird groups are not provisioned yet — reconcile the zone first');
+    const zoneGroupId = (await this.ledger.get(zone.id, 'zoneGroup'))?.externalId;
+    if (!zoneGroupId) {
+      throw new BadRequestException('Zone NetBird group is not provisioned yet — reconcile the zone first');
     }
 
     const sharedBridgesId = findSharedGroupId(await this.netbird.listGroups(), this.config.sharedGroupBridges);
-    const previous = await this.ledger.get(zoneId, 'bridgeSetupKey');
 
     const setupKey = await this.netbird.createSetupKey({
-      name: bridgeSetupKeyName(zone, bridgeName),
-      expiresSeconds: BRIDGE_SETUP_KEY_EXPIRES_SECONDS,
-      autoGroups: [zoneGroupId, bridgeGroupId, sharedBridgesId],
+      name: zctrlSetupKeyName(zone, zctrl.name),
+      expiresSeconds: ZCTRL_SETUP_KEY_EXPIRES_SECONDS,
+      usageLimit: ZCTRL_SETUP_KEY_USAGE_LIMIT,
+      autoGroups: [zoneGroupId, sharedBridgesId],
       ephemeral: false,
       allowExtraDnsLabels: true,
     });
 
     try {
-      await this.ledger.upsert(zoneId, 'bridgeSetupKey', setupKey.id);
+      await this.keys.insert(zone.id, zctrl.id, setupKey.id);
     } catch (error) {
-      await this.deleteKeyQuietly(setupKey.id);
+      await this.deleteKeyQuietly(setupKey.id, zctrl.id);
       throw error;
     }
 
-    if (previous && previous.externalId !== setupKey.id) {
-      await this.deleteKeyQuietly(previous.externalId);
-    }
+    await this.deleteOlderKeys(zone.id, zctrl.id, setupKey.id);
 
     this.keysMinted.add(1);
-    return BridgeSetupKeyResponseSchema.parse({
-      zoneId,
+    return ZoneControllerSetupKeyResponseSchema.parse({
+      zoneId: zone.id,
+      bridgeId: zctrl.id,
       setupKey: setupKey.key,
       managementUrl: this.config.apiBaseUrl,
-      expiresAt: new Date(Date.now() + BRIDGE_SETUP_KEY_EXPIRES_SECONDS * 1000),
+      expiresAt: new Date(Date.now() + ZCTRL_SETUP_KEY_EXPIRES_SECONDS * 1000),
     });
   }
 
-  private async deleteKeyQuietly(setupKeyId: string): Promise<void> {
+  private async deleteOlderKeys(zoneId: string, zctrlId: string, currentKeyId: string): Promise<void> {
+    let older: BridgeSetupKeyRow[];
+    try {
+      older = await this.keys.listOlder(zoneId, zctrlId, currentKeyId);
+    } catch (error) {
+      this.logger.warn(
+        `Failed to list the older NetBird setup keys of zone controller ${zctrlId}: ${getErrorMessage(error)}`,
+      );
+      return;
+    }
+    for (const key of older) {
+      try {
+        await ignoreMissing(this.netbird.deleteSetupKey(key.externalId));
+        await this.keys.delete(key.externalId);
+      } catch (error) {
+        this.logger.warn(
+          `Failed to delete the older NetBird setup key ${key.externalId} of zone controller ${zctrlId}: ${getErrorMessage(error)}`,
+        );
+      }
+    }
+  }
+
+  private async deleteKeyQuietly(setupKeyId: string, zctrlId: string): Promise<void> {
     try {
       await ignoreMissing(this.netbird.deleteSetupKey(setupKeyId));
     } catch (error) {
-      this.logger.warn(`Failed to delete NetBird setup key ${setupKeyId}: ${getErrorMessage(error)}`);
+      this.logger.warn(
+        `Failed to delete the unrecorded NetBird setup key ${setupKeyId} of zone controller ${zctrlId}: ${getErrorMessage(error)}`,
+      );
     }
   }
 }

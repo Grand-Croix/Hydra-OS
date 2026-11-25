@@ -152,7 +152,7 @@ describe('useBranchCheckout', () => {
     expect(result.current.rebuildRequired).toBe(false);
   });
 
-  it('keeps rebuildRequired when a later checkout fails [crg-finding: medium-local-lab-web-rebuildrequired-silently-cleared-when-a-dirty-tree-check]', () => {
+  it('keeps rebuildRequired when a later checkout fails', () => {
     setBranch('main');
     const { result } = render();
     act(() => result.current.checkout('feature-x'));

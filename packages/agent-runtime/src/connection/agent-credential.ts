@@ -76,9 +76,9 @@ export async function exchangeBootstrapToken(opts: BootstrapExchangeOptions): Pr
       } catch (err) {
         const code = ConnectError.from(err).code;
         if (!TRANSIENT_CODES.has(code)) {
-          throw new BootstrapExchangeError(`bridge ${address} rejected the bootstrap token: ${Code[code]}`);
+          throw new BootstrapExchangeError(`zone controller ${address} rejected the bootstrap token: ${Code[code]}`);
         }
-        logger.warn('bootstrap exchange failed on bridge, trying next', {
+        logger.warn('bootstrap exchange failed on zone controller, trying next', {
           address,
           code: Code[code],
           err: getErrorMessage(err),
@@ -86,12 +86,12 @@ export async function exchangeBootstrapToken(opts: BootstrapExchangeOptions): Pr
         continue;
       }
       if (ack.credential === undefined || ack.credential.token === '') {
-        throw new BootstrapExchangeError(`bridge ${address} returned no credential for the bootstrap token`);
+        throw new BootstrapExchangeError(`zone controller ${address} returned no credential for the bootstrap token`);
       }
       return { token: ack.credential.token, expiresInS: ack.credential.expiresInS };
     }
     const delayMs = opts.backoff.next();
-    logger.warn('bootstrap exchange failed on every bridge, retrying', {
+    logger.warn('bootstrap exchange failed on every zone controller, retrying', {
       attempted: opts.addresses.length,
       delay_ms: delayMs,
     });

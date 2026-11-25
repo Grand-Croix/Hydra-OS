@@ -1,14 +1,11 @@
 import { DeviceRole, type Prisma, ServerLifecycleStatus } from '@repo/database';
-import { DeviceSpecHelper } from '@repo/device-domain';
-import {
-  bmcSecretDispatchFields,
-  type DeviceContext,
-  deviceContextSelect,
-} from 'src/brokkr-bridge/device-context.service';
+import { DeviceSpecHelper, deviceZoneSelect } from '@repo/device-domain';
+import { bmcSecretDispatchFields, type DeviceContext, deviceContextSelect } from 'src/zctrl/device-context.service';
 
 export const healthCheckDeviceSelect = {
   ...deviceContextSelect,
-  networkType: true,
+  egressType: true,
+  zone: { select: { ...deviceZoneSelect, region: { select: { name: true } } } },
   interfaces: {
     where: { deletedAt: null },
     include: {
@@ -36,7 +33,9 @@ export function buildHealthCheckDispatch(device: HealthCheckDevice, ctx: DeviceC
     payload: {
       device_id: device.id,
       bmc_ip: ctx.bmcIp,
-      primary_ip: DeviceSpecHelper.ipv4({ networkType: device.networkType, interfaces: device.interfaces }) || null,
+      primary_ip:
+        DeviceSpecHelper.ipv4({ egressType: device.egressType, zone: device.zone, interfaces: device.interfaces }) ||
+        null,
       ...bmcSecretDispatchFields(ctx.bmcSecret),
     },
     options: {

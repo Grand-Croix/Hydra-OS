@@ -124,7 +124,7 @@ describe('attemptState', () => {
           event({
             id: 'e-2',
             stepName: 'wait_for_live_contact',
-            operation: 'Wait for the live OS to reach the bridge',
+            operation: 'Wait for the live OS to reach the zone controller',
             status: 'complete',
             warning: { code: 'PXE-117', message: 'The live OS booted with a DHCP fallback on a prefix with no DHCP.' },
           }),
@@ -160,9 +160,13 @@ describe('attemptState', () => {
           event({
             status: 'failed',
             eventType: 'job_failed',
-            error: 'PXE-110 (chain): the bridge refused the request',
+            error: 'PXE-110 (chain): the zone controller refused the request',
             result: {
-              reason: { code: 'PXE-110', stage: 'chain', detail: 'The bridge heard 3c:ec:ef:aa:bb:cc and refused it.' },
+              reason: {
+                code: 'PXE-110',
+                stage: 'chain',
+                detail: 'The zone controller heard 3c:ec:ef:aa:bb:cc and refused it.',
+              },
             },
           }),
         ],
@@ -172,7 +176,7 @@ describe('attemptState', () => {
     expect(state).toEqual({
       kind: 'failed',
       code: 'PXE-110',
-      message: 'The bridge heard 3c:ec:ef:aa:bb:cc and refused it.',
+      message: 'The zone controller heard 3c:ec:ef:aa:bb:cc and refused it.',
     });
   });
 
@@ -229,11 +233,15 @@ describe('attemptState', () => {
   it('reads the job error when a failure has no step event', () => {
     const state = attemptState(
       input({
-        job: job({ phase: 'FAILED', completedAt: '2026-09-22T14:02:10.000Z', error: 'The bridge could not reach the BMC' }),
+        job: job({
+          phase: 'FAILED',
+          completedAt: '2026-09-22T14:02:10.000Z',
+          error: 'The zone controller could not reach the BMC',
+        }),
         findings: [zoneNoSubnet],
       }),
     );
-    expect(state).toEqual({ kind: 'failed', code: null, message: 'The bridge could not reach the BMC' });
+    expect(state).toEqual({ kind: 'failed', code: null, message: 'The zone controller could not reach the BMC' });
   });
 
   it('names the failed step beside the error when nothing decided the cause', () => {
@@ -376,7 +384,12 @@ describe('jobFromEvents', () => {
       completedAt: '2026-09-22T14:02:50.000Z',
       error: 'PXE-110 (chain): refused',
     });
-    const abandoned = event({ stepName: '(saga)', eventType: 'job_completed', status: 'failed', error: 'disk not found' });
+    const abandoned = event({
+      stepName: '(saga)',
+      eventType: 'job_completed',
+      status: 'failed',
+      error: 'disk not found',
+    });
     expect(jobFromEvents(JOB_ID, [abandoned])).toMatchObject({ phase: 'FAILED', error: 'disk not found' });
   });
 });

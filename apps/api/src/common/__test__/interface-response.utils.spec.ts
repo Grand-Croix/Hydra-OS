@@ -18,7 +18,6 @@ describe('toInterfaceResponse', () => {
       address: '10.0.0.5/24',
       organizationId: 'org-secret',
       vrfId: 'vrf-secret',
-      assignedObjectId: 'obj-secret',
     } as DeviceInterfaceRow['ipAddresses'][number];
 
     const row: DeviceInterfaceRow = { ...baseRow, ipAddresses: [ipWithExtras] };

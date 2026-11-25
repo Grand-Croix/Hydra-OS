@@ -10,6 +10,7 @@ import { followInternalNavClick } from '~/lib/nav';
 import { PluginErrorBoundary } from './plugin-error-boundary';
 import { usePluginRegistry } from './plugin-registry-provider';
 import type { RegionRegistryEntry, SlotRegistryEntry } from './registry';
+import { isSlotComponent } from './slot-component';
 
 type CoreSlot = keyof SlotContributionMap;
 
@@ -38,17 +39,12 @@ const PASSES_PLUGIN_ID: { [K in ComponentSlot]: 'pluginId' extends keyof SlotCom
   'deployment-header-actions': false,
   'deployment-overview-cards': false,
   'organization-settings-extras': false,
+  'app-header-actions': false,
+  'entity-detail-tabs': false,
 };
 
 // the dashboard frames each widget in a card titled with the contribution's label
 const CARD_FRAMED_SLOTS: ReadonlySet<ComponentSlot> = new Set(['dashboard-widget']);
-
-type SlotComponent = ComponentType<Readonly<Record<string, unknown>>>;
-
-// the slot id fixes the props at compile time; at run time only "is a component" can be checked
-function isSlotComponent(value: unknown): value is SlotComponent {
-  return typeof value === 'function' || (isRecord(value) && '$$typeof' in value);
-}
 
 // throws inside the plugin's error boundary, so a contribution with no component shows the boundary's error box
 function MissingComponent({ pluginId }: { pluginId: string }): never {

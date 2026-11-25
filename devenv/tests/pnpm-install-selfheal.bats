@@ -166,6 +166,21 @@ probe_manifests() {
   [ "$(probe_manifests)" = "$(workspace_member_manifests)" ]
 }
 
+turbo_env_globs() {
+  awk '/"globalDependencies":/ { on = 1; next }
+    on && /\]/ { exit }
+    on { gsub(/[",[:space:]]/, ""); print }' "$ROOT/turbo.json" | sort
+}
+
+@test "the turbo global env globs match the pnpm-workspace.yaml members" {
+  expected="$({
+    echo '.env.*local'
+    workspace_member_manifests | sed 's|/package\.json$|/.env.*local|'
+  } | sort)"
+  [ "$(turbo_env_globs | wc -l)" -gt 1 ]
+  [ "$(turbo_env_globs)" = "$expected" ]
+}
+
 @test "a purge that succeeds still retries the install once" {
   mock_pnpm 1
   mkdir -p "$FIXTURE/node_modules"

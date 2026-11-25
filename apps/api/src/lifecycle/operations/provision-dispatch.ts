@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { LifecyclePreparationService } from 'src/brokkr-bridge/lifecycle/lifecycle-preparation.service';
-import { BridgeProvisionService } from 'src/brokkr-bridge/lifecycle/provision.service';
+import { LifecyclePreparationService } from 'src/zctrl/lifecycle/lifecycle-preparation.service';
+import { ZctrlProvisionService } from 'src/zctrl/lifecycle/provision.service';
 
 export interface ProvisionDispatchParams {
   deviceId: string;
@@ -22,7 +22,7 @@ export interface ProvisionDispatchParams {
 export class ProvisionDispatcher {
   constructor(
     private readonly lifecyclePrep: LifecyclePreparationService,
-    private readonly bridgeProvision: BridgeProvisionService,
+    private readonly zctrlProvision: ZctrlProvisionService,
   ) {}
 
   async dispatch(params: ProvisionDispatchParams): Promise<void> {
@@ -36,7 +36,7 @@ export class ProvisionDispatcher {
     try {
       await this.lifecyclePrep.prepareForProvision(params.deviceId, params.jobId);
 
-      await this.bridgeProvision.provisionDevice(
+      await this.zctrlProvision.provisionDevice(
         params.deviceId,
         params.jobId,
         params.status ?? 'provisioning',
@@ -54,7 +54,7 @@ export class ProvisionDispatcher {
         params.deploymentId,
       );
     } catch (error) {
-      // provisionDevice enqueues the saga last, so a throw means nothing reached the bridge.
+      // provisionDevice enqueues the saga last, so a throw means nothing reached the zone controller.
       await this.lifecyclePrep.revertProvisionPreparation(
         params.deviceId,
         params.jobId,

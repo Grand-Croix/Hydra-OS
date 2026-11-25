@@ -33,7 +33,7 @@ describe('RouterRecord', () => {
     description: null,
     role: DeviceRole.Router,
     status: DeviceStatus.ACTIVE,
-    networkType: null,
+    egressType: null,
     architecture: null,
     uefiBoot: null,
     secureBootEnabled: null,

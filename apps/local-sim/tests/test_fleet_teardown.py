@@ -546,6 +546,20 @@ def test_nuke_on_macos_starts_a_session_daemon_when_libvirt_is_down_then_sweeps(
     ]
 
 
+def test_nuke_session_daemon_start_overrides_a_disabled_libvirt_autostart(monkeypatch):
+    _nuke_host(monkeypatch, "macos", [(False, "Failed to connect socket"), (True, "")])
+    monkeypatch.setenv("LIBVIRT_AUTOSTART", "0")
+    monkeypatch.setenv("SIM_SLOT", "7")
+    envs: list[dict[str, str]] = []
+    monkeypatch.setattr(
+        fleet_mod, "run", lambda *a, **k: envs.append(k.get("env") or {}) or subprocess.CompletedProcess(a, 0, "", "")
+    )
+
+    assert fleet_mod.cmd_nuke(SimpleNamespace()) == 0
+
+    assert [(e.get("LIBVIRT_AUTOSTART"), e.get("SIM_SLOT")) for e in envs] == [("1", "7")]
+
+
 def test_nuke_refuses_and_clears_nothing_when_libvirt_stays_unreachable_on_macos(monkeypatch):
     calls = _nuke_host(monkeypatch, "macos", [(False, "Failed to connect socket"), (False, "still down")])
 

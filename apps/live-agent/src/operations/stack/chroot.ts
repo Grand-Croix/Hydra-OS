@@ -1,4 +1,4 @@
-import type { DeviceOperationName, OperationInput, StepResult } from '@repo/bridge-agent-protocol';
+import type { DeviceOperationName, OperationInput, StepResult } from '@repo/zctrl-agent-protocol';
 import { readdir, readlink, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';

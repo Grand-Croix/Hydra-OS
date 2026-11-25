@@ -84,7 +84,7 @@ describe('DeviceSecretAccessService audit listing', () => {
     expect(result.data[0].actor).toBe('u-deleted');
   });
 
-  it('resolves bridge actor ids that are zone ids to the zone name', async () => {
+  it('resolves zone-controller actor ids that are zone ids to the zone name', async () => {
     const zoneId = '00000000-0000-4000-8000-0000000000dd';
     const rows = [auditRow({ id: 'e1', event: 'REVEAL_DELIVERED', actorType: 'BRIDGE', actor: zoneId })];
     const { service, prisma } = makeHarness({ auditRows: rows, zones: [{ id: zoneId, name: 'DC Paris 1' }] });
@@ -96,12 +96,12 @@ describe('DeviceSecretAccessService audit listing', () => {
     expect(result.data[0].actorDisplay).toBe('DC Paris 1');
   });
 
-  it('leaves bridge instance ids that are not zones unresolved', async () => {
-    const rows = [auditRow({ id: 'e1', event: 'DISPATCH', actorType: 'BRIDGE', actor: 'bridge-a' })];
+  it('leaves zone-controller instance ids that are not zones unresolved', async () => {
+    const rows = [auditRow({ id: 'e1', event: 'DISPATCH', actorType: 'BRIDGE', actor: 'zctrl-a' })];
     const { service } = makeHarness({ auditRows: rows, zones: [] });
     const result = await service.listAuditEvents(DEVICE_ID, { page: 1 });
     expect(result.data[0].actorDisplay).toBeNull();
-    expect(result.data[0].actor).toBe('bridge-a');
+    expect(result.data[0].actor).toBe('zctrl-a');
   });
 
   it('skips actor lookups entirely for system/null actors', async () => {

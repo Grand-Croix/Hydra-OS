@@ -37,6 +37,7 @@ import {
   PrefixTreeResponseSchema,
   PrefixUtilizationSchema,
   PrefixVrrpBindingSchema,
+  SetPrefixVrrpVipRequestSchema,
   UpdateIpAddressRequestSchema,
   UpdateIpRangeRequestSchema,
   UpdatePrefixDhcpConfigSchema,
@@ -51,7 +52,6 @@ import {
   VrfListQuerySchema,
   VrfListResponseSchema,
   VrfSchema,
-  VrrpBindingsSchema,
 } from '../schemas/ipam';
 import { ErrorResponseSchema } from '../schemas/responses';
 import { type RouteMetadata } from './metadata';
@@ -221,17 +221,7 @@ export const ipamRoutes = c.router({
     method: 'POST',
     path: '/ipam/prefixes/:id/vrrp-vip',
     pathParams: IdParamSchema,
-    body: z.object({
-      vrrpVipId: z
-        .string()
-        .uuid()
-        .describe('Identifier of an existing IP address (within this prefix) to advertise as the VRRP floating IP.'),
-      bindings: VrrpBindingsSchema.describe(
-        'Per-bridge NIC bindings: each zone bridge that should hold the VIP, with its own NIC name (each bridge ' +
-          'at most once). Bridges in the zone that are omitted will not bind the VIP. Replaces any existing ' +
-          'bindings for this prefix.',
-      ),
-    }),
+    body: SetPrefixVrrpVipRequestSchema,
     responses: {
       ...authedErrorResponses,
       200: PrefixSchema,
@@ -241,9 +231,9 @@ export const ipamRoutes = c.router({
     },
     summary: 'Set VRRP virtual IP for prefix',
     description:
-      "Assigns an existing IP address as the prefix's VRRP floating IP and publishes it, per bridge, to the zone's " +
-      'bridges (each on its own NIC). The prefix must be assigned to a zone and have role PRIMARY (the bridge/spoke ' +
-      'data-plane subnet); assigning a VIP to any other role returns 400.',
+      "Assigns an existing IP address as the prefix's VRRP floating IP and publishes it, per zone controller, to the " +
+      "zone's zone controllers (each on its own NIC). The prefix must be assigned to a zone and have role PRIMARY " +
+      '(the zone controller data-plane subnet); assigning a VIP to any other role returns 400.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
   getPrefixVrrpBindings: {
@@ -251,9 +241,10 @@ export const ipamRoutes = c.router({
     path: '/ipam/prefixes/:id/vrrp-bindings',
     pathParams: IdParamSchema,
     responses: { ...authedErrorResponses, 200: z.array(PrefixVrrpBindingSchema), 404: ErrorResponseSchema },
-    summary: 'List per-bridge VRRP bindings for a prefix',
+    summary: 'List per zone controller VRRP bindings for a prefix',
     description:
-      "Returns the prefix's current per-bridge VIP NIC bindings (bridge id and name + iface), ordered by bridge name.",
+      "Returns the prefix's current VIP NIC bindings per zone controller (id, name and interface), ordered by zone " +
+      'controller name.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
   clearPrefixVrrpVip: {
@@ -262,7 +253,7 @@ export const ipamRoutes = c.router({
     pathParams: IdParamSchema,
     responses: { ...authedErrorResponses, 200: PrefixSchema, 404: ErrorResponseSchema },
     summary: 'Clear VRRP virtual IP for prefix',
-    description: "Removes the prefix's VRRP floating IP assignment and withdraws it from the zone's bridges.",
+    description: "Removes the prefix's VRRP floating IP assignment and withdraws it from the zone's zone controllers.",
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
   validatePrefixGateway: {
@@ -553,7 +544,7 @@ export const ipamRoutes = c.router({
     description:
       'Returns the stored DHCP policy fields for a prefix (mode, lease TTL, boot target, and custom ' +
       'options). Pools, routers, reservations, next-server, and DNS servers are derived from IPAM at ' +
-      'render time (the bridge self-derives next-server/DNS) and are not included here.',
+      'render time (the zone controller self-derives next-server/DNS) and are not included here.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
   updatePrefixDhcpConfig: {
@@ -570,7 +561,7 @@ export const ipamRoutes = c.router({
     summary: 'Update DHCP config for a prefix',
     description:
       'Replaces the stored DHCP policy fields for a prefix. Set dhcpMode to null or OFF to disable DHCP ' +
-      'serving. Custom option codes that are reserved or auto-managed by the bridge are rejected with 400.',
+      'serving. Custom option codes that are reserved or auto-managed by the zone controller are rejected with 400.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
   getPrefixDhcpLeases: {
@@ -580,8 +571,8 @@ export const ipamRoutes = c.router({
     responses: { ...authedErrorResponses, 200: z.array(DhcpLeaseSchema), 404: ErrorResponseSchema },
     summary: 'List active DHCP leases for a prefix',
     description:
-      "Returns the bridge's currently-held DHCP leases whose address falls within this prefix, read live " +
-      'from the shared lease store. Empty when the prefix has no zone or the bridge has issued no leases.',
+      "Returns the zone controller's currently-held DHCP leases whose address falls within this prefix, read " +
+      'live from the shared lease store. Empty when the prefix has no zone or the zone controller has issued no leases.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
   getZoneDhcpLeases: {
@@ -591,7 +582,7 @@ export const ipamRoutes = c.router({
     responses: { ...authedErrorResponses, 200: z.array(DhcpLeaseSchema), 404: ErrorResponseSchema },
     summary: 'List active DHCP leases for a zone',
     description:
-      "Returns every currently-held DHCP lease the zone's bridge has issued, read live from the shared " +
+      "Returns every currently-held DHCP lease the zone's zone controller has issued, read live from the shared " +
       'lease store — the same records getPrefixDhcpLeases returns, without the per-prefix CIDR filter. ' +
       'For callers that know the zone but not which prefixes it contains.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
@@ -608,7 +599,7 @@ export const ipamRoutes = c.router({
     summary: 'Revoke a DHCP lease',
     description:
       'Drops the lease on this address: removes it from the shared lease store and queues a ' +
-      'revocation the bridge applies on its next reconcile, so a running DHCP server also ' +
+      'revocation the zone controller applies on its next reconcile, so a running DHCP server also ' +
       'releases it from memory. Returns the lease that was removed, or 404 if the address was ' +
       'not leased. A client that later requests the address is treated as new and re-allocated.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
@@ -621,7 +612,7 @@ export const ipamRoutes = c.router({
     summary: 'List derived DHCP reservations for a prefix',
     description:
       'Returns the read-only DHCP reservations derived from device-interface IPs within this prefix (the ' +
-      'same source the bridge renders into its DHCP atom), each carrying deviceId/interfaceId so the UI can ' +
+      'same source the zone controller renders into its DHCP atom), each carrying deviceId/interfaceId so the UI can ' +
       'link through to device management. Reservations are derived, never edited here.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
@@ -632,8 +623,8 @@ export const ipamRoutes = c.router({
     responses: { ...authedErrorResponses, 200: PrefixDhcpServingSchema, 404: ErrorResponseSchema },
     summary: 'Resolve derived DHCP serving addresses for a prefix',
     description:
-      'Returns the read-only next-server and DNS server addresses the bridge will use when serving DHCP ' +
-      'for this prefix, derived from the VRRP VIP (if assigned) or the bridge NIC IPs within the prefix. ' +
+      'Returns the read-only next-server and DNS server addresses the zone controller will use when serving ' +
+      'DHCP for this prefix, derived from the VRRP VIP (if assigned) or the zone controller NIC IPs within the prefix. ' +
       'Computed on demand — never stored or editable here.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
@@ -648,7 +639,7 @@ export const ipamRoutes = c.router({
       'Answers the boot-readiness checks the hub can settle from its own records — a DHCP mode that builds a ' +
       'subnet, an iPXE build target, a proxy allowlist that admits the MAC, and one device owning both the PXE ' +
       'MAC and the BMC address — and returns one finding per failed check, using the same PXE-nnn codes the ' +
-      'bridge reports. An empty list means hub data blocks nothing; it is not a statement about the bridge.',
+      'zone controller reports. An empty list means hub data blocks nothing; it is not a statement about the zone controller.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 });

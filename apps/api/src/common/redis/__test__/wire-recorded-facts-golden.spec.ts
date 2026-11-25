@@ -1,15 +1,15 @@
-// Pins the hub half of the two recorded hub/bridge wire differences in the bridge's wire-recorded-facts-v1 corpus; the
-// bridge half is pinned in apps/bridge/src/__test__/wire-recorded-facts-golden.spec.ts.
+// Pins the hub half of the two recorded hub/zone controller wire differences in the zone controller's
+// wire-recorded-facts-v1 corpus; the other half is pinned in apps/zctrl/src/__test__/wire-recorded-facts-golden.spec.ts.
 import { ownedDomainSchema } from '@repo/api-client';
-import { DnsConfigAtomSchema } from 'src/brokkr-bridge/dns/dns-atom.schema';
 import type { LoggerService } from 'src/logger/logger.service';
+import { DnsConfigAtomSchema } from 'src/zctrl/dns/dns-atom.schema';
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { ConfigAtomWriter } from '../config-atom-writer.service';
 import { ipxeUrl, TTL_IPXE_URL_SECONDS } from '../redis-keys';
-import { loadBridgeWireVectors } from './bridge-wire-vectors';
+import { loadZctrlWireVectors } from './zctrl-wire-vectors';
 
-const corpus = loadBridgeWireVectors(
+const corpus = loadZctrlWireVectors(
   'wire-recorded-facts-v1',
   '6d4a283d241fd8acbb8170d7497ea676ae457e475e49eecf8ac83b5ffce287c5',
   z.object({
@@ -29,7 +29,7 @@ const corpus = loadBridgeWireVectors(
 );
 
 describe('wire-recorded-facts-v1 golden corpus (hub)', () => {
-  it('writes ipxe_url as a plain string for 3600 seconds, not the bridge 21600', async () => {
+  it('writes ipxe_url as a plain string for 3600 seconds, not the zone controller 21600', async () => {
     const fact = corpus.ipxe_url;
     const set = vi.fn(async () => 'OK');
     const logger: Pick<LoggerService, 'log'> = { log: vi.fn() };

@@ -8,6 +8,8 @@ import type { NavTab } from '@repo/ui/lib/nav';
 const ACCOUNT_TABS: NavTab[] = [
   { title: 'User Profile', url: '/account/profile' },
   { title: 'SSH Keys', url: '/account/ssh-keys' },
+  { title: 'Cloud-init Templates', url: '/account/cloud-init-templates' },
+  { title: 'Notifications', url: '/account/notifications' },
   { title: 'Theme', url: '/account/theme' },
 ];
 
@@ -21,7 +23,10 @@ function AccountSettingsLayout() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Account Settings" description="Your profile, SSH keys and theme.">
+      <PageHeader
+        title="Account Settings"
+        description="Your profile, SSH keys, cloud-init templates, notifications, and theme."
+      >
         <ListingTabs tabs={ACCOUNT_TABS} />
       </PageHeader>
       <Outlet />

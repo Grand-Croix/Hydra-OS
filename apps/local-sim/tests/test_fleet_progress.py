@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from local import fleet, progress
 from local.progress import Step
+from local.status import bringup_ready
 
 
 @pytest.fixture(autouse=True)
@@ -17,9 +18,7 @@ def _state(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCAL_STATE", str(tmp_path))
 
 
-def test_cmd_init_records_typed_steps_in_order(monkeypatch):
-    recorded: list[Step] = []
-    monkeypatch.setattr(progress, "set", lambda step, **k: recorded.append(step))
+def _stub_init(monkeypatch):
     stubbed = (
         "preflight",
         "ensure_sudo_cached",
@@ -50,11 +49,43 @@ def test_cmd_init_records_typed_steps_in_order(monkeypatch):
     )
     monkeypatch.setattr(fleet, "_node_device_ids", lambda _f: {"cpu-1": "dev-1"})
 
+
+def test_cmd_init_records_typed_steps_in_order(monkeypatch):
+    recorded: list[Step] = []
+    monkeypatch.setattr(progress, "set", lambda step, **k: recorded.append(step))
+    _stub_init(monkeypatch)
+
     assert fleet.cmd_init(argparse.Namespace()) == 0
     assert recorded[0] == Step.BUILD_LIVE_IMG
     assert Step.BUILD_IPXE in recorded
     ords = [s for s in recorded if s in progress.BRINGUP_SEQUENCE]
     assert ords == sorted(ords, key=progress.BRINGUP_SEQUENCE.index)
+
+
+def test_cmd_init_keeps_the_ready_record_of_a_running_fleet(monkeypatch):
+    _stub_init(monkeypatch)
+    progress.set(Step.READY, started=True, total=1)
+    before = progress.read()
+
+    assert fleet.cmd_init(argparse.Namespace()) == 0
+    assert progress.read() == before
+
+
+def test_cmd_init_writes_no_step_over_a_fleet_up_in_progress(monkeypatch):
+    _stub_init(monkeypatch)
+    progress.set(Step.POWER_ON, started=True, total=1)
+    monkeypatch.setattr(fleet, "build_grub_binaries", lambda: progress.set(Step.READY, total=1))
+
+    assert fleet.cmd_init(argparse.Namespace()) == 0
+    assert bringup_ready(progress.read())
+
+
+def test_cmd_init_reports_its_steps_when_no_fleet_is_up(monkeypatch):
+    _stub_init(monkeypatch)
+    progress.set(Step.IDLE)
+
+    assert fleet.cmd_init(argparse.Namespace()) == 0
+    assert progress.read()["step"] == Step.BUILD_IPXE
 
 
 def test_cmd_init_records_error_on_failure_then_reraises(monkeypatch):

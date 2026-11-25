@@ -1,4 +1,4 @@
-import { envDefault, envParsed } from '@hydrahost/plugin-sdk';
+import { envDefault, envParsed, operatorOrgIdDefault } from '@hydrahost/plugin-sdk';
 import { z } from 'zod';
 
 /** Primary shipped jobspec id (filename without .hcl). Shared by contract + runtime allowlist. */
@@ -53,9 +53,9 @@ export const NomadConfigSchema = z
       .describe('When true, skip TLS certificate verification (NOMAD_SKIP_VERIFY). Intended for lab use only.'),
     adminOrganizationId: z
       .string()
-      .default(envDefault('BROKKR_ADMIN_ORG_ID'))
+      .default(operatorOrgIdDefault())
       .describe(
-        'Organization UUID allowed to call the Nomad orchestration API (BROKKR_ADMIN_ORG_ID). ' +
+        'Organization UUID allowed to call the Nomad orchestration API (HYDRAOS_OPERATOR_ORG_ID). ' +
           'Empty string disables the org-id grant, leaving only the instance-operator designation.',
       ),
   })

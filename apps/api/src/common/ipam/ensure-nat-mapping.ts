@@ -1,7 +1,7 @@
 import { IpStatus, Prisma } from '@repo/database';
 import { isValidInetString } from './ensure-ip-address';
 
-export type EnsureNatMappingOutcome = 'linked' | 'unchanged' | 'invalid' | 'inside-missing';
+export type EnsureNatMappingOutcome = 'linked' | 'unchanged' | 'invalid' | 'inside-missing' | 'outside-in-use';
 
 export interface EnsureNatMappingTx {
   $queryRaw<T = unknown>(query: Prisma.Sql): Promise<T>;
@@ -33,13 +33,18 @@ export async function ensureNatMapping(
   const insideId = insideRows[0]?.id;
   if (!insideId) return 'inside-missing';
 
-  const outsideRows = await tx.$queryRaw<Array<{ id: string; natInsideId: string | null }>>(
+  const outsideRows = await tx.$queryRaw<Array<{ id: string; natInsideId: string | null; reserved: boolean }>>(
     Prisma.sql`
-      SELECT id, "natInsideId" FROM "IpAddress"
+      SELECT id, "natInsideId",
+             EXISTS (
+               SELECT 1 FROM "Gateway" g
+               JOIN "Prefix" p ON p.id = g."prefixId" AND p."deletedAt" IS NULL
+               WHERE g."gatewayIpId" = "IpAddress".id
+             ) AS reserved
+      FROM "IpAddress"
       WHERE "organizationId" = ${organizationId}
         AND "deletedAt" IS NULL
         AND "interfaceId" IS NULL
-        AND "assignedObjectId" IS NULL
         AND host(address) = host(${outsideAddress}::inet)
       LIMIT 1
     `,
@@ -54,6 +59,9 @@ export async function ensureNatMapping(
   }
 
   if (existing.natInsideId === insideId) return 'unchanged';
+
+  // A prefix gateway address is not ours to repoint.
+  if (existing.reserved) return 'outside-in-use';
 
   await tx.ipAddress.update({ where: { id: existing.id }, data: { natInsideId: insideId } });
   return 'linked';

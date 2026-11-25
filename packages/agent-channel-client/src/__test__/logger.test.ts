@@ -104,9 +104,9 @@ describe('logger app_name stamping', () => {
 
   it('setAppName changes the emitted app_name for subsequent records', () => {
     const spy = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
-    setAppName('bridge-host-agent');
+    setAppName('zone-controller-host-agent');
     logger.info('renamed identity');
     const record = stdoutRecords(spy.mock.calls).find((r) => String(r.message) === 'renamed identity');
-    expect(record?.app_name).toBe('bridge-host-agent');
+    expect(record?.app_name).toBe('zone-controller-host-agent');
   });
 });

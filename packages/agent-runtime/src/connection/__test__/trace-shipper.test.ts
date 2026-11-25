@@ -18,7 +18,7 @@ function makePool(clients: Record<string, MockClient>): TransportPool {
 const BYTES = new Uint8Array([1, 2, 3]);
 
 describe('createTraceSender', () => {
-  it('sends the batch with the device id to one bridge', async () => {
+  it('sends the batch with the device id to one zone controller', async () => {
     const reportTraces = vi.fn().mockResolvedValue({});
     const sender = createTraceSender({ deviceId: 'dev-1', pool: makePool({ a: { reportTraces } }) });
 
@@ -30,7 +30,7 @@ describe('createTraceSender', () => {
     expect(batch.otlpTraces).toEqual(BYTES);
   });
 
-  it('falls through to the next bridge on generic failure', async () => {
+  it('falls through to the next zone controller on generic failure', async () => {
     const failing = vi.fn().mockRejectedValue(new ConnectError('down', Code.Unavailable));
     const healthy = vi.fn().mockResolvedValue({});
     const sender = createTraceSender({
@@ -44,7 +44,7 @@ describe('createTraceSender', () => {
     expect(healthy).toHaveBeenCalledOnce();
   });
 
-  it('silently drops on RESOURCE_EXHAUSTED without trying other bridges', async () => {
+  it('silently drops on RESOURCE_EXHAUSTED without trying other zone controllers', async () => {
     const exhausted = vi.fn().mockRejectedValue(new ConnectError('cap', Code.ResourceExhausted));
     const other = vi.fn().mockResolvedValue({});
     const sender = createTraceSender({
@@ -56,14 +56,14 @@ describe('createTraceSender', () => {
     expect(exhausted.mock.calls.length + other.mock.calls.length).toBe(1);
   });
 
-  it('silently drops on UNIMPLEMENTED (old bridge during rollout skew)', async () => {
+  it('silently drops on UNIMPLEMENTED (old zone controller during rollout skew)', async () => {
     const unimplemented = vi.fn().mockRejectedValue(new ConnectError('no such rpc', Code.Unimplemented));
     const sender = createTraceSender({ deviceId: 'dev-1', pool: makePool({ a: { reportTraces: unimplemented } }) });
 
     await expect(sender(BYTES)).resolves.toBeUndefined();
   });
 
-  it('rejects when every bridge fails', async () => {
+  it('rejects when every zone controller fails', async () => {
     const failing = vi.fn().mockRejectedValue(new ConnectError('down', Code.Unavailable));
     const sender = createTraceSender({
       deviceId: 'dev-1',
@@ -74,8 +74,8 @@ describe('createTraceSender', () => {
     expect(failing).toHaveBeenCalledTimes(2);
   });
 
-  it('rejects when no bridges are configured', async () => {
+  it('rejects when no zone controllers are configured', async () => {
     const sender = createTraceSender({ deviceId: 'dev-1', pool: makePool({}) });
-    await expect(sender(BYTES)).rejects.toThrow('no bridge transports available');
+    await expect(sender(BYTES)).rejects.toThrow('no zone controller transports available');
   });
 });

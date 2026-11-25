@@ -81,7 +81,7 @@ export function inventoryStorageFields(d: InventoryDetail): { label: string; val
 
 export function inventoryNetworkingFields(d: InventoryDetail): { label: string; value: string }[] {
   return [
-    { label: 'Network Type', value: d.networking.networkType },
+    { label: 'Egress Type', value: d.networking.egressType },
     { label: 'VPC Capable', value: d.networking.vpcCapable ? 'Yes' : 'No' },
   ];
 }

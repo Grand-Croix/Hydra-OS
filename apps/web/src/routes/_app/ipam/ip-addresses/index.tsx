@@ -7,7 +7,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
 import { entityIcon } from '~/components/entity-chip';
 import { IpAddressTable } from '~/components/ip-addresses/ip-address-table';
-import { IP_GROUP_TABS } from '~/lib/listing-tabs';
+import { ADDRESSING_GROUP_TABS } from '~/lib/listing-tabs';
 
 const IpAddressIcon = entityIcon('ipAddress');
 
@@ -32,7 +32,7 @@ function IpAddressesPage() {
         description="Individual addresses with their VRF, and the zone, device and interface they are assigned to."
         actions={createButton}
       >
-        <ListingTabs tabs={IP_GROUP_TABS} />
+        <ListingTabs tabs={ADDRESSING_GROUP_TABS} />
       </PageHeader>
       <IpAddressTable
         name="ip-addresses"

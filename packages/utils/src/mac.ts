@@ -13,7 +13,7 @@ export function isCanonicalMac(mac: string): boolean {
   return CANONICAL_MAC_REGEX.test(mac);
 }
 
-/** The proxy allowlist the bridge enforces: operator MACs plus reservation MACs, canonical, deduplicated, sorted. */
+/** The proxy allowlist the zone controller enforces: operator MACs plus reservation MACs, canonical, deduplicated, sorted. */
 export function mergeProxyAllowlist(
   operatorMacs: readonly string[],
   reservationMacs: readonly string[],

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../exec', () => ({ run: vi.fn() }));
 
-import { operations } from '@repo/bridge-agent-protocol';
+import { operations } from '@repo/zctrl-agent-protocol';
 import { clearOperationsForTests, registerOperation, replaceOperationForTests } from '../../../dispatch/registry';
 import { registerDeployOS } from '../deploy-os';
 

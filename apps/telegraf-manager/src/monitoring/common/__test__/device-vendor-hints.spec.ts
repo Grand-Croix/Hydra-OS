@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   CachingDeviceVendorHints,
@@ -141,6 +141,24 @@ describe('RedfishDeviceVendorHints', () => {
 
     expect(await new RedfishDeviceVendorHints(probe).get('dev')).toEqual(defaultVendorHints());
     expect(paths).toEqual(['/redfish/v1/', '/redfish/v1/Chassis']);
+  });
+
+  it('clears only its own device on the shared probe client before discovery and again once it ends, even when it throws', async () => {
+    const resetAuth = vi.fn();
+    const quiet: RedfishProbeClient = { authRejected: false, resetAuth, get: async () => null };
+    await new RedfishDeviceVendorHints(quiet).get('dev-7');
+    expect(resetAuth.mock.calls).toEqual([['dev-7'], ['dev-7']]);
+
+    resetAuth.mockClear();
+    const failing: RedfishProbeClient = {
+      authRejected: false,
+      resetAuth,
+      get: async () => {
+        throw new Error('socket hang up');
+      },
+    };
+    await expect(new RedfishDeviceVendorHints(failing).get('dev-8')).rejects.toThrow('socket hang up');
+    expect(resetAuth.mock.calls).toEqual([['dev-8'], ['dev-8']]);
   });
 
   it('records the vendor and host system, which decide the sensor list gap and the power state source', async () => {

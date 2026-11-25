@@ -1,61 +1,95 @@
 import { PLUGIN_REQUEST_CONTEXT, type PluginRequestContext } from '@hydrahost/plugin-sdk';
-import { Controller, Inject } from '@nestjs/common';
+import { PLUGIN_OPERATOR_ADMIN_ORG, PluginOperatorGuard } from '@hydrahost/plugin-sdk/nest';
+import { Controller, Inject, UseGuards } from '@nestjs/common';
 import { TsRestHandler, tsRestHandler } from '@ts-rest/nest';
 
 import { contractFragment } from '../contract';
 
-import { BridgeSetupKeyService } from './bridge-setup-key.service';
+import { ZctrlSetupKeyService } from './bridge-setup-key.service';
+import { BrokkrStateReader } from './brokkr-state.reader';
 import { JitGrantService } from './jit-grant.service';
 import { TopologyReconcilerService } from './netbird-topology-reconciler.service';
+import { ReconcileAllRunner } from './reconcile-all.runner';
 
+type NetbirdAction = 'read' | 'reconcile' | 'mint-setup-key' | 'request-grant';
+
+@UseGuards(PluginOperatorGuard)
 @Controller()
 export class NetbirdZoneAccessController {
   constructor(
-    private readonly jitGrant: JitGrantService,
-    private readonly reconciler: TopologyReconcilerService,
-    private readonly bridgeSetupKeys: BridgeSetupKeyService,
+    @Inject(JitGrantService) private readonly jitGrant: Pick<JitGrantService, 'requestGrant' | 'listGrants'>,
+    @Inject(TopologyReconcilerService)
+    private readonly reconciler: Pick<TopologyReconcilerService, 'reconcileZone' | 'planZone' | 'listLedger'>,
+    @Inject(ZctrlSetupKeyService) private readonly zctrlSetupKeys: Pick<ZctrlSetupKeyService, 'mint'>,
+    @Inject(ReconcileAllRunner) private readonly reconcileAllRunner: Pick<ReconcileAllRunner, 'reconcileAllRequested'>,
+    @Inject(BrokkrStateReader) private readonly state: Pick<BrokkrStateReader, 'listManagedZones'>,
     @Inject(PLUGIN_REQUEST_CONTEXT) private readonly ctx: PluginRequestContext,
+    @Inject(PLUGIN_OPERATOR_ADMIN_ORG) private readonly adminOrganizationId: string,
   ) {}
+
+  private authorize(action: NetbirdAction): void {
+    this.ctx.requirePermission('netbird', action);
+    this.ctx.requireOperator({ adminOrganizationId: this.adminOrganizationId });
+  }
+
+  @TsRestHandler(contractFragment.netbirdListZones)
+  listZones() {
+    return tsRestHandler(contractFragment.netbirdListZones, async () => {
+      this.authorize('read');
+      return { status: 200, body: await this.state.listManagedZones() };
+    });
+  }
+
+  @TsRestHandler(contractFragment.netbirdReconcileAllZones)
+  reconcileAllZones() {
+    return tsRestHandler(contractFragment.netbirdReconcileAllZones, async () => {
+      this.authorize('reconcile');
+      return { status: 200, body: await this.reconcileAllRunner.reconcileAllRequested() };
+    });
+  }
 
   @TsRestHandler(contractFragment.netbirdReconcileZone)
   reconcileZone() {
     return tsRestHandler(contractFragment.netbirdReconcileZone, async ({ params }) => {
-      this.ctx.requirePermission('zone', 'update');
-      return { status: 200, body: await this.reconciler.reconcileZoneForOrg(params.zoneId, this.ctx.organizationId) };
+      this.authorize('reconcile');
+      return { status: 200, body: await this.reconciler.reconcileZone(params.zoneId) };
+    });
+  }
+
+  @TsRestHandler(contractFragment.netbirdPlanZone)
+  planZone() {
+    return tsRestHandler(contractFragment.netbirdPlanZone, async ({ params }) => {
+      this.authorize('read');
+      return { status: 200, body: await this.reconciler.planZone(params.zoneId) };
     });
   }
 
   @TsRestHandler(contractFragment.netbirdListLedger)
   listLedger() {
     return tsRestHandler(contractFragment.netbirdListLedger, async ({ params }) => {
-      this.ctx.requirePermission('zone', 'read');
-      return { status: 200, body: await this.reconciler.listLedgerForOrg(params.zoneId, this.ctx.organizationId) };
+      this.authorize('read');
+      return { status: 200, body: await this.reconciler.listLedger(params.zoneId) };
     });
   }
 
   @TsRestHandler(contractFragment.netbirdMintBridgeSetupKey)
-  mintBridgeSetupKey() {
+  mintZctrlSetupKey() {
     return tsRestHandler(contractFragment.netbirdMintBridgeSetupKey, async ({ params, body }) => {
-      this.ctx.requirePermission('zone', 'update');
-      return {
-        status: 200,
-        body: await this.bridgeSetupKeys.mintForOrg(params.zoneId, this.ctx.organizationId, body.bridgeName),
-      };
+      this.authorize('mint-setup-key');
+      return { status: 200, body: await this.zctrlSetupKeys.mint(params.zoneId, body) };
     });
   }
 
   @TsRestHandler(contractFragment.netbirdRequestGrant)
   requestGrant() {
     return tsRestHandler(contractFragment.netbirdRequestGrant, async ({ body }) => {
-      this.ctx.requirePermission('zone', 'update');
+      this.authorize('request-grant');
       return {
         status: 200,
-        body: await this.jitGrant.requestGrant(
-          body.zoneId,
-          body.ttlHours,
-          { userId: this.ctx.userId, email: this.ctx.email },
-          this.ctx.organizationId,
-        ),
+        body: await this.jitGrant.requestGrant(body.zoneId, body.ttlHours, {
+          userId: this.ctx.userId,
+          email: this.ctx.email,
+        }),
       };
     });
   }
@@ -63,8 +97,8 @@ export class NetbirdZoneAccessController {
   @TsRestHandler(contractFragment.netbirdListGrants)
   listGrants() {
     return tsRestHandler(contractFragment.netbirdListGrants, async ({ query }) => {
-      this.ctx.requirePermission('zone', 'read');
-      return { status: 200, body: await this.jitGrant.listGrants(this.ctx.organizationId, query.zoneId) };
+      this.authorize('read');
+      return { status: 200, body: await this.jitGrant.listGrants(query.zoneId) };
     });
   }
 }

@@ -1,8 +1,7 @@
-import { Logo } from '@repo/ui/logo';
 import { createFileRoute, Outlet } from '@tanstack/react-router';
 import connectionSvg from '~/assets/connection.svg';
 import { AnimatedServerRack } from '~/components/animated-server-rack';
-import { PRIVACY_URL, TERMS_URL } from '~/lib/branding';
+import { BRAND, PRIVACY_URL, TERMS_URL } from '~/lib/branding';
 
 export const Route = createFileRoute('/auth')({
   component: AuthLayout,
@@ -50,7 +49,7 @@ function AuthLayout() {
         />
 
         <div className="relative z-10 flex flex-col items-center gap-8">
-          <Logo className="text-text-muted h-14 w-auto" />
+          <BRAND.Logo className="text-text-muted h-14 w-auto" />
 
           <p className="text-center font-mono text-2xl leading-relaxed font-medium">
             <span className="text-accent-dim">Global</span>
@@ -75,7 +74,7 @@ function AuthLayout() {
       <div className="flex w-full items-center justify-center p-4 lg:w-auto lg:p-8">
         <div className="border-border bg-bg-primary flex min-h-[calc(100svh-64px)] w-full flex-col items-center justify-center border px-8 py-12 lg:w-[677px] lg:px-16">
           <div className="mb-8 lg:hidden">
-            <Logo className="text-accent h-6 w-auto" />
+            <BRAND.Logo className="text-accent h-6 w-auto" />
           </div>
 
           <div className="w-full max-w-[546px] space-y-8">

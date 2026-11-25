@@ -28,7 +28,7 @@ export class SealKeyUnknownError extends SealOpenError {
   }
 }
 
-// Sealed iff `envelope_v` present — must match the bridge's detection.
+// Sealed iff `envelope_v` present — must match the zone controller's detection.
 export function isSealedEnvelope(data: unknown): boolean {
   return typeof data === 'object' && data !== null && 'envelope_v' in data;
 }

@@ -25,7 +25,7 @@ export const healthChecksRoutes = c.router({
     },
     summary: 'List recorded health check changes for a device',
     description:
-      'Returns the bridge health check rows for a device, newest first. The bridge records a row only when a check result changed, and rows older than 7 days are deleted. Requires device:read and is scoped to the supplier organization.',
+      'Returns the zone controller health check rows for a device, newest first. The zone controller records a row only when a check result changed, and rows older than 7 days are deleted. Requires device:read and is scoped to the supplier organization.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   getDeviceHealthSummary: {
@@ -35,7 +35,7 @@ export const healthChecksRoutes = c.router({
     responses: { ...authedRoleGatedErrorResponses, 200: DeviceHealthSummarySchema, 404: ErrorResponseSchema },
     summary: 'Latest health snapshot for a device',
     description:
-      'Reads the bridge health snapshot for the device and falls back to the newest recorded change. States when no check is known. The supplier gets every field; the renting customer gets power and primary reachability only.',
+      'Reads the zone controller health snapshot for the device and falls back to the newest recorded change. States when no check is known. The supplier gets every field; the renting customer gets power and primary reachability only.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   requestDeviceHealthCheck: {
@@ -53,7 +53,7 @@ export const healthChecksRoutes = c.router({
     },
     summary: 'Run a health check now',
     description:
-      'Enqueues the bridge device_health_check saga for the device. A new history row appears only if a result changed. Requires device:health-check. Refused with 409 while the last known credential check failed, and with 429 inside the scheduled interval.',
+      'Enqueues the zone controller device_health_check saga for the device. A new history row appears only if a result changed. Requires device:health-check. Refused with 409 while the last known credential check failed, and with 429 inside the scheduled interval.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 });

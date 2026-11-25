@@ -83,7 +83,7 @@ function renderAt(path: string) {
 }
 
 function rowValue(label: string) {
-  return screen.getByText(label, { selector: 'span' }).parentElement?.lastElementChild?.textContent;
+  return screen.getAllByText(label, { selector: 'span' }).at(-1)?.parentElement?.lastElementChild?.textContent;
 }
 
 describe('region edit', () => {

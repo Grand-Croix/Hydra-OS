@@ -1,0 +1,23 @@
+import { JobType, LifecycleJobPhase, RequestSource } from '@repo/database';
+import { LifecycleJobRecord } from '@repo/lifecycle';
+import { ZctrlResultsConsumer, type ProcessableJob } from '../zctrl-results.consumer';
+
+export class TestableConsumer extends ZctrlResultsConsumer {
+  invoke(job: ProcessableJob): Promise<void> {
+    return this.processResult(job);
+  }
+}
+
+export function provisionJob(id: string, deviceId: string): LifecycleJobRecord {
+  return LifecycleJobRecord.build({
+    id,
+    jobType: JobType.Provision,
+    phase: LifecycleJobPhase.RUNNING,
+    deviceId,
+    deploymentId: null,
+    organizationId: null,
+    performedBy: null,
+    source: RequestSource.API,
+    payload: {},
+  });
+}

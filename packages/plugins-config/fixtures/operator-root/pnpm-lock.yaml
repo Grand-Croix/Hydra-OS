@@ -40,6 +40,9 @@ importers:
       '@fixture/plugin-root-esm':
         specifier: file:./plugin-root-esm
         version: file:plugin-root-esm
+      '@fixture/plugin-root-optin':
+        specifier: file:./plugin-root-optin
+        version: file:plugin-root-optin
 
 packages:
 
@@ -49,8 +52,13 @@ packages:
   '@fixture/plugin-root-esm@file:plugin-root-esm':
     resolution: {directory: plugin-root-esm, type: directory}
 
+  '@fixture/plugin-root-optin@file:plugin-root-optin':
+    resolution: {directory: plugin-root-optin, type: directory}
+
 snapshots:
 
   '@fixture/plugin-root-cjs@file:plugin-root-cjs': {}
 
   '@fixture/plugin-root-esm@file:plugin-root-esm': {}
+
+  '@fixture/plugin-root-optin@file:plugin-root-optin': {}

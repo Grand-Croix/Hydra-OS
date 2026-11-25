@@ -16,7 +16,7 @@
       pink: ['retro', 'pink', 'dark'],
       'hydra-light': ['retro', 'violet', 'light'],
       'atom-light': ['retro', 'violet', 'light'],
-      'solarized-light': ['retro', 'violet', 'light'],
+      'solarized-light': ['retro', 'solarized', 'light'],
       'commerce-dark': ['modern', 'violet', 'dark'],
       'commerce-light': ['modern', 'violet', 'light'],
     };
@@ -26,7 +26,7 @@
     }
 
     var STYLES = ['retro', 'modern'];
-    var COLORS = ['violet', 'blue', 'green', 'pink', 'gold'];
+    var COLORS = ['violet', 'blue', 'green', 'pink', 'gold', 'solarized'];
     var MODES = ['dark', 'light', 'system'];
 
     var style = valid(localStorage.getItem('brokkr-style'), STYLES);

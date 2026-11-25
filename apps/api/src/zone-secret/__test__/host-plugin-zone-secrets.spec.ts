@@ -13,8 +13,11 @@ describe('HostPluginSealedSecrets zone methods', () => {
     requestRevealFor: vi.fn(),
     getRevealStatusFor: vi.fn(),
   };
-  const binding = new HostPluginSealedSecrets({} as never, zoneSecrets as never);
-  const untouched = () => Object.values(zoneSecrets).every((fn) => fn.mock.calls.length === 0);
+  const access = { applyZoneSnmpDefault: vi.fn() };
+  const binding = new HostPluginSealedSecrets(access as never, zoneSecrets as never);
+  const untouched = () =>
+    Object.values(zoneSecrets).every((fn) => fn.mock.calls.length === 0) &&
+    access.applyZoneSnmpDefault.mock.calls.length === 0;
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -39,6 +42,36 @@ describe('HostPluginSealedSecrets zone methods', () => {
       ifAbsent: true,
     });
     expect(result).toEqual({ created: true, version: { version: 1 } });
+    expect(access.applyZoneSnmpDefault).not.toHaveBeenCalled();
+  });
+
+  it('publishes a rotated zone SNMP default written from the admin app, so the zone controllers read it again', async () => {
+    zoneSecrets.writeFor.mockResolvedValue({ created: true, version: { version: 2 } });
+
+    await binding.writeZoneSecret({
+      zoneId: ZONE_ID,
+      purpose: 'SNMP_PDU',
+      kind: 'SNMP_V2C',
+      secret: { community: 'rotated' },
+      actor: ACTOR,
+    });
+
+    expect(access.applyZoneSnmpDefault).toHaveBeenCalledWith(ZONE_ID, 'SNMP_PDU', ACTOR.userId);
+  });
+
+  it('publishes nothing when an ifAbsent write kept the existing default', async () => {
+    zoneSecrets.writeFor.mockResolvedValue({ created: false, version: { version: 1 } });
+
+    await binding.writeZoneSecret({
+      zoneId: ZONE_ID,
+      purpose: 'SNMP_PDU',
+      kind: 'SNMP_V2C',
+      secret: { community: 'c' },
+      ifAbsent: true,
+      actor: ACTOR,
+    });
+
+    expect(access.applyZoneSnmpDefault).not.toHaveBeenCalled();
   });
 
   it('forwards list, reveal request and poll in the service argument order', async () => {

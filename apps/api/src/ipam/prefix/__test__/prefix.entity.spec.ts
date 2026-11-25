@@ -13,7 +13,6 @@ function makePrefix(overrides?: Partial<IpamPrefix>): IpamPrefix {
     vrfId: '33333333-3333-3333-3333-333333333333',
     parentId: null,
     vlanId: null,
-    gatewayIpId: null,
     vrrpVipId: null,
     prefixRoleId: null,
     description: null,
@@ -40,7 +39,6 @@ describe('PrefixEntity', () => {
     expect(entity.state.vrfId).toBeNull();
     expect(entity.state.parentId).toBeNull();
     expect(entity.state.vlanId).toBeNull();
-    expect(entity.state.gatewayIpId).toBeNull();
     expect(entity.isNew).toBe(true);
     expect(entity.isArchived).toBe(false);
   });
@@ -54,11 +52,9 @@ describe('PrefixEntity', () => {
     expect(entity.changes.vrfId).toBe(false);
     expect(entity.changes.parentId).toBe(false);
     expect(entity.changes.vlanId).toBe(false);
-    expect(entity.changes.gatewayIpId).toBe(false);
     expect(entity.shouldValidateVrf).toBe(false);
     expect(entity.shouldValidateParent).toBe(false);
     expect(entity.shouldValidateVlanCompatibility).toBe(false);
-    expect(entity.shouldValidateGateway).toBe(false);
     expect(entity.state.prefix).toBe(before.prefix);
   });
 
@@ -108,7 +104,7 @@ describe('PrefixEntity', () => {
     expect(entity.state.vrfId).toBe('44444444-4444-4444-4444-444444444444');
   });
 
-  it('partial update: vrfId triggers vrf, parent, vlan, and gateway validation', () => {
+  it('partial update: vrfId triggers vrf, parent, and vlan validation', () => {
     const entity = PrefixEntity.restore(makePrefix({ vrfId: null }));
     entity.applyUpdate({ vrfId: '55555555-5555-5555-5555-555555555555' });
 
@@ -117,7 +113,6 @@ describe('PrefixEntity', () => {
     expect(entity.shouldValidateVrf).toBe(true);
     expect(entity.shouldValidateParent).toBe(true);
     expect(entity.shouldValidateVlanCompatibility).toBe(true);
-    expect(entity.shouldValidateGateway).toBe(true);
   });
 
   it('partial update: parentId triggers parent validation', () => {
@@ -130,6 +125,15 @@ describe('PrefixEntity', () => {
     expect(entity.shouldValidateVrf).toBe(false);
   });
 
+  it('parentId is diffed by value: force-writing the unchanged parent records no change (skips ensureParent)', () => {
+    const current = '66666666-6666-6666-6666-666666666666';
+    const entity = PrefixEntity.restore(makePrefix({ parentId: current }));
+    entity.applyUpdate({ parentId: current });
+
+    expect(entity.changes.parentId).toBe(false);
+    expect(entity.shouldValidateParent).toBe(false);
+  });
+
   it('partial update: vlanId triggers vlan compatibility validation', () => {
     const entity = PrefixEntity.restore(makePrefix());
     entity.applyUpdate({ vlanId: '77777777-7777-7777-7777-777777777777' });
@@ -137,15 +141,6 @@ describe('PrefixEntity', () => {
     expect(entity.changes.vlanId).toBe(true);
     expect(entity.state.vlanId).toBe('77777777-7777-7777-7777-777777777777');
     expect(entity.shouldValidateVlanCompatibility).toBe(true);
-  });
-
-  it('partial update: gatewayIpId triggers gateway validation', () => {
-    const entity = PrefixEntity.restore(makePrefix());
-    entity.applyUpdate({ gatewayIpId: '88888888-8888-8888-8888-888888888888' });
-
-    expect(entity.changes.gatewayIpId).toBe(true);
-    expect(entity.state.gatewayIpId).toBe('88888888-8888-8888-8888-888888888888');
-    expect(entity.shouldValidateGateway).toBe(true);
   });
 
   it('partial update: zoneId tracks change (set and clear)', () => {
@@ -200,18 +195,6 @@ describe('PrefixEntity', () => {
     );
 
     expect(entity.shouldValidateVrf).toBe(true);
-  });
-
-  it('setGateway and clearGateway track changes', () => {
-    const entity = PrefixEntity.restore(makePrefix());
-
-    entity.setGateway('99999999-9999-9999-9999-999999999999');
-    expect(entity.changes.gatewayIpId).toBe(true);
-    expect(entity.state.gatewayIpId).toBe('99999999-9999-9999-9999-999999999999');
-
-    entity.clearGateway();
-    expect(entity.state.gatewayIpId).toBeNull();
-    expect(entity.changes.gatewayIpId).toBe(true);
   });
 
   it('setVrrpVip and clearVrrpVip track changes', () => {

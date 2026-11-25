@@ -10,8 +10,12 @@ import { LoggerService } from 'src/logger/logger.service';
 import { OrganizationInvitationsRepository } from 'src/organizations/invitations/organization-invitations.repository';
 import { recordMemberRoleChanged } from 'src/organizations/members/member-role-changed-event';
 import { OrganizationMembershipsRepository } from 'src/organizations/members/organization-members.repository';
-import { OrganizationSsoRepository } from 'src/organizations/sso/organization-sso.repository';
-import { SsoRoleMappingsRepository } from 'src/organizations/sso/sso-role-mapping.repository';
+import { OrganizationSsoRepository, type SsoProvisioningRule } from 'src/organizations/sso/organization-sso.repository';
+import {
+  SsoRoleMappingsRepository,
+  type SsoDemotionRule,
+  type SsoRoleSyncConfig,
+} from 'src/organizations/sso/sso-role-mapping.repository';
 import { PrismaClient } from 'src/prisma/prisma.client';
 
 export interface SsoProvisionUserData {
@@ -65,18 +69,32 @@ export class SsoProvisioningService {
     }
 
     const emailDomain = email.split('@')[1];
-    if (!emailDomain || !domainMatches(emailDomain, data.domain)) {
+    const rule = await this.ssoProviders.findProvisioningRule(data.providerId);
+    if (!rule || !emailDomain || !domainMatches(emailDomain, rule)) {
       this.logger.debug(`SSO login domain mismatch user=${userId} org=${organizationId}; no auto-join`);
       return;
     }
 
-    const defaultRoleId = await this.memberships.requireSystemRoleId(OrganizationMembershipRole.Member);
+    const memberRoleId = await this.memberships.requireSystemRoleId(OrganizationMembershipRole.Member);
     const created = await this.rbacService.withOwnerLock(organizationId, async (tx) => {
       if (await this.memberships.findByUserIdAndOrganizationIdIncludingRemoved(userId, organizationId, tx)) {
         return null;
       }
+      // the pre-lock rule only skips the lock; a save can change the provider before the lock is held
+      const freshRule = await this.ssoProviders.findProvisioningRule(data.providerId, tx);
+      if (!freshRule || !domainMatches(emailDomain, freshRule)) {
+        this.logger.debug(
+          `SSO provider rule changed before the lock user=${userId} org=${organizationId}; no auto-join`,
+        );
+        return null;
+      }
       const mappedRoleId = await this.resolveMappedRoleId(data, tx);
-      const roleId = mappedRoleId ?? defaultRoleId;
+      const providerDefaultRoleId = mappedRoleId ? null : freshRule.defaultRoleId;
+      const grantedRoleId = providerDefaultRoleId
+        ? await this.resolveDefaultRoleId(providerDefaultRoleId, data, tx)
+        : mappedRoleId;
+      if (providerDefaultRoleId && !grantedRoleId) return null;
+      const roleId = grantedRoleId ?? memberRoleId;
       const member = await this.memberships.create(
         organizationId,
         userId,
@@ -84,7 +102,12 @@ export class SsoProvisioningService {
         roleId,
         tx,
       );
-      if (mappedRoleId) await this.emitRoleChanged(tx, member.id, data, mappedRoleId, true);
+      if (grantedRoleId) {
+        await this.emitRoleChanged(tx, member.id, data, grantedRoleId, {
+          initialGrant: true,
+          ssoDefaultRole: providerDefaultRoleId !== null,
+        });
+      }
       return roleId;
     });
 
@@ -129,9 +152,13 @@ export class SsoProvisioningService {
   private async trySyncRoleOnExistingMember(data: SsoProvisionUserData): Promise<void> {
     const syncConfig = await this.roleMappings.findRoleSyncConfig(data.providerId);
     if (!syncConfig?.claimName) return;
-    if (resolveMappedRoleIds(data.claims, syncConfig.claimName, syncConfig.mappings).length === 0) return;
+    const hasMappedValue = resolveMappedRoleIds(data.claims, syncConfig.claimName, syncConfig.mappings).length > 0;
+    const demotion = hasMappedValue ? null : this.demotionRuleOf(syncConfig);
+    if (!hasMappedValue && !demotion) return;
 
-    const updatedRoleId = await this.rbacService.withOwnerLock(data.organizationId, async (tx) => {
+    if (this.outsideExactDomain(await this.ssoProviders.findProvisioningRule(data.providerId), data)) return;
+
+    const update = await this.rbacService.withOwnerLock(data.organizationId, async (tx) => {
       const fresh = await this.memberships.findByUserIdAndOrganizationIdIncludingRemoved(
         data.userId,
         data.organizationId,
@@ -162,16 +189,95 @@ export class SsoProvisioningService {
         return null;
       }
       const mappedRoleId = await this.resolveMappedRoleId(data, tx);
-      if (!mappedRoleId || mappedRoleId === fresh.assignedRoleId) return null;
-      await this.memberships.updateAssignedRole(fresh.id, mappedRoleId, tx);
-      await this.emitRoleChanged(tx, fresh.id, data, mappedRoleId);
-      return mappedRoleId;
+      if (mappedRoleId) {
+        if (mappedRoleId === fresh.assignedRoleId) return null;
+        await this.memberships.updateAssignedRole(fresh.id, mappedRoleId, tx);
+        await this.emitRoleChanged(tx, fresh.id, data, mappedRoleId);
+        return { roleId: mappedRoleId, demoted: false };
+      }
+      const lockedConfig = await this.roleMappings.findRoleSyncConfig(data.providerId, tx);
+      const demotion = lockedConfig ? this.demotionRuleOf(lockedConfig) : null;
+      if (!demotion) return null;
+      // the pre-lock rule only skips the lock; a save can make the provider exact before the lock is held
+      const lockedRule = await this.ssoProviders.findProvisioningRule(data.providerId, tx);
+      if (this.outsideExactDomain(lockedRule, data)) return null;
+      // after each skip above, so a member whom demotion cannot change never causes a refused sign-in
+      if (demotion.defaultRoleId === fresh.assignedRoleId) return null;
+      this.assertClaimForwarded(demotion, data);
+      const demotionRoleId = await this.resolveDemotionRoleId(demotion, data, tx);
+      await this.memberships.updateAssignedRole(fresh.id, demotionRoleId, tx);
+      await this.emitRoleChanged(tx, fresh.id, data, demotionRoleId, { demotedOnMissingClaim: true });
+      return { roleId: demotionRoleId, demoted: true };
     });
 
-    if (updatedRoleId) {
+    if (update?.demoted) {
       this.logger.log(
-        `SSO role-claim re-sync updated user=${data.userId} org=${data.organizationId} to role=${updatedRoleId}`,
+        `SSO demotion moved user=${data.userId} org=${data.organizationId} to the default role=${update.roleId}`,
       );
+    } else if (update) {
+      this.logger.log(
+        `SSO role-claim re-sync updated user=${data.userId} org=${data.organizationId} to role=${update.roleId}`,
+      );
+    }
+  }
+
+  /** An exact provider does not lock the role of a member outside its domain, so the sync leaves that role alone. */
+  private outsideExactDomain(rule: SsoProvisioningRule | null, data: SsoProvisionUserData): boolean {
+    if (!rule?.exactDomain) return false;
+    const emailDomain = data.email.trim().toLowerCase().split('@')[1];
+    return !emailDomain || !domainMatches(emailDomain, rule);
+  }
+
+  /** Demotion applies only while the provider has a mapping, so a claim name alone demotes nobody. */
+  private demotionRuleOf(config: SsoRoleSyncConfig): SsoDemotionRule | null {
+    return config.mappings.length > 0 ? config.demotion : null;
+  }
+
+  // a config that does not forward the claim makes each sign-in look like a missing claim
+  private assertClaimForwarded(rule: SsoDemotionRule, data: SsoProvisionUserData): void {
+    if (rule.claimForwarded) return;
+    throw this.demotionRefusal(
+      data,
+      `the stored config of provider=${data.providerId} does not forward the roles claim`,
+    );
+  }
+
+  private demotionRefusal(data: SsoProvisionUserData, reason: string): Error {
+    return new Error(`SSO demotion cannot run for user=${data.userId} org=${data.organizationId}: ${reason}`);
+  }
+
+  /** Throws when the target is unusable: a demotion that cannot run is an error, never a skip. */
+  private async resolveDemotionRoleId(
+    rule: SsoDemotionRule,
+    data: SsoProvisionUserData,
+    tx: Prisma.TransactionClient,
+  ): Promise<string> {
+    const { defaultRoleId } = rule;
+    if (!defaultRoleId) {
+      throw this.demotionRefusal(data, `provider=${data.providerId} has no default role`);
+    }
+    const problem = await this.defaultRoleProblem(defaultRoleId, data.organizationId, tx);
+    if (problem) {
+      throw this.demotionRefusal(
+        data,
+        `the default role=${defaultRoleId} of provider=${data.providerId} is ${problem}`,
+      );
+    }
+    return defaultRoleId;
+  }
+
+  /** Why the default role cannot be granted, or null when it can. */
+  private async defaultRoleProblem(
+    defaultRoleId: string,
+    organizationId: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<'unavailable' | 'owner-capable' | null> {
+    try {
+      const role = await this.rbacService.getRoleById(defaultRoleId, organizationId, tx);
+      return role.isOwnerCapable ? 'owner-capable' : null;
+    } catch (error) {
+      if (error instanceof NotFoundException) return 'unavailable';
+      throw error;
     }
   }
 
@@ -181,17 +287,38 @@ export class SsoProvisioningService {
     tx: Prisma.TransactionClient,
     membershipId: string,
     data: SsoProvisionUserData,
-    mappedRoleId: string,
-    initialGrant = false,
+    roleId: string,
+    flags: { initialGrant?: boolean; ssoDefaultRole?: boolean; demotedOnMissingClaim?: boolean } = {},
   ): Promise<void> {
     await recordMemberRoleChanged(this.eventLog, tx, {
       organizationId: data.organizationId,
       membershipId,
-      roleId: mappedRoleId,
+      roleId,
       actor: { actorType: 'SYSTEM', actorId: null, actorLabel: null },
       requestId: null,
-      metadata: { ssoProviderId: data.providerId, ...(initialGrant ? { initialGrant: true } : {}) },
+      metadata: {
+        ssoProviderId: data.providerId,
+        ...(flags.initialGrant ? { initialGrant: true } : {}),
+        ...(flags.ssoDefaultRole ? { ssoDefaultRole: true } : {}),
+        ...(flags.demotedOnMissingClaim ? { demotedOnMissingClaim: true } : {}),
+      },
     });
+  }
+
+  /** Null means no membership: a default role can hold fewer rights than Member, so Member is never the fallback. */
+  private async resolveDefaultRoleId(
+    defaultRoleId: string,
+    data: SsoProvisionUserData,
+    tx: Prisma.TransactionClient,
+  ): Promise<string | null> {
+    const problem = await this.defaultRoleProblem(defaultRoleId, data.organizationId, tx);
+    if (!problem) return defaultRoleId;
+    this.logger.warn(
+      problem === 'unavailable'
+        ? `SSO default role=${defaultRoleId} of provider=${data.providerId} is unavailable in org=${data.organizationId}; no auto-join`
+        : `SSO default role=${defaultRoleId} of provider=${data.providerId} is owner-capable; no auto-join`,
+    );
+    return null;
   }
 
   /** Resolves the mapped role for these claims (null = nothing to apply: unconfigured, no match, or

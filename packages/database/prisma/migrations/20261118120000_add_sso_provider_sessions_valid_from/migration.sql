@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE "SsoProvider" ADD COLUMN     "sessionsValidFrom" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP;

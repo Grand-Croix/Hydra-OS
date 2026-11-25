@@ -1,4 +1,4 @@
-import type { OperationInput, OperationOutput } from '@repo/bridge-agent-protocol';
+import type { OperationInput, OperationOutput } from '@repo/zctrl-agent-protocol';
 import { mkdir, readdir } from 'node:fs/promises';
 import { z } from 'zod';
 

@@ -1,6 +1,7 @@
 import type { ProviderNetwork } from '@repo/api-client';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { SummaryRow } from '@repo/ui/components/detail-section';
+import { FactGrid } from '@repo/ui/components/fact-grid';
 import { getRouteApi } from '@tanstack/react-router';
 import { FileText, Pencil } from 'lucide-react';
 import { EntityChip, entityIcon } from '~/components/entity-chip';
@@ -39,7 +40,7 @@ export function ProviderNetworkOverview() {
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 sm:grid-cols-2">
+      <FactGrid>
         <FactCard icon={ProviderNetworkIcon} title="Provider network" action={editAction}>
           <SummaryRow label="Name">{network.name}</SummaryRow>
           <SummaryRow label="Provider">
@@ -51,7 +52,7 @@ export function ProviderNetworkOverview() {
           <SummaryRow label="Description">{network.description}</SummaryRow>
           <SummaryRow label="Comments">{network.comments}</SummaryRow>
         </FactCard>
-      </div>
+      </FactGrid>
       <CircuitsTable filter={{ providerNetworkId: network.id }} />
     </div>
   );

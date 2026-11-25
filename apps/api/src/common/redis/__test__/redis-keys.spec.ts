@@ -1,23 +1,32 @@
+import { isScannedConfigKey } from '@repo/utils';
 import { describe, expect, it } from 'vitest';
 import {
+  DHCP_ZONE_CONFIG_KEY,
+  DNS_CONFIG_KEY,
+  DNS_RECORDS_KEY,
   deviceHealthRequested,
   deviceHealthSnapshot,
   deviceLookup,
   devicePointers,
   deviceRecord,
   deviceSecret,
+  dhcpConfig,
   dhcpPxeDecision,
   discoveryPendingFor,
+  dnsPrefixConfig,
   ipxeChainHit,
   ipxeUrl,
+  REDIS_KEYS,
   rescueSshKeys,
   serverToken,
   TTL_DEVICE_SECRET_SECONDS,
   TTL_IPXE_URL_SECONDS,
   TTL_RESCUE_SSH_KEYS_SECONDS,
+  vrrpConfig,
 } from '../redis-keys';
 
 const ZONE = '11111111-1111-1111-1111-111111111111';
+const PLAN = '33333333-3333-3333-3333-333333333333';
 const MAC = '3c:ec:ef:1a:2b:3c';
 const DEVICE = '22222222-2222-2222-2222-222222222222';
 
@@ -127,6 +136,27 @@ describe('redis-keys: device atoms (MR3)', () => {
   });
 });
 
+// These builders were renamed from bridge* to zctrl*; the bytes they return are a zone controller wire
+// contract and must not follow the identifier.
+describe('REDIS_KEYS zone controller builders (wire bytes frozen)', () => {
+  it('builds the presence hash key the spoke writes', () => {
+    expect(REDIS_KEYS.zctrlInstance(ZONE, 'bridge-a')).toBe(`${ZONE}:bridge:instance:bridge-a`);
+  });
+
+  it('builds the all-zones presence scan pattern from a wildcard instance id', () => {
+    expect(REDIS_KEYS.zctrlInstance(ZONE)).toBe(`${ZONE}:bridge:instance:*`);
+  });
+
+  it('scans every presence hash with a literal pattern', () => {
+    expect(REDIS_KEYS.zctrlInstanceScanAll).toBe('*:bridge:instance:*');
+  });
+
+  it('scans and reads the saga plan atom under the frozen prefix', () => {
+    expect(REDIS_KEYS.sagaPlan(ZONE)).toBe(`${ZONE}:bridge:jobs:plan:*`);
+    expect(REDIS_KEYS.sagaPlanById(ZONE, PLAN)).toBe(`${ZONE}:bridge:jobs:plan:${PLAN}`);
+  });
+});
+
 describe('spoke marker key builders', () => {
   it('builds the pxe decision key', () => {
     expect(dhcpPxeDecision(ZONE, MAC)).toBe(`${ZONE}:dhcp:pxe:${MAC}`);
@@ -146,5 +176,25 @@ describe('spoke marker key builders', () => {
 
   it('builds the hub-owned check-now throttle key', () => {
     expect(deviceHealthRequested(DEVICE)).toBe(`device:${DEVICE}:health-check:requested`);
+  });
+});
+
+describe('redis-keys against the scanned config key rule', () => {
+  const PREFIX_ID = '33333333-3333-4333-8333-333333333333';
+
+  it.each([
+    ['dhcpConfig', dhcpConfig(PREFIX_ID)],
+    ['dnsPrefixConfig', dnsPrefixConfig(PREFIX_ID)],
+    ['vrrpConfig', vrrpConfig(PREFIX_ID)],
+  ])('%s builds a key that moves the zone config generation', (_name, key) => {
+    expect(isScannedConfigKey(key)).toBe(true);
+  });
+
+  it.each([
+    ['DHCP_ZONE_CONFIG_KEY', DHCP_ZONE_CONFIG_KEY],
+    ['DNS_CONFIG_KEY', DNS_CONFIG_KEY],
+    ['DNS_RECORDS_KEY', DNS_RECORDS_KEY],
+  ])('%s is not a scanned key', (_name, key) => {
+    expect(isScannedConfigKey(key)).toBe(false);
   });
 });

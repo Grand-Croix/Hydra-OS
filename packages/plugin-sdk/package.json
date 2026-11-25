@@ -18,6 +18,9 @@
       "react": [
         "src/react.ts"
       ],
+      "router": [
+        "src/router.ts"
+      ],
       "testing": [
         "src/testing.ts"
       ]
@@ -39,6 +42,11 @@
       "require": "./dist/react.js",
       "import": "./dist/react.js"
     },
+    "./router": {
+      "types": "./src/router.ts",
+      "require": "./dist/router.js",
+      "import": "./dist/router.js"
+    },
     "./testing": {
       "types": "./src/testing.ts",
       "require": "./dist/testing.js",
@@ -56,6 +64,9 @@
         ],
         "react": [
           "dist/react.d.ts"
+        ],
+        "router": [
+          "dist/router.d.ts"
         ],
         "testing": [
           "dist/testing.d.ts"
@@ -77,6 +88,11 @@
         "types": "./dist/react.d.ts",
         "require": "./dist/react.js",
         "import": "./dist/react.js"
+      },
+      "./router": {
+        "types": "./dist/router.d.ts",
+        "require": "./dist/router.js",
+        "import": "./dist/router.js"
       },
       "./testing": {
         "types": "./dist/testing.d.ts",
@@ -104,6 +120,7 @@
   },
   "peerDependencies": {
     "@nestjs/common": "^11.0.0",
+    "@tanstack/react-query": "^5.90.20",
     "@tanstack/react-router": "^1.158.0",
     "@ts-rest/core": "^3.51.0",
     "react": "^19.0.0",
@@ -111,6 +128,9 @@
   },
   "peerDependenciesMeta": {
     "@nestjs/common": {
+      "optional": true
+    },
+    "@tanstack/react-query": {
       "optional": true
     },
     "@tanstack/react-router": {
@@ -122,10 +142,13 @@
   },
   "devDependencies": {
     "@nestjs/common": "^11.1.11",
+    "@tanstack/react-query": "^5.90.20",
     "@tanstack/react-router": "^1.158.0",
+    "@testing-library/react": "^16.3.0",
     "@ts-rest/core": "^3.51.0",
     "@types/node": "^22.0.0",
     "@types/react": "^19.2.0",
+    "jsdom": "^27.4.0",
     "react": "^19.2.0",
     "typescript": "^5.9.3",
     "vitest": "^4.0.17",

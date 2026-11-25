@@ -11,6 +11,7 @@ configureUiBrand({ name: BRAND_NAME, helpdeskUrl: HELPDESK_URL });
 
 const router = createRouter({
   routeTree,
+  basepath: import.meta.env.BASE_URL.replace(/\/$/, '') || '/',
   defaultPreload: 'intent',
   scrollRestoration: true,
 });

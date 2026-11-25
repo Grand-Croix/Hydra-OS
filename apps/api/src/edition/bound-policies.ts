@@ -6,6 +6,12 @@ import {
   type OperatorCandidateOrg,
   type OperatorPolicy,
 } from '../common/authz/operator-policy';
+import {
+  type HubStaffPolicy,
+  NoStaffPolicy,
+  type StaffCandidate,
+  type StaffPolicy,
+} from '../common/authz/staff-policy';
 import { SingleSupplyTenancyPolicy, type SupplyTenancyPolicy } from '../common/authz/supply-tenancy-policy';
 import {
   type AllowedOrgTypesProvider,
@@ -57,5 +63,28 @@ export class BoundZoneTelemetryPolicy implements ZoneTelemetryPolicy {
 
   hubTabEnabled(): boolean {
     return (this.contracts.get('hydraos/zone-telemetry-policy/v1') ?? this.fallback).hubTabEnabled();
+  }
+}
+
+@Injectable()
+export class BoundStaffPolicy implements HubStaffPolicy {
+  private readonly fallback = new NoStaffPolicy();
+
+  constructor(@Inject(HOST_CONTRACT_REGISTRY) private readonly contracts: HostContractRegistry) {}
+
+  isBound(): boolean {
+    return this.bound() !== undefined;
+  }
+
+  staffOrganizationId(): string | null {
+    return (this.bound() ?? this.fallback).staffOrganizationId();
+  }
+
+  isStaff(candidate: StaffCandidate): boolean {
+    return (this.bound() ?? this.fallback).isStaff(candidate);
+  }
+
+  private bound(): StaffPolicy | undefined {
+    return this.contracts.get('hydraos/staff-policy/v1');
   }
 }

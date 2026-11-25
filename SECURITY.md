@@ -147,3 +147,7 @@ The open/closed boundary above — open-sourcing BOSS under Apache-2.0 while ret
 public sync — has been reviewed and approved by Hydra Host legal/compliance for the
 BOSS open-source release. Any change to the set of proprietary packages or to the
 licenses in this repository must be re-reviewed and this note updated before publish.
+
+`@hydrahost/plugin-brand-brokkr` (license `UNLICENSED`, the Brokkr brand for the managed
+edition) has since joined the retained proprietary set. It is excluded from the public sync
+like the managed edition, and its addition is pending legal/compliance re-review.

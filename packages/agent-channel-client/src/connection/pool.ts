@@ -1,7 +1,12 @@
 import { readFileSync } from 'node:fs';
 
 import { createClient, type Client } from '@connectrpc/connect';
-import { createGrpcTransport, type GrpcTransportOptions } from '@connectrpc/connect-node';
+import {
+  createGrpcTransport,
+  Http2SessionManager,
+  type GrpcTransportOptions,
+  type Http2SessionOptions,
+} from '@connectrpc/connect-node';
 
 import { getErrorMessage } from '@repo/utils';
 import type { AgentConfig } from '../config';
@@ -9,13 +14,14 @@ import { AgentService } from '../gen/brokkr/agent/v1/agent_pb';
 import { makeLogger } from '../logger';
 import { bearerTokenInterceptor } from './auth-interceptor';
 import type { BearerTokenSource } from './credential';
+import { closeServerEndedStreams } from './server-ended-streams';
 const logger = makeLogger('pool');
 
 export type AgentServiceClient = Client<typeof AgentService>;
 
 export interface TransportPool {
-  getClient(bridgeAddress: string): AgentServiceClient;
-  removeBridge(bridgeAddress: string): void;
+  getClient(zctrlAddress: string): AgentServiceClient;
+  removeZctrl(zctrlAddress: string): void;
   listAddresses(): string[];
 }
 
@@ -84,6 +90,26 @@ export function http2KeepaliveOptions(
   };
 }
 
+// Every Http2SessionOptions key is required here, so a connect-node addition fails to compile until threaded.
+type SessionOptionPick = { [K in keyof Required<Http2SessionOptions>]: GrpcTransportOptions[K] };
+
+function sessionOptionsFrom(opts: GrpcTransportOptions): Http2SessionOptions {
+  const picked: SessionOptionPick = {
+    pingIntervalMs: opts.pingIntervalMs,
+    pingTimeoutMs: opts.pingTimeoutMs,
+    pingIdleConnection: opts.pingIdleConnection,
+    idleConnectionTimeoutMs: opts.idleConnectionTimeoutMs,
+  };
+  return Object.fromEntries(Object.entries(picked).filter(([, value]) => value !== undefined)) as Http2SessionOptions;
+}
+
+// A supplied sessionManager makes connect ignore nodeOptions and the ping knobs, so build it from them.
+function withServerEndedStreamsClosed(opts: GrpcTransportOptions): Pick<GrpcTransportOptions, 'sessionManager'> {
+  const manager =
+    opts.sessionManager ?? new Http2SessionManager(opts.baseUrl, sessionOptionsFrom(opts), opts.nodeOptions);
+  return { sessionManager: closeServerEndedStreams(manager) };
+}
+
 export function createTransportPool(
   config: AgentConfig,
   credentials: BearerTokenSource,
@@ -100,27 +126,27 @@ export function createTransportPool(
   }
 
   return {
-    getClient(bridgeAddress: string): AgentServiceClient {
-      let entry = entries.get(bridgeAddress);
+    getClient(zctrlAddress: string): AgentServiceClient {
+      let entry = entries.get(zctrlAddress);
       if (!entry) {
-        logger.debug('creating gRPC transport', { address: bridgeAddress });
-        const transportOpts = transportFactory(bridgeAddress, tlsMaterial);
+        logger.debug('creating gRPC transport', { address: zctrlAddress });
         // Keepalive is pool policy; a factory may still override it per transport.
+        const transportOpts: GrpcTransportOptions = { ...keepalive, ...transportFactory(zctrlAddress, tlsMaterial) };
         const transport = createGrpcTransport({
-          ...keepalive,
           ...transportOpts,
+          ...withServerEndedStreamsClosed(transportOpts),
           interceptors: [bearerTokenInterceptor(credentials), ...(transportOpts.interceptors ?? [])],
         });
         const client = createClient(AgentService, transport);
         entry = { client };
-        entries.set(bridgeAddress, entry);
+        entries.set(zctrlAddress, entry);
       }
       return entry.client;
     },
 
-    removeBridge(bridgeAddress: string): void {
-      if (entries.delete(bridgeAddress)) {
-        logger.debug('removed gRPC transport from pool', { address: bridgeAddress });
+    removeZctrl(zctrlAddress: string): void {
+      if (entries.delete(zctrlAddress)) {
+        logger.debug('removed gRPC transport from pool', { address: zctrlAddress });
       }
     },
 
@@ -140,8 +166,8 @@ export function createSiblingTransportPool(
 ): TransportPool {
   const own = createTransportPool(config, credentials, transportFactory);
   return {
-    getClient: (bridgeAddress: string): AgentServiceClient => own.getClient(bridgeAddress),
-    removeBridge: (bridgeAddress: string): void => own.removeBridge(bridgeAddress),
+    getClient: (zctrlAddress: string): AgentServiceClient => own.getClient(zctrlAddress),
+    removeZctrl: (zctrlAddress: string): void => own.removeZctrl(zctrlAddress),
     listAddresses: (): string[] => primary.listAddresses(),
   };
 }

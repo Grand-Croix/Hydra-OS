@@ -1,4 +1,4 @@
-import { AssignedObjectType, IpStatus, Prisma } from '@repo/database';
+import { IpStatus, Prisma } from '@repo/database';
 import { isIP } from 'node:net';
 
 export type EnsureIpAddressOutcome = 'created' | 'attached' | 'unchanged' | 'invalid' | 'assigned-elsewhere';
@@ -75,8 +75,6 @@ export async function ensureIpAddress(
         organizationId,
         vrfId,
         interfaceId,
-        assignedObjectType: AssignedObjectType.Interface,
-        assignedObjectId: interfaceId,
       },
     });
     return 'created';
@@ -87,11 +85,7 @@ export async function ensureIpAddress(
 
   await tx.ipAddress.update({
     where: { id: existing.id },
-    data: {
-      interfaceId,
-      assignedObjectType: AssignedObjectType.Interface,
-      assignedObjectId: interfaceId,
-    },
+    data: { interfaceId },
   });
   return 'attached';
 }

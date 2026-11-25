@@ -26,7 +26,7 @@ export const jobLogsRoutes = c.router({
     },
     summary: 'Get operator log entries for a job',
     description:
-      'Returns log entries streamed by the bridge and hub for a single job, in stream order with stream-ID cursor pagination. Requires the job-log:access permission and is restricted to the instance operator organization.',
+      'Returns log entries streamed by the zone controller and hub for a single job, in stream order with stream-ID cursor pagination. Requires the job-log:access permission and is restricted to the instance operator organization.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 
@@ -61,7 +61,7 @@ export const jobLogsRoutes = c.router({
     },
     summary: 'Get serial console lines captured for a job',
     description:
-      'Returns the serial-over-LAN lines the bridge captured for a single job, in capture order with list-offset pagination; each entry carries its absolute index in the list, and the list is kept for 24 hours after capture. Requires the job-log:access permission and is restricted to the instance operator organization.',
+      'Returns the serial-over-LAN lines the zone controller captured for a single job, in capture order with list-offset pagination; each entry carries its absolute index in the list, and the list is kept for 24 hours after capture. Requires the job-log:access permission and is restricted to the instance operator organization.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 });

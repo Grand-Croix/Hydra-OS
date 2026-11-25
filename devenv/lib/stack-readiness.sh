@@ -56,6 +56,31 @@ for p in procs:
 ' 2>/dev/null || true
 }
 
+# a process the reconcile never touches (the fleet) can end with an error while every reconciled
+# tier is ready. 130/137/143 are stops, the same three the installer's own check allows.
+stack_readiness_dead_procs() {
+  local sock
+  sock=$(_stack_readiness_socket)
+  process-compose -U -u "$sock" process list -o json 2>/dev/null | python3 -c '
+import json, sys
+try:
+    procs = json.load(sys.stdin)
+except ValueError:
+    sys.exit(0)
+if not isinstance(procs, list):
+    sys.exit(0)
+for p in procs:
+    if not isinstance(p, dict):
+        continue
+    if str(p.get("status") or "") not in ("Completed", "Error"):
+        continue
+    code = p.get("exit_code")
+    if not isinstance(code, int) or code in (0, 130, 137, 143):
+        continue
+    print(p.get("name", "?"))
+' 2>/dev/null || true
+}
+
 _stack_readiness_join() {
   local out='' line
   while IFS= read -r line; do
@@ -66,9 +91,10 @@ _stack_readiness_join() {
 }
 
 stack_readiness_report() { # <stack-reconcile rc>
-  local rc=${1:-0} tasks procs
+  local rc=${1:-0} tasks procs dead
   tasks=$(stack_readiness_failed_tasks | _stack_readiness_join)
-  if [ "$rc" = 0 ] && [ -z "$tasks" ]; then return 0; fi
+  dead=$(stack_readiness_dead_procs | _stack_readiness_join)
+  if [ "$rc" = 0 ] && [ -z "$tasks" ] && [ -z "$dead" ]; then return 0; fi
   procs=$(stack_readiness_not_ready_procs | _stack_readiness_join)
   if [ -z "$procs" ]; then
     if [ "$rc" != 0 ]; then procs="reconcile exit $rc"; else procs="every process up"; fi

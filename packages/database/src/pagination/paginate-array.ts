@@ -1,10 +1,9 @@
 import type { AdvancedFilterFieldType, PaginatedResult, PaginationConfig, PaginationQuery } from './paginate';
 import {
-  OPERATORS_BY_FILTER_TYPE,
   buildPaginatedResponse,
   defaultSortTerms,
-  parseFiltersString,
   resolvePageSize,
+  resolveQueryFilters,
   yesNoWanted,
 } from './paginate';
 
@@ -155,21 +154,12 @@ export function paginateArray<T>(items: T[], query: PaginationQuery, config: Pag
     }
   }
 
-  if (query.filters && typeof query.filters === 'string' && config.advancedFilterFields) {
-    const parsed = parseFiltersString(query.filters);
-
+  const parsed = resolveQueryFilters(query.filters, config);
+  if (parsed.length > 0 && config.advancedFilterFields) {
     const eqByField = new Map<string, string[]>();
     const nonEqFilters: typeof parsed = [];
 
     for (const filter of parsed) {
-      const fieldConfig = config.advancedFilterFields[filter.field];
-      if (!fieldConfig) continue;
-      // Mirror paginateQuery: drop operators the field's type cannot honour and out-of-range
-      // values for every operator, so one filter string means the same thing on both engines.
-      if (!OPERATORS_BY_FILTER_TYPE[fieldConfig.type].includes(filter.operator)) continue;
-      if (fieldConfig.allowedValues && !fieldConfig.allowedValues.includes(filter.value)) {
-        continue;
-      }
       if (filter.operator === 'eq') {
         const existing = eqByField.get(filter.field) ?? [];
         existing.push(filter.value);

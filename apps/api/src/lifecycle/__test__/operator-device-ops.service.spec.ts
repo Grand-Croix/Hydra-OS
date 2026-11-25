@@ -1,13 +1,6 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { LayerRecord } from '@repo/layers';
-import { GpuValidationService } from 'src/brokkr-bridge/benchmarks/gpu-validation.service';
-import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
-import { DeviceRecordPublisher } from 'src/brokkr-bridge/device-record/device-record-publisher.service';
-import { LiveOsReader } from 'src/brokkr-bridge/device-record/live-os.reader';
-import { BridgeInventoryCollectionService } from 'src/brokkr-bridge/lifecycle/inventory-collection.service';
-import { BridgePowerControlService } from 'src/brokkr-bridge/lifecycle/power-control.service';
-import { ServerTokenService } from 'src/brokkr-bridge/server-token/server-token.service';
 import { createLoggerMock, createLoggerProvidersForTest } from 'src/common/logger-test-utils';
 import { ConfigAtomWriter } from 'src/common/redis/config-atom-writer.service';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
@@ -23,6 +16,13 @@ import {
   mockUser,
 } from 'src/prisma/fixtures';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { GpuValidationService } from 'src/zctrl/benchmarks/gpu-validation.service';
+import { DeviceContextService } from 'src/zctrl/device-context.service';
+import { DeviceRecordPublisher } from 'src/zctrl/device-record/device-record-publisher.service';
+import { LiveOsReader } from 'src/zctrl/device-record/live-os.reader';
+import { ZctrlInventoryCollectionService } from 'src/zctrl/lifecycle/inventory-collection.service';
+import { ZctrlPowerControlService } from 'src/zctrl/lifecycle/power-control.service';
+import { ServerTokenService } from 'src/zctrl/server-token/server-token.service';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { OperatorDeviceOpsService } from '../operator-device-ops.service';
 
@@ -98,7 +98,7 @@ describe('OperatorDeviceOpsService', () => {
         OperatorDeviceOpsService,
         RescueModeService,
         {
-          provide: BridgeInventoryCollectionService,
+          provide: ZctrlInventoryCollectionService,
           useValue: { startInventoryCollection: mockStartInventoryCollection },
         },
         { provide: GpuValidationService, useValue: { runGpuValidation: mockRunGpuValidation } },
@@ -106,7 +106,7 @@ describe('OperatorDeviceOpsService', () => {
           provide: DeviceContextService,
           useValue: { resolveZoneContext: mockResolveZoneContext, resolveBmcZoneContext: mockResolveBmcZoneContext },
         },
-        { provide: BridgePowerControlService, useValue: { rebootDevice: mockRebootDevice } },
+        { provide: ZctrlPowerControlService, useValue: { rebootDevice: mockRebootDevice } },
         { provide: ServerTokenService, useValue: { writeForDeviceBestEffort: mockServerTokenWrite } },
         { provide: DeviceRecordPublisher, useValue: { writeForDevice: mockDeviceRecordWrite } },
         {
@@ -161,7 +161,7 @@ describe('OperatorDeviceOpsService', () => {
           { provide: PrismaClient, useValue: { device: { findUnique } } },
           { provide: DeviceSecretService, useValue: { getCurrentSealedByKind: vi.fn().mockResolvedValue(null) } },
           {
-            provide: BridgeInventoryCollectionService,
+            provide: ZctrlInventoryCollectionService,
             useValue: { startInventoryCollection: mockStartInventoryCollection },
           },
           { provide: GpuValidationService, useValue: { runGpuValidation: mockRunGpuValidation } },

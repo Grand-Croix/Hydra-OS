@@ -200,8 +200,11 @@ export class ReservationInviteRecord extends createActiveRecord(
     });
   }
 
-  private static async resolveServerIdsByDeviceIds(deviceIds: string[]): Promise<string[]> {
-    const servers = await ActiveRecordRegistry.client.server.findMany({
+  private static async resolveServerIdsByDeviceIds(
+    tx: Prisma.TransactionClient,
+    deviceIds: string[],
+  ): Promise<string[]> {
+    const servers = await tx.server.findMany({
       where: { deviceId: { in: deviceIds } },
       select: { id: true, deviceId: true },
     });
@@ -267,7 +270,7 @@ export class ReservationInviteRecord extends createActiveRecord(
 
     return ActiveRecordRegistry.client.$transaction(async (tx) => {
       const delegate = this._unscopedDelegate(tx);
-      const serverIds = await ReservationInviteRecord.resolveServerIdsByDeviceIds(dto.deviceIds);
+      const serverIds = await ReservationInviteRecord.resolveServerIdsByDeviceIds(tx, dto.deviceIds);
       await ReservationInviteRecord.applyInviteGuards(tx, serverIds, dto.deviceIds);
       const created = await delegate.create({
         data: {
@@ -311,7 +314,7 @@ export class ReservationInviteRecord extends createActiveRecord(
         throw new BadRequestException('Reservation invite is not active');
       }
 
-      const serverIds = await ReservationInviteRecord.resolveServerIdsByDeviceIds(dto.deviceIds);
+      const serverIds = await ReservationInviteRecord.resolveServerIdsByDeviceIds(tx, dto.deviceIds);
       const linked = await tx.serversInReservationInvite.findMany({
         where: { reservationInviteId: id },
         select: { serverId: true },

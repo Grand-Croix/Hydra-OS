@@ -1,5 +1,8 @@
 import { z } from 'zod';
 import { PaginationQuerySchema } from './pagination';
+import { PLAIN_TEXT_RULES, plainTextInputSchema } from './plain-text';
+
+export const ApiKeyScopePermissionsSchema = z.array(z.string()).nullable();
 
 export const ApiKeySchema = z.object({
   id: z.string().describe('Unique identifier for the API key'),
@@ -19,12 +22,9 @@ export const ApiKeySchema = z.object({
   remaining: z.number().nullable().describe('Remaining requests allowed, or null if unlimited'),
   lastRequest: z.coerce.date().nullable().describe('Timestamp of the most recent request using this key'),
   metadata: z.string().nullable().describe('JSON metadata associated with the key'),
-  permissions: z
-    .array(z.string())
-    .nullable()
-    .describe(
-      'Permission keys (resource:action) this key is scoped to. A legacy null scope inherits the owner’s live permissions; malformed non-null scope fails closed; explicit scopes are intersected with the owner’s live permissions.',
-    ),
+  permissions: ApiKeyScopePermissionsSchema.describe(
+    'Permission keys (resource:action) this key is scoped to. A legacy null scope inherits the owner’s live permissions; malformed non-null scope fails closed; explicit scopes are intersected with the owner’s live permissions.',
+  ),
 });
 
 export type ApiKey = z.infer<typeof ApiKeySchema>;
@@ -59,12 +59,12 @@ export const API_KEY_EMPTY_PERMISSIONS_CREATE_MESSAGE =
 export const API_KEY_EMPTY_PERMISSIONS_UPDATE_MESSAGE =
   'Select at least one permission, or send null to inherit the owner’s permissions';
 
-export const ApiKeyNameSchema = z
-  .string()
-  .trim()
-  .min(1, 'API key name is required')
-  .max(32, 'Name must be 32 characters or less')
-  .describe('Human-readable API-key name, 1–32 characters once surrounding whitespace is trimmed');
+export const ApiKeyNameSchema = plainTextInputSchema('API key name', null, {
+  min: 1,
+  max: 32,
+  minMessage: 'API key name is required',
+  maxMessage: 'Name must be 32 characters or less',
+}).describe(`Human-readable API-key name, 1–32 characters once surrounding whitespace is trimmed. ${PLAIN_TEXT_RULES}`);
 
 export const CreateApiKeyRequestSchema = z.object({
   name: ApiKeyNameSchema,

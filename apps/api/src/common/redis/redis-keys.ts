@@ -2,9 +2,9 @@ import { deviceRedisKeys } from '@repo/device-domain';
 import { jobRedisKeys } from '@repo/lifecycle';
 
 export const REDIS_KEYS = {
-  bridgeInstance: (zoneId: string, instanceId?: string) => `${zoneId}:bridge:instance:${instanceId ?? '*'}`,
+  zctrlInstance: (zoneId: string, instanceId?: string) => `${zoneId}:bridge:instance:${instanceId ?? '*'}`,
 
-  bridgeInstanceScanAll: '*:bridge:instance:*',
+  zctrlInstanceScanAll: '*:bridge:instance:*',
 
   discoveryPending: (prefix?: string) => `${prefix ?? '*'}:discovery:pending:*`,
 
@@ -63,7 +63,7 @@ export const rescueSshKeys = (deviceId: string): string => `device:${deviceId}:r
 
 export const TTL_RESCUE_SSH_KEYS_SECONDS = 24 * 60 * 60;
 
-/** `purpose`/`kind` are lowercased — the bridge consumer MUST lowercase the same way; value is zone-sealed ciphertext, never plaintext. */
+/** `purpose`/`kind` are lowercased — the zone controller consumer MUST lowercase the same way; value is zone-sealed ciphertext, never plaintext. */
 export const deviceSecret = (deviceId: string, purpose: string, kind: string): string =>
   `device:${deviceId}:secrets:${purpose.toLowerCase()}:${kind.toLowerCase()}`;
 
@@ -72,18 +72,18 @@ export const TTL_DEVICE_SECRET_SECONDS = 0;
 
 export const vrrpConfig = (prefixId: string): string => `prefix:${prefixId}:config:vrrp`;
 
-// No TTL (0 = persist): no render-on-miss backstop exists (bridges discover by SCAN), so the atom must persist; cleared VIPs are removed via explicit DEL.
+// No TTL (0 = persist): no render-on-miss backstop exists (zone controllers discover by SCAN), so the atom must persist; cleared VIPs are removed via explicit DEL.
 export const TTL_VRRP_VIP_SECONDS = 0;
 
-// Bridges discover the zone's DHCP config set by SCANning `{zoneUuid}:prefix:*:config:dhcp` —
-// the key shape is a bridge wire contract. Value shape: `dhcp-atom.schema.ts`.
+// Zone controllers discover the zone's DHCP config set by SCANning `{zoneUuid}:prefix:*:config:dhcp` —
+// the key shape is a zone controller wire contract. Value shape: `dhcp-atom.schema.ts`.
 export const dhcpConfig = (prefixId: string): string => `prefix:${prefixId}:config:dhcp`;
 
-// No TTL (0 = persist): no render-on-miss backstop exists (bridges discover by SCAN), so the atom
+// No TTL (0 = persist): no render-on-miss backstop exists (zone controllers discover by SCAN), so the atom
 // must survive hub outages; a cleared prefix is removed via explicit DEL.
 export const TTL_DHCP_CONFIG_SECONDS = 0;
 
-// Zone-global DHCP runtime-tuning atom, point-read by bridges as `{zoneUuid}:config:dhcp`.
+// Zone-global DHCP runtime-tuning atom, point-read by zone controllers as `{zoneUuid}:config:dhcp`.
 // Value shape: `dhcp-atom.schema.ts` (DhcpZoneOpsAtomSchema).
 export const DHCP_ZONE_CONFIG_KEY = 'config:dhcp';
 
@@ -94,7 +94,7 @@ export const DHCP_CONFIG_SCAN_PATTERN = '*:config:dhcp';
 // Zone-global DNS config atom key — no zone suffix (ConfigAtomWriter prepends the zone UUID).
 export const DNS_CONFIG_KEY = 'config:dns';
 
-// Per-prefix DNS override atom key. The bridge SCANs `prefix:*:config:dns`.
+// Per-prefix DNS override atom key. The zone controller SCANs `prefix:*:config:dns`.
 export const dnsPrefixConfig = (prefixId: string): string => `prefix:${prefixId}:config:dns`;
 
 export const TTL_DNS_CONFIG_SECONDS = 0;
@@ -105,8 +105,8 @@ export const DNS_CONFIG_SCAN_PATTERN = '*:config:dns';
 
 export const DNS_PREFIX_CONFIG_SCAN_PATTERN = '*:prefix:*:config:dns';
 
-// Bridges discover the zone's DNS records by reading `{zoneUuid}:config:dns-records`.
-// Value shape: `brokkr-bridge/dns/dns-records-atom.schema.ts`.
+// Zone controllers discover the zone's DNS records by reading `{zoneUuid}:config:dns-records`.
+// Value shape: `zctrl/dns/dns-records-atom.schema.ts`.
 export const DNS_RECORDS_KEY = 'config:dns-records';
 
 export const TTL_DNS_RECORDS_SECONDS = 0;

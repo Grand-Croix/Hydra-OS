@@ -272,7 +272,7 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
   static async deleteById(id: string): Promise<{ deviceId: string; releasedDeviceIds: string[] }> {
     this.requireAction('delete');
     const record = await this.findByIdOrThrow(id);
-    // Retire assigned IPs first: the hard delete FK-nulls interfaceId but leaves the IP rows ACTIVE with a stale assignedObjectId.
+    // Retire assigned IPs first: the hard delete FK-nulls interfaceId but leaves the IP rows ACTIVE.
     const releasedDeviceIds = await deleteUncabledPorts(CableTerminationType.INTERFACE, [id], async (tx) => {
       const released = await retireIpsOnInterfaces(tx, [id]);
       await deleteObjectTagAssignments(tx, TagObjectType.INTERFACE, id);
@@ -290,7 +290,7 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
     if (!ctx) {
       throw new BadRequestException('No active organization in request context');
     }
-    // Owner-OR-supplier: servers are supplier-scoped, bridges owner-scoped.
+    // Owner-OR-supplier: servers are supplier-scoped, zone controllers owner-scoped.
     await assertParentDeviceOwnedOrSupplied(deviceId, ctx.organizationId);
     const rows = await ActiveRecordRegistry.client.interface.findMany({
       where: { deviceId, deletedAt: null },
@@ -313,7 +313,7 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
     if (!ctx) {
       throw new BadRequestException('No active organization in request context');
     }
-    // Owner-OR-supplier: servers are supplier-scoped, bridges owner-scoped.
+    // Owner-OR-supplier: servers are supplier-scoped, zone controllers owner-scoped.
     await assertParentDeviceOwnedOrSupplied(deviceId, ctx.organizationId);
 
     const client = ActiveRecordRegistry.client;
@@ -378,7 +378,7 @@ export class InterfaceRecord extends createActiveRecord(InterfacePersistenceSche
     }
 
     // Validate refs against byId, not the supplier-scoped finder — that finder returns nothing for a
-    // bridge the caller owns but doesn't supply, wrongly rejecting valid on-device refs.
+    // zone controller the caller owns but doesn't supply, wrongly rejecting valid on-device refs.
     const assertRefOnDevice = (refId: string | null | undefined, label: string): void => {
       if (refId && !byId.has(refId)) {
         throw new BadRequestException(`${label} interface must belong to the same device`);

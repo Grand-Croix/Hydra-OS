@@ -18,6 +18,25 @@ const validValues: SsoSettingsFormValues = {
   required: false,
   hasStoredSecret: false,
   rolesClaimName: '',
+  exactDomain: false,
+  defaultRoleId: '',
+  strict: false,
+  breakGlassUserId: '',
+  demoteOnMissingClaim: false,
+};
+
+const providerSource = {
+  issuer: 'https://idp.example.com',
+  domain: 'example.com',
+  clientId: 'brokkr-sso',
+  enabled: true,
+  required: true,
+  rolesClaimName: null,
+  exactDomain: false,
+  defaultRoleId: null,
+  strict: false,
+  breakGlassUserId: null,
+  demoteOnMissingClaim: false,
 };
 
 describe('ssoSettingsFormSchema', () => {
@@ -82,6 +101,76 @@ describe('ssoSettingsFormSchema', () => {
     expect(result.rolesClaimName).toBe('roles');
   });
 
+  it('accepts exactDomain and a blank defaultRoleId', () => {
+    const result = ssoSettingsFormSchema.safeParse({ ...validValues, exactDomain: true, defaultRoleId: '' });
+    expect(result.success).toBe(true);
+    const { exactDomain: _exactDomain, ...withoutExactDomain } = validValues;
+    expect(ssoSettingsFormSchema.safeParse(withoutExactDomain).success).toBe(false);
+  });
+
+  it('rejects strict without required', () => {
+    const result = ssoSettingsFormSchema.safeParse({ ...validValues, strict: true, breakGlassUserId: 'user-9' });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues).toEqual([
+        expect.objectContaining({ path: ['strict'], message: 'Require SSO to turn on strict mode' }),
+      ]);
+    }
+  });
+
+  it('rejects strict without a break-glass account', () => {
+    const result = ssoSettingsFormSchema.safeParse({ ...validValues, required: true, strict: true });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues).toEqual([
+        expect.objectContaining({ path: ['breakGlassUserId'], message: 'Select a break-glass account' }),
+      ]);
+    }
+  });
+
+  it('rejects demotion without a roles claim name', () => {
+    const result = ssoSettingsFormSchema.safeParse({ ...validValues, demoteOnMissingClaim: true });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues).toEqual([
+        expect.objectContaining({
+          path: ['demoteOnMissingClaim'],
+          message: 'Set a roles claim name to turn on demotion',
+        }),
+      ]);
+    }
+  });
+
+  it('rejects demotion without a default role', () => {
+    const result = ssoSettingsFormSchema.safeParse({
+      ...validValues,
+      rolesClaimName: 'roles',
+      demoteOnMissingClaim: true,
+    });
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues).toEqual([
+        expect.objectContaining({
+          path: ['demoteOnMissingClaim'],
+          message: 'Select a default role to turn on demotion',
+        }),
+      ]);
+    }
+  });
+
+  it('accepts strict with required and a break-glass account, and demotion with a roles claim name and a default role', () => {
+    const result = ssoSettingsFormSchema.safeParse({
+      ...validValues,
+      required: true,
+      rolesClaimName: 'roles',
+      defaultRoleId: 'role-admin',
+      strict: true,
+      breakGlassUserId: 'user-9',
+      demoteOnMissingClaim: true,
+    });
+    expect(result.success).toBe(true);
+  });
+
   it('rejects a rolesClaimName over 256 characters', () => {
     expect(ssoSettingsFormSchema.safeParse({ ...validValues, rolesClaimName: 'x'.repeat(257) }).success).toBe(false);
   });
@@ -113,7 +202,41 @@ describe('toUpsertBody', () => {
       enabled: true,
       required: true,
       rolesClaimName: null,
+      exactDomain: false,
+      defaultRoleId: null,
+      strict: false,
+      breakGlassUserId: null,
+      demoteOnMissingClaim: false,
     });
+  });
+
+  it('sends strict, the break-glass id and demotion', () => {
+    const body = toUpsertBody({
+      ...validValues,
+      required: true,
+      rolesClaimName: 'roles',
+      strict: true,
+      breakGlassUserId: 'user-9',
+      demoteOnMissingClaim: true,
+    });
+    expect(body).toMatchObject({ strict: true, breakGlassUserId: 'user-9', demoteOnMissingClaim: true });
+  });
+
+  it('sends breakGlassUserId as null when blank', () => {
+    expect(toUpsertBody({ ...validValues, breakGlassUserId: '' }).breakGlassUserId).toBeNull();
+  });
+
+  it('toUpsertBody passes exactDomain through', () => {
+    expect(toUpsertBody({ ...validValues, exactDomain: true }).exactDomain).toBe(true);
+    expect(toUpsertBody({ ...validValues, exactDomain: false }).exactDomain).toBe(false);
+  });
+
+  it('toUpsertBody sends defaultRoleId as null when blank', () => {
+    expect(toUpsertBody({ ...validValues, defaultRoleId: '' }).defaultRoleId).toBeNull();
+  });
+
+  it('toUpsertBody sends the selected defaultRoleId', () => {
+    expect(toUpsertBody({ ...validValues, defaultRoleId: 'role-1' }).defaultRoleId).toBe('role-1');
   });
 
   it('sends rolesClaimName as null when blank', () => {
@@ -129,14 +252,7 @@ describe('toUpsertBody', () => {
 
 describe('formValuesFromProvider', () => {
   it('never pre-fills the clientSecret and marks the secret as stored', () => {
-    const values = formValuesFromProvider({
-      issuer: 'https://idp.example.com',
-      domain: 'example.com',
-      clientId: 'brokkr-sso',
-      enabled: true,
-      required: true,
-      rolesClaimName: null,
-    });
+    const values = formValuesFromProvider(providerSource);
     expect(values.clientSecret).toBe('');
     expect(values.hasStoredSecret).toBe(true);
     expect(values.required).toBe(true);
@@ -144,15 +260,36 @@ describe('formValuesFromProvider', () => {
   });
 
   it('carries through a configured rolesClaimName', () => {
-    const values = formValuesFromProvider({
-      issuer: 'https://idp.example.com',
-      domain: 'example.com',
-      clientId: 'brokkr-sso',
-      enabled: true,
-      required: true,
-      rolesClaimName: 'roles',
-    });
+    const values = formValuesFromProvider({ ...providerSource, rolesClaimName: 'roles' });
     expect(values.rolesClaimName).toBe('roles');
+  });
+
+  it('formValuesFromProvider carries exactDomain and maps a null defaultRoleId to a blank value', () => {
+    const source = { ...providerSource, required: false };
+    expect(formValuesFromProvider({ ...source, exactDomain: true, defaultRoleId: null })).toMatchObject({
+      exactDomain: true,
+      defaultRoleId: '',
+    });
+    expect(formValuesFromProvider({ ...source, exactDomain: false, defaultRoleId: 'role-1' })).toMatchObject({
+      exactDomain: false,
+      defaultRoleId: 'role-1',
+    });
+  });
+
+  it('reads the three values from the provider', () => {
+    expect(formValuesFromProvider(providerSource)).toMatchObject({
+      strict: false,
+      breakGlassUserId: '',
+      demoteOnMissingClaim: false,
+    });
+    expect(
+      formValuesFromProvider({
+        ...providerSource,
+        strict: true,
+        breakGlassUserId: 'user-9',
+        demoteOnMissingClaim: true,
+      }),
+    ).toMatchObject({ strict: true, breakGlassUserId: 'user-9', demoteOnMissingClaim: true });
   });
 });
 

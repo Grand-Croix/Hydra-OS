@@ -475,7 +475,7 @@ function aggregateRow(overrides: { id: string }): BaremetalAggregate {
     role: DeviceRole.Server,
     status: DeviceStatus.ACTIVE,
     monitoringPaused: false,
-    networkType: null,
+    egressType: null,
     architecture: null,
     ipmiBootDeviceOverride: null,
     uefiBoot: false,

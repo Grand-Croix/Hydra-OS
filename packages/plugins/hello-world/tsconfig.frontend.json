@@ -8,7 +8,9 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "tsBuildInfoFile": "./dist/esm/tsconfig.frontend.tsbuildinfo",
     "module": "esnext",
-    "moduleResolution": "bundler"
+    "moduleResolution": "bundler",
+    // nestjs.json relaxes this; without it zod inference collapses every object property to optional.
+    "strictNullChecks": true
   },
   "include": [
     "manifest.ts",
@@ -18,5 +20,5 @@
     "frontend/**/*.ts",
     "frontend/**/*.tsx"
   ],
-  "exclude": ["node_modules", "dist", "database"]
+  "exclude": ["node_modules", "dist", "database", "**/__test__/**"]
 }

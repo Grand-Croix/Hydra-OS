@@ -7,6 +7,7 @@ import {
   isNetworkAddress,
   isRoutableUnicastIpv4,
   isValidIpv4Cidr,
+  netmaskToPrefix,
   networkBase,
   parseCidr,
 } from '..';
@@ -139,5 +140,45 @@ describe('isRoutableUnicastIpv4', () => {
 
   it('rejects a malformed address', () => {
     expect(isRoutableUnicastIpv4('not-an-ip')).toBe(false);
+  });
+});
+
+describe('netmaskToPrefix', () => {
+  it('maps every contiguous mask to its prefix length', () => {
+    for (let prefix = 0; prefix <= 32; prefix++) {
+      const mask = intToIpv4(prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0);
+      expect(netmaskToPrefix(mask)).toBe(prefix);
+    }
+  });
+
+  it.each([
+    ['255.255.255.0', 24],
+    ['255.255.0.0', 16],
+    ['255.0.0.0', 8],
+    ['255.255.255.255', 32],
+    ['0.0.0.0', 0],
+    ['255.255.255.128', 25],
+  ])('converts contiguous mask %s -> /%i', (mask, prefix) => {
+    expect(netmaskToPrefix(mask)).toBe(prefix);
+  });
+
+  it.each([['255.0.255.0'], ['255.255.0.255'], ['255.255.128.128'], ['0.255.255.255'], ['254.255.255.0']])(
+    'rejects non-contiguous mask %s',
+    (mask) => {
+      expect(netmaskToPrefix(mask)).toBeNull();
+    },
+  );
+
+  it.each([
+    ['255.255.255'],
+    ['255.255.255.256'],
+    ['abc'],
+    [''],
+    ['255.255.255.000'],
+    ['255.255.1e2.0'],
+    ['0x10.0.0.0'],
+    ['255..255.0'],
+  ])('rejects malformed mask %s', (mask) => {
+    expect(netmaskToPrefix(mask)).toBeNull();
   });
 });

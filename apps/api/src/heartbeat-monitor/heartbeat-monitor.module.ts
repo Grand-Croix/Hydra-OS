@@ -2,10 +2,9 @@ import { BullModule, InjectQueue } from '@nestjs/bullmq';
 import { Module, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Queue } from 'bullmq';
-import { BrokkrBridgeModule } from 'src/brokkr-bridge/brokkr-bridge.module';
 import { EmailModule } from 'src/email/email.module';
 import { PrismaModule } from 'src/prisma/prisma.module';
-import { BridgeAlertingService } from './bridge-alerting.service';
+import { ZctrlModule } from 'src/zctrl/zctrl.module';
 import { DeviceHealthCheckCron } from './device-health-check.cron';
 import {
   DEVICE_HEALTH_CHECK_JOB,
@@ -25,6 +24,7 @@ import {
   heartbeatMonitorEnabled,
 } from './heartbeat-monitor.types';
 import { HeartbeatRetentionCron } from './heartbeat-retention.cron';
+import { ZctrlAlertingService } from './zctrl-alerting.service';
 import { ZoneAlertingService } from './zone-alerting.service';
 import { ZoneFlapAlertingService } from './zone-flap-alerting.service';
 import { ZoneFlapDetectionService } from './zone-flap-detection.service';
@@ -40,7 +40,7 @@ const repeatableOpts = {
   imports: [
     PrismaModule,
     EmailModule,
-    BrokkrBridgeModule,
+    ZctrlModule,
     BullModule.registerQueue({ name: DEVICE_HEALTH_CHECK_QUEUE }, { name: HEARTBEAT_MONITOR_QUEUE }),
   ],
   providers: [
@@ -53,7 +53,7 @@ const repeatableOpts = {
     ZoneAlertingService,
     ZoneFlapDetectionService,
     ZoneFlapAlertingService,
-    BridgeAlertingService,
+    ZctrlAlertingService,
   ],
   controllers: [DeviceHealthRequestController],
   exports: [ZoneAlertingService, HealthCheckDispatcher],

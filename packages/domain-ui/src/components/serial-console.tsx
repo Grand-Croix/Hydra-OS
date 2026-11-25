@@ -10,7 +10,7 @@ import { LogStreamView, type LogFocus } from './log-stream-view';
 
 export const SOL_LOG_ARIA_LABEL = 'Serial console output';
 export const NO_SOL_LOG_MESSAGE =
-  'No serial console output is stored for this job. The bridge keeps console output for 24 hours after capture.';
+  'No serial console output is stored for this job. The zone controller keeps console output for 24 hours after capture.';
 export const SERIAL_CAPTURE_ENDED = 'Capture ended · kept 24 h';
 export const SERIAL_COLUMNS = 80;
 

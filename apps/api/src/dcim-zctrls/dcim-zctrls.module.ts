@@ -1,0 +1,15 @@
+import { Module } from '@nestjs/common';
+import { ContextModule } from 'src/common/context/context.module';
+import { PrismaModule } from 'src/prisma/prisma.module';
+import { TagModule } from 'src/tags/tag.module';
+import { ZctrlPresenceReconcilerService } from './zctrl-presence-reconciler.service';
+import { ZctrlsController } from './zctrls.controller';
+import { ZctrlsService } from './zctrls.service';
+
+@Module({
+  imports: [PrismaModule, ContextModule, TagModule],
+  controllers: [ZctrlsController],
+  providers: [ZctrlsService, ZctrlPresenceReconcilerService],
+  exports: [ZctrlsService],
+})
+export class DcimZctrlsModule {}

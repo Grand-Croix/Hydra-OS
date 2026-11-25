@@ -83,7 +83,7 @@ const visibleRole = {
       permission: { id: 'p-main', resource: 'device', action: 'read', description: '' },
     },
   ],
-  _count: { members: 0, invitations: 0 },
+  _count: { members: 0, invitations: 0, ssoProviderDefaults: 0 },
 };
 
 const hiddenRole = {
@@ -124,6 +124,7 @@ describe('RbacService role visibility fencing', () => {
     };
     const prisma = asPrisma({
       organizationMemberRole: tx.organizationMemberRole,
+      permission: { findMany: vi.fn().mockResolvedValue([{ id: 'p-main', resource: 'device', action: 'read' }]) },
       $transaction: vi.fn((callback) => callback(tx)),
     });
     return new RbacService(prisma, baseCatalog);
@@ -151,10 +152,15 @@ describe('RbacService role visibility fencing', () => {
       service.cloneSystemRole('org-1', hiddenRole.id, 'clone', 'clone', new Set(['device:read'])),
     ).rejects.toBeInstanceOf(NotFoundException);
     await expect(
-      service.updateRolePermissions(hiddenRole.id, ['device:read'], 'org-1', new Set(['device:read'])),
+      service.updateRolePermissionsAndMetadata(
+        hiddenRole.id,
+        'org-1',
+        { permissions: ['device:read'] },
+        new Set(['device:read']),
+      ),
     ).rejects.toBeInstanceOf(NotFoundException);
     await expect(
-      service.updateCustomRoleMetadata(hiddenRole.id, 'org-1', { name: 'hidden' }, new Set(['device:read'])),
+      service.updateRolePermissionsAndMetadata(hiddenRole.id, 'org-1', { name: 'hidden' }, new Set(['device:read'])),
     ).rejects.toBeInstanceOf(NotFoundException);
     await expect(service.archiveCustomRole(hiddenRole.id, 'org-1', new Set(['device:read']))).rejects.toBeInstanceOf(
       NotFoundException,
@@ -260,6 +266,7 @@ describe('RbacService role archival', () => {
                   expiresAt: { gt: expect.any(Date) },
                 },
               },
+              ssoProviderDefaults: true,
             },
           },
         }),
@@ -267,15 +274,26 @@ describe('RbacService role archival', () => {
     );
     expect(update).toHaveBeenCalledWith({
       where: { id: visibleRole.id },
-      data: { archivedAt: expect.any(Date) },
+      data: { archivedAt: expect.any(Date), slug: 'main-role-archived-main-rol' },
     });
   });
 
   it.each([
-    ['active members', { members: 1, invitations: 0 }],
-    ['pending unexpired invitations', { members: 0, invitations: 1 }],
+    ['active members', { members: 1, invitations: 0, ssoProviderDefaults: 0 }],
+    ['pending unexpired invitations', { members: 0, invitations: 1, ssoProviderDefaults: 0 }],
   ])('blocks archival while %s reference the role', async (_label, counts) => {
     const { service, update } = buildRole({ _count: counts });
+    await expect(service.archiveCustomRole(visibleRole.id, 'org-1', new Set(['device:read']))).rejects.toThrow(
+      BadRequestException,
+    );
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('blocks archival while an SSO provider names the role as its default role', async () => {
+    const { service, update } = buildRole({ _count: { members: 0, invitations: 0, ssoProviderDefaults: 1 } });
+    await expect(service.archiveCustomRole(visibleRole.id, 'org-1', new Set(['device:read']))).rejects.toThrow(
+      /default role of an SSO provider/,
+    );
     await expect(service.archiveCustomRole(visibleRole.id, 'org-1', new Set(['device:read']))).rejects.toThrow(
       BadRequestException,
     );

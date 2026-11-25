@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
   assertDistinctOverlayKeys,
+  invalidOverlayGrants,
   overlayEntry,
+  overlayGrants,
   overlayKey,
   readOverlay,
   unmatchedOverlayVariables,
@@ -69,6 +71,43 @@ describe('overlay', () => {
     expect(() => readOverlay({ HYDRAOS_PLUGIN_FOO_SETTINGS: 'null' })).toThrow(
       'HYDRAOS_PLUGIN_FOO_SETTINGS is not a JSON object',
     );
+  });
+
+  it('reads GRANTS as a comma list of items', () => {
+    expect(readOverlay({ HYDRAOS_PLUGIN_FOO_GRANTS: 'gate:x, db:full,' }).get('FOO')).toEqual({
+      grants: ['gate:x', 'db:full'],
+      variables: ['HYDRAOS_PLUGIN_FOO_GRANTS'],
+    });
+  });
+
+  it('labels each overlay grant with the GRANTS variable of the plugin', () => {
+    const value = { grants: ['gate:x' as const], variables: ['HYDRAOS_PLUGIN_FOO_BAR_GRANTS'] };
+
+    expect(overlayGrants('foo-bar', value)).toEqual([
+      { pluginId: 'foo-bar', item: 'gate:x', layer: 'HYDRAOS_PLUGIN_FOO_BAR_GRANTS' },
+    ]);
+    expect(overlayGrants('foo-bar', { variables: [] })).toEqual([]);
+  });
+
+  it('keeps the valid GRANTS items and records the pieces that are not kind:value', () => {
+    const overlay = readOverlay({ HYDRAOS_PLUGIN_FOO_GRANTS: 'gate:x, redis ,db:full,' });
+
+    expect(overlay.get('FOO')).toEqual({
+      grants: ['gate:x', 'db:full'],
+      invalidGrants: ['redis'],
+      variables: ['HYDRAOS_PLUGIN_FOO_GRANTS'],
+    });
+    expect(invalidOverlayGrants(overlay)).toEqual([{ variable: 'HYDRAOS_PLUGIN_FOO_GRANTS', piece: 'redis' }]);
+    expect(invalidOverlayGrants(readOverlay({ HYDRAOS_PLUGIN_FOO_GRANTS: 'gate:x' }))).toEqual([]);
+  });
+
+  it('records a repeated malformed GRANTS piece one time', () => {
+    const overlay = readOverlay({ HYDRAOS_PLUGIN_FOO_GRANTS: 'full,redis,full' });
+
+    expect(invalidOverlayGrants(overlay)).toEqual([
+      { variable: 'HYDRAOS_PLUGIN_FOO_GRANTS', piece: 'full' },
+      { variable: 'HYDRAOS_PLUGIN_FOO_GRANTS', piece: 'redis' },
+    ]);
   });
 
   it('fails when two ids map to one key', () => {

@@ -16,7 +16,7 @@ import { TargetRegistry } from '../telegraf/target-registry';
 
 import { DeviceSensorsService } from './device-sensors.service';
 
-// pdus and switches are tracked by the bridge's snmp probe and arrive as the bridge floor in tierOf
+// pdus and switches are tracked by the zone controller's snmp probe and arrive as its floor in tierOf
 const TRACKED_KINDS: ReadonlySet<string> = new Set([KIND_SERVER, KIND_CDU, KIND_PDU, KIND_SWITCH]);
 
 @Controller()
@@ -40,7 +40,8 @@ export class DeviceSensorsController {
     await reply.status(200).send({ ...points, status: { bmc_auth_ok: authRejected ? 0 : 1 } });
   }
 
-  // the collect-time tier (bridge floor plus direct-redfish outcomes), which the bridge relays to the hub
+  // the collect-time tier (zone controller floor plus direct-redfish outcomes), which the zone controller
+  // relays to the hub
   @Get('api/monitoring/device/states')
   states(): ManagerDeviceStatesResponse {
     const devices: Record<string, MonitoringTier> = {};

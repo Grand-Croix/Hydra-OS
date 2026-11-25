@@ -1,19 +1,19 @@
-// AgentService — the RPC surface a bridge exposes to device agents.
+// AgentService — the RPC surface a zone controller exposes to device agents.
 //
 // Wire model: split streams.
 //   * OpenSession         — long-lived server-streaming RPC. Agent opens
-//                           once per bridge it attaches to (N bridges =
-//                           N concurrent sessions). Bridge pushes work
-//                           and control messages down.
+//                           one per zone controller it attaches to (N zone
+//                           controllers = N concurrent sessions). The zone
+//                           controller pushes work and control messages down.
 //   * ReportResult        — unary. Agent reports terminal work outcomes.
 //   * ReportProgress      — unary. Mid-op progress for operator UIs.
 //   * ReportPartialResult — unary. Per-sub-unit results for compound ops.
 //
-// The agent→bridge direction is intentionally NOT a stream: each report
-// is an independent unary RPC that can land on any bridge replica, with
-// the receiving bridge persisting to shared Redis. This enables stateless
-// master/master bridge topology (any bridge can dispatch, any bridge can
-// collect results, BullMQ coordinates via the shared result queue).
+// The agent→zone controller direction is intentionally NOT a stream: each
+// report is an independent unary RPC that can land on any zone controller
+// replica, and the receiver persists it to shared Redis. This enables
+// stateless master/master zone controller topology: every zone controller
+// can dispatch and collect results; BullMQ coordinates via the shared queue.
 //
 // Registration failures surface as gRPC stream-terminating status codes;
 // the structured Rejection metadata is attached as a google.rpc.Status
@@ -35,7 +35,7 @@ import "brokkr/agent/v1/work.proto";
 import "google/protobuf/timestamp.proto";
 
 // Wire-protocol version. Bumped on breaking envelope changes. Currently 1.
-// Carried on the first registration so mismatched agent/bridge bundles
+// Carried on the first registration so mismatched agent/zone controller
 // fail loud instead of silently drifting on ambiguous future schemas.
 // When bumping: retain the old value in a client-side fallback for one
 // rollout window.
@@ -45,32 +45,32 @@ import "google/protobuf/timestamp.proto";
 //   message AgentRegistration { uint32 protocol_version = 1; ... }
 
 service AgentService {
-  // OpenSession — agent "attaches" to a bridge. Server streams work and
-  // control messages until either side closes.
+  // OpenSession — agent "attaches" to a zone controller. Server streams work
+  // and control messages until either side closes.
   //
   // Message flow on the returned stream:
   //   1. ServerMessage{session_accepted} — always first, confirms registration
-  //      and carries current bridge topology.
+  //      and carries current zone controller topology.
   //   2. ServerMessage{work_request | topology_update | cancel_work} — pushed
-  //      as the bridge needs, until the session ends.
+  //      as the zone controller needs, until the session ends.
   //
   // Cancellation: agent cancels the RPC to signal graceful disconnect
-  // (upgrade, shutdown). Bridge cancels to evict (maintenance, re-registration).
+  // (upgrade, shutdown). Zone controller cancels to evict (maintenance, re-registration).
   rpc OpenSession(AgentRegistration) returns (stream ServerMessage);
 
   // ReportResult — terminal outcome of a WorkRequest. Idempotent by work_id;
-  // duplicate reports (from retry, from cross-bridge redelivery) are
+  // duplicate reports (from retry, or redelivery across zone controllers) are
   // deduplicated at the Redis layer. Safe to retry on transient failure.
   rpc ReportResult(WorkResponse) returns (ReportResultAck);
 
   // ReportProgress — mid-operation progress update. Best-effort; silently
-  // dropped messages are acceptable. Bridge may rate-limit; agents should
-  // not require delivery confirmation to continue work.
+  // dropped messages are acceptable. The zone controller may rate-limit;
+  // agents should not require delivery confirmation to continue work.
   rpc ReportProgress(WorkProgress) returns (ReportProgressAck);
 
   // ReportPartialResult — per-sub-unit output in a compound operation.
-  // Persisted incrementally by the receiving bridge. Idempotent per
-  // (work_id, unit) pair.
+  // Persisted incrementally by the receiving zone controller. Idempotent
+  // per (work_id, unit) pair.
   rpc ReportPartialResult(PartialResult) returns (ReportPartialResultAck);
 
   // FetchBundle — server-streams a self-upgrade artifact (the agent's main.js
@@ -81,49 +81,49 @@ service AgentService {
   // the atomic swap. No URL signing, no separate auth path, no separate
   // nginx location — reuses the session's TLS + bearer-token auth.
   //
-  // The bridge only serves an artifact whose SHA-256 matches the current
-  // on-disk bundle/unit — protects against historical-bundle walks even
-  // though the bearer-token auth interceptor already gates who can call
-  // this RPC.
+  // The zone controller only serves an artifact whose SHA-256 matches the
+  // current on-disk bundle/unit — protects against historical-bundle walks
+  // even though the bearer-token auth interceptor already gates who can
+  // call this RPC.
   rpc FetchBundle(BundleRequest) returns (stream BundleChunk);
 
-  // ReportLogs — agent ships structured log entries to the bridge so they
-  // land in the bridge's existing observability pipeline (journald → Nomad
+  // ReportLogs — agent ships structured log entries to the zone controller
+  // so they land in its existing observability pipeline (journald → Nomad
   // → hub). Batched unary. Expected cadence is low — agents log mostly
   // around dispatched work.
   rpc ReportLogs(LogBatch) returns (ReportLogsAck);
 
-  // ReportTraces — agent ships a pre-serialized OTLP trace batch. The bridge
-  // authenticates the device and forwards the bytes verbatim over HTTP to its
-  // own configured OTLP traces endpoint. Best-effort: a bridge with telemetry
-  // disabled drops the batch and acks, so devices never need collector
-  // reachability or OTLP credentials.
+  // ReportTraces — agent ships a pre-serialized OTLP trace batch. The zone
+  // controller authenticates the device and forwards the bytes verbatim over
+  // HTTP to its own OTLP traces endpoint. Best-effort: a zone controller with
+  // telemetry disabled drops the batch and acks, so devices never need
+  // collector reachability or OTLP credentials.
   rpc ReportTraces(TraceBatch) returns (ReportTracesAck);
 
   // RenewToken — agent explicitly refreshes its device-bound bearer token's
   // TTL. The auth interceptor identifies the caller from the token attached
-  // to this RPC; the bridge slides both Redis indices forward by a full
-  // device_ttl_s and returns the new expires-in as a convenience so agents
-  // can log it.
+  // to this RPC; the zone controller slides both Redis indices forward by a
+  // full device_ttl_s and returns the new expires-in as a convenience so
+  // agents can log it.
   //
   // Discovery tokens (device_id="0", pre-commissioning) are NOT renewable —
-  // the bridge returns PERMISSION_DENIED for discovery callers. Discovery
-  // sessions must exchange for a real device token via the normal
+  // the zone controller returns PERMISSION_DENIED for discovery callers.
+  // Discovery sessions must exchange for a real device token via the normal
   // commissioning flow instead of extending their brief 24h window.
   //
   // Agents call this on a fixed cadence (default: every hour) via any of
-  // their live bridge sessions; the renewal is idempotent, so multiple
-  // bridges observing the same device write the same payload.
+  // their live zone controller sessions; renewal is idempotent, so N zone
+  // controllers observing the same device all write the same payload.
   rpc RenewToken(RenewTokenRequest) returns (RenewTokenAck);
 
   // PhoneHome — a brokkr-live / rescue agent signals "I'm up in the live
   // image" over its existing session. Replaces the HTTP phone-home for the
   // live OS: the gRPC session's TLS + device-bearer token already authenticate
   // the caller, so no encrypted cipher/signature has to be baked into the
-  // brokkr-live initrd. The bridge forwards this to the hub's results queue as
-  // a brokkr-live callback (never "provisioned"). The deployed OS still phones
-  // home over HTTP — that path remains the sole signal that a real customer OS
-  // booted.
+  // brokkr-live initrd. The zone controller forwards this to the hub's
+  // results queue as a brokkr-live callback (never "provisioned"). The
+  // deployed OS still phones home over HTTP — that path remains the sole
+  // signal that a real customer OS booted.
   rpc PhoneHome(PhoneHomeRequest) returns (PhoneHomeAck);
 
   // ConsoleStream — agent-initiated bidirectional stream carrying ONE
@@ -146,9 +146,9 @@ message ConsoleFrameEnvelope {
 }
 
 // PhoneHomeRequest — brokkr-live/rescue agent boot callback. Identity comes
-// from the session's bearer token; device_id is echoed for the bridge's logs
-// and the hub-bound results payload. boot_id lets the hub dedup repeat
-// callbacks within one boot.
+// from the session's bearer token; device_id is echoed for the zone
+// controller's logs and the hub-bound results payload. boot_id lets the hub
+// dedup repeat callbacks within one boot.
 message PhoneHomeRequest {
   string device_id = 1;
   string boot_id = 2;
@@ -158,16 +158,16 @@ message PhoneHomeAck {}
 
 // LogBatch — batch of structured log entries shipped from one agent session.
 message LogBatch {
-  // Device the entries came from. Re-emitted as a field on the bridge's
-  // own log line so operators can grep / filter.
+  // Device the entries came from. Re-emitted as a field on the zone
+  // controller's own log line so operators can grep / filter.
   string device_id = 1;
 
   repeated LogEntry entries = 2;
 }
 
 // LogEntry — one structured line. Shape matches what the agent's logger
-// already writes to stdout; the bridge just re-emits it through its own
-// log_info/warn/error so the line shows up in journald alongside bridge
+// already writes to stdout; the zone controller just re-emits it through its
+// own log_info/warn/error so the line shows up in journald alongside its own
 // output.
 message LogEntry {
   google.protobuf.Timestamp timestamp = 1;
@@ -178,7 +178,7 @@ message LogEntry {
   string message = 3;
 
   // Structured fields serialized as JSON — kept as a string so the proto
-  // stays flat and the bridge can forward verbatim into its logger.
+  // stays flat and the zone controller can forward verbatim into its logger.
   string fields_json = 4;
 }
 
@@ -186,9 +186,9 @@ message ReportLogsAck {}
 
 // TraceBatch — one export batch of agent spans, pre-serialized as an OTLP
 // opentelemetry.proto.collector.trace.v1.ExportTraceServiceRequest (the
-// OTLP/HTTP protobuf body). Opaque to the bridge; forwarded verbatim so the
-// agent's resource attributes (service.name=brokkr-agent, device_id, zone)
-// survive intact.
+// OTLP/HTTP protobuf body). Opaque to the zone controller; forwarded
+// verbatim so the agent's resource attributes (service.name=brokkr-agent,
+// device_id, zone) survive intact.
 message TraceBatch {
   // Device the spans came from. Must match the authenticated device token.
   string device_id = 1;
@@ -220,14 +220,14 @@ message DeviceCredential {
   uint32 expires_in_s = 2;
 }
 
-// BundleRequest — unary request asking the bridge to stream one of the
-// agent self-upgrade artifacts currently installed on disk.
+// BundleRequest — unary request asking the zone controller to stream one of
+// the agent self-upgrade artifacts currently installed on disk.
 message BundleRequest {
-  // Expected SHA-256 (lowercase hex, 64 chars). Bridge returns
-  // NOT_FOUND if the requested artifact's on-disk SHA doesn't match
-  // (the agent got the SHA from the enclosing ``agent.upgrade`` dispatch;
-  // mismatch means the bridge has since replaced the artifact with a
-  // different version — the caller should re-dispatch from scratch).
+  // Expected SHA-256 (lowercase hex, 64 chars). The zone controller returns
+  // NOT_FOUND if the requested artifact's on-disk SHA doesn't match (the
+  // agent got the SHA from the enclosing ``agent.upgrade`` dispatch;
+  // mismatch means the zone controller has since replaced the artifact with
+  // a different version — the caller should re-dispatch from scratch).
   string sha256 = 1;
 
   // Which artifact to fetch.
@@ -241,7 +241,7 @@ message BundleRequest {
     // /etc/systemd/system/brokkr-bridge-agent.service. Optional part of an upgrade.
     ARTIFACT_UNIT = 2;
     // agent.yaml — the per-device config at /opt/brokkr/agent.yaml. Optional
-    // part of an upgrade; the bridge renders fresh bytes (including bearer
+    // part of an upgrade; the zone controller renders fresh bytes (including
     // token, phone-home creds, sentry block, etc.) at dispatch time and
     // caches them in Redis keyed by sha256. The agent fetches by sha256 and
     // atomically swaps the file alongside the bundle. Replaces "schema-
@@ -262,20 +262,20 @@ message BundleChunk {
 // device + agent version + zone.
 message AgentRegistration {
   // Wire-protocol version (see constant note above). 1 for the initial
-  // release. Bridge rejects mismatched values with FAILED_PRECONDITION.
+  // release. The zone controller rejects mismatches with FAILED_PRECONDITION.
   uint32 protocol_version = 1;
 
-  // Device identifier the agent claims to be. Bridge validates (e.g. against
-  // the hub's device registry) and maps the session to this ID. Must be
-  // unique per session — two live sessions for the same device_id is the
-  // "registration race" condition (older one is evicted with ABORTED).
+  // Device identifier the agent claims to be. The zone controller validates
+  // (e.g. against the hub's device registry) and maps the session to this
+  // ID. Must be unique per session — two live sessions for the same device_id
+  // is the "registration race" condition (older one is evicted with ABORTED).
   string device_id = 2;
 
   // Zone triple. All three must be non-empty.
   ZoneInfo zone = 3;
 
-  // Agent build version (semver). Compared against the bridge's expected
-  // version; drift triggers an agent.upgrade work request.
+  // Agent build version (semver). Compared against the zone controller's
+  // expected version; drift triggers an agent.upgrade work request.
   string agent_version = 4;
 
   // Primary NIC MAC address, when known. Informational.
@@ -287,8 +287,8 @@ message AgentRegistration {
   // CPU architecture the agent was built for.
   Arch arch = 7;
 
-  // Self-reported readiness at registration time. Bridge surfaces this to
-  // operators and uses it as a hint when scheduling heavy jobs.
+  // Self-reported readiness at registration time. The zone controller shows
+  // this to operators and uses it as a hint when scheduling heavy jobs.
   Readiness readiness = 8;
 
   // Whether the host currently holds the Nomad mTLS material that
@@ -297,6 +297,8 @@ message AgentRegistration {
   // matters: unset means the agent does not track it (device agents, older
   // builds) and the server falls back to ledger-only reuse.
   optional bool nomad_certs_present = 9;
+
+  optional bool netbird_connected = 10;
 }
 
 // ServerMessage — the oneof yielded by the OpenSession server-stream.
@@ -304,48 +306,50 @@ message AgentRegistration {
 // Rationale for multiplexing control + work on one stream instead of
 // separate RPCs: all kinds here are strictly server→agent push with no
 // individual acknowledgement semantics. A single stream keeps connection
-// count constant per session (one per bridge per agent). Agent→server
-// traffic is split into per-event unary RPCs where independent delivery
-// semantics matter.
+// count constant per session (one per zone controller per agent).
+// Agent→server traffic is split into per-event unary RPCs where independent
+// delivery semantics matter.
 message ServerMessage {
   oneof kind {
     // Session acknowledgement + initial topology snapshot. Always the first
     // message from the server on a successful OpenSession.
     SessionAccepted session_accepted = 1;
 
-    // Bridge dispatches work to the agent.
+    // The zone controller dispatches work to the agent.
     WorkRequest work_request = 2;
 
-    // Bridge informs the agent of the current bridge topology for its zone.
-    // Emitted on registration (inside session_accepted) and whenever the
-    // topology changes (scale events, rolling restart, etc.).
+    // The zone controller informs the agent of the current topology for its
+    // zone. Emitted on registration (inside session_accepted) and whenever
+    // the topology changes (scale events, rolling restart, etc.).
     TopologyUpdate topology_update = 3;
 
-    // Bridge requests cancellation of an in-flight operation. Agent
-    // cooperates best-effort; operations that cannot be safely cancelled
-    // (mid-wipe, mid-deploy) run to completion and report final status.
+    // The zone controller requests cancellation of an in-flight operation.
+    // Agent cooperates best-effort; unsafe-to-cancel operations (mid-wipe,
+    // mid-deploy) run to completion and report final status.
     CancelWork cancel_work = 4;
   }
 }
 
 // SessionAccepted — first message on the OpenSession stream. Confirms
-// registration and carries the bridge's view of current fleet topology.
+// registration and carries the zone controller's view of the current fleet
+// topology.
 message SessionAccepted {
-  // Stable identifier of the bridge instance the agent just attached to.
+  // Stable identifier of the zone controller instance the agent just
+  // attached to.
   string bridge_id = 1;
 
-  // Current full bridge set for the zone. Agent reconciles its connection
-  // pool: opens sessions to bridges it doesn't yet have a session to;
-  // retains existing sessions; optionally prunes sessions to bridges not
-  // in the list.
+  // Current full set of zone controllers for the zone. Agent reconciles its
+  // connection pool: opens sessions to zone controllers it doesn't yet have
+  // a session to; retains existing sessions; optionally prunes sessions to
+  // zone controllers not in the list.
   repeated BridgeEndpoint topology = 2;
 
-  // Version the BRIDGE considers authoritative for the agent at this
-  // device_id. Under normal conditions this matches what the agent sent
-  // in AgentRegistration. A mismatch means version drift — the bridge's
-  // dispatcher will trigger ``agent.upgrade`` via the regular work path
-  // the next time it sees traffic for this device. The agent logs the
-  // drift on receipt for observability but does NOT fail the session:
+  // Version the zone controller considers authoritative for the agent at
+  // this device_id. Under normal conditions this matches what the agent sent
+  // in AgentRegistration. A mismatch means version drift — the zone
+  // controller's dispatcher will trigger ``agent.upgrade`` via the regular
+  // work path the next time it sees traffic for this device. The agent logs
+  // the drift on receipt for observability but does NOT fail the session:
   // keeping the session alive lets the upgrade dispatch land.
   string agent_version = 3;
 }
@@ -353,14 +357,14 @@ message SessionAccepted {
 // TopologyUpdate — standalone topology refresh pushed outside of registration.
 message TopologyUpdate {
   repeated BridgeEndpoint bridges = 1;
-  // Per-session subnet-matched /etc/hosts rows. Empty list when the bridge
-  // doesn't know the agent's peer IP (graceful degrade — agent skips the
-  // rewrite). Older bridges that don't set this field still push successfully;
-  // older agents see field absent and skip the rewrite.
+  // Per-session subnet-matched /etc/hosts rows. Empty list when the zone
+  // controller doesn't know the agent's peer IP (graceful degrade — agent
+  // skips the rewrite). Older zone controllers that don't set this field
+  // still push successfully; older agents see it absent and skip the rewrite.
   repeated HostsEntry hosts_entries = 2;
 }
 
-// CancelWork — bridge-initiated cancellation of a dispatched work_id.
+// CancelWork — zone controller-initiated cancellation of a dispatched work_id.
 message CancelWork {
   string work_id = 1;
 
@@ -370,26 +374,26 @@ message CancelWork {
 }
 
 // HostsEntry — one row to be written into /etc/hosts on the device by
-// the agent's topology-update handler. ``ip`` is the subnet-matched
-// bridge IP for this agent's network position; ``hostname`` is the bare
-// hostname registered in the bridge service registry.
+// the agent's topology-update handler. ``ip`` is the subnet-matched zone
+// controller IP for this agent's network position; ``hostname`` is the bare
+// hostname registered in the zone controller service registry.
 message HostsEntry {
   string ip = 1;
   string hostname = 2;
 }
 
-// BridgeEndpoint — identity + address for one bridge.
+// BridgeEndpoint — identity + address for one zone controller.
 message BridgeEndpoint {
   // Bare host:port — the agent's gRPC client prepends the transport
   // scheme (https://) via deriveGrpcAddress before opening the stream.
-  // Do NOT include a scheme here; the bridge currently emits this in
-  // host:port form (see bridge/servicers/topology_broadcaster.py
-  // build_endpoints), and a value with a scheme would be
+  // Do NOT include a scheme here; the zone controller emits this in
+  // host:port form (see buildEndpoints in apps/zctrl/src/agent/
+  // topology-broadcaster/), and a value with a scheme would be
   // double-prefixed by the agent and produce an invalid URL.
   // Example: "bridge-a.zone-42.example:443".
   string address = 1;
 
-  // Stable per-instance bridge identifier used in topology diffs.
+  // Stable per-instance zone controller identifier used in topology diffs.
   string bridge_id = 2;
 }
 
@@ -420,9 +424,9 @@ enum Readiness {
   READINESS_BUSY = 2;
 
   // Agent is up but one or more capability areas are broken (missing
-  // binary, unreadable /dev, failed self-test). Bridge can still dispatch
-  // but should expect some operations to fail; useful for observability
-  // and for the hub to mark the device accordingly.
+  // binary, unreadable /dev, failed self-test). The zone controller can still
+  // dispatch but should expect some operations to fail; useful for
+  // observability and for the hub to mark the device accordingly.
   READINESS_DEGRADED = 3;
 }
 

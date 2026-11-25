@@ -1,1 +1,14 @@
-{}
+{
+  "grants": {
+    "netbird-zone-access": ["db:full"],
+    "netris": ["db:full"],
+    "rediscloud-zone-acl": ["db:full"],
+    "webvm-terminal": [
+      "csp:https://cxrtnc.leaningtech.com",
+      "csp:'wasm-unsafe-eval'",
+      "csp:blob:",
+      "csp:data:",
+      "csp:wss://disks.webvm.io"
+    ]
+  }
+}

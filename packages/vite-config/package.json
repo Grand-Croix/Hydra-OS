@@ -8,6 +8,7 @@
   "exports": {
     "./dedupe": "./src/dedupe.ts",
     "./dev-server": "./src/dev-server.ts",
+    "./entry-size-budget": "./src/entry-size-budget.ts",
     "./plugin-import-guard": "./src/plugin-import-guard.ts",
     "./shared-package-guard": "./src/shared-package-guard.ts"
   },

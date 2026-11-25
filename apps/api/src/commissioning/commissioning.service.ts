@@ -1,11 +1,13 @@
 import { isIPv4 } from 'node:net';
 
+import { PLUGIN_EVENT_BUS, type PluginEventBus } from '@hydrahost/plugin-sdk';
 import {
   BadRequestException,
   ConflictException,
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
@@ -36,21 +38,11 @@ import {
 } from '@repo/database';
 import { formatMacAddress } from '@repo/database/extensions/mac-address';
 import { assignInternalName, postgresError } from '@repo/device-domain';
-import { DeviceTelemetrySync, LifecycleJobRecord, TERMINAL_PHASES } from '@repo/lifecycle';
+import { DeviceTelemetrySync, LifecycleJobRecord, TERMINAL_PHASES, type LifecycleFailureReason } from '@repo/lifecycle';
 import { ENRICH_HUB_GRACE_MS, isRecord } from '@repo/utils';
 import type { JobType as BullJobType, Job } from 'bullmq';
 import { randomUUID } from 'crypto';
 import type Redis from 'ioredis';
-import { NETWORK_SCAN_RESULT_TTL_SECONDS } from 'src/brokkr-bridge/constants/lifecycle.constants';
-import { DeviceContextService, bmcSecretDispatchFields, extractBmcIp } from 'src/brokkr-bridge/device-context.service';
-import { DeviceRecordPublisher } from 'src/brokkr-bridge/device-record/device-record-publisher.service';
-import { requireLiveLayerId } from 'src/brokkr-bridge/device-record/live-os.reader';
-import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
-import { BridgeCommissioningService } from 'src/brokkr-bridge/lifecycle/commissioning.service';
-import { BridgeEnrichmentService } from 'src/brokkr-bridge/lifecycle/enrichment.service';
-import { BridgeNetworkScanService, type NetworkScanPollResult } from 'src/brokkr-bridge/lifecycle/network-scan.service';
-import { BridgePowerControlService } from 'src/brokkr-bridge/lifecycle/power-control.service';
-import { BridgeQueueService } from 'src/brokkr-bridge/queue/bridge-queue.service';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
@@ -60,25 +52,44 @@ import { REDIS_CLIENT, scanKeys } from 'src/common/redis';
 import { REDIS_KEYS } from 'src/common/redis/redis-keys';
 import { DeviceSecretService, SecretStorageUnavailableError } from 'src/device-secret/device-secret.service';
 import { DeviceLifecycleEvent } from 'src/devices/device-lifecycle.events';
+import { readEventDevice } from 'src/events/event-device';
+import { emitCommissionOutcome, emitLifecycleOutcome } from 'src/lifecycle/lifecycle-outcome-events';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { buildCommissionJobPayload, serverBootOptionsPatch } from 'src/utils/commission-job-payload';
 import { OPEN_COMMISSION_JOB_STATUSES, resetCommissionJob, settleCommissionJob } from 'src/utils/settle-commission-job';
+import { NETWORK_SCAN_RESULT_TTL_SECONDS } from 'src/zctrl/constants/lifecycle.constants';
+import { DeviceContextService, bmcSecretDispatchFields, extractBmcIp } from 'src/zctrl/device-context.service';
+import { DeviceRecordPublisher } from 'src/zctrl/device-record/device-record-publisher.service';
+import { requireLiveLayerId } from 'src/zctrl/device-record/live-os.reader';
+import { DhcpConfigPublisherService } from 'src/zctrl/dhcp/dhcp-config-publisher.service';
+import { ZctrlCommissioningService } from 'src/zctrl/lifecycle/commissioning.service';
+import { ZctrlEnrichmentService } from 'src/zctrl/lifecycle/enrichment.service';
+import { ZctrlNetworkScanService, type NetworkScanPollResult } from 'src/zctrl/lifecycle/network-scan.service';
+import { ZctrlPowerControlService } from 'src/zctrl/lifecycle/power-control.service';
+import { ZctrlQueueService } from 'src/zctrl/queue/zctrl-queue.service';
 import { z } from 'zod';
-import { requireCommissioningRole, requireCommissioningZone } from './commissioning-gate';
+import {
+  requireCommissioningZone,
+  requireOperatorCommissioningZone,
+  type CommissioningZone,
+} from './commissioning-gate';
 import { DiscoveryPendingReader } from './discovery-pending.reader';
 import {
-  type ScanResultsMap,
-  type ScanSubnetResult,
   isScanSettled,
   scanStepOutputSchema,
   subnetResultFromOutput,
   subnetStateFromPoll,
   withSubnetCounts,
+  type ScanResultsMap,
+  type ScanSubnetResult,
 } from './scan-session';
 import { requireZoneEnrichmentJob } from './zone-enrichment-job';
 
 const ENRICHMENT_CANCELLED_REASON = 'Cancelled by operator';
+
+const liveManagementPrefix = (zoneId: string) => Prisma.sql`
+  p."zoneId" = ${zoneId} AND p."deletedAt" IS NULL AND p.role = 'MANAGEMENT'::"IpamRole"`;
 
 const scanSessionSchema = z.object({
   zoneId: z.string(),
@@ -120,7 +131,7 @@ function stepReason(step: RawPlanStep): StepReason | null {
 // the hub appends this step to a plan it abandons on a full retry, so the count of retries survives on the plan
 const CANCELLED_ATTEMPT_STEP = 'cancelled_attempt';
 
-// 'pxe' clears the override so the bridge falls back to its default network boot
+// 'pxe' clears the override so the zone controller falls back to its default network boot
 function ipmiBootDeviceOverride(bootDevice: CommissioningDeviceInput['bootDevice']): 'cdrom' | null {
   return bootDevice === 'cdrom' ? 'cdrom' : null;
 }
@@ -188,7 +199,7 @@ function commissioningStatusFromLifecycle(
   return 'InProgress';
 }
 
-// discovery can attach both a v4 and a v6 address to one interface; the bridge targets v4
+// discovery can attach both a v4 and a v6 address to one interface; the zone controller targets v4
 function preferIpv4(addresses: ReadonlyArray<{ address: string }> | undefined): string | null {
   const hosts = (addresses ?? []).map((a) => a.address.split('/')[0]).filter((h) => h.length > 0);
   return hosts.find((h) => isIPv4(h)) ?? hosts[0] ?? null;
@@ -198,13 +209,13 @@ function preferIpv4(addresses: ReadonlyArray<{ address: string }> | undefined): 
 export class CommissioningService {
   constructor(
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
-    private readonly bridgeNetworkScanService: BridgeNetworkScanService,
-    private readonly bridgeEnrichmentService: BridgeEnrichmentService,
-    private readonly bridgeCommissioningService: BridgeCommissioningService,
-    private readonly bridgePowerControlService: BridgePowerControlService,
-    private readonly bridgeQueueService: BridgeQueueService,
+    private readonly zctrlNetworkScanService: ZctrlNetworkScanService,
+    private readonly zctrlEnrichmentService: ZctrlEnrichmentService,
+    private readonly zctrlCommissioningService: ZctrlCommissioningService,
+    private readonly zctrlPowerControlService: ZctrlPowerControlService,
+    private readonly zctrlQueueService: ZctrlQueueService,
     private readonly deviceContextService: DeviceContextService,
-    private readonly prisma: PrismaClient,
+    protected readonly prisma: PrismaClient,
     private readonly contextService: ContextService,
     private readonly eventEmitter: EventEmitter2,
     private readonly deviceSecretService: DeviceSecretService,
@@ -213,13 +224,12 @@ export class CommissioningService {
     @Logger(CommissioningService.name) private readonly logger: LoggerService,
     private readonly pendingReader: DiscoveryPendingReader,
     private readonly deviceTelemetrySync: DeviceTelemetrySync,
+    @Optional()
+    @Inject(PLUGIN_EVENT_BUS)
+    private readonly eventBus: PluginEventBus | null = null,
   ) {}
 
-  private requireCommissioningRole(): void {
-    requireCommissioningRole(this.contextService);
-  }
-
-  private async requireZone(zoneId: string): Promise<{ id: string; organizationId: string }> {
+  protected async requireZone(zoneId: string): Promise<CommissioningZone> {
     return requireCommissioningZone(this.contextService, this.prisma, zoneId);
   }
 
@@ -227,7 +237,7 @@ export class CommissioningService {
     zoneId: string,
     deviceId: string,
   ): Promise<{ id: string; zoneId: string | null }> {
-    const organizationId = this.contextService.organizationId;
+    const { organizationId } = await this.requireZone(zoneId);
     const device = await this.prisma.device.findUnique({
       where: { id: deviceId, supplierId: organizationId, zoneId, role: null, deletedAt: null },
       select: { id: true, zoneId: true },
@@ -247,26 +257,32 @@ export class CommissioningService {
         p.prefix::text AS prefix
       FROM
         "Prefix" p
-      WHERE
-        p."zoneId" = ${zoneId}
-        AND p."deletedAt" IS NULL
-        AND p.role = 'MANAGEMENT'::"IpamRole"
+      WHERE ${liveManagementPrefix(zoneId)}
       ORDER BY p.prefix
     `);
     return rows.map((r) => r.prefix);
   }
 
-  private async normalizeSubnets(subnets: string[]): Promise<string[]> {
+  private async normalizeZoneScanSubnets(zoneId: string, subnets: string[]): Promise<string[]> {
     const normalized: string[] = [];
     for (const subnet of subnets) {
-      const rows = await this.prisma.$queryRaw<Array<{ normalized: string }>>(
-        Prisma.sql`SELECT network(${subnet}::inet)::text AS normalized`,
-      );
-      const value = rows[0]?.normalized;
-      if (!value) {
+      const rows = await this.prisma.$queryRaw<Array<{ normalized: string; contained: boolean }>>(Prisma.sql`
+        SELECT
+          network(${subnet}::inet)::text AS normalized,
+          EXISTS (
+            SELECT 1
+            FROM "Prefix" p
+            WHERE ${liveManagementPrefix(zoneId)} AND network(${subnet}::inet) <<= p.prefix
+          ) AS contained
+      `);
+      const row = rows[0];
+      if (!row?.normalized) {
         throw new BadRequestException(`Invalid subnet: ${subnet}`);
       }
-      normalized.push(value);
+      if (!row.contained) {
+        throw new BadRequestException(`Subnet ${row.normalized} is not within a MANAGEMENT prefix of this zone`);
+      }
+      normalized.push(row.normalized);
     }
     return normalized;
   }
@@ -284,7 +300,7 @@ export class CommissioningService {
     await this.requireZone(zoneId);
 
     const subnets = subnetsOverride?.length
-      ? await this.normalizeSubnets(subnetsOverride)
+      ? await this.normalizeZoneScanSubnets(zoneId, subnetsOverride)
       : await this.getManagementSubnets(zoneId);
     if (subnets.length === 0) {
       throw new BadRequestException('Zone has no MANAGEMENT subnets to scan');
@@ -292,7 +308,7 @@ export class CommissioningService {
 
     const planIds: string[] = [];
     for (const subnet of subnets) {
-      const { planId } = await this.bridgeNetworkScanService.startScan(zoneId, subnet);
+      const { planId } = await this.zctrlNetworkScanService.startScan(zoneId, subnet);
       planIds.push(planId);
     }
 
@@ -319,7 +335,7 @@ export class CommissioningService {
     const scans = await Promise.all(
       session.planIds.map(async (planId, i) => {
         const subnet = session.subnets[i] ?? planId;
-        const poll = await this.bridgeNetworkScanService.getScanResult(planId);
+        const poll = await this.zctrlNetworkScanService.getScanResult(planId);
         const result = this.subnetResultFromPoll(sessionId, subnet, poll);
         return { subnet, result, state: subnetStateFromPoll(subnet, poll, result) };
       }),
@@ -504,7 +520,7 @@ export class CommissioningService {
     await this.requireZone(zoneId);
     try {
       // Seal creds ephemerally (no DB row) — enrich_via_pxe never carries plaintext creds.
-      return await this.bridgeEnrichmentService.startEnrichment(
+      return await this.zctrlEnrichmentService.startEnrichment(
         zoneId,
         request.bmcIp,
         (planId) =>
@@ -562,7 +578,7 @@ export class CommissioningService {
     return { status: this.enrichPendingOrExpired(job), error: null };
   }
 
-  // with no bridge plan to read, the lifecycle row is the authority: a settled job reports its outcome, an open one waits
+  // with no zone controller plan to read, the lifecycle row is the authority: a settled job reports its outcome, an open one waits
   private enrichStatusFromJob(job: LifecycleJobRecord): CommissioningEnrichStatusResponse {
     switch (job.data.phase) {
       case LifecycleJobPhase.COMPLETED:
@@ -575,7 +591,7 @@ export class CommissioningService {
     }
   }
 
-  // Inside the shared hub grace the device is still booting (pending); past it the TTL'd bridge plan is gone for good.
+  // Inside the shared hub grace the device is still booting (pending); past it the TTL'd zone controller plan is gone for good.
   private enrichPendingOrExpired(job: LifecycleJobRecord): 'pending' | 'expired' {
     return Date.now() - job.data.createdAt.getTime() >= ENRICH_HUB_GRACE_MS ? 'expired' : 'pending';
   }
@@ -588,7 +604,7 @@ export class CommissioningService {
     await this.requireZone(zoneId);
     const job = await this.requireEnrichmentJob(zoneId, planId);
 
-    await this.cancelEnrichBridgeJobs(zoneId, planId);
+    await this.cancelEnrichZctrlJobs(zoneId, planId);
     await this.cancelRedisEnrichPlan(zoneId, planId);
     await this.recordEnrichmentCancel(job, planId);
 
@@ -596,7 +612,7 @@ export class CommissioningService {
     return { success: true, message: 'Enrichment cancelled' };
   }
 
-  // the bridge ends a cancelled wait without a notification, so the job row settles here or never
+  // the zone controller ends a cancelled wait without a notification, so the job row settles here or never
   private async recordEnrichmentCancel(job: LifecycleJobRecord, planId: string): Promise<void> {
     if (TERMINAL_PHASES.has(job.data.phase)) return;
     const claimed = await LifecycleJobRecord.claimTransition(
@@ -605,7 +621,14 @@ export class CommissioningService {
       LifecycleJobPhase.ABORTED,
       ENRICHMENT_CANCELLED_REASON,
     );
-    if (!claimed) this.logger.log(`[Commissioning] Enrichment plan=${planId} settled before the cancel was recorded`);
+    if (!claimed) {
+      this.logger.log(`[Commissioning] Enrichment plan=${planId} settled before the cancel was recorded`);
+      return;
+    }
+    job.abort(ENRICHMENT_CANCELLED_REASON);
+    if (this.eventBus) {
+      emitLifecycleOutcome(this.eventBus, job, 'dispatch_failed', await readEventDevice(job.data.deviceId));
+    }
   }
 
   private async cancelRedisEnrichPlan(zoneId: string, planId: string): Promise<void> {
@@ -669,8 +692,8 @@ export class CommissioningService {
           { user: device.bmcUsername, pass: device.bmcPassword },
           { type: DeviceSecretActorType.USER, id: this.contextService.userId },
         );
-        const bullmqJob = await this.bridgePowerControlService.checkPowerStatus(zoneId, device.bmcIp, bmcSecret, jobId);
-        const state = await this.bridgePowerControlService.waitForJobCompletion(bullmqJob, zoneId);
+        const bullmqJob = await this.zctrlPowerControlService.checkPowerStatus(zoneId, device.bmcIp, bmcSecret, jobId);
+        const state = await this.zctrlPowerControlService.waitForJobCompletion(bullmqJob, zoneId);
         return {
           ...baseReturn,
           success: state === 'completed',
@@ -791,7 +814,7 @@ export class CommissioningService {
             );
           }
           const deviceContext = device.bmcIp ? { bmcIp: device.bmcIp } : undefined;
-          await this.bridgeCommissioningService.commissionDevice(
+          await this.zctrlCommissioningService.commissionDevice(
             deviceRecord.id,
             deviceRecord.id,
             {},
@@ -800,12 +823,14 @@ export class CommissioningService {
           );
           this.logger.log(`[Commissioning] Commission saga enqueued for device ${deviceRecord.id}`);
         } catch (postErr) {
-          await this.softDeleteCommissioningDevice(zoneId, deviceRecord.id, getErrorMessage(postErr)).catch(
-            (cleanupErr) =>
-              this.logger.error(
-                `[Commissioning] CRITICAL: enqueue failed AND teardown failed for device ${deviceRecord.id} — ` +
-                  `orphaned role=null device with sealed creds, needs manual cleanup: ${getErrorMessage(cleanupErr)}`,
-              ),
+          await this.softDeleteCommissioningDevice(zoneId, deviceRecord.id, {
+            error: getErrorMessage(postErr),
+            reason: 'dispatch_failed',
+          }).catch((cleanupErr) =>
+            this.logger.error(
+              `[Commissioning] CRITICAL: enqueue failed AND teardown failed for device ${deviceRecord.id} — ` +
+                `orphaned role=null device with sealed creds, needs manual cleanup: ${getErrorMessage(cleanupErr)}`,
+            ),
           );
           throw postErr;
         }
@@ -1136,7 +1161,6 @@ export class CommissioningService {
   }
 
   async acknowledgeCommissioning(zoneId: string, deviceId: string): Promise<{ success: boolean; message: string }> {
-    this.requireCommissioningRole();
     await this.requireCommissioningDevice(zoneId, deviceId);
 
     await this.prisma.$transaction(async (tx) => {
@@ -1201,7 +1225,6 @@ export class CommissioningService {
   `;
 
   async retryCommissioningStep(zoneId: string, deviceId: string): Promise<{ success: boolean; message: string }> {
-    this.requireCommissioningRole();
     await this.requireCommissioningDevice(zoneId, deviceId);
 
     const server = await this.prisma.server.findUnique({ where: { deviceId }, select: { lifecycleStatus: true } });
@@ -1232,7 +1255,7 @@ export class CommissioningService {
 
     const payload = await this.buildCommissionRetryPayload(deviceId);
 
-    await this.bridgeQueueService.enqueueSagaJob(zoneId, 'commission', planId, payload, deviceId);
+    await this.zctrlQueueService.enqueueSagaJob(zoneId, 'commission', planId, payload, deviceId);
 
     await this.prisma.server.update({
       where: { deviceId },
@@ -1246,7 +1269,7 @@ export class CommissioningService {
   }
 
   // Only the commission plan: a system saga such as inventory_collection can carry the same failed step, but the
-  // bridge rejects the commission payload for it and it never writes the lifecycle this retry sets to PROVISIONING.
+  // the zone controller rejects the commission payload for it and it never writes the lifecycle this retry sets to PROVISIONING.
   private async findFailedCommissionPlanId(zoneId: string, deviceId: string): Promise<string | null> {
     let bestMatch: { planId: string; createdAt: number } | null = null;
 
@@ -1280,7 +1303,6 @@ export class CommissioningService {
     deviceId: string,
     device: CommissioningDeviceInput,
   ): Promise<{ success: boolean; message: string }> {
-    this.requireCommissioningRole();
     await this.requireCommissioningDevice(zoneId, deviceId);
 
     const server = await this.prisma.server.findUnique({ where: { deviceId }, select: { lifecycleStatus: true } });
@@ -1291,7 +1313,7 @@ export class CommissioningService {
     }
     const liveLayerId = device.liveOs !== undefined ? await requireLiveLayerId(this.prisma, device.liveOs) : null;
 
-    await this.removeBridgeJob(zoneId, deviceId);
+    await this.removeZctrlJob(zoneId, deviceId);
     await this.cancelRedisSagaPlans(zoneId, deviceId);
     await this.recordCancelledAttempt(zoneId, deviceId);
 
@@ -1338,14 +1360,13 @@ export class CommissioningService {
       );
     }
     const deviceContext = device.bmcIp ? { bmcIp: device.bmcIp } : undefined;
-    await this.bridgeCommissioningService.commissionDevice(deviceId, deviceId, {}, zoneId, deviceContext);
+    await this.zctrlCommissioningService.commissionDevice(deviceId, deviceId, {}, zoneId, deviceContext);
     this.logger.log(`[Commissioning] Retry re-enqueued commission saga for device ${deviceId} (row reused)`);
 
     return { success: true, message: 'Commissioning retry started' };
   }
 
   async cancelCommissioning(zoneId: string, deviceId: string): Promise<{ success: boolean; message: string }> {
-    this.requireCommissioningRole();
     await this.requireCommissioningDevice(zoneId, deviceId);
 
     const server = await this.prisma.server.findUnique({ where: { deviceId }, select: { lifecycleStatus: true } });
@@ -1356,7 +1377,7 @@ export class CommissioningService {
       );
     }
 
-    await this.removeBridgeJob(zoneId, deviceId);
+    await this.removeZctrlJob(zoneId, deviceId);
     await this.cancelRedisSagaPlans(zoneId, deviceId);
     await this.softDeleteCommissioningDevice(zoneId, deviceId);
 
@@ -1367,16 +1388,20 @@ export class CommissioningService {
   private async softDeleteCommissioningDevice(
     zoneId: string,
     deviceId: string,
-    jobError = 'Commissioning discarded',
+    failure: { error: string; reason: LifecycleFailureReason } = {
+      error: 'Commissioning discarded',
+      reason: 'aborted',
+    },
   ): Promise<void> {
     const now = new Date();
+    let settled = false;
     const deleted = await this.prisma.$transaction(async (tx) => {
       const { count } = await tx.device.updateMany({
         where: { id: deviceId, deletedAt: null },
         data: { deletedAt: now },
       });
       if (count === 0) return false;
-      await settleCommissionJob(tx, deviceId, JobStatus.Failed, { error: jobError });
+      settled = (await settleCommissionJob(tx, deviceId, JobStatus.Failed, { error: failure.error })).count > 0;
       await softDeleteDeviceNetworkAndSecrets(
         tx,
         this.deviceSecretService,
@@ -1391,6 +1416,10 @@ export class CommissioningService {
     if (!deleted) {
       this.logger.log(`[Commissioning] Device ${deviceId} already soft-deleted; nothing to tear down`);
       return;
+    }
+    if (settled && this.eventBus) {
+      const device = await readEventDevice(deviceId);
+      emitCommissionOutcome(this.eventBus, deviceId, { status: 'failed', ...failure }, device);
     }
 
     this.deviceTelemetrySync.markDirty([deviceId]);
@@ -1408,24 +1437,24 @@ export class CommissioningService {
     this.logger.log(`[Commissioning] Soft-deleted commissioning device ${deviceId} (+ interfaces + IPs)`);
   }
 
-  private async removeBridgeJob(zoneId: string, deviceId: string): Promise<void> {
-    await this.sweepBridgeQueue(this.bridgeQueueService.getLifecycleQueue(zoneId), deviceId, (data) =>
+  private async removeZctrlJob(zoneId: string, deviceId: string): Promise<void> {
+    await this.sweepZctrlQueue(this.zctrlQueueService.getLifecycleQueue(zoneId), deviceId, (data) =>
       isRecord(data) && 'device_id' in data ? data.device_id === deviceId : false,
     );
   }
 
   // Enrich has no Device row — cancel sweeps both lifecycle and collection queues by planId.
-  // collection.run lands on the collection queue, which removeBridgeJob never sweeps.
-  private async cancelEnrichBridgeJobs(zoneId: string, planId: string): Promise<void> {
+  // collection.run lands on the collection queue, which removeZctrlJob never sweeps.
+  private async cancelEnrichZctrlJobs(zoneId: string, planId: string): Promise<void> {
     const matchesPlan = (data: unknown): boolean => {
       if (!isRecord(data)) return false;
       return data.device_id === planId || data.plan_id === planId || data.job_id === planId;
     };
-    await this.sweepBridgeQueue(this.bridgeQueueService.getLifecycleQueue(zoneId), planId, matchesPlan);
-    await this.sweepBridgeQueue(this.bridgeQueueService.getCollectionQueue(zoneId), planId, matchesPlan);
+    await this.sweepZctrlQueue(this.zctrlQueueService.getLifecycleQueue(zoneId), planId, matchesPlan);
+    await this.sweepZctrlQueue(this.zctrlQueueService.getCollectionQueue(zoneId), planId, matchesPlan);
   }
 
-  private async sweepBridgeQueue(
+  private async sweepZctrlQueue(
     queue: SweepableQueue,
     label: string,
     matches: (data: unknown) => boolean,
@@ -1511,7 +1540,7 @@ export class CommissioningService {
         if (['complete', 'failed', 'cancelled'].includes(String(plan.status))) return;
         plan.status = 'cancelled';
         plan.completed_at = Date.now() / 1000;
-        // KEEPTTL: a bare SET would clear the bridge-set expiry and leak the key forever.
+        // KEEPTTL: a bare SET would clear the zone-controller-set expiry and leak the key forever.
         await this.redis.set(key, JSON.stringify(plan), 'KEEPTTL');
         cancelled++;
       });
@@ -1541,5 +1570,12 @@ export class CommissioningService {
     `);
     const masklen = rows[0]?.masklen;
     return masklen != null ? `${host}/${Number(masklen)}` : host;
+  }
+}
+
+@Injectable()
+export class OperatorCommissioningService extends CommissioningService {
+  protected override async requireZone(zoneId: string): Promise<CommissioningZone> {
+    return requireOperatorCommissioningZone(this.prisma, zoneId);
   }
 }

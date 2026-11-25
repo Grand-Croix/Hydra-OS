@@ -122,7 +122,7 @@ Two constraints:
   combination rather than letting the fleet silently fall back to DHCP.
 - **The guest NIC is still renamed to `eth0`,** even though the rendered netplan carries no
   `set-name`. The spoke derives `ifname=eth0:<mac>` kernel params from the netplan block key plus its
-  `match.macaddress` (`bridge/src/bridge-network/netplan-to-kernel-params.service.ts`), and the seed
+  `match.macaddress` (`bridge/src/zctrl-network/netplan-to-kernel-params.service.ts`), and the seed
   names the DB interface `eth0`.
 
 ### Boot path: iPXE direct-load → spoke `/api/chain`

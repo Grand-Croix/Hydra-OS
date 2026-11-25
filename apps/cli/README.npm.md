@@ -1,6 +1,6 @@
 # Brokkr CLI
 
-Command-line interface and MCP server for managing [Hydrahost](https://brokkr.hydrahost.com) infrastructure — baremetal devices, deployments, bridges, reservations, organizations, and more.
+Command-line interface and MCP server for managing [Hydrahost](https://brokkr.hydrahost.com) infrastructure — baremetal devices, deployments, zone controllers, reservations, organizations, and more.
 
 ## Install
 
@@ -31,7 +31,7 @@ rm -rf ~/.config/brokkr
 brokkr login
 
 # Or authenticate via API key (headless / scripting)
-export BROKKR_API_KEY=brk_...
+export HYDRAOS_API_KEY=brk_...
 
 # Launch the interactive TUI
 brokkr
@@ -44,6 +44,12 @@ brokkr --help
 ```
 
 Switch environments with `brokkr env use <name>`. See the full command reference with `brokkr docs`.
+
+## Zone controllers
+
+The device the platform calls a zone controller is listed and shown with `brokkr dcim zctrls`. The older spelling, `brokkr dcim bridges`, is a deprecated alias: it runs the same request, prints one deprecation line on stderr, and leaves stdout — including `--json` — byte-identical.
+
+Upgrade the hub before you install this CLI release. `brokkr dcim zctrls`, its deprecated alias `brokkr dcim bridges`, and the MCP tools `list_zctrls` and `list_bridges` call `GET /api/v1/zctrls`. The detail command calls `GET /api/v1/zctrls/:zctrlId`. A hub older than this release serves only the `/api/v1/bridges` routes and answers `404` on the new paths.
 
 ## Ways of working
 
@@ -99,11 +105,11 @@ Verify registration:
 claude mcp list
 ```
 
-The MCP server shares auth state with the CLI. Either run `brokkr login` first, or set `BROKKR_API_KEY` in your shell (or in the MCP client config) before starting Claude. API-key auth is recommended for MCP — it requires no login flow and survives restarts.
+The MCP server shares auth state with the CLI. Either run `brokkr login` first, or set `HYDRAOS_API_KEY` in your shell (or in the MCP client config) before starting Claude. API-key auth is recommended for MCP — it requires no login flow and survives restarts.
 
 ## Browser / in-app terminal
 
-You can also use Brokkr directly from a terminal embedded in `brokkr.hydrahost.com` — no local install required. The browser terminal authenticates using your existing Brokkr login session; no `BROKKR_API_KEY` or config files needed.
+You can also use Brokkr directly from a terminal embedded in `brokkr.hydrahost.com` — no local install required. The browser terminal authenticates using your existing Brokkr login session; no `HYDRAOS_API_KEY` or config files needed.
 
 The in-app terminal is gated by a per-org feature flag in production. If you don't see it, ask a workspace admin to enable it for your organization.
 
@@ -121,7 +127,7 @@ Use `brokkr env list` to see available environments and `brokkr env use <name>` 
 
 | Variable                  | Effect                                                                                              |
 | ------------------------- | --------------------------------------------------------------------------------------------------- |
-| `BROKKR_API_KEY`          | Use this API key for all requests; bypasses session and config files. Ideal for CI and MCP clients. |
+| `HYDRAOS_API_KEY`         | Use this API key for all requests; bypasses session and config files. Ideal for CI and MCP clients. |
 | `BROKKR_SKIP_POSTINSTALL` | Set to `1` to skip the automatic tab-completion install during `npm install -g`.                    |
 
 ## License

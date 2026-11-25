@@ -108,7 +108,7 @@ describe('foldSagaTimeline', () => {
     expect(completed.hasRunning).toBe(true);
   });
 
-  it('takes a running budget from the deadline the bridge published', () => {
+  it('takes a running budget from the deadline the zctrl published', () => {
     const deadline = Date.parse(at(10)) + 240_000;
     const { runs } = fold([
       event({ stepName: 'wait_for_ipxe_chain', status: 'running', occurredAt: at(10) }),
@@ -141,7 +141,7 @@ describe('foldSagaTimeline', () => {
     expect(runs[0]?.status).toBe('complete');
   });
 
-  it('waits for the retry of a failed step while the bridge rewinds past it', () => {
+  it('waits for the retry of a failed step while the zctrl rewinds past it', () => {
     const events = [
       plan(['power_off', 'power_cycle'], ['verify_power_off', 'power_cycle']),
       ...ran('power_off', 1, 2),

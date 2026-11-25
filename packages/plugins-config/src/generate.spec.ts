@@ -65,6 +65,7 @@ function frontendKey(id: string, rank?: number): PackageKey {
     meta: hydraosPackageMetaSchema.parse({ id, frontend: { kind: 'bundled', entry: './frontend-manifest' }, rank }),
     packageJson: '',
     installedIn: 'plugins-config',
+    usesRecords: false,
   };
 }
 
@@ -118,6 +119,30 @@ describe('hydraosConfigJsonSchema', () => {
     expect(validate({ prefer: [['@hydrahost/plugin-a', '@hydrahost/plugin-b']] })).toBe(false);
   });
 
+  it('emits grants as a map of item lists in the schema', () => {
+    const validate = validatorFor(nomadPackages());
+
+    expect(validate({ grants: { nomad: ['gate:x', 'db:full'] } })).toBe(true);
+    expect(validate({ grants: { nomad: 'gate:x' } })).toBe(false);
+    expect(validate({ grants: ['gate:x'] })).toBe(false);
+  });
+
+  it('checks grant items against the capability grammar in the emitted schema', () => {
+    const validate = validatorFor(nomadPackages());
+    const grants = z.object({
+      properties: z.object({
+        grants: z.object({ additionalProperties: z.object({ items: z.object({ pattern: z.string() }) }) }),
+      }),
+    });
+
+    expect(grants.parse(emittedSchema(nomadPackages())).properties.grants.additionalProperties.items.pattern).toBe(
+      '^(gate|csp|db|route|csp-staff):[^\\s;,]+$',
+    );
+    expect(validate({ grants: { nomad: ['redis'] } })).toBe(false);
+    expect(validate({ grants: { nomad: ['env:FOO'] } })).toBe(false);
+    expect(validate({ grants: { nomad: ['csp:https://cdn.example'] } })).toBe(true);
+  });
+
   it('accepts any settings for a package it does not type', () => {
     const validate = validatorFor(nomadPackages());
     const config = {
@@ -164,6 +189,7 @@ describe('hydraosConfigJsonSchema', () => {
       meta: hydraosPackageMetaSchema.parse({ id: 'probe', backend: '.' }),
       version: '0.0.0',
       installedIn: 'plugins-config',
+      usesRecords: false,
       manifest: definePlugin({
         id: 'probe',
         version: '0.0.0',
@@ -199,6 +225,7 @@ describe('the operator-root frontends', () => {
     return {
       name,
       installedIn,
+      usesRecords: false,
       packageJson: options.packageJson ?? `/nonexistent/${id}/package.json`,
       meta: hydraosPackageMetaSchema.parse({
         id,
@@ -316,6 +343,7 @@ describe('the frontend slot keys', () => {
     const key = (id: string, slots?: { defines: string[] }): PackageKey => ({
       name: `@example/plugin-${id}`,
       installedIn: 'plugins-config',
+      usesRecords: false,
       packageJson: `/nonexistent/${id}/package.json`,
       meta: hydraosPackageMetaSchema.parse({
         id,

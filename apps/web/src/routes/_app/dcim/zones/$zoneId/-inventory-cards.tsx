@@ -1,6 +1,7 @@
 import type { Zone, ZoneInventory } from '@repo/api-client';
 import { SummaryRow } from '@repo/ui/components/detail-section';
 import { FactCard } from '@repo/ui/components/fact-card';
+import { FactGrid, FactStack } from '@repo/ui/components/fact-grid';
 import { Link } from '@tanstack/react-router';
 import { Boxes, HardDrive, PackageOpen } from 'lucide-react';
 import { DeviceRoleCountRows } from '~/components/devices/device-role-counts';
@@ -50,11 +51,11 @@ export function ZoneInventoryCards({ zone, inventory }: { zone: Zone; inventory:
   const { devicesByRole, unrackedByRole, ...objects } = inventory;
   const hasObjects = Object.values(objects).some((count) => count > 0);
   return (
-    <div className="grid gap-4 sm:grid-cols-2">
+    <FactGrid>
       <FactCard icon={HardDrive} title="Devices">
         <DeviceRoleCountRows counts={devicesByRole} filters={zonePill} emptyMessage="No devices in this zone." />
       </FactCard>
-      <div className="space-y-4">
+      <FactStack>
         <FactCard icon={Boxes} title="Inventory">
           {hasObjects ? (
             <>
@@ -81,7 +82,7 @@ export function ZoneInventoryCards({ zone, inventory }: { zone: Zone; inventory:
             />
           </FactCard>
         )}
-      </div>
-    </div>
+      </FactStack>
+    </FactGrid>
   );
 }

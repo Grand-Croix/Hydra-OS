@@ -1,8 +1,8 @@
 import type { IpamRole } from '@repo/api-client';
+import { humanizeEnumValue } from '@repo/domain-ui/enum-options';
 import { Badge } from '@repo/ui/components/badge';
 import { getIpamStatusBadgeVariant } from '@repo/utils';
 import { EmptyCell } from '~/components/empty-cell';
-import { humanizeEnumValue } from '~/lib/enum-options';
 
 export function IpamStatusBadge({ status }: { status: string }) {
   return <Badge variant={getIpamStatusBadgeVariant(status)}>{humanizeEnumValue(status)}</Badge>;

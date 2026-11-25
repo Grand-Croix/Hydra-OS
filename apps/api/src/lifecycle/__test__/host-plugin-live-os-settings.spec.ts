@@ -1,8 +1,9 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HostPluginLiveOsSettings } from '../host-plugin-live-os-settings';
 
 const prisma = { platformSettings: { upsert: vi.fn() }, layer: { findUnique: vi.fn() } };
+const zoneLiveOs = { get: vi.fn(), set: vi.fn() };
 const reader = {
   platformSlug: vi.fn(),
   platformDefault: vi.fn(),
@@ -16,7 +17,13 @@ describe('HostPluginLiveOsSettings', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    settings = new HostPluginLiveOsSettings(prisma as never, reader as never, republisher as never, logger as never);
+    settings = new HostPluginLiveOsSettings(
+      prisma as never,
+      reader as never,
+      republisher as never,
+      zoneLiveOs as never,
+      logger as never,
+    );
   });
 
   it('reports an unset platform default as null with the built-in effective live OS', async () => {
@@ -51,5 +58,28 @@ describe('HostPluginLiveOsSettings', () => {
     ).rejects.toThrow(BadRequestException);
 
     expect(prisma.platformSettings.upsert).not.toHaveBeenCalled();
+  });
+
+  it('sets a zone live OS in any organization', async () => {
+    zoneLiveOs.set.mockResolvedValue({ liveOs: 'brokkr-live-light', platformDefault: 'brokkr-live', options: [] });
+
+    const result = await settings.setZoneLiveOs({
+      zoneId: 'zone-1',
+      liveOs: 'brokkr-live-light',
+      triggeredByEmail: 'op@hydrahost.test',
+    });
+
+    expect(zoneLiveOs.set).toHaveBeenCalledWith('zone-1', 'brokkr-live-light');
+    expect(result.liveOs).toBe('brokkr-live-light');
+  });
+
+  it('404s a missing zone', async () => {
+    zoneLiveOs.get.mockResolvedValue(null);
+    zoneLiveOs.set.mockResolvedValue(null);
+
+    await expect(settings.getZoneLiveOs({ zoneId: 'gone' })).rejects.toThrow(NotFoundException);
+    await expect(
+      settings.setZoneLiveOs({ zoneId: 'gone', liveOs: null, triggeredByEmail: 'op@hydrahost.test' }),
+    ).rejects.toThrow(NotFoundException);
   });
 });

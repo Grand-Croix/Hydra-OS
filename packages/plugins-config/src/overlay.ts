@@ -1,15 +1,24 @@
+import { type CapabilityItem, isCapabilityItem } from '@hydrahost/plugin-sdk';
 import { z } from 'zod';
 
-import { type HydraosConfigEntry, labelEntry } from './hydraos-config.js';
+import { type GrantSetting, type HydraosConfigEntry, labelEntry } from './hydraos-config.js';
 
-const OVERLAY_VARIABLE = /^HYDRAOS_PLUGIN_(.+)_(ENABLED|SETTINGS)$/;
+const OVERLAY_VARIABLE = /^HYDRAOS_PLUGIN_(.+)_(ENABLED|SETTINGS|GRANTS)$/;
 
 const overlaySettingsSchema = z.record(z.unknown());
 
 export interface OverlayValue {
   enabled?: boolean;
   settings?: Record<string, unknown>;
+  grants?: CapabilityItem[];
+  // pieces of a GRANTS variable that are not <kind>:<value>; the grant table reports them at boot
+  invalidGrants?: string[];
   variables: string[];
+}
+
+export interface InvalidGrant {
+  variable: string;
+  piece: string;
 }
 
 export function overlayKey(id: string): string {
@@ -24,7 +33,12 @@ export function readOverlay(env: NodeJS.ProcessEnv): Map<string, OverlayValue> {
     if (key === undefined || raw === undefined || raw.trim() === '') continue;
     const value = overlay.get(key) ?? { variables: [] };
     if (match?.[2] === 'ENABLED') value.enabled = parseEnabled(name, raw);
-    else value.settings = parseSettings(name, raw);
+    else if (match?.[2] === 'SETTINGS') value.settings = parseSettings(name, raw);
+    else if (match?.[2] === 'GRANTS') {
+      const parsed = parseGrants(raw);
+      value.grants = parsed.grants;
+      if (parsed.invalid.length > 0) value.invalidGrants = parsed.invalid;
+    }
     value.variables.push(name);
     overlay.set(key, value);
   }
@@ -48,6 +62,21 @@ export function overlayEntry(
     // the package label names the variable that was set, so a settings-only overlay does not cite _ENABLED
     value.enabled === undefined ? settingsLabel : labelOf(`${prefix}_ENABLED`),
     settingsLabel,
+  );
+}
+
+export function overlayGrants(
+  id: string,
+  value: OverlayValue,
+  labelOf: (variable: string) => string = (variable) => variable,
+): GrantSetting[] {
+  const layer = labelOf(`HYDRAOS_PLUGIN_${overlayKey(id)}_GRANTS`);
+  return (value.grants ?? []).map((item) => ({ pluginId: id, item, layer }));
+}
+
+export function invalidOverlayGrants(overlay: ReadonlyMap<string, OverlayValue>): InvalidGrant[] {
+  return [...overlay].flatMap(([key, value]) =>
+    (value.invalidGrants ?? []).map((piece) => ({ variable: `HYDRAOS_PLUGIN_${key}_GRANTS`, piece })),
   );
 }
 
@@ -91,4 +120,15 @@ function parseSettings(name: string, raw: string): Record<string, unknown> {
     throw new Error(`${name} is not a JSON object: ${parsed.error.issues[0]?.message ?? 'invalid value'}`);
   }
   return parsed.data;
+}
+
+function parseGrants(raw: string): { grants: CapabilityItem[]; invalid: string[] } {
+  const pieces = raw
+    .split(',')
+    .map((piece) => piece.trim())
+    .filter((piece) => piece !== '');
+  return {
+    grants: pieces.filter(isCapabilityItem),
+    invalid: [...new Set(pieces.filter((piece) => !isCapabilityItem(piece)))],
+  };
 }

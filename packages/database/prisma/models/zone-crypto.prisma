@@ -31,12 +31,14 @@ model ZoneRegistrationToken {
 }
 
 model ZoneEnrollment {
-  id              String   @id @default(uuid())
-  zoneId          String   @unique // one current enrollment per zone
-  zonePub         Bytes // 32-byte X25519 public key
-  generation      Int      @default(1) // ++ on each re-enrollment; stamped onto DeviceSecret.keyGen to detect stale (re-keyed) secrets
-  enrolledAt      DateTime @default(now())
-  consumedTokenId String? // audit reference to the token that produced this enrollment
+  id                         String    @id @default(uuid())
+  zoneId                     String    @unique // one current enrollment per zone
+  zonePub                    Bytes // 32-byte X25519 public key
+  generation                 Int       @default(1) // ++ on each re-enrollment; stamped onto DeviceSecret.keyGen to detect stale (re-keyed) secrets
+  enrolledAt                 DateTime  @default(now())
+  consumedTokenId            String? // audit reference to the token that produced this enrollment
+  bridgeCryptoBlob           String? // classification: secret
+  bridgeCryptoBlobCapturedAt DateTime? // classification: internal
 
   zone Zone @relation(fields: [zoneId], references: [id], onDelete: Cascade)
 }

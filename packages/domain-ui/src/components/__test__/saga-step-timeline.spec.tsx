@@ -313,7 +313,9 @@ describe('SagaStepTimeline', () => {
   });
 
   it('defers only the newest run to the focus block', () => {
-    const result = { reason: { code: 'PXE-110', stage: 'chain', detail: 'The bridge heard the NIC and refused it.' } };
+    const result = {
+      reason: { code: 'PXE-110', stage: 'chain', detail: 'The zone controller heard the NIC and refused it.' },
+    };
     renderTimeline(
       [
         ...ran('wait_for_dhcp_offer', 0, 19, { status: 'failed', result }),

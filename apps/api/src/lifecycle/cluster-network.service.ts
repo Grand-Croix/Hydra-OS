@@ -24,7 +24,7 @@ interface ClusterNetworkTarget {
 }
 
 export interface ClusterNetworkAttachOutcome {
-  /** Why the provision must wait before it reaches the bridge; null once every fabric write has verified. */
+  /** Why the provision must wait before it reaches the zone controller; null once every fabric write has verified. */
   pendingReason: string | null;
 }
 
@@ -63,7 +63,7 @@ export class ClusterNetworkService {
     await this.detachEastWest(deploymentId, deviceId);
   }
 
-  // Fail-closed on a provider error or an ambiguous provider choice; a clusterable device with no SDN provider enabled (BOSS without the plugin) provisions without cluster networking.
+  // Fail-closed on a provider error, an ambiguous provider choice, or a clusterable device with no SDN provider enabled.
   private async attachSdn(deploymentId: string, deviceId: string): Promise<void> {
     const target = await this.resolveTarget(deploymentId, deviceId, {
       requireDeployment: true,
@@ -224,7 +224,15 @@ export class ClusterNetworkService {
   // no zone stores an sdn choice, so an attach with several enabled providers cannot pick one and fails.
   private attachProvider(deviceId: string, zoneId: string): ClusterNetworkProvider | null {
     const choice = this.contracts.choose(SDN_PROVIDER, null);
-    if (choice.status === 'off') return null;
+    // the job error reaches the customer, so it stays generic and the operator detail goes to the log
+    if (choice.status === 'off') {
+      this.logger.error(
+        `Device ${deviceId} is vpcCapable in VPC zone ${zoneId}, and no ${SDN_PROVIDER} provider is enabled. ` +
+          `Enable an SDN provider plugin (for example HYDRAOS_PLUGIN_NETRIS_ENABLED=true), or make the zone FLAT, ` +
+          `or set the server's vpcCapable to false.`,
+      );
+      throw new Error('VPC networking is not available for this server. Contact support.');
+    }
     if (choice.status === 'required') {
       throw new Error(
         `Device ${deviceId} is clusterable in zone ${zoneId}, and ${choice.candidates.length} SDN providers are ` +
@@ -251,7 +259,13 @@ export class ClusterNetworkService {
     });
     const stored = clusterDeployment?.cluster.provider ?? null;
     const choice = this.contracts.choose(SDN_PROVIDER, stored);
-    if (choice.status === 'off') return null;
+    if (choice.status === 'off') {
+      this.logger.warn(
+        `No ${SDN_PROVIDER} provider is enabled. Skipping the SDN detach of device ${deviceId} ` +
+          `(deployment ${deploymentId}) in a VPC zone. The wipe continues.`,
+      );
+      return null;
+    }
     if (choice.status === 'required') {
       this.logger.warn(
         `Multiple SDN providers registered (${choice.candidates.join(', ')}); ` +

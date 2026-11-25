@@ -10,7 +10,7 @@ import {
 import { APIError } from 'better-auth/api';
 import { describe, expect, it, vi } from 'vitest';
 import { createAuthClient } from '../index';
-import { buildDatabase, providerRow, type Tables } from './sso-fake-database';
+import { buildDatabase, PEPPER, providerRow, type Tables } from './sso-fake-database';
 
 const verificationValue = (data: Record<string, unknown>) => ({ value: JSON.stringify(data) });
 
@@ -25,6 +25,8 @@ const providerFixture = (overrides: Partial<SsoProvider> = {}): SsoProvider => (
   organizationId: 'org-1',
   enabled: true,
   required: false,
+  exactDomain: false,
+  defaultRoleId: null,
   domainVerificationToken: 'token-1',
   domainVerifiedAt: new Date(),
   domainSupersededAt: null,
@@ -108,9 +110,38 @@ describe('rejectUnavailableSsoSignIn', () => {
     await expect(rejectUnavailableSsoSignIn(prismaClient, { domain: 'eu.example.com' })).resolves.toBe('org-child');
   });
 
-  it('allows sign-in when no provider matches', async () => {
+  it('answers NOT_FOUND for a domain-routed sign-in when no provider matches', async () => {
     const prismaClient = buildPrisma({});
-    await expect(rejectUnavailableSsoSignIn(prismaClient, { email: 'user@unknown.com' })).resolves.toBeNull();
+    await expect(rejectUnavailableSsoSignIn(prismaClient, { email: 'user@unknown.com' })).rejects.toMatchObject({
+      status: 'NOT_FOUND',
+      body: { message: 'No SSO provider is configured for this email domain' },
+    });
+    await expect(rejectUnavailableSsoSignIn(prismaClient, { domain: 'unknown.com' })).rejects.toMatchObject({
+      status: 'NOT_FOUND',
+    });
+  });
+
+  it('answers NOT_FOUND for a subdomain email when the one provider on the parent domain is exact', async () => {
+    const findMany = vi.fn().mockResolvedValue([providerFixture({ exactDomain: true })]);
+    const prismaClient = buildPrisma({ findMany });
+    await expect(rejectUnavailableSsoSignIn(prismaClient, { email: 'user@corp.example.com' })).rejects.toMatchObject({
+      status: 'NOT_FOUND',
+    });
+  });
+
+  it('pins an exact provider for an email on the domain itself', async () => {
+    const findMany = vi.fn().mockResolvedValue([providerFixture({ exactDomain: true })]);
+    const prismaClient = buildPrisma({ findMany });
+    await expect(rejectUnavailableSsoSignIn(prismaClient, { email: 'user@example.com' })).resolves.toBe('org-1');
+  });
+
+  it('pins the subdomain provider when the parent provider is exact', async () => {
+    const parent = providerFixture({ providerId: 'org-parent', domain: 'example.com', exactDomain: true });
+    const child = providerFixture({ providerId: 'org-child', domain: 'eu.example.com' });
+    const prismaClient = buildPrisma({ findMany: vi.fn().mockResolvedValue([parent, child]) });
+    await expect(rejectUnavailableSsoSignIn(prismaClient, { email: 'user@eu.example.com' })).resolves.toBe(
+      'org-child',
+    );
   });
 
   it('allows sign-in without querying when the body carries no identifier', async () => {
@@ -355,6 +386,33 @@ describe('createAuthClient sso gate wiring', () => {
     );
     expect(response.status).toBe(403);
     expect(findMany).toHaveBeenCalled();
+  });
+
+  it('answers 404 through the http handler for a subdomain email of an exact provider and stores no sign-in state', async () => {
+    const signIn = async (provider: ReturnType<typeof providerRow>) => {
+      const tables: Tables = { user: [], account: [], session: [], verification: [], ssoProvider: [provider] };
+      const auth = createAuthClient({
+        prismaClient: buildDatabase(tables),
+        ssoSecretPepper: PEPPER,
+        relaxRateLimit: true,
+      });
+      const response = await auth.handler(
+        new Request('http://localhost:3000/api/v1/auth/sign-in/sso', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
+          body: JSON.stringify({ email: 'user@eu.acme.test', callbackURL: 'http://localhost:3000/' }),
+        }),
+      );
+      return { response, tables };
+    };
+
+    const exact = await signIn(providerRow({ exactDomain: true }));
+    expect(exact.response.status).toBe(404);
+    expect(exact.tables['verification']).toHaveLength(0);
+
+    const suffix = await signIn(providerRow());
+    expect(suffix.response.status).toBe(200);
+    expect(suffix.tables['verification']).toHaveLength(1);
   });
 
   it('rejects the sso callback through the http handler when the provider is disabled', async () => {

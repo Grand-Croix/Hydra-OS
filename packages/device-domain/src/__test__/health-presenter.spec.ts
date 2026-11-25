@@ -29,7 +29,7 @@ const row: HealthCheckRow = {
 };
 
 describe('snapshotChecks', () => {
-  it('renames the bridge snapshot fields to the hub check names', () => {
+  it('renames the zone controller snapshot fields to the hub check names', () => {
     expect(snapshotChecks(snapshot)).toEqual({
       primaryReachable: true,
       bmcIcmpReachable: false,

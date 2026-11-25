@@ -1,7 +1,7 @@
 import type { PluginStatus } from '@repo/api-client';
 import { Box, Text } from 'ink';
 import React from 'react';
-import { contractColumns, layerChain, notBoundLines, pluginColumns } from '../../core/plugins/columns.js';
+import { contractColumns, grantColumns, layerChain, notBoundLines, pluginColumns } from '../../core/plugins/columns.js';
 import { StaticTable } from './static-table.js';
 
 const LABEL_WIDTH = 16;
@@ -13,6 +13,8 @@ function headerLine(label: string, value: string): string {
 export function PluginStatusView({ status, hubUrl }: { status: PluginStatus; hubUrl: string }) {
   const enabled = status.plugins.filter((row) => row.enabled).length;
   const notBound = notBoundLines(status.bindings);
+  // a hub before 1.7.0 serves the route without grants
+  const grants = (status.grants ?? []).filter((row) => row.declared.length > 0 || row.granted.length > 0);
 
   return (
     <Box flexDirection="column">
@@ -25,6 +27,11 @@ export function PluginStatusView({ status, hubUrl }: { status: PluginStatus; hub
       {status.bindings.length > 0 && (
         <Box marginTop={1}>
           <StaticTable columns={contractColumns(status.configLayers)} rows={status.bindings} />
+        </Box>
+      )}
+      {grants.length > 0 && (
+        <Box marginTop={1}>
+          <StaticTable columns={grantColumns(status.configLayers)} rows={grants} />
         </Box>
       )}
       {notBound.length > 0 && (

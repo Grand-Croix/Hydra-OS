@@ -1,3 +1,4 @@
+import { zoneCryptoBootstrapLockRedisKey, zoneCryptoCacheRedisKey } from '@repo/hub-zctrl-protocol';
 import { z } from 'zod';
 
 import { BootTrailSchema } from '../contract';
@@ -9,8 +10,8 @@ const zoneKey = (zoneId: string, key: string): string => `${zoneId}:${key}`;
 export const leaderKey = (zoneId: string): string => zoneKey(zoneId, 'bridge:leader');
 export const instanceScanPattern = (zoneId: string): string => zoneKey(zoneId, 'bridge:instance:*');
 export const vrrpScanPattern = (zoneId: string): string => zoneKey(zoneId, 'prefix:*:config:vrrp');
-export const zoneCryptoKey = (zoneId: string): string => zoneKey(zoneId, 'zone_crypto');
-export const bootstrapLockKey = (zoneId: string): string => zoneKey(zoneId, 'lock:zone_crypto:bootstrap_lock');
+export const zoneCryptoKey = zoneCryptoCacheRedisKey;
+export const bootstrapLockKey = zoneCryptoBootstrapLockRedisKey;
 export const workDispatchPattern = (zoneId: string): string => zoneKey(zoneId, 'work:dispatch:*');
 export const workProgressPattern = (zoneId: string): string => zoneKey(zoneId, 'work:progress:*');
 
@@ -52,7 +53,7 @@ export function prefixIdFromVrrpKey(key: string): string | null {
 
 /** The bridge presence record is a python-parity hash: booleans are the strings 'True'/'False' and
  *  timestamps are float SECONDS, so a lowercase compare or a millisecond read is silently wrong. */
-export const BridgePresenceHashSchema = z.object({
+export const ZoneControllerPresenceHashSchema = z.object({
   instance_id: z.string().min(1),
   is_leader: z.string().optional(),
   brokkr_worker_version: z.string().optional(),
@@ -61,7 +62,7 @@ export const BridgePresenceHashSchema = z.object({
   interfaces_json: z.string().optional(),
   active_plugins_json: z.string().optional(),
 });
-export type BridgePresenceHash = z.infer<typeof BridgePresenceHashSchema>;
+export type ZoneControllerPresenceHash = z.infer<typeof ZoneControllerPresenceHashSchema>;
 
 export const isLeaderFlag = (raw: string | undefined): boolean | null => {
   if (raw === 'True') return true;

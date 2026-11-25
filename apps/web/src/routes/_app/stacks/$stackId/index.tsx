@@ -1,20 +1,13 @@
 import { Badge } from '@repo/ui/components/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
+import { SummaryRow } from '@repo/ui/components/detail-section';
+import { FactGrid } from '@repo/ui/components/fact-grid';
 import { createFileRoute } from '@tanstack/react-router';
 import { tsr } from '~/lib/api';
 
 export const Route = createFileRoute('/_app/stacks/$stackId/')({
   component: StackOverview,
 });
-
-function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div className="flex justify-between gap-4 py-1 text-sm">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="text-right font-medium break-all">{value}</span>
-    </div>
-  );
-}
 
 function StackOverview() {
   const { stackId } = Route.useParams();
@@ -29,18 +22,20 @@ function StackOverview() {
   const provisioning = provQ.data?.status === 200 ? provQ.data.body.entries : [];
 
   return (
-    <div className="grid gap-6 md:grid-cols-2">
+    <FactGrid>
       <Card>
         <CardHeader>
           <CardTitle>Identity</CardTitle>
         </CardHeader>
         <CardContent>
-          <InfoRow label="UID" value={<code className="text-xs">{graph?.id ?? stackId}</code>} />
-          <InfoRow label="Phase" value={graph?.phase ?? '—'} />
-          <InfoRow label="Converged" value={graph?.converged ? 'yes' : 'no'} />
-          <InfoRow label="Image" value={graph?.image ?? '—'} />
-          <InfoRow label="Roles" value={graph?.roleOrder?.length ?? 0} />
-          <InfoRow label="Hosts" value={graph?.hosts?.length ?? 0} />
+          <SummaryRow label="UID">
+            <code className="text-xs">{graph?.id ?? stackId}</code>
+          </SummaryRow>
+          <SummaryRow label="Phase">{graph?.phase}</SummaryRow>
+          <SummaryRow label="Converged">{graph?.converged ? 'yes' : 'no'}</SummaryRow>
+          <SummaryRow label="Image">{graph?.image && <span className="break-all">{graph.image}</span>}</SummaryRow>
+          <SummaryRow label="Roles">{graph?.roleOrder?.length ?? 0}</SummaryRow>
+          <SummaryRow label="Hosts">{graph?.hosts?.length ?? 0}</SummaryRow>
         </CardContent>
       </Card>
 
@@ -65,6 +60,6 @@ function StackOverview() {
           )}
         </CardContent>
       </Card>
-    </div>
+    </FactGrid>
   );
 }

@@ -1,5 +1,6 @@
 import { BgpSessionStatusBadge } from '@repo/domain-ui/components/bgp-badges';
 import { SummaryRow } from '@repo/ui/components/detail-section';
+import { FactGrid } from '@repo/ui/components/fact-grid';
 import { createFileRoute, getRouteApi } from '@tanstack/react-router';
 import { ArrowDownToLine, ArrowUpFromLine, ShieldCheck } from 'lucide-react';
 import { entityIcon } from '~/components/entity-chip';
@@ -19,7 +20,7 @@ function BgpSessionOverview() {
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 sm:grid-cols-2">
+      <FactGrid>
         <FactCard icon={SessionIcon} title="Session" description="Peering identity and the device that runs it.">
           <SummaryRow label="Name">{session.name}</SummaryRow>
           <SummaryRow label="Status">
@@ -51,8 +52,8 @@ function BgpSessionOverview() {
             <CircuitChip summary={session.circuit} />
           </SummaryRow>
         </FactCard>
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2">
+      </FactGrid>
+      <FactGrid>
         <FactCard
           icon={ArrowUpFromLine}
           title="Local side"
@@ -73,7 +74,7 @@ function BgpSessionOverview() {
             <AddressChip summary={session.remoteAddress} />
           </SummaryRow>
         </FactCard>
-      </div>
+      </FactGrid>
     </div>
   );
 }

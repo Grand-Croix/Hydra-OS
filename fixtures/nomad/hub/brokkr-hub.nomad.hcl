@@ -5,7 +5,7 @@
 variable "image" {
   type        = string
   default     = "hydrahost/hydra-os-hub:latest"
-  description = "Hub container image (BROKKR_APP_IMAGE in the Compose contract)."
+  description = "Hub container image (HYDRAOS_HUB_IMAGE in the Compose contract)."
 }
 
 variable "registry_auth_username" {
@@ -71,6 +71,12 @@ variable "service_tags" {
   description = "Extra tags on the hub service - e.g. your ingress/router registration tags."
 }
 
+variable "node_constraint" {
+  type        = string
+  default     = ""
+  description = "Optional node name pinning the hub to one client (empty = any node)."
+}
+
 variable "cpu" {
   type    = number
   default = 1000
@@ -86,6 +92,14 @@ job "brokkr-hub" {
   namespace   = var.namespace
   node_pool   = var.node_pool
   type        = "service"
+
+  dynamic "constraint" {
+    for_each = var.node_constraint == "" ? [] : [var.node_constraint]
+    content {
+      attribute = "${node.unique.name}"
+      value     = constraint.value
+    }
+  }
 
   meta {
     env_var_path            = var.env_var_path
@@ -178,9 +192,9 @@ job "brokkr-hub" {
         }
 
         env {
-          POSTGRES_USER     = "thor"
+          POSTGRES_USER     = "hydraos"
           POSTGRES_PASSWORD = "password"
-          POSTGRES_DB       = "thor"
+          POSTGRES_DB       = "hydraos"
           PGDATA            = "/alloc/data/pgdata"
         }
 
@@ -229,7 +243,7 @@ job "brokkr-hub" {
         config {
           image   = "postgres:16-alpine"
           command = "sh"
-          args    = ["-c", "until pg_isready -h 127.0.0.1 -U thor -d thor; do sleep 2; done; until nc -z 127.0.0.1 6379; do sleep 2; done"]
+          args    = ["-c", "until pg_isready -h 127.0.0.1 -U hydraos -d hydraos; do sleep 2; done; until nc -z 127.0.0.1 6379; do sleep 2; done"]
         }
 
         resources {

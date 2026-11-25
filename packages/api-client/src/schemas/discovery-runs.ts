@@ -36,7 +36,10 @@ export const DiscoveryRunSchema = z.object({
   status: DiscoveryRunStatusSchema,
   jobId: z.string().describe('Job ID that carried the discovery pass'),
   handlerVersion: z.string().describe('Hub build identifier that processed the run'),
-  bridgeCollectorVersion: z.string().nullable().describe('Collector version reported by the bridge, when it sent one'),
+  bridgeCollectorVersion: z
+    .string()
+    .nullable()
+    .describe('Collector version reported by the zone controller, when it sent one'),
   collectorsExpected: z.number().nullable().describe('Collector count the envelope announced'),
   collectorsReceived: z.number().nullable().describe('Collector payload count actually drained'),
   collectorsApplied: z.array(z.string()).describe('Collectors whose mutations were committed'),

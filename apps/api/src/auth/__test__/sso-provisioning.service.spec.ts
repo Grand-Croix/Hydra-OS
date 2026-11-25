@@ -1,6 +1,10 @@
 import { NotFoundException } from '@nestjs/common';
 import { OrganizationMembershipRole, type Prisma } from '@repo/database';
+import { createSsoProvisionUserAdapter } from '@repo/sso';
 import { describe, expect, it, vi } from 'vitest';
+import type { SsoProvisioningRule } from '../../organizations/sso/organization-sso.repository';
+import { storedConfigForwardsClaim } from '../../organizations/sso/organization-sso-provider.writer';
+import { type SsoDemotionRule } from '../../organizations/sso/sso-role-mapping.repository';
 import { SsoProvisioningService, type SsoProvisionUserData } from '../sso-provisioning.service';
 
 const DATA: SsoProvisionUserData = {
@@ -30,10 +34,15 @@ function build(
     claimWins?: boolean;
     defaultRole?: { id: string } | null;
     user?: { firstName: string | null; lastName: string | null } | null;
-    roleSyncConfig?: { claimName: string | null; mappings: { externalValue: string; internalRoleId: string }[] } | null;
+    roleSyncConfig?: {
+      claimName: string | null;
+      mappings: { externalValue: string; internalRoleId: string }[];
+      demotion?: SsoDemotionRule | null;
+    } | null;
     roles?: Record<string, RoleFixture | 'not-found'>;
     txMemberEmail?: string;
     bannedUser?: boolean;
+    provisioningRule?: SsoProvisioningRule | null;
   } = {},
 ) {
   const tx = {
@@ -115,10 +124,19 @@ function build(
   const eventBus = { emit: vi.fn(), on: vi.fn(() => () => {}), off: vi.fn() };
   const logger = { debug: vi.fn(), log: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const roleMappings = {
-    findRoleSyncConfig: vi.fn().mockResolvedValue(opts.roleSyncConfig ?? { claimName: null, mappings: [] }),
+    findRoleSyncConfig: vi
+      .fn()
+      .mockResolvedValue({ demotion: null, ...(opts.roleSyncConfig ?? { claimName: null, mappings: [] }) }),
   };
   const ssoProviders = {
     recordRoleSyncDiagnostic: vi.fn().mockResolvedValue(undefined),
+    findProvisioningRule: vi
+      .fn()
+      .mockResolvedValue(
+        opts.provisioningRule === undefined
+          ? { domain: 'example.com', exactDomain: false, defaultRoleId: null }
+          : opts.provisioningRule,
+      ),
   };
   const eventLog = {
     recordInTransaction: vi.fn().mockResolvedValue(undefined),
@@ -289,9 +307,46 @@ describe('SsoProvisioningService.provision', () => {
   });
 
   it('skips the domain-default path when the email domain does not match the provider domain', async () => {
-    const { service, memberships, eventBus } = build({ invitation: null });
+    const { service, memberships, eventBus, ssoProviders } = build({
+      invitation: null,
+      provisioningRule: { domain: 'other.example', exactDomain: false, defaultRoleId: null },
+    });
+
+    await service.provision(DATA);
+
+    expect(ssoProviders.findProvisioningRule).toHaveBeenCalledWith('sso-org-1');
+    expect(memberships.requireSystemRoleId).not.toHaveBeenCalled();
+    expect(memberships.create).not.toHaveBeenCalled();
+    expect(eventBus.emit).not.toHaveBeenCalled();
+  });
+
+  it('reads the domain rule from the provider row, not from the sign-in payload', async () => {
+    const { service, memberships } = build({ invitation: null });
 
     await service.provision({ ...DATA, domain: 'other.example' });
+
+    expect(memberships.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips the domain-default path for a subdomain email when the provider is exact', async () => {
+    const exact = build({
+      invitation: null,
+      provisioningRule: { domain: 'example.com', exactDomain: true, defaultRoleId: null },
+    });
+    await exact.service.provision({ ...DATA, email: 'new.user@eu.example.com' });
+    expect(exact.memberships.requireSystemRoleId).not.toHaveBeenCalled();
+    expect(exact.memberships.create).not.toHaveBeenCalled();
+    expect(exact.eventBus.emit).not.toHaveBeenCalled();
+
+    const suffix = build({ invitation: null });
+    await suffix.service.provision({ ...DATA, email: 'new.user@eu.example.com' });
+    expect(suffix.memberships.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips the domain-default path when the provider row is gone', async () => {
+    const { service, memberships, eventBus } = build({ invitation: null, provisioningRule: null });
+
+    await service.provision(DATA);
 
     expect(memberships.requireSystemRoleId).not.toHaveBeenCalled();
     expect(memberships.create).not.toHaveBeenCalled();
@@ -516,6 +571,38 @@ describe('SsoProvisioningService.provision role-claim resolution', () => {
     await service.provision({ ...DATA, claims: { roles: ['Admin'] } });
 
     expect(memberships.updateAssignedRole).not.toHaveBeenCalled();
+  });
+
+  const syncFor = (email: string, exactDomain: boolean) => {
+    const built = build({
+      member: { id: 'member-1', assignedRoleId: 'role-set-by-hand' },
+      roleSyncConfig: { claimName: 'roles', mappings: [{ externalValue: 'Admin', internalRoleId: 'role-admin' }] },
+      roles: { 'role-admin': { permissionCount: 2 } },
+      provisioningRule: { domain: 'example.com', exactDomain, defaultRoleId: null },
+    });
+    return { ...built, signIn: () => built.service.provision({ ...DATA, email, claims: { roles: ['Admin'] } }) };
+  };
+
+  it('keeps the role set by hand for a linked subdomain member when the provider is exact', async () => {
+    const { signIn, memberships, eventLog, ownerLockOrgs } = syncFor('member@eu.example.com', true);
+
+    await signIn();
+
+    expect(memberships.updateAssignedRole).not.toHaveBeenCalled();
+    expect(eventLog.recordInTransaction).not.toHaveBeenCalled();
+    expect(ownerLockOrgs).toEqual([]);
+  });
+
+  it.each([
+    ['a member on the exact domain when the provider is exact', 'member@example.com', true],
+    ['a subdomain member when the provider matches subdomains', 'member@eu.example.com', false],
+    ['a member whose email is off the provider domain when the provider matches subdomains', 'member@elsewhere.test', false],
+  ])('still re-syncs %s', async (_label, email, exactDomain) => {
+    const { signIn, memberships, tx } = syncFor(email, exactDomain);
+
+    await signIn();
+
+    expect(memberships.updateAssignedRole).toHaveBeenCalledWith('member-1', 'role-admin', tx);
   });
 
   it('re-reads the member inside the lock and refuses to overwrite an owner grant that landed between the outer read and the lock', async () => {
@@ -1024,5 +1111,500 @@ describe('SsoProvisioningService role-sync event log', () => {
       'event log unavailable',
     );
     expect(memberships.updateAssignedRole).toHaveBeenCalledWith('member-1', 'role-admin', expect.anything());
+  });
+});
+
+describe('SsoProvisioningService.provision default role', () => {
+  const withDefaultRole = { domain: 'example.com', exactDomain: false, defaultRoleId: 'role-default' };
+
+  it('creates the membership with the default role of the provider when no invitation and no mapped role apply', async () => {
+    const { service, memberships, eventLog, eventBus, rbac, tx } = build({
+      invitation: null,
+      provisioningRule: withDefaultRole,
+      txMemberEmail: NORMALIZED_EMAIL,
+    });
+
+    await service.provision(DATA);
+
+    expect(rbac.getRoleById).toHaveBeenCalledWith('role-default', 'org-1', tx);
+    expect(memberships.create).toHaveBeenCalledTimes(1);
+    expect(memberships.create).toHaveBeenCalledWith(
+      'org-1',
+      'user-1',
+      OrganizationMembershipRole.Member,
+      'role-default',
+      tx,
+    );
+    expect(eventLog.recordInTransaction).toHaveBeenCalledTimes(1);
+    expect(eventLog.recordInTransaction).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        actionKey: 'member.role-changed',
+        metadata: {
+          userId: 'user-1',
+          assignedRoleId: 'role-default',
+          ssoProviderId: 'sso-org-1',
+          initialGrant: true,
+          ssoDefaultRole: true,
+        },
+      }),
+    );
+    expect(eventBus.emit).toHaveBeenCalledWith('member.added', expectedEvent);
+  });
+
+  it('prefers a mapped role over the default role', async () => {
+    const { service, memberships, eventLog, tx } = build({
+      invitation: null,
+      provisioningRule: withDefaultRole,
+      roleSyncConfig: { claimName: 'roles', mappings: [{ externalValue: 'Admin', internalRoleId: 'role-admin' }] },
+      roles: { 'role-admin': { permissionCount: 5 } },
+    });
+
+    await service.provision({ ...DATA, claims: { roles: ['Admin'] } });
+
+    expect(memberships.create).toHaveBeenCalledWith('org-1', 'user-1', OrganizationMembershipRole.Member, 'role-admin', tx);
+    expect(eventLog.recordInTransaction).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({
+        metadata: { userId: 'user-1', assignedRoleId: 'role-admin', ssoProviderId: 'sso-org-1', initialGrant: true },
+      }),
+    );
+  });
+
+  it('keeps the role of the invitation when the provider has a default role', async () => {
+    const { service, memberships, eventLog, tx } = build({
+      invitation: { id: 'inv-1', assignedRoleId: 'role-custom' },
+      provisioningRule: withDefaultRole,
+    });
+
+    await service.provision(DATA);
+
+    expect(memberships.create).toHaveBeenCalledWith('org-1', 'user-1', OrganizationMembershipRole.Member, 'role-custom', tx);
+    expect(eventLog.recordInTransaction).not.toHaveBeenCalled();
+  });
+
+  it('uses the system Member role and records no role event when the provider has no default role', async () => {
+    const { service, memberships, eventLog, rbac, tx } = build({
+      invitation: null,
+      provisioningRule: { domain: 'example.com', exactDomain: false, defaultRoleId: null },
+    });
+
+    await service.provision(DATA);
+
+    expect(memberships.create).toHaveBeenCalledWith('org-1', 'user-1', OrganizationMembershipRole.Member, 'role-member', tx);
+    expect(rbac.getRoleById).not.toHaveBeenCalled();
+    expect(eventLog.recordInTransaction).not.toHaveBeenCalled();
+  });
+
+  it('creates no membership and warns when the default role is not in the catalog', async () => {
+    const { service, memberships, eventBus, eventLog, logger } = build({
+      invitation: null,
+      provisioningRule: withDefaultRole,
+      roles: { 'role-default': 'not-found' },
+    });
+
+    await expect(service.provision(DATA)).resolves.toBeUndefined();
+
+    expect(memberships.create).not.toHaveBeenCalled();
+    expect(eventLog.recordInTransaction).not.toHaveBeenCalled();
+    expect(eventBus.emit).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'SSO default role=role-default of provider=sso-org-1 is unavailable in org=org-1; no auto-join',
+    );
+  });
+
+  it('creates no membership and warns when the default role is owner-capable', async () => {
+    const { service, memberships, eventBus, eventLog, logger } = build({
+      invitation: null,
+      provisioningRule: withDefaultRole,
+      roles: { 'role-default': { isOwnerCapable: true } },
+    });
+
+    await expect(service.provision(DATA)).resolves.toBeUndefined();
+
+    expect(memberships.create).not.toHaveBeenCalled();
+    expect(eventLog.recordInTransaction).not.toHaveBeenCalled();
+    expect(eventBus.emit).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'SSO default role=role-default of provider=sso-org-1 is owner-capable; no auto-join',
+    );
+  });
+
+  it('rethrows an unexpected error from the default role read', async () => {
+    const { service, memberships, rbac } = build({ invitation: null, provisioningRule: withDefaultRole });
+    rbac.getRoleById.mockRejectedValue(new Error('db unavailable'));
+
+    await expect(service.provision(DATA)).rejects.toThrow('db unavailable');
+    expect(memberships.create).not.toHaveBeenCalled();
+  });
+
+  it('applies the default role that the provider holds under the owner lock, not the one read before the lock', async () => {
+    const { service, memberships, ssoProviders, tx } = build({ invitation: null, provisioningRule: withDefaultRole });
+    ssoProviders.findProvisioningRule.mockImplementation((_providerId: string, txArg?: Prisma.TransactionClient) =>
+      Promise.resolve(txArg ? { ...withDefaultRole, defaultRoleId: 'role-changed' } : withDefaultRole),
+    );
+
+    await service.provision(DATA);
+
+    expect(memberships.create).toHaveBeenCalledTimes(1);
+    expect(memberships.create).toHaveBeenCalledWith(
+      'org-1',
+      'user-1',
+      OrganizationMembershipRole.Member,
+      'role-changed',
+      tx,
+    );
+    expect(ssoProviders.findProvisioningRule).toHaveBeenCalledWith('sso-org-1', tx);
+  });
+
+  it.each([
+    ['is gone', null],
+    ['no longer matches the email domain', { domain: 'other.example', exactDomain: false, defaultRoleId: null }],
+  ])('creates no membership when the provider rule %s under the owner lock', async (_case, lockedRule) => {
+    const { service, memberships, eventBus, eventLog, ssoProviders, logger, ownerLockOrgs } = build({
+      invitation: null,
+    });
+    ssoProviders.findProvisioningRule.mockImplementation((_providerId: string, txArg?: Prisma.TransactionClient) =>
+      Promise.resolve(txArg ? lockedRule : { domain: 'example.com', exactDomain: false, defaultRoleId: null }),
+    );
+
+    await service.provision(DATA);
+
+    expect(ownerLockOrgs).toEqual(['org-1']);
+    expect(memberships.create).not.toHaveBeenCalled();
+    expect(eventLog.recordInTransaction).not.toHaveBeenCalled();
+    expect(eventBus.emit).not.toHaveBeenCalled();
+    expect(logger.debug).toHaveBeenCalledWith(
+      'SSO provider rule changed before the lock user=user-1 org=org-1; no auto-join',
+    );
+  });
+
+  it('does not move a member that exists to the default role', async () => {
+    const { service, memberships, eventLog } = build({
+      member: { id: 'member-1', assignedRoleId: 'role-member' },
+      provisioningRule: withDefaultRole,
+    });
+
+    await service.provision(DATA);
+
+    expect(memberships.updateAssignedRole).not.toHaveBeenCalled();
+    expect(memberships.create).not.toHaveBeenCalled();
+    expect(eventLog.recordInTransaction).not.toHaveBeenCalled();
+  });
+});
+
+describe('SsoProvisioningService demotion on a missing claim', () => {
+  const SUPPORT_MAPPING = [{ externalValue: 'support', internalRoleId: 'role-support' }];
+  const DEMOTION: SsoDemotionRule = { defaultRoleId: 'role-basic', claimForwarded: true };
+
+  function buildDemotion(
+    overrides: {
+      assignedRoleId?: string;
+      mappings?: { externalValue: string; internalRoleId: string }[];
+      demotion?: SsoDemotionRule | null;
+      roles?: Record<string, RoleFixture | 'not-found'>;
+      provisioningRule?: SsoProvisioningRule;
+    } = {},
+  ) {
+    return build({
+      provisioningRule: overrides.provisioningRule,
+      member: { id: 'm-1', assignedRoleId: overrides.assignedRoleId ?? 'role-support' },
+      roleSyncConfig: {
+        claimName: 'roles',
+        mappings: overrides.mappings ?? SUPPORT_MAPPING,
+        demotion: overrides.demotion === undefined ? DEMOTION : overrides.demotion,
+      },
+      roles: overrides.roles ?? { 'role-support': {}, 'role-basic': {} },
+    });
+  }
+
+  it('moves the member to the default role when the claim is absent', async () => {
+    const { service, memberships, eventLog, tx } = buildDemotion();
+
+    await service.provision({ ...DATA, claims: {} });
+
+    expect(memberships.updateAssignedRole).toHaveBeenCalledExactlyOnceWith('m-1', 'role-basic', tx);
+    expect(eventLog.recordInTransaction).toHaveBeenCalledExactlyOnceWith(
+      tx,
+      expect.objectContaining({
+        actionKey: 'member.role-changed',
+        metadata: {
+          userId: 'user-1',
+          assignedRoleId: 'role-basic',
+          ssoProviderId: 'sso-org-1',
+          demotedOnMissingClaim: true,
+        },
+      }),
+    );
+  });
+
+  it('moves the member to the default role when the claim holds no mapped value', async () => {
+    const { service, memberships, eventLog, tx } = buildDemotion();
+
+    await service.provision({ ...DATA, claims: { roles: ['other'] } });
+
+    expect(memberships.updateAssignedRole).toHaveBeenCalledExactlyOnceWith('m-1', 'role-basic', tx);
+    expect(eventLog.recordInTransaction).toHaveBeenCalledExactlyOnceWith(
+      tx,
+      expect.objectContaining({ metadata: expect.objectContaining({ demotedOnMissingClaim: true }) }),
+    );
+  });
+
+  it('never demotes an owner-capable member', async () => {
+    const { service, memberships, eventLog } = buildDemotion({
+      roles: { 'role-support': { isOwnerCapable: true }, 'role-basic': {} },
+    });
+
+    await expect(service.provision({ ...DATA, claims: {} })).resolves.toBeUndefined();
+
+    expect(memberships.updateAssignedRole).not.toHaveBeenCalled();
+    expect(eventLog.recordInTransaction).not.toHaveBeenCalled();
+  });
+
+  it('leaves the member as is with the option off', async () => {
+    const { service, memberships, ownerLockOrgs } = buildDemotion({ demotion: null });
+
+    await service.provision({ ...DATA, claims: {} });
+
+    expect(ownerLockOrgs).toEqual([]);
+    expect(memberships.updateAssignedRole).not.toHaveBeenCalled();
+  });
+
+  it('is a no-op for a member on the default role', async () => {
+    const { service, memberships, eventLog } = buildDemotion({ assignedRoleId: 'role-basic' });
+
+    await service.provision({ ...DATA, claims: {} });
+
+    expect(memberships.updateAssignedRole).not.toHaveBeenCalled();
+    expect(eventLog.recordInTransaction).not.toHaveBeenCalled();
+  });
+
+  it('is a no-op for a member on the default role when the stored config does not forward the claim', async () => {
+    const { service, memberships, eventLog } = buildDemotion({
+      assignedRoleId: 'role-basic',
+      demotion: { defaultRoleId: 'role-basic', claimForwarded: false },
+    });
+
+    await expect(service.provision({ ...DATA, claims: {} })).resolves.toBeUndefined();
+
+    expect(memberships.updateAssignedRole).not.toHaveBeenCalled();
+    expect(eventLog.recordInTransaction).not.toHaveBeenCalled();
+  });
+
+  it('throws and changes no role when the stored config does not forward the claim', async () => {
+    const { service, memberships } = buildDemotion({
+      demotion: { defaultRoleId: 'role-basic', claimForwarded: false },
+    });
+
+    await expect(service.provision({ ...DATA, claims: {} })).rejects.toThrow(
+      'SSO demotion cannot run for user=user-1 org=org-1: the stored config of provider=sso-org-1 does not forward the roles claim',
+    );
+
+    expect(memberships.updateAssignedRole).not.toHaveBeenCalled();
+  });
+
+  it('does not refuse an owner-capable member when the stored config does not forward the claim', async () => {
+    const { service, memberships, eventLog } = buildDemotion({
+      demotion: { defaultRoleId: 'role-basic', claimForwarded: false },
+      roles: { 'role-support': { isOwnerCapable: true }, 'role-basic': {} },
+    });
+
+    await expect(service.provision({ ...DATA, claims: {} })).resolves.toBeUndefined();
+
+    expect(memberships.updateAssignedRole).not.toHaveBeenCalled();
+    expect(eventLog.recordInTransaction).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      label: 'missing',
+      demotion: { defaultRoleId: null, claimForwarded: true },
+      roles: { 'role-support': {} },
+      message: 'SSO demotion cannot run for user=user-1 org=org-1: provider=sso-org-1 has no default role',
+    },
+    {
+      label: 'unavailable',
+      demotion: DEMOTION,
+      roles: { 'role-support': {}, 'role-basic': 'not-found' as const },
+      message: 'SSO demotion cannot run for user=user-1 org=org-1: the default role=role-basic of provider=sso-org-1 is unavailable',
+    },
+    {
+      label: 'owner-capable',
+      demotion: DEMOTION,
+      roles: { 'role-support': {}, 'role-basic': { isOwnerCapable: true } },
+      message: 'SSO demotion cannot run for user=user-1 org=org-1: the default role=role-basic of provider=sso-org-1 is owner-capable',
+    },
+  ])('throws and changes no role when the default role is $label', async ({ demotion, roles, message }) => {
+    const { service, memberships, eventLog } = buildDemotion({ demotion, roles });
+
+    await expect(service.provision({ ...DATA, claims: {} })).rejects.toThrow(message);
+
+    expect(memberships.updateAssignedRole).not.toHaveBeenCalled();
+    expect(eventLog.recordInTransaction).not.toHaveBeenCalled();
+  });
+
+  it('does not demote when the provider has no mapping', async () => {
+    const { service, memberships, ownerLockOrgs } = buildDemotion({ mappings: [] });
+
+    await service.provision({ ...DATA, claims: {} });
+
+    expect(ownerLockOrgs).toEqual([]);
+    expect(memberships.updateAssignedRole).not.toHaveBeenCalled();
+  });
+
+  it('applies the mapped role, not the default role, when a claim value maps', async () => {
+    const { service, memberships, eventLog, tx } = buildDemotion({ assignedRoleId: 'role-basic' });
+
+    await service.provision({ ...DATA, claims: { roles: ['support'] } });
+
+    expect(memberships.updateAssignedRole).toHaveBeenCalledExactlyOnceWith('m-1', 'role-support', tx);
+    expect(eventLog.recordInTransaction).toHaveBeenCalledExactlyOnceWith(
+      tx,
+      expect.objectContaining({
+        metadata: { userId: 'user-1', assignedRoleId: 'role-support', ssoProviderId: 'sso-org-1' },
+      }),
+    );
+  });
+
+  it('demotes when the one mapped role is not in the catalog', async () => {
+    const { service, memberships, tx } = buildDemotion({
+      assignedRoleId: 'role-other',
+      roles: { 'role-support': 'not-found', 'role-basic': {}, 'role-other': {} },
+    });
+
+    await service.provision({ ...DATA, claims: { roles: ['support'] } });
+
+    expect(memberships.updateAssignedRole).toHaveBeenCalledExactlyOnceWith('m-1', 'role-basic', tx);
+  });
+
+  it('throws when the mapped role is not in the catalog and the stored config does not forward the claim', async () => {
+    const { service, memberships } = buildDemotion({
+      assignedRoleId: 'role-other',
+      demotion: { defaultRoleId: 'role-basic', claimForwarded: false },
+      roles: { 'role-support': 'not-found', 'role-basic': {}, 'role-other': {} },
+    });
+
+    await expect(service.provision({ ...DATA, claims: { roles: ['support'] } })).rejects.toThrow(
+      'does not forward the roles claim',
+    );
+
+    expect(memberships.updateAssignedRole).not.toHaveBeenCalled();
+  });
+
+  it('does not demote the member when a save turned demotion off before the lock was held', async () => {
+    const { service, memberships, roleMappings, ownerLockOrgs, tx } = buildDemotion();
+    const config = { claimName: 'roles', mappings: SUPPORT_MAPPING, demotion: DEMOTION };
+    roleMappings.findRoleSyncConfig.mockImplementation((_providerId: string, txArg?: Prisma.TransactionClient) =>
+      Promise.resolve(txArg ? { ...config, demotion: null } : config),
+    );
+
+    await expect(service.provision({ ...DATA, claims: {} })).resolves.toBeUndefined();
+
+    expect(ownerLockOrgs).toEqual(['org-1']);
+    expect(roleMappings.findRoleSyncConfig).toHaveBeenCalledWith('sso-org-1', tx);
+    expect(memberships.updateAssignedRole).not.toHaveBeenCalled();
+  });
+
+  describe('for an exact provider and a member on a subdomain', () => {
+    const EXACT_RULE = { domain: 'example.com', exactDomain: true, defaultRoleId: 'role-basic' };
+    const SUBDOMAIN_MEMBER = { ...DATA, email: 'new.user@eu.example.com', claims: {} };
+
+    it('does not demote the member and does not refuse the sign-in when the claim is absent', async () => {
+      const { service, memberships, ownerLockOrgs } = buildDemotion({ provisioningRule: EXACT_RULE });
+
+      await expect(service.provision(SUBDOMAIN_MEMBER)).resolves.toBeUndefined();
+
+      expect(ownerLockOrgs).toEqual([]);
+      expect(memberships.updateAssignedRole).not.toHaveBeenCalled();
+    });
+
+    it('does not refuse the sign-in when the stored config does not forward the claim', async () => {
+      const { service, memberships } = buildDemotion({
+        provisioningRule: EXACT_RULE,
+        demotion: { defaultRoleId: 'role-basic', claimForwarded: false },
+      });
+
+      await expect(service.provision(SUBDOMAIN_MEMBER)).resolves.toBeUndefined();
+
+      expect(memberships.updateAssignedRole).not.toHaveBeenCalled();
+    });
+
+    it('does not demote the member when a save made the provider exact before the lock was held', async () => {
+      const { service, memberships, ssoProviders, ownerLockOrgs, tx } = buildDemotion();
+      ssoProviders.findProvisioningRule.mockImplementation((_providerId: string, txArg?: Prisma.TransactionClient) =>
+        Promise.resolve(txArg ? EXACT_RULE : { ...EXACT_RULE, exactDomain: false }),
+      );
+
+      await expect(service.provision(SUBDOMAIN_MEMBER)).resolves.toBeUndefined();
+
+      expect(ownerLockOrgs).toEqual(['org-1']);
+      expect(ssoProviders.findProvisioningRule).toHaveBeenCalledWith('sso-org-1', tx);
+      expect(memberships.updateAssignedRole).not.toHaveBeenCalled();
+    });
+
+    it('still demotes a member on the exact domain', async () => {
+      const { service, memberships, tx } = buildDemotion({ provisioningRule: EXACT_RULE });
+
+      await service.provision({ ...DATA, claims: {} });
+
+      expect(memberships.updateAssignedRole).toHaveBeenCalledExactlyOnceWith('m-1', 'role-basic', tx);
+    });
+  });
+
+  describe('through the provisioning adapter', () => {
+    const provisionData = {
+      user: { id: DATA.userId, email: DATA.email },
+      provider: { providerId: DATA.providerId, organizationId: DATA.organizationId, domain: DATA.domain },
+      userInfo: {},
+    };
+
+    function buildAdapter(strict: boolean) {
+      const { service, memberships } = buildDemotion({ demotion: { defaultRoleId: null, claimForwarded: true } });
+      const prismaClient = { ssoProvider: { findUnique: vi.fn().mockResolvedValue({ strict }) } };
+      const adapter = createSsoProvisionUserAdapter(prismaClient as never, (data) => service.provision(data));
+      return { adapter, memberships };
+    }
+
+    it('refuses the sign-in of a strict provider when the demotion cannot run', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { adapter, memberships } = buildAdapter(true);
+
+      await expect(adapter(provisionData)).rejects.toMatchObject({
+        status: 'FORBIDDEN',
+        body: { code: 'SSO_PROVISIONING_FAILED' },
+      });
+
+      expect(memberships.updateAssignedRole).not.toHaveBeenCalled();
+      errorSpy.mockRestore();
+    });
+
+    it('lets the sign-in of a provider that is not strict continue when the demotion cannot run', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { adapter, memberships } = buildAdapter(false);
+
+      await expect(adapter(provisionData)).resolves.toBeUndefined();
+
+      expect(memberships.updateAssignedRole).not.toHaveBeenCalled();
+      errorSpy.mockRestore();
+    });
+  });
+});
+
+describe('storedConfigForwardsClaim', () => {
+  it('is true when mapping.extraFields has the claim name as a value', () => {
+    const config = JSON.stringify({ clientId: 'client-1', mapping: { extraFields: { roles: 'roles' } } });
+
+    expect(storedConfigForwardsClaim(config, 'roles')).toBe(true);
+  });
+
+  it.each([
+    ['null', null],
+    ['text that is not JSON', '{not json'],
+    ['a config with no mapping', JSON.stringify({ clientId: 'client-1' })],
+    ['a mapping with another claim', JSON.stringify({ mapping: { extraFields: { groups: 'groups' } } })],
+  ])('is false for %s', (_label, config) => {
+    expect(storedConfigForwardsClaim(config, 'roles')).toBe(false);
   });
 });

@@ -1,24 +1,27 @@
 import { createFileRoute, Outlet, useLocation, useMatches } from '@tanstack/react-router';
-import { Edit2Icon, Plus } from 'lucide-react';
+import { Clock, Edit2Icon, Hotel, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import type { Zone } from '@repo/api-client';
 
 import { ResponsiveNavTabs } from '@repo/domain-ui/components/responsive-nav-tabs';
-import { activeTab, tabHref } from '@repo/domain-ui/hooks/server-tabs';
+import { ZoneMapFact } from '@repo/domain-ui/components/zone-map-fact';
+import { tabHref } from '@repo/domain-ui/hooks/server-tabs';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { Card, CardContent } from '@repo/ui/components/card';
+import { HeaderFact, HeaderFactLink } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { isRecord } from '@repo/utils';
 
-import { EntityChip } from '~/components/entity-chip';
-import { SummaryChip } from '~/components/summary-chips';
+import { EntityFact } from '~/components/entity-chip';
 import { TagsEditor } from '~/components/tags-editor';
 import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
+import { resolveActiveDetailTab } from '~/plugin-host/entity-detail-tabs';
+import { usePluginDetailTabs } from '~/plugin-host/use-plugin-detail-tabs';
 import { ZONE_TABS } from './-zone-tabs';
 
 export class ZoneLoadError extends Error {
@@ -107,42 +110,25 @@ function ZoneHeader({ zone }: { zone: Zone }) {
   });
   // the hub telemetry routes 404 when an edition runs zone telemetry from its admin app
   const hubTelemetryOff = isRecord(telemetry.error) && telemetry.error.status === 404;
-  const tabs = hubTelemetryOff ? ZONE_TABS.filter((tab) => tab.segment !== 'telemetry') : ZONE_TABS;
-  const active = activeTab(pathname, basePath, tabs);
+  const hostTabs = hubTelemetryOff ? ZONE_TABS.filter((tab) => tab.segment !== 'telemetry') : ZONE_TABS;
+  const pluginTabs = usePluginDetailTabs('zone');
+  const tabs = [...hostTabs, ...pluginTabs];
+  const active = resolveActiveDetailTab(pathname, basePath, hostTabs, pluginTabs);
 
   return (
     <PageHeader
+      variant="detail"
       title={<TypewriterText text={zone.name} />}
-      meta={
+      facts={
         <>
-          {zone.region && (
-            <span className="flex items-center gap-1">
-              <EntityChip kind="region" id={zone.region.id} label={zone.region.name} />›
-              <EntityChip kind="zone" id={zone.id} label={zone.name} />
-            </span>
-          )}
-          {zone.colocation && (
-            <span className="flex items-center gap-1">
-              {zone.colocation.facility && (
-                <>
-                  <EntityChip kind="facility" id={zone.colocation.facility.id} label={zone.colocation.facility.name} />›
-                </>
-              )}
-              <EntityChip kind="colocation" id={zone.colocation.id} label={zone.colocation.name} />
-            </span>
-          )}
-          <SummaryChip kind="organization" summary={zone.organization} />
-          {addr?.timezone && <SiteTime timezone={addr.timezone} />}
-          {addr?.latitude != null && addr?.longitude != null && (
-            <a
-              href={`https://www.openstreetmap.org/?mlat=${addr.latitude}&mlon=${addr.longitude}#map=16/${addr.latitude}/${addr.longitude}`}
-              target="_blank"
-              rel="noreferrer"
-              className="text-primary hover:underline"
-            >
-              Map: {addr.latitude.toFixed(4)}, {addr.longitude.toFixed(4)}
-            </a>
-          )}
+          <EntityFact label="Region" kind="region" target={zone.region} />
+          <EntityFact label="Facility" kind="facility" target={zone.colocation?.facility ?? null} />
+          <ColocationFact colocation={zone.colocation} />
+          <EntityFact label="Organization" kind="organization" target={zone.organization} />
+          <HeaderFact label="Site time" icon={Clock}>
+            {addr?.timezone && <SiteTime timezone={addr.timezone} />}
+          </HeaderFact>
+          <ZoneMapFact address={addr} />
         </>
       }
       tags={<TagsEditor key={zone.id} objectType="ZONE" objectId={zone.id} />}
@@ -171,6 +157,27 @@ function ZoneHeader({ zone }: { zone: Zone }) {
   );
 }
 
+/** Colocation detail lives under its facility, so the box links only when the facility is known. */
+function ColocationFact({ colocation }: { colocation: Zone['colocation'] }) {
+  if (!colocation?.facility) {
+    return (
+      <HeaderFact label="Colocation" icon={Hotel}>
+        {colocation?.name}
+      </HeaderFact>
+    );
+  }
+  return (
+    <HeaderFactLink
+      to="/dcim/facilities/$facilityId/colocations/$colocationId"
+      params={{ facilityId: colocation.facility.id, colocationId: colocation.id }}
+      label="Colocation"
+      icon={Hotel}
+    >
+      {colocation.name}
+    </HeaderFactLink>
+  );
+}
+
 /** Local time at the zone's primary address, refreshed every minute. */
 function SiteTime({ timezone }: { timezone: string }) {
   const [now, setNow] = useState(() => new Date());
@@ -181,9 +188,5 @@ function SiteTime({ timezone }: { timezone: string }) {
   const time = new Intl.DateTimeFormat(undefined, { timeZone: timezone, hour: '2-digit', minute: '2-digit' }).format(
     now,
   );
-  return (
-    <span>
-      Site time: {time} ({timezone})
-    </span>
-  );
+  return `${time} (${timezone})`;
 }

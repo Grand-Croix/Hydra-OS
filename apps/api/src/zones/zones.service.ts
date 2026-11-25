@@ -4,8 +4,8 @@ import { ActiveRecordRegistry } from '@repo/active-record';
 import {
   type CreateZoneRequest,
   type ZoneAddressInput,
-  type ZoneBridge,
   type ZoneContactInput,
+  type ZoneController,
   type ZoneDhcpPrefixSummary,
   ZoneDhcpPrefixSummarySchema,
   type ZoneListQuery,
@@ -18,18 +18,18 @@ import { zoneInventory } from '@repo/device-domain';
 import { toZoneAddressData } from '@repo/utils';
 import Redis from 'ioredis';
 import { assertOrganizationNotDeleted } from 'src/auth/identity-guards';
-import { DnsConfigPublisherService } from 'src/brokkr-bridge/dns/dns-config-publisher.service';
-import { DnsRecordsPublisherService } from 'src/brokkr-bridge/dns/dns-records-publisher.service';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { REDIS_CLIENT } from 'src/common/redis';
-import { type BridgePresence, lookupBridgePresence, OFFLINE_PRESENCE } from 'src/dcim-bridges/bridge-presence.overlay';
+import { lookupZctrlPresence, OFFLINE_PRESENCE, type ZctrlPresence } from 'src/dcim-zctrls/zctrl-presence.overlay';
 import { PrefixService } from 'src/ipam/prefix/prefix.service';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { RegionAssignmentService } from 'src/regions/region-assignment.service';
-import { type BridgeZoneAdapterRow, getBridgesInZoneFromPrisma } from 'src/zones/bridge-zone-adapter';
+import { DnsConfigPublisherService } from 'src/zctrl/dns/dns-config-publisher.service';
+import { DnsRecordsPublisherService } from 'src/zctrl/dns/dns-records-publisher.service';
+import { getZctrlsInZoneFromPrisma, type ZctrlZoneAdapterRow } from 'src/zones/zctrl-zone-adapter';
 import { assertZoneHasNoLiveDevices } from './zone-delete-guard';
 import { type ZoneRedisAclCredential, ZoneRedisAclService } from './zone-redis-acl.service';
 import { zoneAclLockKey } from './zone-redis-acl.util';
@@ -81,8 +81,8 @@ export class ZonesService {
       throw new NotFoundException('Zone not found');
     }
 
-    const bridges = await this.getBridgesInZone(zone.data.id);
-    return zone.toResponse(bridges);
+    const zctrls = await this.getZctrlsInZone(zone.data.id);
+    return zone.toResponse(zctrls);
   }
 
   async getZoneInventory(zoneId: string) {
@@ -605,24 +605,24 @@ export class ZonesService {
     return zone;
   }
 
-  private async getBridgesInZone(zoneId: string | null): Promise<ZoneBridge[]> {
+  private async getZctrlsInZone(zoneId: string | null): Promise<ZoneController[]> {
     if (!zoneId) return [];
 
-    let devices: BridgeZoneAdapterRow[];
+    let devices: ZctrlZoneAdapterRow[];
     try {
-      devices = await getBridgesInZoneFromPrisma(this.prisma, zoneId);
+      devices = await getZctrlsInZoneFromPrisma(this.prisma, zoneId);
     } catch {
       return [];
     }
 
-    let presence = new Map<string, BridgePresence>();
+    let presence = new Map<string, ZctrlPresence>();
     try {
-      presence = await lookupBridgePresence(
+      presence = await lookupZctrlPresence(
         this.redis,
         devices.map((d) => ({ id: d.id, zoneId, name: d.display })),
       );
     } catch (error) {
-      this.logger.warn(`Failed to look up bridge presence (zone=${zoneId}): ${getErrorMessage(error)}`);
+      this.logger.warn(`Failed to look up zone controller presence (zone=${zoneId}): ${getErrorMessage(error)}`);
     }
 
     return devices.map((d) => {

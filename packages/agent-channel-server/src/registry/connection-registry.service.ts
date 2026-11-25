@@ -1,4 +1,6 @@
-// Multiple live sessions per device are allowed (N bridge endpoints can DNS-resolve to the same bridge); a different agentVersion on register cancels priors — one agent process per device, so a version change implies a stale stream.
+// Multiple live sessions per device are allowed (N zone controller endpoints can DNS-resolve to
+// the same zone controller); a different agentVersion on register cancels priors — one agent
+// process per device, so a version change implies a stale stream.
 // A same-version re-register (host reboot) is not evicted either — two live streams from one agent process would cancel each other — so dispatch prefers the newest stream instead.
 
 import { createSessionHandle, type SessionHandle, type SessionQueue } from './connection-registry.types';

@@ -64,7 +64,7 @@ describe('KnobsLayer', () => {
         entry('identity.pg.password', '***', { secret: true }),
         entry('ports.redis', '6380', { portable: false }),
         entry('stackDefaults.hub.PUBLIC_URL', 'http://127.0.0.1:20517'),
-        entry('stackDefaults.spoke.REPO', '/home/dev/boss/apps/bridge'),
+        entry('stackDefaults.spoke.REPO', '/home/dev/boss/apps/zctrl'),
         entry('fleet.autoStart', null),
       ]),
     );

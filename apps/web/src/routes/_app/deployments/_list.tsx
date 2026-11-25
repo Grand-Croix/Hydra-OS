@@ -24,9 +24,11 @@ import {
   DropdownMenuTrigger,
 } from '@repo/ui/components/dropdown-menu';
 import { Input } from '@repo/ui/components/input';
+import { PageHeader } from '@repo/ui/components/page-header';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@repo/ui/components/select';
 import { cn, navigatePreservingSearch } from '@repo/ui/utils';
 import { keepPreviousData } from '@tanstack/react-query';
+import { AccessDeniedCard } from '~/components/access-denied-card';
 import { useDeploymentListEvents } from '~/hooks/use-device-events';
 import { tsr } from '~/lib/api';
 import { BRAND_NAME } from '~/lib/branding';
@@ -37,7 +39,7 @@ const searchSchema = z.object({
 });
 
 export const Route = createFileRoute('/_app/deployments/_list')({
-  staticData: { breadcrumb: 'Deployments', description: 'View and manage your active GPU server deployments' },
+  staticData: { breadcrumb: 'Deployments' },
   validateSearch: searchSchema,
   loader: async ({ context: { queryClient } }) => {
     const projectsResponse = await queryClient.fetchQuery({
@@ -409,6 +411,10 @@ function MobileProjectSelector({
   );
 }
 
+const deploymentsHeader = (
+  <PageHeader title="Deployments" description="View and manage your active GPU server deployments." />
+);
+
 function DeploymentsListLayout() {
   useDocumentTitle('Deployments');
   useDeploymentListEvents();
@@ -460,14 +466,10 @@ function DeploymentsListLayout() {
   if (!canReadProjects) {
     return (
       <>
-        <Card>
-          <CardHeader>
-            <CardTitle>Deployments</CardTitle>
-            <CardDescription>
-              You do not have permission to view this organization&apos;s deployment projects.
-            </CardDescription>
-          </CardHeader>
-        </Card>
+        <div className="space-y-6">
+          {deploymentsHeader}
+          <AccessDeniedCard message="You do not have permission to view this organization's deployment projects." />
+        </div>
         <Outlet />
       </>
     );
@@ -476,6 +478,8 @@ function DeploymentsListLayout() {
   return (
     <>
       <div className="space-y-6">
+        {deploymentsHeader}
+
         <ReservationInvitesSection />
 
         <InterruptibleClaimsSection />

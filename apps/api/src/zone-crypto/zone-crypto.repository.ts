@@ -8,6 +8,19 @@ export type ConsumeTokenAndEnrollInput = {
   zonePublicKey: Buffer;
 };
 
+export type BridgeCryptoBackupRow = {
+  zoneId: string;
+  generation: number;
+  bridgeCryptoBlob: string | null;
+};
+
+export type SaveZctrlCryptoBackupInput = {
+  zoneId: string;
+  generation: number;
+  blob: string;
+  capturedAt: Date;
+};
+
 @Injectable()
 export class ZoneCryptoRepository {
   constructor(private readonly prisma: PrismaClient) {}
@@ -35,6 +48,8 @@ export class ZoneCryptoRepository {
             enrolledAt: now,
             consumedTokenId: tokenId,
             generation: { increment: 1 },
+            bridgeCryptoBlob: null,
+            bridgeCryptoBlobCapturedAt: null,
           },
           create: {
             zoneId,
@@ -98,7 +113,31 @@ export class ZoneCryptoRepository {
   async findEnrollmentByZoneId(zoneId: string, tx?: Prisma.TransactionClient) {
     return (tx ?? this.prisma).zoneEnrollment.findUnique({
       where: { zoneId },
+      omit: { bridgeCryptoBlob: true, bridgeCryptoBlobCapturedAt: true },
     });
+  }
+
+  async listZctrlCryptoBackups(): Promise<BridgeCryptoBackupRow[]> {
+    return this.prisma.zoneEnrollment.findMany({
+      where: { zone: { deletedAt: null } },
+      select: { zoneId: true, generation: true, bridgeCryptoBlob: true },
+      orderBy: { zoneId: 'asc' },
+    });
+  }
+
+  async findZctrlCryptoBackup(zoneId: string): Promise<BridgeCryptoBackupRow | null> {
+    return this.prisma.zoneEnrollment.findUnique({
+      where: { zoneId, zone: { deletedAt: null } },
+      select: { zoneId: true, generation: true, bridgeCryptoBlob: true },
+    });
+  }
+
+  async saveZctrlCryptoBackup({ zoneId, generation, blob, capturedAt }: SaveZctrlCryptoBackupInput): Promise<boolean> {
+    const { count } = await this.prisma.zoneEnrollment.updateMany({
+      where: { zoneId, generation },
+      data: { bridgeCryptoBlob: blob, bridgeCryptoBlobCapturedAt: capturedAt },
+    });
+    return count === 1;
   }
 
   // Selects only audit-safe metadata — never tokenHash or consumedZonePub.

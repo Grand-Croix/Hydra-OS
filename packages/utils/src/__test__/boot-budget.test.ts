@@ -11,7 +11,7 @@ import {
 const MINUTE = 60_000;
 
 describe('boot budget', () => {
-  it('authors the three wait steps in seconds the bridge can wait', () => {
+  it('authors the three wait steps in seconds the zctrl can wait', () => {
     expect(BOOT_STEP_BUDGET_MS).toEqual({
       wait_for_dhcp_offer: 3 * MINUTE,
       wait_for_ipxe_chain: 4 * MINUTE,

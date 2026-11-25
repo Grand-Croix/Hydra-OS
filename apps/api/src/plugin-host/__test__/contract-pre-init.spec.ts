@@ -1,7 +1,13 @@
 // proves the hello-world greeter attaches while the testing module compiles, so a host consumer reads it
 // in onModuleInit before any listen, and a plugin module without provideContract fails the compile.
 import { HelloWorldModule } from '@hydrahost/plugin-hello-world/backend';
-import { getPluginConfigToken, PLUGIN_CONTRACTS, PLUGIN_PRISMA_CLIENT, type PluginContracts } from '@hydrahost/plugin-sdk';
+import {
+  getPluginConfigToken,
+  PLUGIN_CONTRACTS,
+  PLUGIN_PRISMA_CLIENT,
+  PLUGIN_SCHEMA_DB,
+  type PluginContracts,
+} from '@hydrahost/plugin-sdk';
 import { type ContractBindingTable } from '@hydrahost/plugins-config';
 import { Global, Inject, Injectable, Module, type DynamicModule, type OnModuleInit, type Type } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -41,9 +47,10 @@ const definitions = contractDefinitionMap([{ id: GREETER, cardinality: 'one', ru
   providers: [
     { provide: HOST_CONTRACT_REGISTRY, useFactory: () => new HostContractRegistry(table, definitions) },
     { provide: PLUGIN_PRISMA_CLIENT, useValue: {} },
+    { provide: PLUGIN_SCHEMA_DB, useValue: {} },
     { provide: HELLO_WORLD_CONFIG, useValue: { messagePrefix: '> ' } },
   ],
-  exports: [HOST_CONTRACT_REGISTRY, PLUGIN_PRISMA_CLIENT, HELLO_WORLD_CONFIG],
+  exports: [HOST_CONTRACT_REGISTRY, PLUGIN_PRISMA_CLIENT, PLUGIN_SCHEMA_DB, HELLO_WORLD_CONFIG],
 })
 class HostStubModule {}
 

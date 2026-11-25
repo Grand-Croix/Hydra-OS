@@ -9,7 +9,7 @@ import { ZoneCryptoConfig } from '../zone-crypto/zone-crypto.config';
 import { ZoneCryptoRepository } from '../zone-crypto/zone-crypto.repository';
 import { SealKeyUnknownError, SealOpenError } from './sealed-envelope.types';
 
-// Replay windows: created_at is AAD-bound; advisory on bridge→hub (see warnIfStale), strict on the hub→bridge command path (enforced bridge-side).
+// Replay windows: created_at is AAD-bound; advisory on zone controller→hub (see warnIfStale), strict on the hub→zone controller command path (enforced on the zone controller side).
 const FRESHNESS_WINDOW_MS = 300_000;
 const SKEW_TOLERANCE_MS = 60_000;
 
@@ -35,7 +35,7 @@ export type EnvelopeJson = {
   tag: string;
 };
 
-export interface OpenedBridgeEnvelope {
+export interface OpenedZctrlEnvelope {
   plaintext: Buffer;
   zoneId: string;
 }
@@ -54,9 +54,9 @@ export class SealedEnvelopeService {
     @Logger(SealedEnvelopeService.name) private readonly logger: LoggerService,
   ) {}
 
-  async sealHubToBridge(zoneId: string, plaintext: Buffer, aadFields: Aad): Promise<EnvelopeJson> {
+  async sealHubToZctrl(zoneId: string, plaintext: Buffer, aadFields: Aad): Promise<EnvelopeJson> {
     if (aadFields.direction !== 'hub_to_bridge') {
-      throw new SealOpenError(`sealHubToBridge requires direction hub_to_bridge, got ${aadFields.direction}`, {
+      throw new SealOpenError(`sealHubToZctrl requires direction hub_to_bridge, got ${aadFields.direction}`, {
         zoneId,
         direction: aadFields.direction,
         reason: 'routing_mismatch',
@@ -85,7 +85,7 @@ export class SealedEnvelopeService {
     };
   }
 
-  async openBridgeToHub(envelope: unknown, expectedRouting: { queueName: string }): Promise<OpenedBridgeEnvelope> {
+  async openZctrlToHub(envelope: unknown, expectedRouting: { queueName: string }): Promise<OpenedZctrlEnvelope> {
     const parsed = envelopeSchema.safeParse(envelope);
     if (!parsed.success) {
       throw new SealOpenError(`malformed envelope: ${parsed.error.message}`, { reason: 'malformed_envelope' });
@@ -202,11 +202,11 @@ export class SealedEnvelopeService {
     const ageMs = Date.now() - createdAt;
     if (ageMs > FRESHNESS_WINDOW_MS) {
       this.logger.warn(
-        `zone-crypto: processing STALE bridge→hub result (reason=stale) age=${ageMs}ms exceeds window ${FRESHNESS_WINDOW_MS}ms zone=${zoneId} job=${jobId}`,
+        `zone-crypto: processing STALE zone controller→hub result (reason=stale) age=${ageMs}ms exceeds window ${FRESHNESS_WINDOW_MS}ms zone=${zoneId} job=${jobId}`,
       );
     } else if (ageMs < -SKEW_TOLERANCE_MS) {
       this.logger.warn(
-        `zone-crypto: processing FUTURE-SKEWED bridge→hub result (reason=future_skew) skew=${-ageMs}ms exceeds tolerance ${SKEW_TOLERANCE_MS}ms zone=${zoneId} job=${jobId}`,
+        `zone-crypto: processing FUTURE-SKEWED zone controller→hub result (reason=future_skew) skew=${-ageMs}ms exceeds tolerance ${SKEW_TOLERANCE_MS}ms zone=${zoneId} job=${jobId}`,
       );
     }
   }

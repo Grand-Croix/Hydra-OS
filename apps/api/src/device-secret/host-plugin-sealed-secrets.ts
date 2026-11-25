@@ -17,7 +17,7 @@ import {
   StoredDeviceSecretPurposeSchema,
   ZoneSecretPurposeSchema,
 } from '@repo/api-client';
-import { ZoneSecretService } from 'src/zone-secret/zone-secret.service';
+import { ZONE_SNMP_PURPOSES, ZoneSecretService } from 'src/zone-secret/zone-secret.service';
 import { z } from 'zod';
 
 import { DeviceSecretAccessService } from './device-secret-access.service';
@@ -116,12 +116,19 @@ export class HostPluginSealedSecrets implements PluginSealedSecrets {
     input: PluginWriteZoneSecretRequest,
   ): Promise<{ created: boolean; version: PluginSecretVersion }> {
     assertValidInput(WriteZoneSecretInputSchema, input);
-    return this.zoneSecrets.writeFor(input.actor, input.zoneId, {
-      purpose: ZoneSecretPurposeSchema.parse(input.purpose),
-      kind: DeviceSecretKindSchema.parse(input.kind),
+    const purpose = ZoneSecretPurposeSchema.parse(input.purpose);
+    const kind = DeviceSecretKindSchema.parse(input.kind);
+    const written = await this.zoneSecrets.writeFor(input.actor, input.zoneId, {
+      purpose,
+      kind,
       secret: input.secret,
       ifAbsent: input.ifAbsent === true,
     });
+    // the admin app writes zone SNMP defaults through this seam; the zone controllers read the default from its zone atom
+    if (written.created && Object.values(ZONE_SNMP_PURPOSES).includes(purpose)) {
+      await this.access.applyZoneSnmpDefault(input.zoneId, purpose, input.actor.userId);
+    }
+    return written;
   }
 
   async listZoneSecretVersions(input: { zoneId: string }): Promise<PluginSecretVersion[]> {

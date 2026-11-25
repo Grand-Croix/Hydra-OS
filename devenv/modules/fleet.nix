@@ -49,6 +49,10 @@ let
   '';
 in
 lib.mkIf (!config.remoteInfra.enable) {
+  # stops stack processes from auto-spawning a transient --timeout=120 daemon, which would die
+  # 120 s after the last VM and client leave. _require_libvirt_for_teardown in
+  # apps/local-sim/scripts/local/fleet.py overrides it for one call: rename both together.
+  env = lib.mkIf pkgs.stdenv.isDarwin { LIBVIRT_AUTOSTART = "0"; };
   tasks = {
     "libvirt:up" = {
       description = "ensure libvirt is up (Linux system libvirtd; on macOS the virtqemud process owns this — no-op). Idempotent.";
@@ -147,8 +151,9 @@ lib.mkIf (!config.remoteInfra.enable) {
       description = "libvirt daemon";
     };
     ready = {
-      # narrow arg-string match (not bare `virtqemud`) so a stale `--daemon` orphan can't false-pass.
-      exec = "pgrep -f 'virtqemud --timeout 0'";
+      # any `--timeout` daemon passes (the wrapper adopts a transient one too); not bare `virtqemud`,
+      # so a stale `--daemon` orphan can't false-pass.
+      exec = "pgrep -f '[v]irtqemud --timeout[= ]'";
       initial_delay = 1;
       period = 2;
       probe_timeout = 5;
@@ -158,7 +163,8 @@ lib.mkIf (!config.remoteInfra.enable) {
     # Adopt-or-spawn via the wrapper: one user-session virtqemud serves every stack on this
     # host, so never pkill here (a sibling stack's VMs hang off the same daemon). The script's
     # trailing exec keeps the signal path direct: spawned → pc's child IS virtqemud; adopted →
-    # a no-op tail holder whose death on stack teardown leaves the shared daemon alone.
+    # a polling holder that spawns the daemon when the adopted one exits, and whose death on
+    # stack teardown leaves the shared daemon alone.
     exec = ''
       exec bash ${../lib/virtqemud-wrapper.sh}
     '';
@@ -198,7 +204,9 @@ lib.mkIf (!config.remoteInfra.enable) {
         initial_delay_seconds = 10;
         period_seconds = 5;
         timeout_seconds = 10;
-        failure_threshold = 60;
+        # 20 min: the clock starts with the dependency tasks of this process, which on a cold
+        # stack run longer than 5 min before `up` starts. A failed `up` exits on its own.
+        failure_threshold = 240;
       };
       # No shutdown.command (that would replace the signal): pc sends SIGTERM, the
       # `up --supervise` handler catches it and runs `fleet down`. Generous timeout so the

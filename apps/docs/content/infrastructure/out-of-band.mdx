@@ -1,6 +1,6 @@
 ---
 title: 'Out-of-band control'
-description: 'How the Bridge drives BMCs over IPMI and Redfish: verified power sequencing, vendor profiles, BIOS standardization, TEE mode, and the redacting proxy.'
+description: 'How the zone controller drives BMCs over IPMI and Redfish: verified power sequencing, vendor profiles, BIOS standardization, TEE mode, and the redacting proxy.'
 section: infrastructure
 order: 3
 slug: infrastructure/out-of-band
@@ -8,21 +8,21 @@ slug: infrastructure/out-of-band
 
 import { BRAND_NAME } from '~/lib/branding';
 
-{BRAND_NAME} controls servers out of band through their BMCs. The Bridge drives each BMC over IPMI and Redfish and treats every command as unverified until the hardware confirms it. Pluggable profiles handle vendor-specific behavior for seven BMC vendors.
+{BRAND_NAME} controls servers out of band through their BMCs. The zone controller drives each BMC over IPMI and Redfish and treats every command as unverified until the hardware confirms it. Pluggable profiles handle vendor-specific behavior for seven BMC vendors.
 
 ## How commands reach the hardware
 
-Brokkr, the hub, enqueues power and Redfish work as **sagas** (named multi-step jobs) to the Bridge in each zone. The Bridge talks to BMCs directly over IPMI (RMCP+) and Redfish HTTPS. BMC credentials travel sealed inside the saga payload and are opened only inside the executing step. A malformed or unopenable credential fails the step before anything reaches the hardware. See [Secrets and device tokens](/security/secrets-and-device-tokens).
+Brokkr, the hub, enqueues power and Redfish work as **sagas** (named multi-step jobs) to the zone controller in each zone. The zone controller talks to BMCs directly over IPMI (RMCP+) and Redfish HTTPS. BMC credentials travel sealed inside the saga payload and are opened only inside the executing step. A malformed or unopenable credential fails the step before anything reaches the hardware. See [Secrets and device tokens](/security/secrets-and-device-tokens).
 
 ## The IPMI stack
 
-Before power and monitoring commands, the Bridge probes reachability with a hand-built RMCP `Get Channel Authentication Capabilities` packet over UDP 623. The probe opens no session, sends no credentials, and times out after two seconds. Power operations retry the probe up to three times, two seconds apart. Monitoring probes once.
+Before power and monitoring commands, the zone controller probes reachability with a hand-built RMCP `Get Channel Authentication Capabilities` packet over UDP 623. The probe opens no session, sends no credentials, and times out after two seconds. Power operations retry the probe up to three times, two seconds apart. Monitoring probes once.
 
 Commands then run through `ipmitool` over the RMCP+ (`lanplus`) interface with three protections:
 
-- **Cipher-suite auto-detection.** The Bridge probes the tool default, then cipher suites 3 and 17, and caches the working suite per device in Redis with a TTL. A file cache serves as a fallback. When every probe fails, the Bridge caches that failure for 600 s (`IPMI_BMC_CIPHER_FAILURE_TTL`), and the next call backs off instead of re-probing.
-- **Credential hygiene.** The Bridge scrubs the password from logged command lines using a constant-time comparison. Every invocation is wrapped in two timeouts (`timeout --preserve-status` plus an outer kill deadline) so a hung BMC cannot wedge a job.
-- **RMCP+ channel repair.** When `lanplus` fails but plain `lan` works, the Bridge inspects the user's channel access, re-enables IPMI messaging, raises the privilege limit to ADMINISTRATOR, and re-verifies `lanplus`. This repair runs automatically as a step of the `enrich_via_pxe` saga described below.
+- **Cipher-suite auto-detection.** The zone controller probes the tool default, then cipher suites 3 and 17, and caches the working suite per device in Redis with a TTL. A file cache serves as a fallback. When every probe fails, it caches that failure for 600 s (`IPMI_BMC_CIPHER_FAILURE_TTL`), and the next call backs off instead of re-probing.
+- **Credential hygiene.** The zone controller scrubs the password from logged command lines using a constant-time comparison. Every invocation is wrapped in two timeouts (`timeout --preserve-status` plus an outer kill deadline) so a hung BMC cannot wedge a job.
+- **RMCP+ channel repair.** When `lanplus` fails but plain `lan` works, the zone controller inspects the user's channel access, re-enables IPMI messaging, raises the privilege limit to ADMINISTRATOR, and re-verifies `lanplus`. This repair runs automatically as a step of the `enrich_via_pxe` saga described below.
 
 ## Verified power sequencing
 
@@ -58,28 +58,28 @@ Redfish behavior varies by brand, so vendor logic lives in pluggable **profiles*
 | AMI        | `ami.*`         |
 | Aivres     | `aivres.*`      |
 
-An unmatched tag resolves to a default profile that logs the gap and performs no action. The Bridge never sends guessed commands to unknown hardware. Profiles also carry per-brand quirks, such as enum value normalization and whether BIOS PATCHes require an `If-Match` ETag.
+An unmatched tag resolves to a default profile that logs the gap and performs no action. The zone controller never sends guessed commands to unknown hardware. Profiles also carry per-brand quirks, such as enum value normalization and whether BIOS PATCHes require an `If-Match` ETag.
 
 ## BIOS standardization at commissioning
 
 Commissioning a server runs the `commission` saga: validate IPMI credentials, standardize BIOS via Redfish, disable OS boot options, then run a fully verified reboot into the discovery OS for disk wipe and hardware collection. A per-device **Enrich** action in the commissioning scan runs the separate `enrich_via_pxe` saga: a `reliable_boot` Redfish command (enable IPMI-over-LAN, set PXE boot, select the PXE interface, apply vendor pre-boot tweaks), the RMCP+ channel repair described above, then a fully verified power cycle into PXE for [discovery](/infrastructure/inventory-and-discovery).
 
-The Bridge validates BIOS writes against the BMC's attribute registry before sending them: booleans are coerced, integers are checked against bounds and increments, enumerations are matched against permitted values, and strings are checked against patterns and length limits. Already-correct values are skipped, read-only attributes are tolerated, and attributes that require a reset are tracked as pending until the next reboot. Transient "not ready" responses are retried automatically.
+The zone controller validates BIOS writes against the BMC's attribute registry before sending them: booleans are coerced, integers are checked against bounds and increments, enumerations are matched against permitted values, and strings are checked against patterns and length limits. Already-correct values are skipped, read-only attributes are tolerated, and attributes that require a reset are tracked as pending until the next reboot. Transient "not ready" responses are retried automatically.
 
 ## TEE mode
 
 Provisioning includes a `tee_config` step that compares the requested TEE state against the device's current state and enables, disables, or skips accordingly. TEE enablement is a set of vendor-profile BIOS writes. On TEE platforms the step then verifies the result: it reads the critical BIOS attributes back, re-applies the settings on mismatch, and fails the provision after three unsuccessful attempts. Vendors without a TEE readback model report a non-blocking "unchecked" result instead of a false pass. See [TEE environment](/tee-environment).
 
-## The redacting Redfish proxy
+## Redfish for monitoring
 
-The Bridge exposes a Redfish proxy for monitoring callers that do not hold BMC credentials. It resolves credentials per device and validates every request: required fields, port range, a method allowlist of GET/PATCH/PUT/POST, and body rules (a GET must not carry a payload, and writes must). It adds `If-Match: *` to PATCHes that lack one and retries once with re-resolved credentials when the BMC answers 401 or 403. Every logged payload passes through a redactor that masks `password`, `token`, `secret`, and `passphrase` fields.
+The telemetry sidecar (`telegraf-manager`) reads Redfish metrics from each BMC itself. It fetches the BMC credentials from the zone controller's loopback-only, token-gated `POST /api/monitoring/bmc/credentials` route, holds them in memory, and asks the zone controller again once when the BMC answers 401 or 403. The zone controller no longer relays Redfish requests for monitoring.
 
 <Warning>
-  TLS verification toward BMCs is off by default because BMC fleets rarely carry trusted certificates. The Bridge warns
-  about the disabled verification in its logs.
+  TLS verification toward BMCs is off by default because BMC fleets rarely carry trusted certificates. The zone
+  controller warns about the disabled verification in its logs.
 </Warning>
 
-For a CA-trusted fleet, turn verification on:
+For a CA-trusted fleet, turn verification on. The setting applies to the zone controller and to the sidecar's own connections:
 
 ```bash
 REDFISH_TLS_VERIFY=true

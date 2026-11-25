@@ -97,6 +97,17 @@ const STATUS = {
       slots: [],
     },
   ],
+  grants: [
+    {
+      pluginId: 'mapbox-geocoding',
+      declared: ['gate:mapbox', 'csp:https://api.mapbox.com'],
+      granted: ['gate:mapbox', 'csp:https://api.mapbox.com'],
+      missing: [],
+      sources: { 'gate:mapbox': '@hydrahost/preset-recommended', 'csp:https://api.mapbox.com': OPERATOR_FILE },
+    },
+    { pluginId: 'opencage-geocoding', declared: [], granted: [], missing: [], sources: {} },
+    { pluginId: 'stale-geocoding', declared: [], granted: ['db:full'], missing: [], sources: { 'db:full': OPERATOR_FILE } },
+  ],
   notices: [
     { level: 'info', code: 'I4', message: INERT },
     { level: 'warn', code: 'W1', message: SDN },
@@ -198,6 +209,23 @@ describe('PluginStatusView', () => {
     expect(lines.slice(notices, notices + 3)).toEqual(['Notices', `  info  ${INERT}`, `  warn  ${SDN}`]);
   });
 
+  it('prints the GRANTS table after CONTRACTS', () => {
+    const lines = render();
+    const contracts = lines.findIndex((line) => line.startsWith('│CONTRACT '));
+    const grants = lines.findIndex((line, index) => index > contracts && line.startsWith('│PLUGIN '));
+
+    expect(contracts).toBeGreaterThan(-1);
+    expect(grants).toBeGreaterThan(contracts);
+    expect(cells(lines.slice(grants), 'PLUGIN')).toEqual(['PLUGIN', 'GRANTED', 'FROM']);
+    expect(cells(lines.slice(grants), 'mapbox-geocoding')).toEqual([
+      'mapbox-geocoding',
+      'gate:mapbox, csp:https://api.mapbox.com',
+      '@hydrahost/preset-recommended, operator file',
+    ]);
+    expect(cells(lines.slice(grants), 'opencage-geocoding')).toBeUndefined();
+    expect(cells(lines.slice(grants), 'stale-geocoding')).toEqual(['stale-geocoding', 'db:full', 'operator file']);
+  });
+
   it('prints no secret from the environment', () => {
     const text = render().join('\n');
 
@@ -275,10 +303,11 @@ describe('PluginStatusView', () => {
     expect(lines[1]).toBe('Config layers   (none)');
   });
 
-  it('leaves out the contract table, Not bound and Notices when they are empty', () => {
-    const lines = render({ ...STATUS, bindings: [], notices: [] });
+  it('leaves out the contract table, the grants table, Not bound and Notices when they are empty', () => {
+    const lines = render({ ...STATUS, bindings: [], grants: [], notices: [] });
 
     expect(cells(lines, 'CONTRACT')).toBeUndefined();
+    expect(lines.filter((line) => line.startsWith('│PLUGIN '))).toHaveLength(1);
     expect(lines).not.toContain('Not bound (other contributions stay active)');
     expect(lines).not.toContain('Notices');
   });

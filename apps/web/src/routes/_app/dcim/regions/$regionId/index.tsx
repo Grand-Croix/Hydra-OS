@@ -1,6 +1,7 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { ColorSwatch } from '@repo/ui/components/color-swatch';
 import { SummaryRow } from '@repo/ui/components/detail-section';
+import { FactGrid } from '@repo/ui/components/fact-grid';
 import { createFileRoute, getRouteApi } from '@tanstack/react-router';
 import { MapPin } from 'lucide-react';
 import { entityIcon } from '~/components/entity-chip';
@@ -18,7 +19,7 @@ function RegionOverview() {
   const region = parentRoute.useLoaderData();
 
   return (
-    <div className="grid gap-4 sm:grid-cols-2">
+    <FactGrid>
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
@@ -49,6 +50,6 @@ function RegionOverview() {
           <SummaryRow label="Vertices">{countVertices(region.boundary)}</SummaryRow>
         </CardContent>
       </Card>
-    </div>
+    </FactGrid>
   );
 }

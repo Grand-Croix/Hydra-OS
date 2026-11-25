@@ -2,15 +2,15 @@ import type { DeviceModelDetail } from '@repo/api-client';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { deviceModelLabel } from '@repo/domain-ui/components/device-views';
 import { DEVICE_MODEL_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
-import { Badge } from '@repo/ui/components/badge';
+import { HeaderFact } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
-import { Pencil, Trash2 } from 'lucide-react';
+import { Box, Code, HardDrive, MoveVertical, Pencil, Trash2 } from 'lucide-react';
+import { EntityFact } from '~/components/entity-chip';
 import { PermissionButtonLink } from '~/components/permission-button-link';
-import { SummaryChip } from '~/components/summary-chips';
 import { tsr } from '~/lib/api';
 import { loadDetailItem } from '~/lib/load-detail';
 
@@ -53,14 +53,24 @@ function DeviceModelLayout() {
       {!isPending && !model && <p className="text-text-muted py-8 text-center">Device model not found.</p>}
       {!isPending && model && (
         <PageHeader
+          variant="detail"
           title={<TypewriterText text={model.model} />}
-          description={model.description ?? undefined}
-          meta={
+          description={model.description}
+          facts={
             <>
-              <SummaryChip kind="manufacturer" summary={model.manufacturer} />
-              {model.heightU != null && <Badge variant="secondary">{model.heightU}U</Badge>}
-              {model.formFactor && <Badge variant="outline">{model.formFactor}</Badge>}
-              <Badge variant="secondary">Devices {model.deviceCount}</Badge>
+              <EntityFact label="Manufacturer" kind="manufacturer" target={model.manufacturer} />
+              <HeaderFact label="Height" icon={MoveVertical}>
+                {model.heightU != null && `${model.heightU}U`}
+              </HeaderFact>
+              <HeaderFact label="Form factor" icon={Box}>
+                {model.formFactor}
+              </HeaderFact>
+              <HeaderFact label="Devices" icon={HardDrive}>
+                {model.deviceCount}
+              </HeaderFact>
+              <HeaderFact label="Slug" icon={Code}>
+                {model.slug}
+              </HeaderFact>
             </>
           }
           actions={

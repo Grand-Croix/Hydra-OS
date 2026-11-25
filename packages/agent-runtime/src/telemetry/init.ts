@@ -24,7 +24,7 @@ export interface AgentTelemetryOptions {
 }
 
 export function initAgentTelemetry(options: AgentTelemetryOptions): void {
-  // Registered even when disabled so a bridge-supplied traceparent flows through the noop tracer and log lines stamp trace ids.
+  // Registered even when disabled so a zone-controller-supplied traceparent flows through the noop tracer and log lines stamp trace ids.
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
 
   if (!options.enabled) return;
@@ -46,6 +46,7 @@ export function initAgentTelemetry(options: AgentTelemetryOptions): void {
       ],
     });
     trace.setGlobalTracerProvider(provider);
+    // The field value is shipped with the log entry and stays as written before the rename.
     logger.info('agent tracing enabled', { exporter: 'bridge-relay' });
   } catch (error) {
     provider = undefined;
@@ -55,8 +56,11 @@ export function initAgentTelemetry(options: AgentTelemetryOptions): void {
   }
 }
 
+// Exported so a host's shutdown deadline can be held above it.
+export const AGENT_TELEMETRY_SHUTDOWN_TIMEOUT_MS = 2_000;
+
 /** Called before the connection manager stops (pool transports still healthy); the race keeps a wedged export from delaying exit. */
-export async function shutdownAgentTelemetry(timeoutMs = 2_000): Promise<void> {
+export async function shutdownAgentTelemetry(timeoutMs = AGENT_TELEMETRY_SHUTDOWN_TIMEOUT_MS): Promise<void> {
   if (provider === undefined) return;
   const active = provider;
   provider = undefined;

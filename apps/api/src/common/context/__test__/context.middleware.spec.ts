@@ -1,6 +1,7 @@
 import { Controller, Get, MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { DesignationOperatorPolicy, OPERATOR_POLICY } from 'src/common/authz/operator-policy';
+import { STAFF_HOST } from 'src/common/staff-host';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ContextMiddleware } from '../context.middleware';
@@ -18,7 +19,11 @@ class ProbeController {
 
 @Module({
   controllers: [ProbeController],
-  providers: [ContextService, { provide: OPERATOR_POLICY, useClass: DesignationOperatorPolicy }],
+  providers: [
+    ContextService,
+    { provide: OPERATOR_POLICY, useClass: DesignationOperatorPolicy },
+    { provide: STAFF_HOST, useValue: null },
+  ],
 })
 class ProbeModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {

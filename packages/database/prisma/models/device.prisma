@@ -55,7 +55,8 @@ model Device {
   role   DeviceRole?
 
   // Network
-  networkType DeviceNetworkType?
+  // null inherits Zone.defaultEgressType
+  egressType EgressType?
 
   // Operator-supplied netplan YAML. When set, the netplan generator emits
   // this verbatim and skips its own rendering.
@@ -145,6 +146,7 @@ model Device {
   pciDevices      PciDevice[]
   uefiBootEntries UefiBootEntry[]
   nvlinkEdges     NvlinkEdge[]
+  components      DeviceComponent[]
   solConfig       DeviceSolConfig?
 
   // Discovery pipeline

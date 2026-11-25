@@ -19,7 +19,7 @@ export function isEligibleInterface(iface: InterfaceEligibilityFields): boolean 
 
 const PUBLIC_NAMESERVERS = ['1.1.1.1', '8.8.8.8'];
 
-// brokkr-live reaches bridges through the /etc/hosts its initrd ships with, so nameservers never need to be bridges
+// brokkr-live reaches zone controllers through the /etc/hosts its initrd ships with, so nameservers never need to be zone controllers
 export function zoneNameservers(ctx: DeviceContext): string[] {
   const resolvers = ctx.device.zone?.dnsUpstreamResolvers ?? [];
   return resolvers.length > 0 ? resolvers : PUBLIC_NAMESERVERS;

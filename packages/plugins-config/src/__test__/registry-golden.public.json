@@ -3,7 +3,20 @@
     "env": "none",
     "plugins": [
       {
+        "id": "hydra-connect",
+        "enabled": true,
+        "settings": {
+          "url": "https://connect.hydrahost.com",
+          "enabled": true
+        },
+        "grants": []
+      },
+      {
         "id": "netbird-zone-access",
+        "enabled": false
+      },
+      {
+        "id": "netris",
         "enabled": false
       },
       {
@@ -21,7 +34,14 @@
       {
         "id": "webvm-terminal",
         "enabled": true,
-        "settings": {}
+        "settings": {},
+        "grants": [
+          "csp:https://cxrtnc.leaningtech.com",
+          "csp:'wasm-unsafe-eval'",
+          "csp:blob:",
+          "csp:data:",
+          "csp:wss://disks.webvm.io"
+        ]
       }
     ]
   },
@@ -29,6 +49,15 @@
     "env": "all",
     "plugins": [
       {
+        "id": "hydra-connect",
+        "enabled": true,
+        "settings": {
+          "url": "https://connect.example.test",
+          "enabled": true
+        },
+        "grants": []
+      },
+      {
         "id": "netbird-zone-access",
         "enabled": true,
         "settings": {
@@ -36,9 +65,27 @@
           "apiToken": "netbird-token",
           "sharedGroupBridges": "Golden Bridges",
           "sharedGroupSupport": "Golden Support",
-          "sharedGroupHosts": "Golden Hosts",
-          "sharedGroupHydraAdmins": "Golden Admins"
-        }
+          "mode": "plan",
+          "adminOrganizationId": "admin-org"
+        },
+        "grants": [
+          "db:full"
+        ]
+      },
+      {
+        "id": "netris",
+        "enabled": true,
+        "settings": {
+          "apiUrl": "https://netris.example.test",
+          "username": "golden",
+          "password": "netris-password",
+          "allocationCidr": "172.16.0.0/12",
+          "subnetCidr": "172.16.0.0/21",
+          "gatewayIp": "172.16.0.1"
+        },
+        "grants": [
+          "db:full"
+        ]
       },
       {
         "id": "nomad",
@@ -51,7 +98,8 @@
           "timeoutMs": 5000,
           "tlsSkipVerify": true,
           "adminOrganizationId": "admin-org"
-        }
+        },
+        "grants": []
       },
       {
         "id": "radar-geocoding",
@@ -59,7 +107,8 @@
         "settings": {
           "secretKey": "prj_test_sk_golden",
           "apiUrl": "https://radar.example.test"
-        }
+        },
+        "grants": []
       },
       {
         "id": "rediscloud-zone-acl",
@@ -70,13 +119,71 @@
           "apiBaseUrl": "https://rediscloud.example.test/v1",
           "subscriptionName": "golden-subscription",
           "databaseName": "golden-database",
-          "kek": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-        }
+          "kek": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "mode": "plan",
+          "adminOrganizationId": "admin-org"
+        },
+        "grants": [
+          "db:full"
+        ]
       },
       {
         "id": "webvm-terminal",
         "enabled": true,
-        "settings": {}
+        "settings": {},
+        "grants": [
+          "csp:https://cxrtnc.leaningtech.com",
+          "csp:'wasm-unsafe-eval'",
+          "csp:blob:",
+          "csp:data:",
+          "csp:wss://disks.webvm.io"
+        ]
+      }
+    ]
+  },
+  {
+    "env": "only:hydra-connect",
+    "plugins": [
+      {
+        "id": "hydra-connect",
+        "enabled": true,
+        "settings": {
+          "url": "https://connect.example.test",
+          "enabled": true
+        },
+        "grants": []
+      },
+      {
+        "id": "netbird-zone-access",
+        "enabled": false
+      },
+      {
+        "id": "netris",
+        "enabled": false
+      },
+      {
+        "id": "nomad",
+        "enabled": false
+      },
+      {
+        "id": "radar-geocoding",
+        "enabled": false
+      },
+      {
+        "id": "rediscloud-zone-acl",
+        "enabled": false
+      },
+      {
+        "id": "webvm-terminal",
+        "enabled": true,
+        "settings": {},
+        "grants": [
+          "csp:https://cxrtnc.leaningtech.com",
+          "csp:'wasm-unsafe-eval'",
+          "csp:blob:",
+          "csp:data:",
+          "csp:wss://disks.webvm.io"
+        ]
       }
     ]
   },
@@ -84,6 +191,15 @@
     "env": "only:netbird-zone-access",
     "plugins": [
       {
+        "id": "hydra-connect",
+        "enabled": true,
+        "settings": {
+          "url": "https://connect.hydrahost.com",
+          "enabled": true
+        },
+        "grants": []
+      },
+      {
         "id": "netbird-zone-access",
         "enabled": true,
         "settings": {
@@ -91,9 +207,16 @@
           "apiToken": "netbird-token",
           "sharedGroupBridges": "Golden Bridges",
           "sharedGroupSupport": "Golden Support",
-          "sharedGroupHosts": "Golden Hosts",
-          "sharedGroupHydraAdmins": "Golden Admins"
-        }
+          "mode": "plan",
+          "adminOrganizationId": "admin-org"
+        },
+        "grants": [
+          "db:full"
+        ]
+      },
+      {
+        "id": "netris",
+        "enabled": false
       },
       {
         "id": "nomad",
@@ -110,7 +233,71 @@
       {
         "id": "webvm-terminal",
         "enabled": true,
-        "settings": {}
+        "settings": {},
+        "grants": [
+          "csp:https://cxrtnc.leaningtech.com",
+          "csp:'wasm-unsafe-eval'",
+          "csp:blob:",
+          "csp:data:",
+          "csp:wss://disks.webvm.io"
+        ]
+      }
+    ]
+  },
+  {
+    "env": "only:netris",
+    "plugins": [
+      {
+        "id": "hydra-connect",
+        "enabled": true,
+        "settings": {
+          "url": "https://connect.hydrahost.com",
+          "enabled": true
+        },
+        "grants": []
+      },
+      {
+        "id": "netbird-zone-access",
+        "enabled": false
+      },
+      {
+        "id": "netris",
+        "enabled": true,
+        "settings": {
+          "apiUrl": "https://netris.example.test",
+          "username": "golden",
+          "password": "netris-password",
+          "allocationCidr": "172.16.0.0/12",
+          "subnetCidr": "172.16.0.0/21",
+          "gatewayIp": "172.16.0.1"
+        },
+        "grants": [
+          "db:full"
+        ]
+      },
+      {
+        "id": "nomad",
+        "enabled": false
+      },
+      {
+        "id": "radar-geocoding",
+        "enabled": false
+      },
+      {
+        "id": "rediscloud-zone-acl",
+        "enabled": false
+      },
+      {
+        "id": "webvm-terminal",
+        "enabled": true,
+        "settings": {},
+        "grants": [
+          "csp:https://cxrtnc.leaningtech.com",
+          "csp:'wasm-unsafe-eval'",
+          "csp:blob:",
+          "csp:data:",
+          "csp:wss://disks.webvm.io"
+        ]
       }
     ]
   },
@@ -118,7 +305,20 @@
     "env": "only:nomad",
     "plugins": [
       {
+        "id": "hydra-connect",
+        "enabled": true,
+        "settings": {
+          "url": "https://connect.hydrahost.com",
+          "enabled": true
+        },
+        "grants": []
+      },
+      {
         "id": "netbird-zone-access",
+        "enabled": false
+      },
+      {
+        "id": "netris",
         "enabled": false
       },
       {
@@ -132,7 +332,8 @@
           "timeoutMs": 5000,
           "tlsSkipVerify": true,
           "adminOrganizationId": "admin-org"
-        }
+        },
+        "grants": []
       },
       {
         "id": "radar-geocoding",
@@ -145,7 +346,14 @@
       {
         "id": "webvm-terminal",
         "enabled": true,
-        "settings": {}
+        "settings": {},
+        "grants": [
+          "csp:https://cxrtnc.leaningtech.com",
+          "csp:'wasm-unsafe-eval'",
+          "csp:blob:",
+          "csp:data:",
+          "csp:wss://disks.webvm.io"
+        ]
       }
     ]
   },
@@ -153,7 +361,20 @@
     "env": "only:radar-geocoding",
     "plugins": [
       {
+        "id": "hydra-connect",
+        "enabled": true,
+        "settings": {
+          "url": "https://connect.hydrahost.com",
+          "enabled": true
+        },
+        "grants": []
+      },
+      {
         "id": "netbird-zone-access",
+        "enabled": false
+      },
+      {
+        "id": "netris",
         "enabled": false
       },
       {
@@ -166,7 +387,8 @@
         "settings": {
           "secretKey": "prj_test_sk_golden",
           "apiUrl": "https://radar.example.test"
-        }
+        },
+        "grants": []
       },
       {
         "id": "rediscloud-zone-acl",
@@ -175,7 +397,14 @@
       {
         "id": "webvm-terminal",
         "enabled": true,
-        "settings": {}
+        "settings": {},
+        "grants": [
+          "csp:https://cxrtnc.leaningtech.com",
+          "csp:'wasm-unsafe-eval'",
+          "csp:blob:",
+          "csp:data:",
+          "csp:wss://disks.webvm.io"
+        ]
       }
     ]
   },
@@ -183,7 +412,20 @@
     "env": "only:rediscloud-zone-acl",
     "plugins": [
       {
+        "id": "hydra-connect",
+        "enabled": true,
+        "settings": {
+          "url": "https://connect.hydrahost.com",
+          "enabled": true
+        },
+        "grants": []
+      },
+      {
         "id": "netbird-zone-access",
+        "enabled": false
+      },
+      {
+        "id": "netris",
         "enabled": false
       },
       {
@@ -203,13 +445,25 @@
           "apiBaseUrl": "https://rediscloud.example.test/v1",
           "subscriptionName": "golden-subscription",
           "databaseName": "golden-database",
-          "kek": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-        }
+          "kek": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "mode": "plan",
+          "adminOrganizationId": "admin-org"
+        },
+        "grants": [
+          "db:full"
+        ]
       },
       {
         "id": "webvm-terminal",
         "enabled": true,
-        "settings": {}
+        "settings": {},
+        "grants": [
+          "csp:https://cxrtnc.leaningtech.com",
+          "csp:'wasm-unsafe-eval'",
+          "csp:blob:",
+          "csp:data:",
+          "csp:wss://disks.webvm.io"
+        ]
       }
     ]
   }

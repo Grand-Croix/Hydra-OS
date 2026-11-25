@@ -1,6 +1,6 @@
 ---
 title: 'Quickstart'
-description: 'Boot a simulated bare-metal fleet on a laptop with one command: Brokkr, a Bridge, the control center, and per-VM BMCs that speak real IPMI and Redfish.'
+description: 'Boot a simulated bare-metal fleet on a laptop with one command: Brokkr, a zone controller, the control center, and per-VM BMCs that speak real IPMI and Redfish.'
 section: get-started
 order: 1
 slug: get-started/quickstart
@@ -8,14 +8,14 @@ slug: get-started/quickstart
 
 import { BRAND_NAME } from '~/lib/branding';
 
-This quickstart boots a simulated bare-metal cloud on your laptop. One command, `task up`, brings up Brokkr (the hub), a Bridge (the spoke), a simulated fleet of qemu virtual machines, and the control center that drives the fleet. Each virtual machine has its own BMC that speaks real IPMI and real Redfish. No physical hardware is required. The provision, power-cycle, reprovision, and deprovision lifecycles run the same lifecycle code {BRAND_NAME} runs against physical hardware. The only skipped step is the netplan publish, which needs network infrastructure the sim does not have.
+This quickstart boots a simulated bare-metal cloud on your laptop. One command, `task up`, brings up Brokkr (the hub), a zone controller (the spoke), a simulated fleet of qemu virtual machines, and the control center that drives the fleet. Each virtual machine has its own BMC that speaks real IPMI and real Redfish. No physical hardware is required. The provision, power-cycle, reprovision, and deprovision lifecycles run the same lifecycle code {BRAND_NAME} runs against physical hardware. The only skipped step is the netplan publish, which needs network infrastructure the sim does not have.
 
 ## What comes up
 
 | Component       | What it is                                                                           | Where                              |
 | --------------- | ------------------------------------------------------------------------------------ | ---------------------------------- |
 | Brokkr          | The control plane: API and customer web UI                                           | `:3000`, `:5173`                   |
-| Bridge          | The zone gateway that talks to BMCs and serves boot artifacts                        | `:8000`                            |
+| Zone controller | The zone gateway that talks to BMCs and serves boot artifacts                        | `:8000`                            |
 | Simulated fleet | Four qemu VMs (`cpu-1` through `cpu-4`), 2 vCPUs / 2 GB RAM / 40 GB sparse disk each | data plane `192.168.200.10`+       |
 | BMCs            | One per VM: IPMI (OpenIPMI `ipmi_sim`) and Redfish (`sushy-emulator`)                | `192.168.105.10`+ `:623` / `:8443` |
 | Control center  | Web UI: power and console the VMs, run lifecycle tests                               | `http://localhost:5175`            |
@@ -46,7 +46,7 @@ bash apps/local-sim/provisioning/bootstrap.sh   # one-time host bootstrap (Nix, 
 exec $SHELL                                     # fresh shell so the direnv hook loads
 cd brokkr                                       # re-enter the checkout; direnv builds and loads the toolchain (first time is slow)
 task setup                                      # create the SSH key the provisioner needs (idempotent)
-task up                                         # everything: datastores + hub + bridge + control center + fleet
+task up                                         # everything: datastores + hub + zone controller + control center + fleet
 ```
 
 The `task` command comes from the Nix toolchain. If `task` is missing, the direnv hook has not loaded. Run `direnv allow` and re-enter the directory.
@@ -81,7 +81,7 @@ task sim:node:console NAME=cpu-1    # tail one node's serial console
 task sim:fleet:consoles             # or a tmux window with one pane per VM
 ```
 
-In the customer UI, select `cpu-1` under **Operations** > **Servers**. On its **Provision** tab, pick an operating system and your SSH key, then start the provision. The [CLI](/api/cli) starts the same provision with `brokkr dcim servers:provision`. On the console, the VM powers on. iPXE brings up the NIC and chains to the Bridge. The Bridge boots the discovery OS. The discovery OS wipes and partitions the disk and installs Ubuntu. The machine then reboots into the freshly installed OS.
+In the customer UI, select `cpu-1` under **Operations** > **Servers**. On its **Provision** tab, pick an operating system and your SSH key, then start the provision. The [CLI](/api/cli) starts the same provision with `brokkr dcim servers:provision`. On the console, the VM powers on. iPXE brings up the NIC and chains to the zone controller. It boots the discovery OS. The discovery OS wipes and partitions the disk and installs Ubuntu. The machine then reboots into the freshly installed OS.
 
 When the device reaches `provisioned`, SSH in. Data-plane IPs are deterministic and count up from `.10`. `cpu-1` is `.10` and `cpu-2` is `.11`:
 
@@ -93,7 +93,7 @@ The seed attaches your `~/.ssh` public keys to the owner account, so SSH works w
 
 ## Query the BMCs
 
-The BMCs implement real IPMI and real Redfish. `ipmitool` and Redfish clients speak to them directly, the same way the Bridge does:
+The BMCs implement real IPMI and real Redfish. `ipmitool` and Redfish clients speak to them directly, the same way the zone controller does:
 
 ```bash
 task sim:ipmi    -- cpu-1 chassis power status

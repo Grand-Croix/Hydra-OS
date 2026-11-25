@@ -1,5 +1,5 @@
-// Pins the hub's builders for every hub-visible Redis key to the bridge's hub-wire-keys-v1 golden corpus;
-// the bridge-side twin is apps/bridge/src/common/redis/__test__/hub-wire-keys-golden.spec.ts.
+// Pins the hub's builders for every hub-visible Redis key to the zone controller's hub-wire-keys-v1 golden corpus;
+// its twin is apps/zctrl/src/common/redis/__test__/hub-wire-keys-golden.spec.ts.
 import { deviceRedisKeys } from '@repo/device-domain';
 import { jobRedisKeys } from '@repo/lifecycle';
 import {
@@ -7,13 +7,14 @@ import {
   LIFECYCLE_QUEUE_NAME,
   RESULTS_PREFIX,
   RESULTS_QUEUE_NAME,
-} from 'src/brokkr-bridge/constants/queue.constants';
-import { deviceDiscoveryCollectorKey } from 'src/brokkr-bridge/types/discovery.types';
+} from 'src/zctrl/constants/queue.constants';
+import { deviceDiscoveryCollectorKey } from 'src/zctrl/types/discovery.types';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
   deployToken,
   deviceLookup,
+  devicePointers,
   deviceRecord,
   deviceSecret,
   deviceTelemetry,
@@ -28,7 +29,7 @@ import {
   rescueSshKeys,
   vrrpConfig,
 } from '../redis-keys';
-import { loadBridgeWireVectors } from './bridge-wire-vectors';
+import { loadZctrlWireVectors } from './zctrl-wire-vectors';
 
 const KeyVectorSchema = z.object({
   name: z.string(),
@@ -44,9 +45,9 @@ const CorpusSchema = z.object({
   outside_keys: z.array(KeyVectorSchema),
 });
 
-const corpus = loadBridgeWireVectors(
+const corpus = loadZctrlWireVectors(
   'hub-wire-keys-v1',
-  '8ce2dede0db47d6bdf6501f0098b00976e466b82686d6dbdf38d8a180595ce3b', // gitleaks:allow
+  '96991296f779f4ebbfabf6d28949c05c0e06258ee33b66beb416af731fbed4ac', // gitleaks:allow
   CorpusSchema,
 );
 
@@ -60,6 +61,7 @@ const HUB_BUILDERS: Readonly<Record<string, (args: string[]) => string>> = {
   rescueSshPubKeys: ([id = '']) => `${Z}:${rescueSshKeys(id)}`,
   deviceIpxeUrl: ([id = '']) => `${Z}:${ipxeUrl(id)}`,
   deviceLookup: ([, value = '']) => `${Z}:${deviceLookup('mac', value)}`,
+  devicePointers: ([id = '']) => `${Z}:${devicePointers(id)}`,
   deviceTelemetryPattern: () => `${Z}:${deviceTelemetry('*')}`,
   deviceHealth: ([id = '']) => deviceRedisKeys.deviceHealthSnapshot(Z, id),
   deviceDiscoveryCollector: ([id = '', field = '']) => deviceDiscoveryCollectorKey(Z, id, field),
@@ -89,7 +91,7 @@ const HUB_BUILDERS: Readonly<Record<string, (args: string[]) => string>> = {
 
 const HUB_OUTSIDE_KEYS: Readonly<Record<string, (args: string[]) => string>> = {
   dnsRecordsKey: () => `${Z}:${DNS_RECORDS_KEY}`,
-  bridgeInstance: ([instanceId = '']) => REDIS_KEYS.bridgeInstance(Z, instanceId),
+  bridgeInstance: ([instanceId = '']) => REDIS_KEYS.zctrlInstance(Z, instanceId),
   sagaPlan: ([planId = '']) => REDIS_KEYS.sagaPlanById(Z, planId),
   lifecycleQueue: () => `${Z}:${LIFECYCLE_QUEUE_NAME}`,
   collectionQueue: () => `${Z}:${COLLECTION_QUEUE_NAME}`,
@@ -113,7 +115,7 @@ describe('hub-wire-keys-v1 golden corpus (hub builders)', () => {
     expect(HUB_OUTSIDE_KEYS[vector.name]?.(vector.args ?? [])).toBe(vector.wire);
   });
 
-  it('normalizes a raw mac lookup to the same key the bridge builds from its normalized mac', () => {
+  it('normalizes a raw mac lookup to the same key the zone controller builds from its normalized mac', () => {
     expect(`${Z}:${deviceLookup('mac', 'AA:BB:CC:DD:EE:01')}`).toBe(
       corpus.builders.find((v) => v.name === 'deviceLookup')?.wire,
     );

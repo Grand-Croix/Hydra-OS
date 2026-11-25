@@ -44,7 +44,7 @@ export const STOPPED_MESSAGE = 'Enrichment stopped';
 
 const BootCodeSchema = z.enum(BOOT_CODE_LIST);
 
-// what a wait step leaves in its result when the bridge decided why the boot never arrived
+// what a wait step leaves in its result when the zone controller decided why the boot never arrived
 export const WaitStepReasonSchema = z.object({
   code: BootCodeSchema,
   stage: z.string().nullable(),

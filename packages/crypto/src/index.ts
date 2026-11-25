@@ -19,10 +19,14 @@ export { DEVICE_SECRET_AAD_VERSION, deviceSecretAad, type DeviceSecretAadFields 
 
 export {
   ZONE_BRIDGE_SETUP_AAD_VERSION,
+  ZONE_ZCTRL_SETUP_AAD_VERSION,
   zoneBridgeSetupAad,
+  zoneZctrlSetupAad,
   type ZoneBridgeSetupAadFields,
   type ZoneBridgeSetupColumn,
-} from './zone-bridge-setup-aad';
+  type ZoneZctrlSetupAadFields,
+  type ZoneZctrlSetupColumn,
+} from './zone-zctrl-setup-aad';
 
 export { SealKeyUnknownError, SealOpenError, type SealDirection, type SealErrorContext } from './errors';
 

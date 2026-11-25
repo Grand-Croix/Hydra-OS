@@ -74,7 +74,7 @@ describe('BootReadinessVerdict', () => {
     );
     expect(
       await screen.findByText(
-        /PXE interface: ens4047f0np0 · 80:61:5f:2c:59:ac \(chosen because the bridge recorded a boot for it\)\./,
+        /PXE interface: ens4047f0np0 · 80:61:5f:2c:59:ac \(chosen because the zone controller recorded a boot for it\)\./,
       ),
     ).toBeInTheDocument();
   });
@@ -87,7 +87,7 @@ describe('BootReadinessVerdict', () => {
     expect(await screen.findByText('No hub-side finding.')).toBeInTheDocument();
   });
 
-  it('groups the prefix findings as not blocking after a boot without bridge dhcp', async () => {
+  it('groups the prefix findings as not blocking after a boot without zone controller dhcp', async () => {
     renderWithDiagnostics(
       <BootReadinessVerdict deviceId={DEVICE} />,
       fakeDiagnosticsApi({

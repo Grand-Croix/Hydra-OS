@@ -10,7 +10,12 @@ export {
   txtRecordsProve,
 } from './domain-verification.ts';
 export type { SsoDomainVerificationStatus } from './domain-verification.ts';
-export { assertSsoAccountCreationAllowed, createSsoProvisionUserAdapter } from './sso-account-gate.ts';
+export {
+  SSO_PROVISIONING_FAILED_CODE,
+  SSO_PROVISIONING_FAILED_MESSAGE,
+  assertSsoAccountCreationAllowed,
+  createSsoProvisionUserAdapter,
+} from './sso-account-gate.ts';
 export type { SsoProvisionUser } from './sso-account-gate.ts';
 export { createSsoOidcDiscovery } from './sso-discovery.ts';
 export type { CreateSsoOidcDiscoveryOptions, SsoOidcDiscovery } from './sso-discovery.ts';
@@ -23,6 +28,7 @@ export {
   rejectUnavailableSsoCallback,
   rejectUnavailableSsoSignIn,
 } from './sso-gate.ts';
+export type { SsoDomainRule } from './sso-gate.ts';
 export {
   DEFAULT_OIDC_SCOPES,
   ENTRA_EMAIL_VERIFIED_CLAIM,
@@ -31,7 +37,12 @@ export {
   isEntraIssuer,
   isUnsubstitutedEntraMultiTenantIssuer,
 } from './sso-oidc-compat.ts';
-export { rejectSsoRequiredPasswordAuth, rejectSsoRequiredPasswordReset } from './sso-required-gate.ts';
+export {
+  isBreakGlassAccount,
+  rejectSsoRequiredPasswordAuth,
+  rejectSsoRequiredPasswordReset,
+  strictSsoProviderWhere,
+} from './sso-required-gate.ts';
 export type { FindVerificationValue, MemberRoleRow } from './sso-required-gate.ts';
 export { extractClaimValues, resolveMappedRoleEntries, resolveMappedRoleIds } from './sso-role-mapping.ts';
 export type { ResolvedSsoRoleMappingEntry, SsoRoleMappingEntry } from './sso-role-mapping.ts';

@@ -45,7 +45,7 @@ const seedTables = (discovered: Awaited<ReturnType<ReturnType<typeof createSsoOi
         clientSecret: encryptSsoClientSecret(PEPPER, CLIENT_SECRET),
         issuer: ISSUER,
         skipDiscovery: true,
-        // Always DEFAULT_OIDC_SCOPES -- the same value organization-sso.service.ts's buildOidcConfig writes.
+        // Always DEFAULT_OIDC_SCOPES -- the same value organization-sso-provider.writer.ts's buildOidcConfig writes.
         scopes: [...DEFAULT_OIDC_SCOPES],
         discoveryEndpoint: discovered.discoveryEndpoint,
         authorizationEndpoint: discovered.authorizationEndpoint,

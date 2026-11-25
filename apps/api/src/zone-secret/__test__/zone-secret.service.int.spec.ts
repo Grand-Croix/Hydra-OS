@@ -47,6 +47,7 @@ describe.skipIf(!connectionString)('ZoneSecretService (integration, live DB)', (
       {} as never,
       {} as never,
       logger as never,
+      {} as never,
     );
   });
 

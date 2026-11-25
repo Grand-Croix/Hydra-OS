@@ -12,11 +12,11 @@ import type { PaginatedResult } from '@repo/database/pagination';
 import { describeReleasedSlots } from '@repo/device-domain';
 import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { TagAssignmentRepository, withTags } from '@repo/tags';
-import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
-import { NetplanLiveInvalidatorService } from 'src/brokkr-bridge/netplan/netplan-live-invalidator.service';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { LoggerService } from 'src/logger/logger.service';
+import { DhcpConfigPublisherService } from 'src/zctrl/dhcp/dhcp-config-publisher.service';
+import { NetplanLiveInvalidatorService } from 'src/zctrl/netplan/netplan-live-invalidator.service';
 import { IpAddressEntity } from './ip-address.entity';
 import { IpAddressRepository } from './ip-address.repository';
 

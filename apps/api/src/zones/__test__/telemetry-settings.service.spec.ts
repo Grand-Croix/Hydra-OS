@@ -262,14 +262,14 @@ describe('listZoneTelemetryDevices', () => {
       ZONE_ID,
       ZoneTelemetryDevicesQuerySchema.parse({ role: 'NetworkSwitch' }),
     );
-    const bridges = await service.listZoneTelemetryDevices(
+    const zctrls = await service.listZoneTelemetryDevices(
       ZONE_ID,
       ZoneTelemetryDevicesQuerySchema.parse({ role: 'Bridge' }),
     );
 
     expect(switches.devices.map((device) => device.id)).toEqual(['legacy']);
-    expect(bridges.devices).toEqual([]);
-    expect(bridges.counts).toHaveLength(2);
+    expect(zctrls.devices).toEqual([]);
+    expect(zctrls.counts).toHaveLength(2);
   });
 
   it('keeps legacy switches in one group with the rest instead of where their stored role sorts', async () => {
@@ -290,7 +290,7 @@ describe('listZoneTelemetryDevices', () => {
     ]);
   });
 
-  it('maps the bridge-reported tier onto the operator-facing state', async () => {
+  it('maps the zone-controller-reported tier onto the operator-facing state', async () => {
     const { service, prisma, redis } = makeService();
     prisma.device.findMany.mockResolvedValue([
       row('ok', 'Server'),

@@ -3,6 +3,7 @@ import {
   Inject,
   Injectable,
   InternalServerErrorException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { OrganizationMembershipRole, RequestSource, TenantType } from '@repo/database';
@@ -10,7 +11,18 @@ import { isRecord } from '@repo/utils';
 import { AsyncLocalStorage } from 'async_hooks';
 import { randomUUID } from 'crypto';
 import { AuthType, IdentityContext } from 'src/auth/identity-context';
+import {
+  apiKeyAudienceFacts,
+  type AudienceFacts,
+  isOperatorAudienceFor,
+  isStaffFor,
+  NO_SESSION_FACTS,
+  sessionAudienceFacts,
+  type SessionFacts,
+  sessionFactsOf,
+} from 'src/common/authz/operator-audience';
 import { OPERATOR_POLICY, type OperatorPolicy } from 'src/common/authz/operator-policy';
+import { NoStaffPolicy, STAFF_POLICY, type StaffPolicy } from 'src/common/authz/staff-policy';
 import type { DeviceIdentityContext } from 'src/device-tokens/device-tokens.types';
 import { selectIntents } from './permission-intents';
 
@@ -52,6 +64,8 @@ export interface RequestContext {
   identity?: IdentityContext;
   deviceIdentity?: DeviceIdentityContext;
   sessionUser?: SessionUser;
+  /** the session facts on a @SessionOnly route, where no identity carries the session */
+  sessionOnlyFacts?: SessionFacts;
   system?: boolean;
   systemOrganizationId?: string;
   intents?: PermissionIntent[];
@@ -59,6 +73,7 @@ export interface RequestContext {
   path?: string;
   ipAddress?: string;
   userAgent?: string;
+  onStaffHost?: boolean;
 }
 
 /** Structural, not `instanceof Promise`: a cross-realm promise or a hand-rolled thenable must
@@ -86,7 +101,11 @@ export class ContextService {
   private readonly als = new AsyncLocalStorage<RequestContext>();
   private systemIntentFinalizer?: SystemIntentFinalizer;
 
-  constructor(@Inject(OPERATOR_POLICY) private readonly operatorPolicy: OperatorPolicy) {}
+  constructor(
+    @Inject(OPERATOR_POLICY) private readonly operatorPolicy: OperatorPolicy,
+    // optional: a module without EditionModule (the sim seed, http specs) gets the core default, which has no staff
+    @Optional() @Inject(STAFF_POLICY) private readonly staffPolicy: StaffPolicy = new NoStaffPolicy(),
+  ) {}
 
   run(context: RequestContext, callback: () => void) {
     this.als.run(context, callback);
@@ -207,6 +226,14 @@ export class ContextService {
 
   set sessionUser(sessionUser: SessionUser) {
     this.als.getStore()!.sessionUser = sessionUser;
+  }
+
+  get sessionOnlyFacts(): SessionFacts | undefined {
+    return this.als.getStore()?.sessionOnlyFacts;
+  }
+
+  set sessionOnlyFacts(sessionOnlyFacts: SessionFacts) {
+    this.als.getStore()!.sessionOnlyFacts = sessionOnlyFacts;
   }
 
   get requireSessionUser(): SessionUser {
@@ -332,6 +359,10 @@ export class ContextService {
     return pending;
   }
 
+  get onStaffHost(): boolean {
+    return this.als.getStore()?.onStaffHost === true;
+  }
+
   get isInstanceOperator(): boolean {
     return this.operatorPolicy.isInstanceOperator(this.organization);
   }
@@ -340,6 +371,34 @@ export class ContextService {
     if (!this.operatorPolicy.isInstanceOperator(this.organization)) {
       throw new ForbiddenException('This action is restricted to the instance operator');
     }
+  }
+
+  get isStaff(): boolean {
+    return isStaffFor(this.staffPolicy, this.audienceFacts());
+  }
+
+  get isOperatorAudience(): boolean {
+    return isOperatorAudienceFor(this.operatorPolicy, this.staffPolicy, this.audienceFacts());
+  }
+
+  get sessionProviderId(): string | null {
+    return this.sessionFacts().sessionProviderId;
+  }
+
+  get sessionCreatedAt(): Date | null {
+    return this.sessionFacts().sessionCreatedAt;
+  }
+
+  private sessionFacts(): SessionFacts {
+    const identity = this.requireIdentity;
+    return identity.authType === AuthType.Session ? sessionFactsOf(identity.session.session) : NO_SESSION_FACTS;
+  }
+
+  private audienceFacts(): AudienceFacts {
+    const identity = this.requireIdentity;
+    return identity.authType === AuthType.Session
+      ? sessionAudienceFacts(identity.organization, this.userId, this.sessionFacts(), this.onStaffHost)
+      : apiKeyAudienceFacts(identity.organization, this.userId, this.onStaffHost);
   }
 
   requireSupplyOrganization(): void {

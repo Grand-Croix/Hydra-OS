@@ -4,7 +4,6 @@ import type { CliApiClient } from '../core/client.js';
 import { Header } from './components/header.js';
 import { RouterProvider, useRouter } from './router.js';
 import { AccountProfileScreen, AccountSshKeyDetailScreen, AccountSshKeysListScreen } from './screens/account.js';
-import { BridgeDetailScreen, BridgesListScreen } from './screens/bridges.js';
 import { DatacenterDetailScreen, DatacentersListScreen } from './screens/datacenters.js';
 import { DeploymentDetailScreen, DeploymentsListScreen } from './screens/deployments.js';
 import { HomeScreen } from './screens/home.js';
@@ -22,6 +21,7 @@ import {
 import { PluginsScreen } from './screens/plugins.js';
 import { ProjectDeploymentsScreen, ProjectsListScreen } from './screens/projects.js';
 import { ServerDetailScreen, ServersListScreen } from './screens/servers.js';
+import { ZctrlDetailScreen, ZctrlsListScreen } from './screens/zctrls.js';
 
 interface AppProps {
   client: CliApiClient;
@@ -40,10 +40,10 @@ function ScreenRouter({ client }: { client: CliApiClient }) {
       return <DatacentersListScreen client={client} />;
     case 'datacenter-detail':
       return <DatacenterDetailScreen client={client} id={current.params!.id!} />;
-    case 'bridges':
-      return <BridgesListScreen client={client} />;
-    case 'bridge-detail':
-      return <BridgeDetailScreen client={client} id={current.params!.id!} />;
+    case 'zctrls':
+      return <ZctrlsListScreen client={client} />;
+    case 'zctrl-detail':
+      return <ZctrlDetailScreen client={client} id={current.params!.id!} />;
     case 'deployments':
       return <DeploymentsListScreen client={client} />;
     case 'deployment-detail':

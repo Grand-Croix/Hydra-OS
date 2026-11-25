@@ -22,7 +22,7 @@ describe('BullModule.forRoot defaultJobOptions (global job retention)', () => {
     const urlKeys = ['DATABASE_URL', 'REDIS_URL', 'BASE_URL', 'S3_ENDPOINT_URL'];
     const plainKeys = [
       'HH_ENV',
-      'BROKKR_HUB_PRIVATE_KEY',
+      'HYDRAOS_HUB_PRIVATE_KEY',
       'S3_ACCESS_KEY_ID',
       'S3_BUCKET',
       'S3_SECRET_ACCESS_KEY',
@@ -83,15 +83,15 @@ describe('BullModule.forRoot defaultJobOptions (global job retention)', () => {
   });
 
   it('producers that pass their own per-job options keep them instead of the global defaults', { timeout: 60_000 }, async () => {
-    const { BridgeQueueService } = await import('../brokkr-bridge/queue/bridge-queue.service');
+    const { ZctrlQueueService } = await import('../zctrl/queue/zctrl-queue.service');
 
     const sealedEnvelope = {
       isZoneEnrolled: vi.fn().mockResolvedValue(true),
-      sealHubToBridge: vi
+      sealHubToZctrl: vi
         .fn()
         .mockResolvedValue({ envelope_v: 1, aad: {}, eph_pub: '', ciphertext: '', tag: '' }),
     };
-    const service = new BridgeQueueService(
+    const service = new ZctrlQueueService(
       { host: 'localhost', port: 6379 } as never,
       sealedEnvelope as never,
       { log: vi.fn(), error: vi.fn(), warn: vi.fn() } as never,

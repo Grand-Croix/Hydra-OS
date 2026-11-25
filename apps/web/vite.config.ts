@@ -3,6 +3,7 @@ import {
   WEBVM_TERMINAL_HTML,
   WEBVM_TERMINAL_ISOLATION_HEADERS,
 } from '@hydrahost/plugin-webvm-terminal/server';
+import { resolveBrand } from '@hydrahost/plugins-config/brand';
 import { BROWSER_SHARED_PACKAGES } from '@hydrahost/plugins-config/shared';
 import { REACT_SINGLETON_DEDUPE } from '@repo/vite-config/dedupe';
 import {
@@ -10,9 +11,11 @@ import {
   devAllowedHosts,
   devBindHost,
   devEnvConfigStub,
+  devStaffHostForwarding,
   devStrictPort,
 } from '@repo/vite-config/dev-server';
-import { pluginPackageLookup, serverOnlyImportReason } from '@repo/vite-config/plugin-import-guard';
+import { type EntryChunkSize, entrySizeViolations } from '@repo/vite-config/entry-size-budget';
+import { pluginImportGuard } from '@repo/vite-config/plugin-import-guard';
 import { duplicateSharedPackages } from '@repo/vite-config/shared-package-guard';
 import tailwindcss from '@tailwindcss/vite';
 import { devtools } from '@tanstack/devtools-vite';
@@ -21,10 +24,8 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import { createRequire } from 'node:module';
 import path from 'path';
-import { defineConfig, loadEnv, type Plugin, type ResolvedConfig } from 'vite';
-
-const DEFAULT_BRAND_NAME = 'BoSS';
-const MANIFEST_PUBLIC_PATH = '/site.webmanifest';
+import { defineConfig, type Plugin, searchForWorkspaceRoot } from 'vite';
+import { brandPlugin } from './src/brand-plugin';
 
 const webRequire = createRequire(import.meta.url);
 const pluginsConfigPkgPath = path.resolve(__dirname, '../../packages/plugins-config/package.json');
@@ -66,45 +67,6 @@ const optionalPrebundle = ['react-simple-maps'].filter((id) => {
 
 const pluginsConfigPkg: unknown = JSON.parse(fs.readFileSync(pluginsConfigPkgPath, 'utf8'));
 
-function escapeHtml(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
-
-function brandingPlugin(brandName: string): Plugin {
-  const applyBrand = (manifestJson: string): string => {
-    const manifest: Record<string, unknown> = JSON.parse(manifestJson);
-    manifest.name = brandName;
-    manifest.short_name = brandName;
-    return `${JSON.stringify(manifest, null, 2)}\n`;
-  };
-
-  let resolved: ResolvedConfig;
-  return {
-    name: 'brokkr-branding',
-    configResolved(config) {
-      resolved = config;
-    },
-    transformIndexHtml(html) {
-      return html.replace(/<title>[^<]*<\/title>/, `<title>${escapeHtml(brandName)}</title>`);
-    },
-    configureServer(server) {
-      server.middlewares.use((req, res, next) => {
-        if (req.url?.split('?')[0] !== MANIFEST_PUBLIC_PATH) return next();
-        const source = path.resolve(__dirname, 'public/site.webmanifest');
-        res.setHeader('Content-Type', 'application/manifest+json');
-        res.end(applyBrand(fs.readFileSync(source, 'utf-8')));
-      });
-    },
-    closeBundle() {
-      if (!resolved) return;
-      const output = path.resolve(resolved.root, resolved.build.outDir, 'site.webmanifest');
-      if (fs.existsSync(output)) {
-        fs.writeFileSync(output, applyBrand(fs.readFileSync(output, 'utf-8')));
-      }
-    },
-  };
-}
-
 // Serves `/webvm-terminal` as its own cross-origin-isolated popup document (SharedArrayBuffer for
 // CheerpX); the main app deliberately carries no COOP/COEP — isolation breaks third-party iframes.
 function webvmTerminalHeaders(): Plugin {
@@ -144,30 +106,36 @@ function sharedPackageGuard(): Plugin {
   };
 }
 
-// plugin frontend code ships to the browser, so a server-only import there fails the build instead of the page.
-function pluginImportGuard(): Plugin {
-  const pluginPackageOf = pluginPackageLookup();
+// UTF-8 bytes of chunk code before compression: the measured size plus 5 percent, rounded up to the next 10 000.
+const ENTRY_SIZE_BUDGETS: Readonly<Record<string, number>> = {
+  main: 2370000,
+  webvmTerminal: 20000,
+};
+
+// growth of an entry chunk past its budget fails the build instead of slowing the first load.
+function entrySizeBudget(): Plugin {
   return {
-    name: 'plugin-import-guard',
+    name: 'entry-size-budget',
     apply: 'build',
-    enforce: 'pre',
-    resolveId(source, importer) {
-      const reason = serverOnlyImportReason(source);
-      if (reason !== undefined && importer !== undefined && pluginPackageOf(importer) !== undefined) {
-        this.error(`${importer} imports ${source}: ${reason}`);
+    generateBundle(_options, bundle) {
+      const entries: EntryChunkSize[] = [];
+      for (const output of Object.values(bundle)) {
+        if (output.type === 'chunk' && output.isEntry) {
+          entries.push({ name: output.name, bytes: Buffer.byteLength(output.code, 'utf8') });
+        }
       }
-      return null;
+      const violations = entrySizeViolations(entries, ENTRY_SIZE_BUDGETS);
+      if (violations.length > 0) this.error(violations.join('\n'));
     },
   };
 }
 
-export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, process.cwd(), '');
-  const brandName = (process.env.VITE_BRAND_NAME ?? env.VITE_BRAND_NAME)?.trim() || DEFAULT_BRAND_NAME;
+export default defineConfig(() => {
+  const brand = resolveBrand({ env: process.env, cwd: path.resolve(__dirname, '../..') });
 
   return {
     plugins: [
-      brandingPlugin(brandName),
+      brandPlugin(brand),
       resolveInjectedWorkspacePackages(),
       devtools(),
       tanstackRouter({ target: 'react', autoCodeSplitting: true }),
@@ -176,10 +144,14 @@ export default defineConfig(({ mode }) => {
       webvmTerminalHeaders(),
       devEnvConfigStub(),
       sharedPackageGuard(),
+      entrySizeBudget(),
       pluginImportGuard(),
     ],
     resolve: {
       alias: {
+        // the built sdk is commonjs, so its require loads the commonjs build of the router: a second copy, whose hooks
+        // find no provider. A prebundled entry does the same. The source imports the copy that the host imports.
+        '@hydrahost/plugin-sdk/router': path.resolve(__dirname, '../../packages/plugin-sdk/src/router.ts'),
         '@': path.resolve(__dirname, './src'),
         '~': path.resolve(__dirname, './src'),
       },
@@ -237,12 +209,15 @@ export default defineConfig(({ mode }) => {
       cors: false,
       port: Number(process.env.PORT || 5173),
       strictPort: devStrictPort(),
+      // An operator-root brand lives outside the workspace, where dev serves only allowed folders.
+      fs: { allow: [searchForWorkspaceRoot(__dirname), ...(brand === null ? [] : [brand.packageDir])] },
       // COOP/COEP are NOT set globally — cross-origin isolation breaks embedded third-party
       // iframes (e.g. Stripe Elements); `webvmTerminalHeaders` sets them per-document instead.
       proxy: {
         '/api': {
           target: process.env.API_PROXY_TARGET || 'http://localhost:3000',
           ...DEV_PROXY_FORWARDING,
+          ...devStaffHostForwarding(),
         },
       },
     },

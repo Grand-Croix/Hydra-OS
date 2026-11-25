@@ -38,12 +38,12 @@ def generate() -> str:
         out.append(
             f"""INSERT INTO "Device" (
     id, name, status, role,
-    "zoneId", "networkType",
+    "zoneId", "egressType",
     "supplierId",
     architecture, "updatedAt"
 ) VALUES (
     {q(did)}, {q(name)}, 'PLANNED'::"DeviceStatus", NULL,
-    {q(zone_id)}, 'Public'::"DeviceNetworkType",
+    {q(zone_id)}, 'Public'::"EgressType",
     {q(org_id)},
     {q(host_arch)}, NOW()
 )
@@ -52,7 +52,7 @@ ON CONFLICT (id) DO UPDATE SET
     status = EXCLUDED.status,
     role = EXCLUDED.role,
     "zoneId" = EXCLUDED."zoneId",
-    "networkType" = EXCLUDED."networkType",
+    "egressType" = EXCLUDED."egressType",
     "supplierId" = EXCLUDED."supplierId",
     architecture = EXCLUDED.architecture,
     "updatedAt" = NOW()

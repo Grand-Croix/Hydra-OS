@@ -1,0 +1,2 @@
+-- AlterEnum
+ALTER TYPE "ZoneSecretPurpose" ADD VALUE 'REDISCLOUD_ZONE_ACL';

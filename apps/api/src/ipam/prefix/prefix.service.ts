@@ -28,20 +28,22 @@ import {
 } from '@repo/api-client';
 import { TagObjectType } from '@repo/database';
 import type { PaginatedResult } from '@repo/database/pagination';
+import { dnsOverrideTarget, setsDnsOverride } from '@repo/device-domain';
 import { TagAssignmentRepository, withTags } from '@repo/tags';
 import { prefixTreeNodes } from '@repo/utils';
-import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
-import { DhcpConfigRedisWriterService } from 'src/brokkr-bridge/dhcp/dhcp-config-redis-writer.service';
-import { DhcpDerivationService } from 'src/brokkr-bridge/dhcp/dhcp-derivation.service';
-import { DhcpLeaseReaderService } from 'src/brokkr-bridge/dhcp/dhcp-lease-reader.service';
-import { DnsConfigPublisherService } from 'src/brokkr-bridge/dns/dns-config-publisher.service';
-import { VrrpRedisWriterService } from 'src/brokkr-bridge/vrrp/vrrp-redis-writer.service';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { LoggerService } from 'src/logger/logger.service';
+import { DhcpConfigPublisherService } from 'src/zctrl/dhcp/dhcp-config-publisher.service';
+import { DhcpConfigRedisWriterService } from 'src/zctrl/dhcp/dhcp-config-redis-writer.service';
+import { DhcpDerivationService } from 'src/zctrl/dhcp/dhcp-derivation.service';
+import { DhcpLeaseReaderService } from 'src/zctrl/dhcp/dhcp-lease-reader.service';
+import { DnsConfigPublisherService } from 'src/zctrl/dns/dns-config-publisher.service';
+import { VrrpRedisWriterService } from 'src/zctrl/vrrp/vrrp-redis-writer.service';
+import { GatewayRepository } from '../gateway/gateway.repository';
 import { PrefixEntity } from './prefix.entity';
-import { PrefixRepository, type GatewaySyncResult } from './prefix.repository';
+import { PrefixRepository } from './prefix.repository';
 
 // Maintainer ruling: an unset dhcpMode auto-enables AUTHORITATIVE only on a deliberate PRIMARY or
 // MANAGEMENT role assignment — a blanket default is hazardous (the reconciler auto-creates LAN uplinks).
@@ -51,6 +53,7 @@ const DHCP_AUTO_ENABLE_ROLES: ReadonlySet<IpamPrefix['role']> = new Set(['PRIMAR
 export class PrefixService {
   constructor(
     private readonly prefixRepository: PrefixRepository,
+    private readonly gatewayRepository: GatewayRepository,
     private readonly contextService: ContextService,
     private readonly vrrpWriter: VrrpRedisWriterService,
     private readonly dhcpWriter: DhcpConfigRedisWriterService,
@@ -102,8 +105,6 @@ export class PrefixService {
     const vrfChanged = entity.changes.vrfId && (previousVrfId ?? null) !== (entity.state.vrfId ?? null);
     // Gate VIP teardown on THIS request's change-set, not previousZoneId vs the committed row — else a status-only PATCH racing a zone move would unhealably wipe the other request's fresh bindings.
     const zoneChanged = entity.changes.zoneId && (previousZoneId ?? null) !== (entity.state.zoneId ?? null);
-    const gatewayChanged =
-      entity.changes.gatewayIpId && (before.gatewayIpId ?? null) !== (entity.state.gatewayIpId ?? null);
     // A zoneless prefix derives to 'disabled' and silently stops serving — block clearing the
     // zone while DHCP is enabled (operator must disable DHCP first).
     if (zoneChanged && entity.state.zoneId === null) {
@@ -121,7 +122,7 @@ export class PrefixService {
         );
       }
       const dns = await this.prefixRepository.getDnsOverride(id);
-      if (dns.serveDns !== null || dns.upstreamOverride.length > 0) {
+      if (setsDnsOverride(dns)) {
         throw new BadRequestException(
           'Cannot remove the zone from a prefix with DNS overrides. Clear the DNS override first, then remove the zone.',
         );
@@ -130,20 +131,13 @@ export class PrefixService {
     await this.prefixRepository.ensureVrf(entity);
     await this.prefixRepository.ensureZone(entity);
     await this.prefixRepository.ensurePrefixRole(entity);
-    // Zone change on a VIP-bearing prefix: clear stale per-bridge bindings in the SAME
-    // locked tx so a concurrent read can't publish an atom keyed to old-zone bridges.
-    let gatewaySync: GatewaySyncResult | null = null;
+    // Zone change on a VIP-bearing prefix: clear stale per-zone-controller bindings in the SAME
+    // locked tx so a concurrent read can't publish an atom keyed to old-zone zone controllers.
     const updated = await this.prefixRepository.updateWithConflictGuard(entity, before, vrfChanged, async (u, tx) => {
       if (zoneChanged && u.vrrpVipId) {
         await this.prefixRepository.replacePrefixVrrpBindings(id, [], tx);
       }
-      if (gatewayChanged) {
-        gatewaySync = u.gatewayIpId
-          ? await this.prefixRepository.syncGatewayRecordOnSet(id, u.gatewayIpId, before.gatewayIpId, u.vrfId, tx)
-          : await this.prefixRepository.syncGatewayRecordOnClear(id, before.gatewayIpId, tx);
-      }
     });
-    this.logGatewaySync(id, gatewaySync);
     // Runs BEFORE the atom publishes below so they derive from the auto-enabled mode. Zone
     // assignment (null → zone) re-attempts a role that qualified while the prefix was zoneless.
     const roleTransitioned = entity.changes.role && (before.role ?? null) !== (entity.state.role ?? null);
@@ -177,8 +171,8 @@ export class PrefixService {
         );
       }
     }
-    if (!zoneChanged && (entity.changes.role || entity.changes.vrfId || entity.changes.gatewayIpId)) {
-      // A role/vrf/gateway change without a zone move still shifts the derived atom (eligibility,
+    if (!zoneChanged && (entity.changes.role || entity.changes.vrfId)) {
+      // A role/vrf change without a zone move still shifts the derived atom (eligibility,
       // routers) — re-derive eagerly; publishOrClearDhcpAtom clears when now-ineligible.
       await this.publishOrClearDhcpAtom(id, updated.zoneId);
     }
@@ -190,7 +184,7 @@ export class PrefixService {
     if (!composed) {
       // Do NOT DEL here: clear is unconditional and could clobber a concurrent set's valid atom — the reconcile cron withdraws the orphan.
       this.logger.warn(
-        `VRRP VIP for prefix ${prefixId} composed to null (no bridge bindings or linked IP gone); not published to zone ${zoneId} — reconcile will withdraw any stale atom`,
+        `VRRP VIP for prefix ${prefixId} composed to null (no zone controller bindings or linked IP gone); not published to zone ${zoneId} — reconcile will withdraw any stale atom`,
       );
       return;
     }
@@ -199,19 +193,19 @@ export class PrefixService {
       const result = await this.vrrpWriter.set(zoneId, prefixId, vip, ifaceByBridge, garpCount);
       if (!result.written) {
         this.logger.warn(
-          `VRRP VIP atom write skipped (${result.reason}) for prefix ${prefixId} in zone ${zoneId}; bridge may hold a newer value`,
+          `VRRP VIP atom write skipped (${result.reason}) for prefix ${prefixId} in zone ${zoneId}; zone controller may hold a newer value`,
         );
       }
     } catch (error) {
       this.logger.error(
-        `VRRP VIP atom publish failed for prefix ${prefixId} in zone ${zoneId}; bridge will not see it until re-set`,
+        `VRRP VIP atom publish failed for prefix ${prefixId} in zone ${zoneId}; zone controller will not see it until re-set`,
         error instanceof Error ? error.stack : undefined,
       );
       throw error;
     }
   }
 
-  // Publish under the new zone BEFORE withdrawing the old: if the publish fails the old atom survives and a bridge keeps serving until the reconcile cron heals.
+  // Publish under the new zone BEFORE withdrawing the old: if the publish fails the old atom survives and a zone controller keeps serving until the reconcile cron heals.
   // newZoneId null just withdraws — the row keeps vrrpVipId and re-publishes on zone reassign.
   private async relocateVrrpAtom(prefixId: string, oldZoneId: string | null, newZoneId: string | null): Promise<void> {
     if (newZoneId) {
@@ -237,7 +231,7 @@ export class PrefixService {
     return archived;
   }
 
-  /** Runs after an archive commits: takes the prefix's VRRP, DHCP and DNS atoms off its zone's bridges. */
+  /** Runs after an archive commits: takes the prefix's VRRP, DHCP and DNS atoms off its zone's zone controllers. */
   async withdrawArchivedAtoms(archived: IpamPrefix): Promise<void> {
     const { id, zoneId } = archived;
     if (archived.vrrpVipId && zoneId) {
@@ -263,7 +257,7 @@ export class PrefixService {
   }
 
   // Publish under the new zone BEFORE clearing the old: a failed publish leaves the old atom
-  // live so a bridge keeps serving until the reconcile cron heals.
+  // live so a zone controller keeps serving until the reconcile cron heals.
   private async relocateAtom(
     prefixId: string,
     oldZoneId: string | null,
@@ -317,11 +311,11 @@ export class PrefixService {
     }
     // Re-check the zone is live: a soft-deleted zone leaves prefix.zoneId pointing at it, and ensureZone is skipped here (zoneId isn't changing).
     await this.prefixRepository.requireLiveZone(before.zoneId);
-    const bridgeIds = bindings.map((binding) => binding.bridgeId);
-    if (new Set(bridgeIds).size !== bridgeIds.length) {
-      throw new BadRequestException('VRRP bindings must not repeat a bridge');
+    const zctrlIds = bindings.map((binding) => binding.bridgeId);
+    if (new Set(zctrlIds).size !== zctrlIds.length) {
+      throw new BadRequestException('VRRP bindings must not repeat a zone controller');
     }
-    await this.prefixRepository.assertBridgesInZone(before.zoneId, bridgeIds);
+    await this.prefixRepository.assertZctrlsInZone(before.zoneId, zctrlIds);
     const entity = PrefixEntity.restore(before);
     entity.setVrrpVip(vrrpVipId);
     const updated = await this.prefixRepository.updateWithConflictGuard(
@@ -330,7 +324,7 @@ export class PrefixService {
       false,
       async (committed, tx) => {
         if (committed.zoneId) {
-          await this.prefixRepository.assertBridgesInZone(committed.zoneId, bridgeIds);
+          await this.prefixRepository.assertZctrlsInZone(committed.zoneId, zctrlIds);
         }
         await this.prefixRepository.replacePrefixVrrpBindings(prefixId, bindings, tx);
       },
@@ -402,13 +396,13 @@ export class PrefixService {
     return this.dhcpDerivation.listReservationsForPrefix(prefixId, this.contextService.organizationId);
   }
 
-  // VIP (when set) is the sole serving address; otherwise the prefix's bridge NIC IPs.
+  // VIP (when set) is the sole serving address; otherwise the prefix's zone controller NIC IPs.
   // Read-only, derived on demand. restore() 404s a missing prefix and pins tenant scope.
   async getDhcpServing(prefixId: string): Promise<PrefixDhcpServing> {
     this.contextService.requirePermission('ipam', 'read');
     const prefix = await this.prefixRepository.restore(prefixId);
 
-    const { vipAddress, bridgeIps } = await this.prefixRepository.loadDhcpServingAddresses({
+    const { vipAddress, zctrlIps } = await this.prefixRepository.loadDhcpServingAddresses({
       vrrpVipId: prefix.vrrpVipId,
       zoneId: prefix.zoneId,
       vrfId: prefix.vrfId,
@@ -417,8 +411,8 @@ export class PrefixService {
 
     // Cap dnsServers at 63: DHCP option 6 is length-prefixed to 255 bytes on the wire
     // (255 / 4 bytes per IPv4 = 63). VIP, when set, is the sole serving address.
-    const nextServer = vipAddress ?? bridgeIps[0] ?? null;
-    const dnsServers = (vipAddress ? [vipAddress] : bridgeIps).slice(0, MAX_DHCP_DNS_SERVERS);
+    const nextServer = vipAddress ?? zctrlIps[0] ?? null;
+    const dnsServers = (vipAddress ? [vipAddress] : zctrlIps).slice(0, MAX_DHCP_DNS_SERVERS);
     return { nextServer, dnsServers };
   }
 
@@ -432,22 +426,16 @@ export class PrefixService {
 
     // Force-off (serveDns=false) is still a persisted override, so it serializes with deleteZone
     // like an enable; only the full clear bypasses the lock (tombstoned zone stays clearable).
-    const hasDnsOverride = body.serveDns !== null || body.upstreamOverride.length > 0;
+    const hasDnsOverride = setsDnsOverride(body);
     let zoneId: string | null = null;
     if (hasDnsOverride) {
       const prefix = await this.prefixRepository.restore(prefixId);
-      if (body.serveDns === true && !isIPv4(prefix.prefix.split('/')[0] ?? '')) {
-        throw new BadRequestException(
-          'DNS serving can only be enabled on an IPv4 prefix (IPv6 prefixes are not served).',
-        );
+      const target = dnsOverrideTarget({ cidr: prefix.prefix, zoneId: prefix.zoneId }, body);
+      if ('refusal' in target) {
+        throw new BadRequestException(target.refusal);
       }
-      if (!prefix.zoneId) {
-        throw new BadRequestException(
-          'DNS overrides can only be set on a zone-scoped prefix. Assign this prefix to a zone first.',
-        );
-      }
-      zoneId = prefix.zoneId;
-      await this.prefixRepository.requireLiveZone(prefix.zoneId);
+      zoneId = target.zoneId;
+      await this.prefixRepository.requireLiveZone(zoneId);
     }
 
     const result =
@@ -479,7 +467,7 @@ export class PrefixService {
           'DHCP can only be enabled on a zone-scoped prefix (its config is published per zone). Assign this prefix to a zone first.',
         );
       }
-      // Zone tombstones don't null Prefix.zoneId — a dead zone means no bridge ever serves the atom.
+      // Zone tombstones don't null Prefix.zoneId — a dead zone means no zone controller ever serves the atom.
       await this.prefixRepository.requireLiveZone(prefix.zoneId);
       if (prefix.role === 'NAT') {
         throw new BadRequestException('DHCP cannot be enabled on a NAT-role prefix.');
@@ -504,9 +492,21 @@ export class PrefixService {
       ? await this.prefixRepository.updateDhcpConfigUnderZoneLock(prefixId, prefix.zoneId, input)
       : await this.prefixRepository.updateDhcpConfig(prefixId, input);
 
+    // Gateway is only served (DHCP option 3) in AUTHORITATIVE mode, so only manage it there.
+    // `undefined` means the caller isn't touching the gateway; `null` clears it; a value sets it.
+    if (input.dhcpMode === 'AUTHORITATIVE' && input.gatewayIp !== undefined) {
+      if (input.gatewayIp) {
+        const gatewayIpId = await this.prefixRepository.resolveGatewayIpId(prefixId, input.gatewayIp, prefix.prefix);
+        await this.gatewayRepository.upsertForPrefix(prefixId, gatewayIpId, this.contextService.organizationId);
+      } else {
+        await this.gatewayRepository.deletePrimaryForPrefix(prefixId, this.contextService.organizationId);
+      }
+    }
+
     // Non-throwing: a failed publish is healed by the reconcile cron.
     await this.publishOrClearDhcpAtom(prefixId);
-    return result;
+    // The prefix write cannot see the Gateway table, so resolve the gateway after the Gateway write above.
+    return { ...result, gatewayIp: await this.prefixRepository.resolvePrefixGatewayIp(prefixId) };
   }
 
   // Only an UNSET (null) dhcpMode auto-enables — an operator-set mode (incl. OFF) is never overridden.
@@ -535,7 +535,7 @@ export class PrefixService {
       }
       const audit = this.contextService.buildAuditPayload();
       this.logger.log(
-        `DHCP auto-enabled (AUTHORITATIVE) for prefix ${prefix.id} on ${trigger} (role ${prefix.role}); the bridge serves no leases until the prefix has an ACTIVE IP range | actor=${audit.triggeredByEmail} (${audit.triggeredBy})`,
+        `DHCP auto-enabled (AUTHORITATIVE) for prefix ${prefix.id} on ${trigger} (role ${prefix.role}); the zone controller serves no leases until the prefix has an ACTIVE IP range | actor=${audit.triggeredByEmail} (${audit.triggeredBy})`,
       );
       // Same eager publish as updateDhcpConfig — non-throwing; the reconcile cron heals a failure.
       await this.publishOrClearDhcpAtom(prefix.id, prefix.zoneId);
@@ -598,42 +598,22 @@ export class PrefixService {
 
   async setPrefixGateway(prefixId: string, gatewayIpId: string): Promise<IpamPrefix> {
     this.contextService.requirePermission('ipam', 'update');
-    const before = await this.prefixRepository.restore(prefixId);
-    const entity = PrefixEntity.restore(before);
-    entity.setGateway(gatewayIpId);
-    // updateWithConflictGuard runs ensureGateway inside the locked tx; the Gateway-table sync rides
-    // the same tx so Prefix.gatewayIpId and the Gateway row cannot diverge (reconciler writes both).
-    let sync: GatewaySyncResult | null = null;
-    const updated = await this.prefixRepository.updateWithConflictGuard(entity, before, false, async (u, tx) => {
-      sync = await this.prefixRepository.syncGatewayRecordOnSet(prefixId, gatewayIpId, before.gatewayIpId, u.vrfId, tx);
-    });
-    this.logGatewaySync(prefixId, sync);
-    // The gateway feeds the atom's routers[] — republish so the bridge advertises the new
+    const validation = await this.prefixRepository.validatePrefixGatewayRequest({ prefixId, gatewayIpId });
+    if (!validation.valid) {
+      throw new BadRequestException(validation.reason ?? 'Gateway IP cannot be applied to this prefix');
+    }
+    await this.gatewayRepository.upsertForPrefix(prefixId, gatewayIpId, this.contextService.organizationId);
+    // The gateway feeds the atom's routers[] — republish so the zone controller advertises the new
     // default route eagerly instead of waiting for the reconcile cron.
-    await this.publishOrClearDhcpAtom(prefixId, updated.zoneId);
-    return updated;
+    await this.publishOrClearDhcpAtom(prefixId);
+    return this.prefixRepository.restore(prefixId);
   }
 
   async clearPrefixGateway(prefixId: string): Promise<IpamPrefix> {
     this.contextService.requirePermission('ipam', 'update');
-    const before = await this.prefixRepository.restore(prefixId);
-    const entity = PrefixEntity.restore(before);
-    entity.clearGateway();
-    let sync: GatewaySyncResult | null = null;
-    const updated = await this.prefixRepository.persistUnderLock(entity, before, async (_updated, tx) => {
-      sync = await this.prefixRepository.syncGatewayRecordOnClear(prefixId, before.gatewayIpId, tx);
-    });
-    this.logGatewaySync(prefixId, sync);
-    await this.publishOrClearDhcpAtom(prefixId, updated.zoneId);
-    return updated;
-  }
-
-  private logGatewaySync(prefixId: string, sync: GatewaySyncResult | null): void {
-    if (sync?.customRowPreserved) {
-      this.logger.log(
-        `Prefix ${prefixId} gateway sync: operator-customized gateway row (non-default routingPriority) preserved`,
-      );
-    }
+    await this.gatewayRepository.deletePrimaryForPrefix(prefixId, this.contextService.organizationId);
+    await this.publishOrClearDhcpAtom(prefixId);
+    return this.prefixRepository.restore(prefixId);
   }
 
   async validatePrefixGatewayRequest(input: ValidatePrefixGatewayRequest): Promise<ValidatePrefixGatewayResult> {

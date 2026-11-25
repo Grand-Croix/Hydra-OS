@@ -83,14 +83,14 @@ interface Group {
   ips: IpPlan[];
   isNorthSouth: boolean;
   isInBand: boolean;
-  isBridgePrimary: boolean;
+  isZctrlPrimary: boolean;
 }
 
 const BASE_METRIC = 100;
 const L3_ROUTE_METRIC = 200;
 const EXCLUDED_NAMES = new Set(['wt0', 'ipmi']);
 // tech debt: no data relation carries this route yet, so it stays hardcoded
-const BRIDGE_PRIMARY_ROUTE = { to: '10.0.0.0/12', via: '10.2.0.1' };
+const ZCTRL_PRIMARY_ROUTE = { to: '10.0.0.0/12', via: '10.2.0.1' };
 // above the VLAN ID range, so a non-VLAN endpoint's table can't collide with a VLAN's
 const SPARE_TABLE_BASE = 4095;
 // default, main and local
@@ -110,7 +110,7 @@ export const WILDCARD_DHCP: NetplanNetwork = {
 // what every phase reads: role, zone type, lifecycle, the renderable interfaces and their tags
 interface Facts {
   ctx: DeviceContext;
-  isBridge: boolean;
+  isZctrl: boolean;
   isVpc: boolean;
   roceZone: boolean;
   lifecycle: VpcLifecycle;
@@ -135,9 +135,9 @@ type VlanGroup = Group & { id: number; link: string; mtu: number | null };
  * interface tags, prefix VLAN / bondParameters / gateways, cabling, server lifecycle, and role.
  */
 export function planNetplan(ctx: DeviceContext, phase: NetplanPhase): NetplanNetwork {
-  const isBridge = ctx.device.role === DeviceRole.Bridge;
-  // a bridge runs one netplan, so the discovery-phase rules never apply to it
-  const renderPhase = isBridge ? 'deploy' : phase;
+  const isZctrl = ctx.device.role === DeviceRole.Bridge;
+  // a zone controller runs one netplan, so the discovery-phase rules never apply to it
+  const renderPhase = isZctrl ? 'deploy' : phase;
   const lifecycle = deriveVpcLifecycle(ctx, renderPhase);
   // north-south / in-band tags only carry routing meaning in VPC zones; elsewhere north-south just picks bond members
   const isVpc = ctx.device.zone?.networkType === ZoneNetworkType.VPC;
@@ -174,7 +174,7 @@ export function planNetplan(ctx: DeviceContext, phase: NetplanPhase): NetplanNet
 
   const facts: Facts = {
     ctx,
-    isBridge,
+    isZctrl,
     isVpc,
     roceZone,
     lifecycle,
@@ -199,8 +199,8 @@ export function planNetplan(ctx: DeviceContext, phase: NetplanPhase): NetplanNet
     onVlan.size === 0 &&
     eastWest.size === 0 &&
     liveNorthSouth.length === 0;
-  // a bridge with nothing addressed still brings up each enabled NIC by MAC (as below), not the name wildcard
-  if (nothingToRender && !(isBridge && interfaces.some((iface) => iface.enabled))) return WILDCARD_DHCP;
+  // a zone controller with nothing addressed still brings up each enabled NIC by MAC (as below), not the name wildcard
+  if (nothingToRender && !(isZctrl && interfaces.some((iface) => iface.enabled))) return WILDCARD_DHCP;
 
   return emitNetwork(facts, { bonds, bondOf, onInterface, onBond, onVlan, eastWest, liveNorthSouth });
 }
@@ -208,9 +208,9 @@ export function planNetplan(ctx: DeviceContext, phase: NetplanPhase): NetplanNet
 // resolves each enabled interface's IPv4 addresses to prefix, gateway and routes; RoCE east-west links keep raw
 // addresses, and discovery-phase north-south links only record whether they would bond
 function planAddresses(facts: Facts) {
-  const { ctx, isBridge, isVpc, roceZone, lifecycle, interfaces, cabled, tagged } = facts;
+  const { ctx, isZctrl, isVpc, roceZone, lifecycle, interfaces, cabled, tagged } = facts;
   const prefixTags = tagsByObject(ctx, TagObjectType.PREFIX);
-  const l3Routes = isBridge ? ctx.ipam.l3RouteIps : [];
+  const l3Routes = isZctrl ? ctx.ipam.l3RouteIps : [];
   const ipsByInterface = new Map<string, IpPlan[]>();
   // a default route via any address the device holds, on any interface, points the device at itself
   const ownHosts = new Set(
@@ -331,7 +331,7 @@ function deriveBonds(facts: Facts, ipsByInterface: Map<string, IpPlan[]>, northS
 // place every address: the bond takes its bondParameters-prefix IPs, a VLAN-linked prefix makes a VLAN,
 // everything else stays on its interface
 function placeAddresses(facts: Facts, ipsByInterface: Map<string, IpPlan[]>, bondOf: Map<string, string>) {
-  const { isBridge, isVpc, interfaces, tagged } = facts;
+  const { isZctrl, isVpc, interfaces, tagged } = facts;
   const onInterface = new Map<string, Group>();
   const onBond = new Map<string, Group>();
   const onVlan = new Map<string, VlanGroup>();
@@ -339,7 +339,7 @@ function placeAddresses(facts: Facts, ipsByInterface: Map<string, IpPlan[]>, bon
     ips: [],
     isNorthSouth: isVpc && tagged(iface, 'north-south'),
     isInBand: isVpc && tagged(iface, 'in-band-management'),
-    isBridgePrimary: tagged(iface, 'bridge-primary'),
+    isZctrlPrimary: tagged(iface, 'bridge-primary'),
   });
   const groupFor = (map: Map<string, Group>, name: string, iface: Interface) => {
     const group = map.get(name) ?? newGroup(iface);
@@ -350,7 +350,7 @@ function placeAddresses(facts: Facts, ipsByInterface: Map<string, IpPlan[]>, bon
     const bondName = bondOf.get(iface.name);
     for (const ip of ipsByInterface.get(iface.name) ?? []) {
       // the VLAN says whether this role's switch ports trunk it; an untagged side keeps the address on the parent
-      const vlan = (isBridge ? ip.prefix.vlan?.tagBridges : ip.prefix.vlan?.tagServers) ? ip.prefix.vlan : null;
+      const vlan = (isZctrl ? ip.prefix.vlan?.tagBridges : ip.prefix.vlan?.tagServers) ? ip.prefix.vlan : null;
       if (vlan) {
         const link = bondName ?? iface.name;
         const name = `${link}.${vlan.vid}`;
@@ -385,16 +385,16 @@ function emitNetwork(
     liveNorthSouth: Interface[];
   },
 ): NetplanNetwork {
-  const { ctx, isBridge, isVpc, roceZone, lifecycle, interfaces, cabled, tagged } = facts;
+  const { ctx, isZctrl, isVpc, roceZone, lifecycle, interfaces, cabled, tagged } = facts;
   const { bonds, bondOf, onInterface, onBond, onVlan, eastWest, liveNorthSouth } = plan;
   const metric: MetricCounter = { value: BASE_METRIC };
   const dns = zoneNameservers(ctx);
   // the secondary-role offset keeps a primary prefix's default route ahead whatever the interface order: +50 on VPC
   // servers, +500 everywhere else
-  const secondaryOffset = isVpc && !isBridge ? VPC_VLAN_SECONDARY_OFFSET : SECONDARY_OFFSET;
+  const secondaryOffset = isVpc && !isZctrl ? VPC_VLAN_SECONDARY_OFFSET : SECONDARY_OFFSET;
   const byRole = (ip: IpPlan) => roleMetric(lifecycle, secondaryOffset, false, ip, metric);
   const addressedWith = (group: Group, defaultMetric: (ip: IpPlan) => number | null) =>
-    addressed(group, isBridge ? byRole : defaultMetric, isBridge, dns, metric);
+    addressed(group, isZctrl ? byRole : defaultMetric, isZctrl, dns, metric);
   const interfaceMetric = (group: Group) => (ip: IpPlan) =>
     group.isNorthSouth || group.isInBand
       ? ethernetMetric(
@@ -410,7 +410,7 @@ function emitNetwork(
 
   const vlanLinks = new Set([...onVlan.values()].map((vlan) => vlan.link));
   // FLAT servers that carry VLANs have their own unused-NIC rules
-  const vlanHost = !isBridge && !isVpc && onVlan.size > 0;
+  const vlanHost = !isZctrl && !isVpc && onVlan.size > 0;
   const anchored = new Set([...bondOf.keys(), ...vlanLinks, ...liveNorthSouth.map((iface) => iface.name)]);
   const survivors = dedupeByMac(
     ctx.device.id,
@@ -475,7 +475,7 @@ function emitNetwork(
       };
     } else if (vlanLinks.has(iface.name)) {
       ethernets[iface.name] = { ...match, dhcp4: false, optional: vlanHost };
-    } else if (isBridge && iface.enabled) {
+    } else if (isZctrl && iface.enabled) {
       ethernets[iface.name] = { ...match, dhcp4: true, optional: true };
     } else if (vlanHost) {
       // on a FLAT server carrying VLANs, an unused NIC DHCPs without blocking boot, and one that is disabled and
@@ -483,7 +483,7 @@ function emitNetwork(
       if (iface.macAddress && (iface.enabled || cabled.has(iface.id))) {
         ethernets[iface.name] = { ...match, dhcp4: true, optional: true };
       }
-    } else if (!isBridge && iface.macAddress && !(roceZone && tagged(iface, 'east-west'))) {
+    } else if (!isZctrl && iface.macAddress && !(roceZone && tagged(iface, 'east-west'))) {
       // a NIC the plan doesn't otherwise use still gets a block: in a VPC zone an enabled NIC with no address
       // DHCPs; anything else comes up unaddressed, and boot waits only on enabled, connected ones.
       // a RoCE east-west link this render leaves out stays out entirely
@@ -562,13 +562,13 @@ function emitNetwork(
 function addressed(
   group: Group,
   defaultMetric: (ip: IpPlan) => number | null,
-  isBridge: boolean,
+  isZctrl: boolean,
   dns: string[],
   metric: MetricCounter,
 ): Endpoint {
   const routes: Route[] = [];
   for (const ip of dedupeByGateway(group.ips)) {
-    // bridges skip the in-band and north-south rules, keeping only the prefix-role offset
+    // zone controllers skip the in-band and north-south rules, keeping only the prefix-role offset
     const value = ip.isOobUpstream ? null : defaultMetric(ip);
     routes.push({ to: '0.0.0.0/0', via: ip.router!, ...(value === null ? {} : { metric: value }) });
     metric.value += 1;
@@ -579,9 +579,9 @@ function addressed(
     }
   }
   // a server rule: bridges reach 10/8 through their bridge-primary route instead
-  const inbandGateway = group.isInBand && !isBridge ? group.ips.find((ip) => ip.router)?.router : undefined;
+  const inbandGateway = group.isInBand && !isZctrl ? group.ips.find((ip) => ip.router)?.router : undefined;
   if (inbandGateway) routes.push({ ...VPC_INBAND_FALLBACK_ROUTE, via: inbandGateway });
-  if (group.isBridgePrimary) routes.push({ ...BRIDGE_PRIMARY_ROUTE });
+  if (group.isZctrlPrimary) routes.push({ ...ZCTRL_PRIMARY_ROUTE });
   const hasGateway = group.ips.some((ip) => ip.router);
   return {
     dhcp4: false,

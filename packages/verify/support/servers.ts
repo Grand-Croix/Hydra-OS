@@ -212,8 +212,8 @@ async function insertServer(server: SeededServer, spec: ServerSpec): Promise<voi
       [server.secondIpId, server.secondIpv4],
     ]) {
       await client.query(
-        `INSERT INTO "IpAddress" (id, address, status, "organizationId", "assignedObjectType", "assignedObjectId", "interfaceId", "updatedAt")
-         VALUES ($1, $2::inet, 'ACTIVE', $3, 'Interface', $4, $4, NOW())`,
+        `INSERT INTO "IpAddress" (id, address, status, "organizationId", "interfaceId", "updatedAt")
+         VALUES ($1, $2::inet, 'ACTIVE', $3, $4, NOW())`,
         [ipId, `${address}/32`, SUPPLIER_ORGANIZATION_ID, server.interfaceId],
       );
     }
@@ -289,7 +289,7 @@ async function removeServers(servers: SeededServer[]): Promise<void> {
     await client.query(`DELETE FROM "Job" WHERE "deviceId" = ANY($1)`, [deviceIds]);
     await client.query(`DELETE FROM "DeviceSecretAuditEvent" WHERE "deviceId" = ANY($1)`, [deviceIds]);
     await client.query(`UPDATE "Device" SET "primaryIp4Id" = NULL WHERE id = ANY($1)`, [deviceIds]);
-    await client.query(`DELETE FROM "IpAddress" WHERE "assignedObjectId" = ANY($1)`, [
+    await client.query(`DELETE FROM "IpAddress" WHERE "interfaceId" = ANY($1)`, [
       servers.map((server) => server.interfaceId),
     ]);
     await client.query(`DELETE FROM "Interface" WHERE "deviceId" = ANY($1)`, [deviceIds]);

@@ -42,9 +42,17 @@ function NotificationsBell({ organizationId }: { organizationId?: string }) {
     },
   });
 
+  const markAllRead = tsr.markAllNotificationsRead.useMutation({
+    meta: { errorMessage: 'Failed to mark notifications as read. Please try again.' },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    },
+  });
+
   const unreadCount = unreadQuery.data?.status === 200 ? unreadQuery.data.body.count : 0;
   const notifications = listQuery.data?.status === 200 ? listQuery.data.body : [];
   const hasUnread = unreadCount > 0;
+  const canMarkAll = hasUnread || notifications.some((notification) => !notification.readAt);
   const badgeLabel = unreadCount > 9 ? '9+' : String(unreadCount);
 
   const onOpenChange = (next: boolean) => {
@@ -83,7 +91,20 @@ function NotificationsBell({ organizationId }: { organizationId?: string }) {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={8} className="w-80">
-        <DropdownMenuLabel className="font-mono text-xs">Notifications</DropdownMenuLabel>
+        <div className="flex items-center justify-between gap-2 pr-1">
+          <DropdownMenuLabel className="font-mono text-xs">Notifications</DropdownMenuLabel>
+          {canMarkAll ? (
+            // A menu item, not a Button, so arrow keys reach it; closeOnClick keeps the list open after it runs.
+            <DropdownMenuItem
+              closeOnClick={false}
+              className="h-7 px-2 text-xs font-normal"
+              disabled={markAllRead.isPending}
+              onClick={() => markAllRead.mutate({ query: orgQuery, body: {} })}
+            >
+              Mark all as read
+            </DropdownMenuItem>
+          ) : null}
+        </div>
         <DropdownMenuSeparator />
         {listQuery.isPending ? (
           <div className="text-muted-foreground px-2 py-6 text-center text-sm">Loading…</div>

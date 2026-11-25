@@ -1,8 +1,8 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { type JobSolLogsResponse } from '@repo/api-client';
 import { LifecycleJobRecord } from '@repo/lifecycle';
-import { type DeviceContextService } from 'src/brokkr-bridge/device-context.service';
-import { type SolLogService } from 'src/brokkr-bridge/sol-logs/sol-log.service';
+import { type DeviceContextService } from 'src/zctrl/device-context.service';
+import { type SolLogService } from 'src/zctrl/sol-logs/sol-log.service';
 import { type ContextService } from 'src/common/context/context.service';
 import { type LoggerService } from 'src/logger/logger.service';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockedFunction } from 'vitest';

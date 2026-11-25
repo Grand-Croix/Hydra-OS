@@ -1,11 +1,10 @@
 import { pillValues } from '@repo/utils';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 export type AdvancedFilterFieldType = 'string' | 'number' | 'enum' | 'date' | 'absent' | 'boolean';
 
-/**
- * Reads a `Yes`/`No` pill: `boolean` matches the column against it, `absent` asks whether the
- * to-one relation at `prismaField` is missing.
- */
+// Reads a `Yes`/`No` pill: `boolean` matches the column against it, `absent` asks whether the
+// to-one relation at `prismaField` is missing.
 export function yesNoWanted(operator: string, rawValue: string): boolean | null {
   if (operator !== 'eq' && operator !== 'neq') return null;
   const yes = rawValue.toLowerCase() === 'yes';
@@ -35,6 +34,8 @@ export interface PaginationConfig {
   defaultSort?: Array<{ field: string; direction: 'asc' | 'desc' }>;
   defaultPageSize?: number;
   advancedFilterFields?: Record<string, AdvancedFilterFieldConfig>;
+  /** `filters` fields the caller applies itself: checked with the others, never compiled into the where. */
+  callerFilterFields?: Readonly<Record<string, ListFilterFieldSpec>>;
   /** String eq/neq match the value literally: `%`, `_` and `\` are not ILIKE wildcards. */
   literalStringFilters?: boolean;
 }
@@ -56,6 +57,7 @@ export function createPaginationConfig<TField extends string>(config: {
   defaultSort: Array<{ field: string; direction: 'asc' | 'desc' }>;
   defaultPageSize?: number;
   advancedFilterFields?: Record<string, AdvancedFilterFieldConfig>;
+  callerFilterFields?: Readonly<Record<string, ListFilterFieldSpec>>;
   literalStringFilters?: boolean;
 }): PaginationConfig {
   return config;
@@ -185,6 +187,15 @@ export function queryPillValues<T extends string>(
   return pillValues(parseFiltersString(filters ?? ''), field, options);
 }
 
+/** An enum pill a list applies itself: `fields` validates it and `values` reads it, from one name and option set. */
+export function enumPill<F extends string, T extends string>(field: F, options: readonly T[]) {
+  const spec: ListFilterFieldSpec = { type: 'enum', allowedValues: options };
+  return {
+    fields: { [field]: spec } as Record<F, ListFilterFieldSpec>,
+    values: (filters: string | undefined) => queryPillValues(filters, field, options),
+  };
+}
+
 const NONE_FILTER_VALUE = '__none__';
 
 export interface ListFilterFieldSpec {
@@ -250,6 +261,43 @@ export function parseListFilters(
     }
   }
   return { filters: parsed, issues };
+}
+
+export type ListFilterRejection = (issues: string[]) => never;
+
+const listFilterRejection = new AsyncLocalStorage<ListFilterRejection>();
+
+// Scoped to `run`, not the process: hub lists document a silent drop, while an admin request promises a 400.
+export function withListFilterRejection<T>(reject: ListFilterRejection, run: () => T): T {
+  return listFilterRejection.run(reject, run);
+}
+
+/** The `filters` tuples a list applies: a bad tuple is dropped, or refused inside `withListFilterRejection`. */
+export function resolveQueryFilters(
+  filters: unknown,
+  config: Pick<PaginationConfig, 'advancedFilterFields' | 'callerFilterFields'>,
+): Array<{ field: string; operator: FilterOperator; value: string }> {
+  if (typeof filters !== 'string' || filters === '') return [];
+  const fields = config.advancedFilterFields;
+  const reject = listFilterRejection.getStore();
+  if (reject) {
+    const { filters: parsed, issues } = parseListFilters(filters, { ...config.callerFilterFields, ...fields });
+    if (issues.length > 0) reject(issues);
+    return parsed.filter(({ field }) => fields !== undefined && Object.prototype.hasOwnProperty.call(fields, field));
+  }
+  if (!fields) return [];
+  return parseFiltersString(filters).filter(({ field, operator, value }) => {
+    // `constructor` or `__proto__` would otherwise read Object.prototype and throw a 500 below.
+    const fieldConfig = Object.prototype.hasOwnProperty.call(fields, field) ? fields[field] : undefined;
+    if (!fieldConfig) return false;
+    // A tuple Prisma would reject (`contains` on a native enum, an out-of-enum `neq`) is dropped instead of a 500.
+    if (!OPERATORS_BY_FILTER_TYPE[fieldConfig.type].includes(operator)) return false;
+    return !(
+      fieldConfig.allowedValues &&
+      !isNoneSelector(fieldConfig, operator, value) &&
+      !fieldConfig.allowedValues.includes(value)
+    );
+  });
 }
 
 // Prisma passes contains/equals values to ILIKE unescaped, so % _ \ are escaped to match literally.
@@ -401,29 +449,12 @@ function buildPaginationArgs(
     }
   }
 
-  if (query.filters && typeof query.filters === 'string' && config.advancedFilterFields) {
-    const parsed = parseFiltersString(query.filters);
-
+  const parsedFilters = resolveQueryFilters(query.filters, config);
+  if (parsedFilters.length > 0 && config.advancedFilterFields) {
     const eqByField = new Map<string, string[]>();
     const otherFilters: Array<{ field: string; operator: string; value: string }> = [];
 
-    for (const filter of parsed) {
-      const fieldConfig = config.advancedFilterFields[filter.field];
-      if (!fieldConfig) continue;
-
-      // `filters` silently drops what it cannot honour, so a tuple Prisma would reject at query
-      // validation time (`contains` on a native enum, an out-of-enum `neq`) is dropped here
-      // instead of surfacing as a 500 from findMany.
-      if (!OPERATORS_BY_FILTER_TYPE[fieldConfig.type].includes(filter.operator)) continue;
-
-      if (
-        fieldConfig.allowedValues &&
-        !isNoneSelector(fieldConfig, filter.operator, filter.value) &&
-        !fieldConfig.allowedValues.includes(filter.value)
-      ) {
-        continue;
-      }
-
+    for (const filter of parsedFilters) {
       if (filter.operator === 'eq') {
         const existing = eqByField.get(filter.field) ?? [];
         existing.push(filter.value);

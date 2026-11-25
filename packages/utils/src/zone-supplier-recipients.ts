@@ -14,7 +14,7 @@ export type ZoneSupplierMemberRow = {
 };
 
 export type FindZoneSupplierMembers = (args: {
-  where: { organizationId: { in: string[] }; deletedAt: null };
+  where: { organizationId: { in: string[] }; deletedAt: null; user: { kind: 'Human' } };
   select: { organizationId: true; user: { select: { id: true } } };
 }) => Promise<ZoneSupplierMemberRow[]>;
 
@@ -34,7 +34,7 @@ export async function findZoneSupplierRecipients(
   }
 
   const members = await findMembers({
-    where: { organizationId: { in: supplierIds }, deletedAt: null },
+    where: { organizationId: { in: supplierIds }, deletedAt: null, user: { kind: 'Human' } },
     select: { organizationId: true, user: { select: { id: true } } },
   });
   const userIds = [...new Set(members.map((m) => m.user.id))];

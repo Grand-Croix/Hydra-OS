@@ -1,7 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 
-import type { NetbirdGroup, NetbirdPolicyDetail } from '../schemas';
-import type { NetbirdPolicySpec } from './netbird-api.client';
+import type { NetbirdGroup, NetbirdNetworkResource, NetbirdPolicyDetail } from '../schemas';
+import type { NetbirdNetworkResourceSpec, NetbirdPolicySpec } from './netbird-api.client';
 
 export async function ignoreMissing(deletion: Promise<void>): Promise<void> {
   try {
@@ -18,7 +18,6 @@ export function findSharedGroupId(groups: NetbirdGroup[], name: string): string 
   return match.id;
 }
 
-/** Resolves a comma-separated group name list; names absent from NetBird come back in `missing`. */
 export function findSharedGroupIds(groups: NetbirdGroup[], names: string): { ids: string[]; missing: string[] } {
   const wanted = [
     ...new Set(
@@ -35,7 +34,7 @@ export function findSharedGroupIds(groups: NetbirdGroup[], names: string): { ids
     if (match) ids.push(match.id);
     else missing.push(name);
   }
-  if (ids.length === 0) throw new Error(`No shared NetBird group found for '${names}'`);
+  if (ids.length === 0) throw new Error(`No shared NetBird support group found: none of '${names}' exists`);
   return { ids, missing };
 }
 
@@ -64,4 +63,31 @@ export function policyMatchesSpec(live: NetbirdPolicyDetail, spec: NetbirdPolicy
       sameIds(liveRule.destinations, rule.destinations)
     );
   });
+}
+
+export function droppedPolicyGroups(saved: NetbirdPolicyDetail, spec: NetbirdPolicySpec): string[] {
+  const savedRules = saved.rules ?? [];
+  const dropped = spec.rules.flatMap((rule, index) => {
+    const sources = new Set(refIds(savedRules[index]?.sources));
+    const destinations = new Set(refIds(savedRules[index]?.destinations));
+    return [
+      ...rule.sources.filter((id) => !sources.has(id)),
+      ...rule.destinations.filter((id) => !destinations.has(id)),
+    ];
+  });
+  return [...new Set(dropped)];
+}
+
+type ResourceFieldCheck = (live: NetbirdNetworkResource, spec: NetbirdNetworkResourceSpec) => boolean;
+
+const resourceFieldChecks = {
+  name: (live, spec) => live.name === spec.name,
+  description: (live, spec) => (live.description ?? undefined) === spec.description,
+  address: (live, spec) => live.address === spec.address,
+  enabled: (live, spec) => (live.enabled ?? true) === spec.enabled,
+  groups: (live, spec) => sameIds(live.groups, spec.groups),
+} satisfies Record<keyof NetbirdNetworkResourceSpec, ResourceFieldCheck>;
+
+export function resourceMatchesSpec(live: NetbirdNetworkResource, spec: NetbirdNetworkResourceSpec): boolean {
+  return Object.values(resourceFieldChecks).every((check) => check(live, spec));
 }

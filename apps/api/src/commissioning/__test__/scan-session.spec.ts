@@ -1,8 +1,8 @@
 import { SCAN_FAILURE_REASON_LIST } from '@repo/utils';
-import { SCAN_SAGA_FAILED_MESSAGE, SCAN_STEP_FAILED_MESSAGE } from 'src/brokkr-bridge/lifecycle/network-scan.messages';
+import { SCAN_SAGA_FAILED_MESSAGE, SCAN_STEP_FAILED_MESSAGE } from 'src/zctrl/lifecycle/network-scan.messages';
 import { describe, expect, it } from 'vitest';
 import {
-  BRIDGE_REASONS,
+  ZCTRL_REASONS,
   SCAN_EXPIRED_MESSAGE,
   SCAN_FAILED_MESSAGE,
   SCAN_MALFORMED_MESSAGE,
@@ -23,9 +23,9 @@ const HOSTS = {
 const OK_RESULT = { errored: false, results: HOSTS };
 const TIMED = { startedAtMs: NOW, runningAtMs: NOW + 1_000, deadlineAtMs: NOW + 121_000, budgetMs: 120_000 };
 
-describe('BRIDGE_REASONS', () => {
+describe('ZCTRL_REASONS', () => {
   it('is the registry minus the hub-only reasons', () => {
-    expect(BRIDGE_REASONS).toEqual(
+    expect(ZCTRL_REASONS).toEqual(
       SCAN_FAILURE_REASON_LIST.filter((reason) => reason !== 'expired' && reason !== 'unknown'),
     );
   });
@@ -36,7 +36,7 @@ describe('classifyScanFailure', () => {
     ['discovery_timeout', 'anything'],
     ['nmap_failed', 'anything'],
     ['subnet_too_broad', 'anything'],
-  ])('takes the bridge code %s over the text', (reason, message) => {
+  ])('takes the zone-controller code %s over the text', (reason, message) => {
     expect(classifyScanFailure(message, reason)).toBe(reason);
   });
 
@@ -48,7 +48,7 @@ describe('classifyScanFailure', () => {
     [SCAN_STEP_FAILED_MESSAGE, 'bridge_failed'],
     [SCAN_SAGA_FAILED_MESSAGE, 'bridge_failed'],
     ['something else entirely', 'unknown'],
-  ])('classifies the text %j as %s when the bridge sent no code', (message, expected) => {
+  ])('classifies the text %j as %s when the zone controller sent no code', (message, expected) => {
     expect(classifyScanFailure(message)).toBe(expected);
   });
 
@@ -56,7 +56,7 @@ describe('classifyScanFailure', () => {
     expect(classifyScanFailure('Host discovery timed out for x', 'bridge_failed')).toBe('bridge_failed');
   });
 
-  it('falls back to the text for the bridge code scan_failed', () => {
+  it('falls back to the text for the zone-controller code scan_failed', () => {
     expect(classifyScanFailure('Host discovery timed out for x', 'scan_failed')).toBe('discovery_timeout');
     expect(classifyScanFailure('No subnet provided', 'scan_failed')).toBe('unknown');
   });
@@ -76,7 +76,7 @@ describe('scanStepOutputSchema', () => {
     expect(scanStepOutputSchema.parse({ [SUBNET]: OK_RESULT })).toEqual({ [SUBNET]: OK_RESULT });
   });
 
-  it('keeps the bridge reason and defaults the rest', () => {
+  it('keeps the zone-controller reason and defaults the rest', () => {
     const parsed = scanStepOutputSchema.parse({ results: { [SUBNET]: { errored: true, reason: 'nmap_failed' } } });
     expect(parsed[SUBNET]).toEqual({ errored: true, reason: 'nmap_failed', results: {} });
   });
@@ -93,7 +93,7 @@ describe('subnetResultFromOutput', () => {
     );
   });
 
-  it('takes a sole entry spelled differently by the bridge', () => {
+  it('takes a sole entry spelled differently by the zone controller', () => {
     expect(subnetResultFromOutput(SUBNET, { '10.0.0.0/24 ': OK_RESULT })).toBe(OK_RESULT);
   });
 
@@ -131,7 +131,7 @@ describe('subnetStateFromPoll', () => {
     });
   });
 
-  it('is discovering once the bridge reported the step running, carrying the deadline and budget', () => {
+  it('is discovering once the zone controller reported the step running, carrying the deadline and budget', () => {
     const state = subnetStateFromPoll(SUBNET, { status: 'pending', ...TIMED }, null);
     expect(state).toMatchObject({ status: 'discovering', ...TIMED, completedAtMs: null, hostsFound: null });
   });
@@ -166,7 +166,7 @@ describe('subnetStateFromPoll', () => {
     });
   });
 
-  it('takes the bridge reason on an errored subnet and keeps its text', () => {
+  it('takes the zone-controller reason on an errored subnet and keeps its text', () => {
     const result = { errored: true, error: 'nmap scan failed: exit 1', reason: 'nmap_failed', results: {} };
     expect(subnetStateFromPoll(SUBNET, { status: 'complete' }, result).error).toEqual({
       reason: 'nmap_failed',
@@ -174,7 +174,7 @@ describe('subnetStateFromPoll', () => {
     });
   });
 
-  it('classifies an errored subnet from its text when the bridge sent no reason', () => {
+  it('classifies an errored subnet from its text when the zone controller sent no reason', () => {
     const result = { errored: true, error: 'Host discovery timed out for 10.0.0.0/24', results: {} };
     expect(subnetStateFromPoll(SUBNET, { status: 'complete' }, result).error).toEqual({
       reason: 'discovery_timeout',

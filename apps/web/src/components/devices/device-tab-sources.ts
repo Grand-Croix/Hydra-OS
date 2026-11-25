@@ -1,9 +1,9 @@
-import type { BridgeResponse, Server } from '@repo/api-client';
+import type { Server, ZoneControllerResponse } from '@repo/api-client';
 import { tsr } from '~/lib/api';
 import type { DeviceTabSource } from './device-tabs';
 
 export const serverQueryKey = (deviceId: string) => ['server', deviceId] as const;
-export const bridgeQueryKey = (bridgeId: string) => ['bridge', bridgeId] as const;
+export const zctrlQueryKey = (zctrlId: string) => ['zctrl', zctrlId] as const;
 
 export const SERVER_TAB_SOURCE: DeviceTabSource<Server> = {
   kind: 'server',
@@ -17,13 +17,14 @@ export const SERVER_TAB_SOURCE: DeviceTabSource<Server> = {
   },
 };
 
-export const BRIDGE_TAB_SOURCE: DeviceTabSource<BridgeResponse> = {
+// `kind` stays `bridge`: it is the chip kind the stored Bridge device role maps to.
+export const ZCTRL_TAB_SOURCE: DeviceTabSource<ZoneControllerResponse> = {
   kind: 'bridge',
-  label: 'Bridge',
-  useItem: (bridgeId) => {
-    const { data, isPending } = tsr.getBridgeById.useQuery({
-      queryKey: bridgeQueryKey(bridgeId),
-      queryData: { params: { bridgeId } },
+  label: 'Zone Controller',
+  useItem: (zctrlId) => {
+    const { data, isPending } = tsr.getZctrlById.useQuery({
+      queryKey: zctrlQueryKey(zctrlId),
+      queryData: { params: { zctrlId } },
     });
     return { item: data?.status === 200 ? data.body : null, isPending };
   },

@@ -69,21 +69,21 @@ Exactly one organization per instance is the **instance operator**, the organiza
 On boot, a BOSS hub bootstraps the operator: it creates the operator organization (a supply organization) and an admin Owner account. The account defaults to `admin@brokkr.local` with password `brokkr`. Override the defaults with environment variables:
 
 ```bash
-BROKKR_ADMIN_ORG_NAME="Acme Metal"
-BROKKR_ADMIN_EMAIL="ops@acme.example"
-BROKKR_ADMIN_PASSWORD="a-strong-generated-secret"
+HYDRAOS_OPERATOR_ORG_NAME="Acme Metal"
+HYDRAOS_OPERATOR_EMAIL="ops@acme.example"
+HYDRAOS_OPERATOR_PASSWORD="a-strong-generated-secret"
 ```
 
 <Warning>
-  Set `BROKKR_ADMIN_PASSWORD`, or rotate the credential after first login, before the hub is reachable from the
+  Set `HYDRAOS_OPERATOR_PASSWORD`, or rotate the credential after first login, before the hub is reachable from the
   internet. The default is a well-known first-boot login.
 </Warning>
 
-The bootstrap is idempotent and re-runs on every boot. If you change `BROKKR_ADMIN_ORG_ID`, the bootstrap re-points the designation to the new organization and demotes the previous holder in the same transaction. See the [configuration reference](/self-host/configuration-reference) for the rest of the hub's environment variables.
+The bootstrap is idempotent and re-runs on every boot. If you change `HYDRAOS_OPERATOR_ORG_ID`, the bootstrap re-points the designation to the new organization and demotes the previous holder in the same transaction. See the [configuration reference](/self-host/configuration-reference) for the rest of the hub's environment variables.
 
 ## Provision approvals
 
-An open-source hub has no provision-approval step. A customer-initiated provision dispatches to the Bridge at once. The lifecycle engine runs the `provision.authorize` gate before dispatch. No plugin in the open-source tree registers a handler on that gate, and a gate with no handler passes. See [Deployment lifecycle](/deployments/lifecycle).
+An open-source hub has no provision-approval step. A customer-initiated provision dispatches to the zone controller at once. The lifecycle engine runs the `provision.authorize` gate before dispatch. No plugin in the open-source tree registers a handler on that gate, and a gate with no handler passes. See [Deployment lifecycle](/deployments/lifecycle).
 
 Internal builds add **Operator Hub** (`operator-hub`), an operator panel for users, deployments, and provision approvals. While it is enabled, it registers on `provision.authorize` and parks every customer-initiated provision until an operator approves or rejects it. Operator Hub is a withheld plugin. The open-source tree and the published images do not contain it. See [What the open-source tree withholds](/about/editions#what-the-open-source-tree-withholds).
 

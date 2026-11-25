@@ -11,7 +11,7 @@ export const PXE_OUTCOMES = [
 ] as const;
 export type PxeOutcome = (typeof PXE_OUTCOMES)[number];
 
-// what the hub reports for a bridge outcome this build does not know; the bridge never writes it
+// what the hub reports for a zone controller outcome this build does not know; the zone controller never writes it
 export const UNRECOGNIZED_PXE_OUTCOME = 'unrecognized';
 export const TRAIL_PXE_OUTCOMES = [...PXE_OUTCOMES, UNRECOGNIZED_PXE_OUTCOME] as const;
 export type TrailPxeOutcome = (typeof TRAIL_PXE_OUTCOMES)[number];
@@ -56,7 +56,7 @@ function finding(code: BootCode, message: string): BootFinding {
   return { code, severity: bootCodeSpec(code).severity, message };
 }
 
-// keyed off the outcome union, so a new bridge decision is a compile error rather than a silent pass;
+// keyed off the outcome union, so a new zone controller decision is a compile error rather than a silent pass;
 // the lease-time codes stay out of TRAIL_BOOT_CODES, which the lab spreads under a pinned key set
 const DECIDED: Record<TrailPxeOutcome, ((subject: string, at: string) => BootFinding) | null> = {
   offered: null,
@@ -65,21 +65,25 @@ const DECIDED: Record<TrailPxeOutcome, ((subject: string, at: string) => BootFin
   'refused-allowlist': (subject, at) =>
     finding(
       TRAIL_BOOT_CODES.refused,
-      `The bridge refused the PXE request from ${subject} at ${at}: its MAC is not in the proxy allowlist.`,
+      `The zone controller refused the PXE request from ${subject} at ${at}: its MAC is not in the proxy allowlist.`,
     ),
   'no-subnet': (subject, at) =>
     finding(
       TRAIL_BOOT_CODES.noSubnet,
-      `The bridge had no DHCP subnet to answer the PXE request from ${subject} at ${at}.`,
+      `The zone controller had no DHCP subnet to answer the PXE request from ${subject} at ${at}.`,
     ),
   'leased-no-boot': (subject, at) =>
     finding(
       BOOT_CODE.noBootFile,
-      `The bridge leased an address to ${subject} at ${at} but its prefix offers no boot file.`,
+      `The zone controller leased an address to ${subject} at ${at} but its prefix offers no boot file.`,
     ),
   'no-address': (subject, at) =>
-    finding(BOOT_CODE.poolExhausted, `The bridge had no free address for the PXE request from ${subject} at ${at}.`),
-  nak: (subject, at) => finding(BOOT_CODE.nak, `The bridge refused the address ${subject} asked for at ${at}.`),
+    finding(
+      BOOT_CODE.poolExhausted,
+      `The zone controller had no free address for the PXE request from ${subject} at ${at}.`,
+    ),
+  nak: (subject, at) =>
+    finding(BOOT_CODE.nak, `The zone controller refused the address ${subject} asked for at ${at}.`),
 };
 
 export function trailFindings(trail: BootTrailInput, subject: string, options: TrailFindingOptions): BootFinding[] {
@@ -91,14 +95,14 @@ export function trailFindings(trail: BootTrailInput, subject: string, options: T
   const since = options.bootExpectedSinceMs;
   const now = options.nowMs ?? Date.now();
   const expected = since !== null && now >= since + options.graceMs;
-  // a chain hit at or after the expected boot proves the boot happened, whatever the bridge decided
+  // a chain hit at or after the expected boot proves the boot happened, whatever the zone controller decided
   const booted = since !== null && trail.chainAtMs !== null && trail.chainAtMs >= since;
   if (trail.pxe === null) {
     if (since === null || !expected || booted) return [];
     return [
       finding(
         TRAIL_BOOT_CODES.silent,
-        `No PXE request from ${subject} has reached the bridge since a network boot was expected at ${iso(since)}.`,
+        `No PXE request from ${subject} has reached the zone controller since a network boot was expected at ${iso(since)}.`,
       ),
     ];
   }

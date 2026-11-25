@@ -1,14 +1,14 @@
 import { createFileRoute, notFound, Outlet } from '@tanstack/react-router';
-import { Ambulance, MapPin, Power, RefreshCw, Settings } from 'lucide-react';
+import { Ambulance, CalendarCheck, MapPin, Power, RefreshCw, Settings } from 'lucide-react';
 
 import type { Deployment } from '@repo/api-client';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { DeviceStatusBadge } from '@repo/domain-ui/components/device-status-badge';
 import { DEPLOYMENT_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { Alert, AlertDescription, AlertTitle } from '@repo/ui/components/alert';
-import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { CountdownTimer } from '@repo/ui/components/countdown-timer';
+import { HeaderFact } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 
@@ -80,25 +80,27 @@ function DeploymentHeader({ deployment }: { deployment: Deployment }) {
   return (
     <>
       <PageHeader
+        variant="detail"
         title={<TypewriterText text={deployment.customer?.deviceName || 'Deployment'} />}
         meta={
           <>
             <DeviceStatusBadge status={deployment.status?.label ?? ''} />
             <DeviceStatusBadge status={deployment.powerStatus?.label || ''} icon={Power} />
-            <Badge variant="secondary">
-              <MapPin className="mr-1.5 h-3 w-3" />
+          </>
+        }
+        facts={
+          <>
+            <HeaderFact label="Location" icon={MapPin}>
               {deployment.location}
-            </Badge>
-            {deployment.customer?.provisionedDate && (
-              <span>
-                Provisioned:{' '}
-                {new Date(deployment.customer.provisionedDate).toLocaleDateString(undefined, {
+            </HeaderFact>
+            <HeaderFact label="Provisioned" icon={CalendarCheck}>
+              {deployment.customer?.provisionedDate &&
+                new Date(deployment.customer.provisionedDate).toLocaleDateString(undefined, {
                   year: 'numeric',
                   month: 'long',
                   day: 'numeric',
                 })}
-              </span>
-            )}
+            </HeaderFact>
           </>
         }
         actions={

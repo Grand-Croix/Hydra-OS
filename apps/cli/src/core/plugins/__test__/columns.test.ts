@@ -1,8 +1,8 @@
 // Pins the WHY text that the doctor prints for every status reason code, and the plugin table at 120 columns.
-import type { PluginConfigLayer, PluginStatusRow } from '@repo/api-client';
+import type { PluginConfigLayer, PluginGrantRow, PluginStatusRow } from '@repo/api-client';
 import { describe, expect, it } from 'vitest';
 import { buildRow, computeWidths } from '../../../tui/components/table-renderer.js';
-import { pluginColumns, pluginWhy } from '../columns.js';
+import { grantColumns, pluginColumns, pluginWhy } from '../columns.js';
 
 const OPERATOR_FILE = '/etc/hydraos/hydraos.config.json';
 const LAYERS: PluginConfigLayer[] = [{ kind: 'operator-file', spec: OPERATOR_FILE }];
@@ -51,7 +51,7 @@ describe('pluginColumns', () => {
         id: 'operator-bridge-requests',
         reason: 'default-on',
         enabled: true,
-        settingSources: { adminOrganizationId: 'env:BROKKR_ADMIN_ORG_ID' },
+        settingSources: { adminOrganizationId: 'env:HYDRAOS_OPERATOR_ORG_ID' },
       }),
       row({
         id: 'analytics',
@@ -76,5 +76,48 @@ describe('pluginColumns', () => {
 
     expect(lines[0]).toContain('│operator-bridge-requests ');
     expect(lines.every((line) => line.length === 120)).toBe(true);
+  });
+});
+
+describe('grantColumns', () => {
+  it('renders one grants row per plugin with the layer label', () => {
+    const rows: PluginGrantRow[] = [
+      {
+        pluginId: 'webvm-terminal',
+        declared: ['gate:webvm', 'csp:https://cdn.example.com'],
+        granted: ['gate:webvm', 'csp:https://cdn.example.com'],
+        missing: [],
+        sources: { 'gate:webvm': '@hydrahost/preset-recommended', 'csp:https://cdn.example.com': OPERATOR_FILE },
+      },
+      { pluginId: 'nomad', declared: ['db:full'], granted: ['db:full'], missing: [], sources: { 'db:full': OPERATOR_FILE } },
+    ];
+    const columns = grantColumns(LAYERS);
+    const cells = rows.map((entry) => columns.map((column) => column.accessor(entry)));
+
+    expect(columns.map((column) => column.header)).toEqual(['PLUGIN', 'GRANTED', 'FROM']);
+    expect(cells).toEqual([
+      ['webvm-terminal', 'gate:webvm, csp:https://cdn.example.com', '@hydrahost/preset-recommended, operator file'],
+      ['nomad', 'db:full', 'operator file'],
+    ]);
+  });
+
+  it('keeps the FROM column whole at 120 columns when one plugin holds a long grant list', () => {
+    const items = Array.from({ length: 12 }, (_, index) => `csp:https://host-${index}.example.com`);
+    const from = 'HYDRAOS_PLUGIN_LENDER_DEVICE_ASSOCIATIONS_GRANTS';
+    const rows: PluginGrantRow[] = [
+      {
+        pluginId: 'lender-device-associations',
+        declared: items,
+        granted: items,
+        missing: [],
+        sources: Object.fromEntries(items.map((item) => [item, from])),
+      },
+    ];
+    const columns = grantColumns(LAYERS);
+    const widths = computeWidths(columns, rows, 120);
+
+    expect(widths[0]).toBe('lender-device-associations'.length + 2);
+    expect(widths[2]).toBe(from.length + 2);
+    expect(widths.reduce((sum, width) => sum + width, 0) + columns.length + 1).toBe(120);
   });
 });

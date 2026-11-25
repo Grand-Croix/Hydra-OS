@@ -5,7 +5,7 @@ setup() {
   ADDON_FNS=$(sed -n '/^        afpacket_stamp() {/,/^        }$/p; /^        ensure_afpacket_addon() {/,/^        }$/p' "$MODULE")
   export MODULE ADDON_FNS
   REPO="$BATS_TEST_TMPDIR/repo"
-  ADDON="$REPO/apps/bridge/native/afpacket"
+  ADDON="$REPO/apps/zctrl/native/afpacket"
   mkdir -p "$ADDON/src"
   printf 'int afpacket;\n' >"$ADDON/src/afpacket.c"
   printf '{}\n' >"$ADDON/binding.gyp"

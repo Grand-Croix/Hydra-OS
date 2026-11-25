@@ -3,7 +3,7 @@ import { BadgeCheck, Check, LayoutDashboard, Loader2, LogOut, Palette, Plus, Set
 import * as React from 'react';
 import { useLayoutEffect, useState } from 'react';
 
-import { signOut, useSession } from '@repo/auth/client';
+import { useSession } from '@repo/auth/client';
 import { ApiMonitorContext, BottomBar, useApiMonitorProvider } from '@repo/ui/bottom-bar';
 import { Avatar, AvatarFallback } from '@repo/ui/components/avatar';
 import { Badge } from '@repo/ui/components/badge';
@@ -24,22 +24,28 @@ import { ThemeSelector } from '@repo/ui/theme-selector';
 import { NotificationsBell } from '~/components/notifications-bell';
 import { buildAppNav } from '~/lib/nav';
 import { AppSidebar } from './-components/app-sidebar';
+import { NavViewSwitch } from './-components/nav-view-switch';
 import { OrganizationMenuItems } from './-components/organization-menu-items';
 
 import { useNavigationShortcuts } from '@repo/ui/hooks/use-navigation-shortcuts';
 import { AppSearch, AppSearchProvider, AppSearchTrigger } from '~/components/app-search';
 import { NotFound } from '~/components/not-found';
 import { RouteError } from '~/components/route-error';
+import { SsoSessionRequiredNotice, useSsoSessionRefused } from '~/components/sso-session-required-notice';
+import { ORGANIZATIONS_QUERY } from '~/hooks/organizations-query';
 import { useActiveOrganizationId } from '~/hooks/use-active-organization-id';
+import { useIsInstanceOperator } from '~/hooks/use-is-instance-operator';
+import { useNavView } from '~/hooks/use-nav-view';
 import { usePermissions } from '~/hooks/use-permissions';
 import { useRequiresTwoFactorSetup } from '~/hooks/use-requires-two-factor-setup';
+import { useSignOutToLogin } from '~/hooks/use-sign-out-to-login';
 import { tsr } from '~/lib/api';
 import { isLocalSimulationEnabled } from '~/lib/env';
 import { getLandingRoute } from '~/lib/landing-route';
 import { getDocsUrl } from '~/lib/runtime-config';
 import { sanitizeRedirect } from '~/lib/safe-redirect';
 import { PluginSlot, publicRedirectFromPluginAppMount, usePluginRegistry } from '~/plugin-host';
-import { buildPluginSections } from '~/plugin-host/build-plugin-sections';
+import { buildPluginSections, resolvePluginNav } from '~/plugin-host/build-plugin-sections';
 
 export const Route = createFileRoute('/_app')({
   component: AppLayout,
@@ -54,10 +60,7 @@ function AppLayout() {
   const location = useLocation();
   const pluginRegistry = usePluginRegistry();
 
-  const { data: organizations, isPending: organizationsPending } = tsr.listOrganizations.useQuery({
-    queryKey: ['organizations'],
-    queryData: { query: { pageSize: 100 } },
-  });
+  const { data: organizations, isPending: organizationsPending } = tsr.listOrganizations.useQuery(ORGANIZATIONS_QUERY);
 
   const apiMonitor = useApiMonitorProvider();
 
@@ -144,10 +147,7 @@ function AppShellContent({ session, location, activeOrgId }: AppShellContentProp
 
   useNavigationShortcuts();
 
-  const { data: organizations } = tsr.listOrganizations.useQuery({
-    queryKey: ['organizations'],
-    queryData: { query: { pageSize: 100 } },
-  });
+  const { data: organizations } = tsr.listOrganizations.useQuery(ORGANIZATIONS_QUERY);
 
   const { data: invitations } = tsr.listMyInvitations.useQuery({
     queryKey: ['my-invitations'],
@@ -230,28 +230,38 @@ function AppShellContent({ session, location, activeOrgId }: AppShellContentProp
     }
   };
 
-  const handleLogout = () => {
-    signOut({
-      fetchOptions: {
-        onSuccess: () => {
-          queryClient.clear();
-          navigate({ to: '/auth/login' });
-        },
-      },
-    });
-  };
+  const signOutToLogin = useSignOutToLogin();
+  const handleLogout = () => signOutToLogin();
+  const sessionRefused = useSsoSessionRefused();
 
   const pluginRegistry = usePluginRegistry();
   const { can, isLoading: isLoadingPermissions } = usePermissions();
+  const sidebarNavEntries = pluginRegistry.slots.get('sidebar-nav') ?? [];
+  const { isInstanceOperator, isPending: isOperatorPending } = useIsInstanceOperator();
+  const operatorNav = resolvePluginNav(sidebarNavEntries, can, isLoadingPermissions, isInstanceOperator);
+  const navViewAvailable = operatorNav.available;
+  const { view: navView, setView: setNavView } = useNavView(
+    navViewAvailable,
+    isOperatorPending || (isInstanceOperator && isLoadingPermissions),
+  );
+  const pluginSections =
+    navView === 'operator'
+      ? operatorNav.operatorSections
+      : buildPluginSections(sidebarNavEntries, can, isLoadingPermissions, navView);
   const sections = buildAppNav({
     isSupplier,
     docsUrl: getDocsUrl(),
-    pluginSections: buildPluginSections(pluginRegistry.slots.get('sidebar-nav') ?? [], can, isLoadingPermissions),
+    pluginSections,
+    view: navView,
   });
 
   return (
     <>
-      <AppSidebar sections={sections} dashboard={{ title: 'Dashboard', url: '/dashboard', icon: LayoutDashboard }} />
+      <AppSidebar
+        sections={sections}
+        dashboard={{ title: 'Dashboard', url: '/dashboard', icon: LayoutDashboard }}
+        view={navView}
+      />
 
       <SidebarInset className="bg-bg-primary relative flex min-w-0 flex-col">
         {isSwitchingOrg && (
@@ -268,6 +278,10 @@ function AppShellContent({ session, location, activeOrgId }: AppShellContentProp
             <AppBreadcrumbs sections={sections} />
           </div>
           <div className="flex items-center gap-1">
+            {navViewAvailable && <NavViewSwitch view={navView} onChange={setNavView} />}
+            {activeOrgId !== undefined && (
+              <PluginSlot name="app-header-actions" view={navView} organizationId={activeOrgId} />
+            )}
             <NotificationsBell organizationId={activeOrgId} />
             <ThemeSelector />
           </div>
@@ -419,8 +433,10 @@ function AppShellContent({ session, location, activeOrgId }: AppShellContentProp
             </DropdownMenuContent>
           </DropdownMenu>
         </header>
-        <div className="min-w-0 flex-1 overflow-hidden">
-          <div className="h-full overflow-y-auto px-4 pt-4 pb-14">
+        {/* the notice fills this region only, so the header with the organization menu stays in reach */}
+        <div className="relative min-w-0 flex-1 overflow-hidden">
+          <SsoSessionRequiredNotice email={user.email} />
+          <div className="h-full overflow-y-auto px-4 pt-4 pb-14" inert={sessionRefused}>
             {activeOrgId !== undefined && (
               <PluginSlot name="app-banner" pathname={location.pathname} organizationId={activeOrgId} />
             )}

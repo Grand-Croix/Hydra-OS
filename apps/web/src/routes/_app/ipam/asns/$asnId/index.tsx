@@ -1,4 +1,5 @@
 import { SummaryRow } from '@repo/ui/components/detail-section';
+import { FactGrid } from '@repo/ui/components/fact-grid';
 import { asnLabel } from '@repo/utils';
 import { createFileRoute } from '@tanstack/react-router';
 import { entityIcon } from '~/components/entity-chip';
@@ -22,7 +23,7 @@ function AsnOverview() {
   const asn = data.body;
 
   return (
-    <div className="grid gap-4 sm:grid-cols-2">
+    <FactGrid>
       <FactCard icon={AsnIcon} title="ASN" description="The number in both notations and who owns it.">
         <SummaryRow label="ASN">
           <span className="font-mono">{asnLabel(asn.asn)}</span>
@@ -34,6 +35,6 @@ function AsnOverview() {
         </SummaryRow>
         <SummaryRow label="Sessions">{asn.sessionCount}</SummaryRow>
       </FactCard>
-    </div>
+    </FactGrid>
   );
 }

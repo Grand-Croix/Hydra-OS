@@ -21,13 +21,13 @@ services:
     ports:
       - '127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432'
     environment:
-      POSTGRES_USER: thor
+      POSTGRES_USER: hydraos
       POSTGRES_PASSWORD: password
-      POSTGRES_DB: thor
+      POSTGRES_DB: hydraos
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U thor -d thor']
+      test: ['CMD-SHELL', 'pg_isready -U hydraos -d hydraos']
       interval: 2s
       timeout: 5s
       retries: 15
@@ -52,7 +52,7 @@ services:
   # The app image also ships the migrations, and the brokkr-hub entrypoint runs
   # `prisma migrate deploy` from that copy at start.
   migrate:
-    image: ${BROKKR_APP_IMAGE}
+    image: ${HYDRAOS_HUB_IMAGE}
     working_dir: /app/packages/database
     entrypoint: ['sh', '-c']
     command: ['/app/node_modules/.bin/prisma migrate deploy']
@@ -67,7 +67,7 @@ services:
         condition: service_healthy
 
   brokkr-hub:
-    image: ${BROKKR_APP_IMAGE}
+    image: ${HYDRAOS_HUB_IMAGE}
     env_file: .env
     ports:
       - '${HUB_HOST_PORT:-3000}:3000'

@@ -1,5 +1,4 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { IpamRoleSchema } from '@repo/api-client';
 import { Button } from '@repo/ui/components/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { FormInput } from '@repo/ui/form/form-input';
@@ -10,34 +9,18 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { PrefixRoleCombobox, VrfCombobox, ZoneCombobox } from '~/components/fk-comboboxes';
+import { PrefixCombobox, PrefixRoleCombobox, VrfCombobox, ZoneCombobox } from '~/components/fk-comboboxes';
 import { tsr } from '~/lib/api';
+import {
+  PREFIX_FORM_DEFAULTS,
+  PREFIX_ROLE_OPTIONS,
+  PREFIX_STATUS_OPTIONS,
+  prefixFormSchema,
+  toPrefixPayload,
+} from './-prefix-form';
 
-const statusOptions = [
-  { label: 'Active', value: 'ACTIVE' },
-  { label: 'Reserved', value: 'RESERVED' },
-  { label: 'Deprecated', value: 'DEPRECATED' },
-  { label: 'Container', value: 'CONTAINER' },
-] as const;
-
-const roleOptions = [
-  { label: 'None', value: '' },
-  { label: 'Allocation', value: 'ALLOCATION' },
-  { label: 'Common', value: 'COMMON' },
-  { label: 'Loopback', value: 'LOOPBACK' },
-  { label: 'Management', value: 'MANAGEMENT' },
-  { label: 'NAT', value: 'NAT' },
-  { label: 'Primary', value: 'PRIMARY' },
-] as const;
-
-const createPrefixSchema = z.object({
+const createPrefixSchema = prefixFormSchema.extend({
   prefix: z.string().min(1, 'Prefix is required'),
-  status: z.string(),
-  role: IpamRoleSchema.or(z.literal('')),
-  zoneId: z.string(),
-  vrfId: z.string(),
-  prefixRoleId: z.string(),
-  description: z.string(),
 });
 
 type CreatePrefixFormData = z.infer<typeof createPrefixSchema>;
@@ -57,28 +40,12 @@ function CreatePrefixPage() {
 
   const { control, handleSubmit } = useForm<CreatePrefixFormData>({
     resolver: zodResolver(createPrefixSchema),
-    defaultValues: {
-      prefix: '',
-      status: 'ACTIVE',
-      role: '',
-      zoneId: '',
-      vrfId: '',
-      prefixRoleId: '',
-      description: '',
-    },
+    defaultValues: { ...PREFIX_FORM_DEFAULTS, prefix: '' },
   });
 
   const onSubmit = async (data: CreatePrefixFormData) => {
     await createPrefix({
-      body: {
-        prefix: data.prefix,
-        status: data.status as 'ACTIVE' | 'RESERVED' | 'DEPRECATED' | 'CONTAINER',
-        role: data.role === '' ? null : data.role,
-        zoneId: data.zoneId === '' ? null : data.zoneId,
-        vrfId: data.vrfId === '' ? null : data.vrfId,
-        prefixRoleId: data.prefixRoleId === '' ? null : data.prefixRoleId,
-        description: data.description || null,
-      },
+      body: { ...toPrefixPayload(data), prefix: data.prefix },
     });
     await queryClient.invalidateQueries({ queryKey: ['prefixes'] });
     navigate({ to: '/ipam/prefixes' });
@@ -97,14 +64,14 @@ function CreatePrefixPage() {
               control={control}
               name="status"
               label="Status"
-              options={statusOptions}
+              options={PREFIX_STATUS_OPTIONS}
               placeholder="Select status"
             />
             <FormSelect
               control={control}
               name="role"
               label="Role"
-              options={roleOptions}
+              options={PREFIX_ROLE_OPTIONS}
               placeholder="Select role"
               description="Set to Management (and a zone below) so this subnet is scanned during zone commissioning."
             />
@@ -114,6 +81,13 @@ function CreatePrefixPage() {
               description="Optional. Required later if this subnet should advertise a VRRP floating IP."
             />
             <VrfCombobox control={control} name="vrfId" />
+            <PrefixCombobox
+              control={control}
+              name="parentId"
+              label="Allocated from"
+              noneLabel="Not allocated"
+              description="The prefix this one is carved out of; overlaps with it and its ancestors are allowed."
+            />
             <PrefixRoleCombobox control={control} name="prefixRoleId" />
             <FormTextarea control={control} name="description" label="Description" />
           </CardContent>
@@ -126,7 +100,7 @@ function CreatePrefixPage() {
           <CardContent>
             <p className="text-muted-foreground text-sm">
               A VRRP floating IP can be configured once this prefix has been saved to a zone and contains at least one
-              IP address. You can then assign the floating IP and its bridge interface from the{' '}
+              IP address. You can then assign the floating IP and its zone controller interface from the{' '}
               <span className="font-medium">Edit</span> page.
             </p>
           </CardContent>

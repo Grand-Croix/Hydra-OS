@@ -16,7 +16,11 @@ const GATE = read('../../packages/sso/src/sso-gate.ts');
 const ACCOUNT_GATE = read('../../packages/sso/src/sso-account-gate.ts');
 const CARD = read('../web/src/components/sso-settings-card.tsx');
 const SERVICE = read('../api/src/organizations/sso/organization-sso.service.ts');
+const WRITER = read('../api/src/organizations/sso/organization-sso-provider.writer.ts');
 const REQUIRED_GATE = read('../../packages/sso/src/sso-required-gate.ts');
+const STRICT_FIELDS = read('../web/src/components/sso-strict-mode-fields.tsx');
+const IDENTITY_GUARDS = read('../api/src/auth/identity-guards.ts');
+const AUTH_CLIENT_MODULE = read('../api/src/auth/auth-client.module.ts');
 
 const constant = (source, name) => source.match(new RegExp(`${name} = ([^;]+);`))?.[1];
 
@@ -68,7 +72,7 @@ test('the callback URL on the page matches the card: one shared URL for every or
   assert.match(CARD, /return `\$\{origin\}\$\{API_PREFIX\}\/auth\$\{SSO_CALLBACK_PATH\}`;/);
   assert.doesNotMatch(CARD, /sso\/callback\/\$\{/);
   assert.ok(PAGE.includes('https://<hub>/api/v1/auth/sso/callback'));
-  assert.ok(SERVICE.includes('export function ssoProviderIdForOrganization'));
+  assert.ok(WRITER.includes('export function ssoProviderIdForOrganization'));
 });
 
 test('the error messages quoted on the page exist in the code', () => {
@@ -77,14 +81,14 @@ test('the error messages quoted on the page exist in the code', () => {
   assert.ok(GATE.includes('SSO sign-in is disabled for this provider'));
   assert.ok(ACCOUNT_GATE.includes('Your account is not eligible for SSO sign-up'));
   assert.ok(ACCOUNT_GATE.includes('could not be linked automatically'));
-  assert.ok(SERVICE.includes('Could not discover the OIDC configuration'));
+  assert.ok(WRITER.includes('Could not discover the OIDC configuration'));
   assert.ok(REQUIRED_GATE.includes('Your organization requires SSO sign-in'));
 });
 
 test('account linking requires a verified provider and a matching email domain, the rules the page lists', () => {
   assert.match(
     ACCOUNT_GATE,
-    /!provider\.domainVerifiedAt \|\| !emailDomain \|\| !domainMatches\(emailDomain, provider\.domain\)/,
+    /!provider\.domainVerifiedAt \|\| !emailDomain \|\| !domainMatches\(emailDomain, provider\)/,
   );
   assert.match(PAGE, /The provider's domain is verified\./);
   assert.match(PAGE, /email address asserted by the IdP is on the provider's domain or one of its subdomains/);
@@ -96,7 +100,7 @@ test('the page says only verified providers are offered, and the service reads o
 });
 
 test('changing the domain resets verification, as the page says', () => {
-  assert.match(SERVICE, /domainVerifiedAt: null/);
+  assert.match(WRITER, /domainVerifiedAt: null/);
   assert.match(PAGE, /verification resets, SSO turns off, and linked SSO accounts are unlinked/);
 });
 
@@ -107,4 +111,50 @@ test('the legacy no-verification statement is gone from the operator doc', () =>
 test('the page sits in the organizations section', () => {
   assert.match(PAGE, /^section: organizations$/m);
   assert.match(PAGE, /^slug: organizations\/single-sign-on$/m);
+});
+
+test('the exact-match and default-role labels on the page match the settings card', () => {
+  assert.match(CARD, /label="Match this domain only"/);
+  assert.match(PAGE, /\*\*Match this domain only\*\*/);
+  assert.match(CARD, /label="Default role"/);
+  assert.match(PAGE, /\*\*Default role\*\*/);
+});
+
+test('the page states the exact-match rule that the gate applies', () => {
+  assert.match(GATE, /!rule\.exactDomain && search\.endsWith/);
+  assert.match(PAGE, /does not cover `eu\.acme\.com`/);
+});
+
+test('the page states what the exact match does to members on a subdomain', () => {
+  assert.match(read('../../docs/sso.md'), /login page no longer offers SSO for that email address/);
+  assert.match(PAGE, /login page no longer offers \*\*Sign in with SSO\*\* for that email address/);
+  assert.match(PAGE, /needs a password to sign in until an administrator turns the option off again/);
+});
+
+test('the strict-mode labels on the page match the settings fields', () => {
+  for (const label of ['Strict mode', 'Break-glass account', 'Demote when the role claim is missing']) {
+    assert.ok(STRICT_FIELDS.includes(`label="${label}"`));
+    assert.ok(PAGE.includes(`**${label}**`));
+  }
+});
+
+test('the strict-mode messages quoted on the page exist in the code', () => {
+  assert.ok(IDENTITY_GUARDS.includes('This organization requires sign-in through its SSO provider'));
+  assert.ok(PAGE.includes('This organization requires sign-in through its SSO provider'));
+  assert.ok(ACCOUNT_GATE.includes('SSO sign-in could not be completed'));
+  assert.ok(PAGE.includes('SSO sign-in could not be completed'));
+});
+
+test('the operator doc names the strict-mode error values and the break-glass event that the code has', () => {
+  const operatorDoc = read('../../docs/sso.md');
+  const apiClient = read('../../packages/api-client/src/schemas/organization-sso.ts');
+  for (const [source, value] of [
+    [apiClient, 'SSO_SESSION_REQUIRED'],
+    [ACCOUNT_GATE, 'SSO_PROVISIONING_FAILED'],
+    [AUTH_CLIENT_MODULE, 'sso-provider.break-glass-signed-in'],
+    [SERVICE, 'Only an owner can change strict mode or the break-glass account'],
+  ]) {
+    assert.ok(source.includes(value), `the code has ${value}`);
+    assert.ok(operatorDoc.includes(value), `docs/sso.md has ${value}`);
+  }
 });

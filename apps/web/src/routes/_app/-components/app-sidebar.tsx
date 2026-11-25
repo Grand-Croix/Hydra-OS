@@ -1,3 +1,4 @@
+import type { NavView } from '@hydrahost/plugin-sdk';
 import { DefaultLeafLink, AppSidebar as SharedAppSidebar, type LeafLinkProps } from '@repo/ui/components/app-sidebar';
 import { safeInternalPath, type NavLeaf, type NavSection } from '@repo/ui/lib/nav';
 
@@ -8,15 +9,27 @@ import {
   notifyNavPopupResult,
   openNavPopup,
 } from '~/lib/nav';
+import { NAV_VIEW_STORAGE_SUFFIXES } from '~/lib/nav-view';
 import { findPublicPluginRoute, usePluginRegistry } from '~/plugin-host';
 
-export function AppSidebar({ sections, dashboard }: { sections: NavSection[]; dashboard?: NavLeaf }) {
+export function AppSidebar({
+  sections,
+  dashboard,
+  view,
+}: {
+  sections: NavSection[];
+  dashboard?: NavLeaf;
+  view: NavView;
+}) {
+  // the stored-url hooks read their key once, so each view remounts the sidebar
+  const keySuffix = NAV_VIEW_STORAGE_SUFFIXES[view];
   return (
     <SharedAppSidebar
+      key={view}
       sections={sections}
-      dashboard={dashboard}
-      pinnedStorageKey={PINNED_STORAGE_KEY}
-      recentStorageKey={RECENT_STORAGE_KEY}
+      dashboard={view === 'operator' ? undefined : dashboard}
+      pinnedStorageKey={`${PINNED_STORAGE_KEY}${keySuffix}`}
+      recentStorageKey={`${RECENT_STORAGE_KEY}${keySuffix}`}
       LeafLink={LeafLink}
     />
   );

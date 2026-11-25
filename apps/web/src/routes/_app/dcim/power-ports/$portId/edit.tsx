@@ -70,10 +70,10 @@ function EditPowerPortPage() {
       params: { id: portId },
       body: {
         name: formData.name,
-        type: formData.type || undefined,
-        maximumDraw: formData.maximumDraw ? parseInt(formData.maximumDraw, 10) : undefined,
-        allocatedDraw: formData.allocatedDraw ? parseInt(formData.allocatedDraw, 10) : undefined,
-        description: formData.description || undefined,
+        type: formData.type || null,
+        maximumDraw: formData.maximumDraw ? parseInt(formData.maximumDraw, 10) : null,
+        allocatedDraw: formData.allocatedDraw ? parseInt(formData.allocatedDraw, 10) : null,
+        description: formData.description || null,
       },
     });
     await queryClient.invalidateQueries({ queryKey: ['dcim-power-ports'] });

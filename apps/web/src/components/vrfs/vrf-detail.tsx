@@ -1,16 +1,17 @@
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { CHANGELOG } from '@repo/domain-ui/hooks/catalog-tabs';
 import { withTabCounts, type ServerTab } from '@repo/domain-ui/hooks/server-tabs';
-import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { SummaryRow } from '@repo/ui/components/detail-section';
+import { FactGrid } from '@repo/ui/components/fact-grid';
+import { HeaderFactCopy } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { useQueryClient } from '@tanstack/react-query';
-import { BarChart3, Pencil, Trash2 } from 'lucide-react';
+import { BarChart3, Fingerprint, Pencil, Trash2 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { EntityChip, entityIcon } from '~/components/entity-chip';
+import { EntityFact, entityIcon } from '~/components/entity-chip';
 import { FactCard } from '~/components/fact-card';
 import { PermittedAction } from '~/components/permitted-action';
 import { SummaryChip } from '~/components/summary-chips';
@@ -41,12 +42,14 @@ export function VrfDetailLayout({ vrfId, children }: { vrfId: string; children: 
       {!isPending && !vrf && <p className="text-text-muted py-8 text-center">VRF not found.</p>}
       {!isPending && vrf && (
         <PageHeader
+          variant="detail"
           title={<TypewriterText text={vrf.name} />}
-          description={vrf.description ?? undefined}
-          meta={
+          description={vrf.description}
+          facts={
             <>
-              {vrf.rd && <Badge variant="outline">RD {vrf.rd}</Badge>}
-              {vrf.zone && <EntityChip kind="zone" id={vrf.zone.id} label={vrf.zone.name} />}
+              <HeaderFactCopy label="RD" icon={Fingerprint} value={vrf.rd} />
+              <EntityFact label="Organization" kind="organization" target={vrf.organization} />
+              <EntityFact label="Zone" kind="zone" target={vrf.zone} />
             </>
           }
           tags={
@@ -112,7 +115,7 @@ export function VrfOverview({ vrfId }: { vrfId: string }) {
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 sm:grid-cols-2">
+      <FactGrid>
         <FactCard icon={VrfIcon} title="VRF">
           <SummaryRow label="Name">{vrf.name}</SummaryRow>
           <SummaryRow label="Route distinguisher">{vrf.rd && <span className="font-mono">{vrf.rd}</span>}</SummaryRow>
@@ -127,7 +130,7 @@ export function VrfOverview({ vrfId }: { vrfId: string }) {
           <SummaryRow label="IP addresses">{vrf.ipAddressCount}</SummaryRow>
           <SummaryRow label="IP ranges">{vrf.ipRangeCount}</SummaryRow>
         </FactCard>
-      </div>
+      </FactGrid>
     </div>
   );
 }

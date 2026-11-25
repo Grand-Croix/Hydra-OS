@@ -29,7 +29,7 @@ describe('google oidc provider (rejects offline_access)', () => {
     const provider = buildGoogleProvider();
     const restore = provider.install();
 
-    // organization-sso.service.ts's buildOidcConfig always overwrites scopes with this constant.
+    // organization-sso-provider.writer.ts's buildOidcConfig always overwrites scopes with this constant.
     expect([...DEFAULT_OIDC_SCOPES]).toEqual(['openid', 'email', 'profile']);
 
     // 1. Discovery -- the same call OrganizationSsoService.discoverOrReject makes when an admin registers Google.

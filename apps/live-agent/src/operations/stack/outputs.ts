@@ -1,4 +1,4 @@
-import { STACK_MAX_OUTPUT_CHARS, STACK_MAX_OUTPUTS_TOTAL_CHARS, type OutputSpec } from '@repo/bridge-agent-protocol';
+import { STACK_MAX_OUTPUT_CHARS, STACK_MAX_OUTPUTS_TOTAL_CHARS, type OutputSpec } from '@repo/zctrl-agent-protocol';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import type { z } from 'zod';

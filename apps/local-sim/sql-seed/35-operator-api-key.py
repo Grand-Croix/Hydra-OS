@@ -2,7 +2,7 @@
 """Generator: deterministic operator API key (admin-api → hub) as a better-auth ``apikey`` row.
 
 Stores ``base64url(sha256(plaintext))`` (no padding) in ``key``; plaintext must match the
-``HUB_OPERATOR_API_KEY`` default in ``secretspec.toml`` [profiles.local] — keep them in lockstep."""
+``ADMIN_HYDRAOS_API_KEY`` default in ``secretspec.toml`` [profiles.local] — keep them in lockstep."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import os
 from local.config import get_settings
 from local.sqlemit import header, logs_to_stderr, q
 
-# Mirrors secretspec.toml [profiles.local] HUB_OPERATOR_API_KEY.
+# Mirrors secretspec.toml [profiles.local] ADMIN_HYDRAOS_API_KEY.
 DEFAULT_LOCAL_KEY = "brk_local_operator_0000000000000000000000000000"
 
 
@@ -27,7 +27,7 @@ def generate() -> str:
     org_id = settings.sim.hydrahost_org_id
     emails = settings.sim.owner_emails
 
-    plaintext = os.environ.get("HUB_OPERATOR_API_KEY") or DEFAULT_LOCAL_KEY
+    plaintext = os.environ.get("ADMIN_HYDRAOS_API_KEY") or DEFAULT_LOCAL_KEY
     key_hash = hashed_key(plaintext)
 
     out = [header("35-operator-api-key.py")]

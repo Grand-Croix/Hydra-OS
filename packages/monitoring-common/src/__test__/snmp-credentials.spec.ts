@@ -18,8 +18,8 @@ describe('snmpV3CredentialsSchema', () => {
 });
 
 describe('snmpV3ParamsSchema', () => {
-  // the bridge pushes these params to the manager; passphrases only travel through the secret store
-  it('drops any passphrase from what the bridge pushes', () => {
+  // the zone controller pushes these params to the manager; passphrases only travel through the secret store
+  it('drops any passphrase from what the zone controller pushes', () => {
     const params = snmpV3ParamsSchema.parse({
       user: 'u',
       auth_protocol: 'SHA256',

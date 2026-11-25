@@ -69,7 +69,7 @@ export class TokenRenewer {
         });
         credential = ack.credential;
       } catch (err) {
-        logger.warn('token renew failed on bridge, trying next', {
+        logger.warn('token renew failed on zone controller, trying next', {
           address,
           err: getErrorMessage(err),
         });
@@ -78,7 +78,7 @@ export class TokenRenewer {
       if (credential !== undefined && credential.token !== '') await this.applyCredential(address, credential);
       return;
     }
-    logger.warn('token renew failed on every bridge', {
+    logger.warn('token renew failed on every zone controller', {
       attempted: addresses.length,
     });
   }
@@ -86,7 +86,7 @@ export class TokenRenewer {
   private async applyCredential(address: string, credential: DeviceCredential): Promise<void> {
     try {
       await this.opts.credentials.apply({ token: credential.token, expiresInS: credential.expiresInS });
-      logger.info('bridge issued a new agent credential', { address, expires_in_s: credential.expiresInS });
+      logger.info('zone controller issued a new agent credential', { address, expires_in_s: credential.expiresInS });
     } catch (err) {
       logger.error('failed to persist the new agent credential; it is in use until restart', {
         address,

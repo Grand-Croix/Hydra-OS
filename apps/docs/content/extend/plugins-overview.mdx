@@ -1,6 +1,6 @@
 ---
 title: 'Plugins'
-description: 'One npm package extends the hub backend, hub UI, the Bridge, and the Brokkr Live Agent with typed APIs, per-plugin Postgres schemas, UI slots, events, and lifecycle gates.'
+description: 'One npm package extends the hub backend, hub UI, the zone controller, and the Brokkr Live Agent with typed APIs, per-plugin Postgres schemas, UI slots, events, and lifecycle gates.'
 section: extend
 order: 1
 slug: extend/plugins-overview
@@ -8,20 +8,20 @@ slug: extend/plugins-overview
 
 import { BRAND_NAME } from '~/lib/branding';
 
-A plugin is a single npm package that adds features to a {BRAND_NAME} installation without a fork. One package can extend all four tiers: the hub backend, the hub UI, the Bridge, and the Brokkr Live Agent. The extension points on this page are exercised in production. The open-source tree ships a reference plugin, `hello-world`, built on the SDK surface documented on this page. It is not in the default registry. Add it as [Installing plugins](/extend/installing-plugins) describes to run it.
+A plugin is a single npm package that adds features to a {BRAND_NAME} installation without a fork. One package can extend all four tiers: the hub backend, the hub UI, the zone controller, and the Brokkr Live Agent. The extension points on this page are exercised in production. The open-source tree ships a reference plugin, `hello-world`, built on the SDK surface documented on this page. It is not in the default registry. Add it as [Installing plugins](/extend/installing-plugins) describes to run it.
 
 ## One package, four tiers
 
 A plugin declares a manifest for each tier it extends. Each manifest is loaded only by the tier that needs it, so the hub UI bundle never pulls in backend code.
 
-| Tier              | Entry point                             | What it adds                                                                |
-| ----------------- | --------------------------------------- | --------------------------------------------------------------------------- |
-| Hub backend       | `backendModule` lazy thunk              | NestJS module: controllers, services, event and gate handlers               |
-| Hub UI            | `./frontend-manifest` subpath           | Slot contributions plus a root route at `/plugins/<id>` with sub-paths      |
-| Bridge            | `bridgeModule` lazy thunk               | NestJS module inside each Bridge, with a key-value store and agent dispatch |
-| Brokkr Live Agent | `./agent` subpath (`defineAgentPlugin`) | Named device-side operations, auto-namespaced `<pluginId>.*`                |
+| Tier              | Entry point                             | What it adds                                                                         |
+| ----------------- | --------------------------------------- | ------------------------------------------------------------------------------------ |
+| Hub backend       | `backendModule` lazy thunk              | NestJS module: controllers, services, event and gate handlers                        |
+| Hub UI            | `./frontend-manifest` subpath           | Slot contributions plus a root route and nested pages below `/plugins/<id>`          |
+| Zone controller   | `bridgeModule` lazy thunk               | NestJS module inside each zone controller, with a key-value store and agent dispatch |
+| Brokkr Live Agent | `./agent` subpath (`defineAgentPlugin`) | Named device-side operations, auto-namespaced `<pluginId>.*`                         |
 
-Bridge and agent extensions are enabled with a per-plugin `BRIDGE_PLUGIN_<NAME>_ENABLED` environment variable. Each registry entry in the host's `plugins.config.ts` names its own flag. Every Bridge and agent process reads the flag, so set it consistently across a zone. See [Bridge and agent plugins](/extend/bridge-and-agent-plugins) and [{BRAND_NAME} components](/brokkr-components) for how the tiers fit together.
+Zone controller and agent extensions are enabled with a per-plugin `BRIDGE_PLUGIN_<NAME>_ENABLED` environment variable. Each registry entry in the host's `plugins.config.ts` names its own flag. Every zone controller and agent process reads the flag, so set it consistently across a zone. See [Zone controller and agent plugins](/extend/bridge-and-agent-plugins) and [{BRAND_NAME} components](/brokkr-components) for how the tiers fit together.
 
 <Note>
   Agent plugins are bundled into the agent build at compile time. Enabling an agent plugin implies an agent rollout.
@@ -34,8 +34,8 @@ Plugin authors depend on one package, `@hydrahost/plugin-sdk`. The SDK provides:
 - **Per-plugin Postgres schemas.** Declare `schemaName` and ship numbered SQL migrations. The name must be `plugin_` plus the plugin id with each `-` changed to `_`, or boot fails. The host creates the schema and applies the migrations at boot. Migrations are forward-only, and each carries a sha256 checksum, so editing applied history is a fatal error. Stateless plugins omit both fields.
 - **Typed HTTP contracts.** Endpoints are ts-rest routes under `/plugins/<id>/`. The host validates them at boot and publishes them in its OpenAPI output. The plugin's UI calls them through a typed client generated from the same contract object.
 - **Typed configuration.** The manifest declares a Zod `configSchema`. The host validates installer-supplied settings at boot and injects the parsed value into your services. A validation failure aborts boot with a per-field error list.
-- **UI slots.** Named extension points: `dashboard-widget`, `sidebar-nav`, `public-navbar`, `inventory-page-extras`, `inventory-item-cta`, `inventory-device-provision`, `app-banner`, `deployment-header-actions`, `deployment-overview-cards`, `organization-settings-extras`. Each slot has a compile-time-checked contribution shape. A plugin can also define its own slots, with ids of the form `<plugin-id>/<name>`, for other plugins to fill. Widgets render inside an error boundary, so a broken plugin cannot crash the host UI.
-- **The event bus.** Typed, fire-and-forget notifications of core activity (organization created, device failed, Bridge saga completed). Handlers are observers. They cannot intercept the action, and one handler's failure never reaches its siblings.
+- **UI slots.** Named extension points: `dashboard-widget`, `sidebar-nav`, `public-navbar`, `inventory-page-extras`, `inventory-item-cta`, `inventory-device-provision`, `app-banner`, `deployment-header-actions`, `deployment-overview-cards`, `organization-settings-extras`, `app-header-actions`, `entity-detail-tabs`, `app-search`. Each slot has a compile-time-checked contribution shape. A plugin can also define its own slots, with ids of the form `<plugin-id>/<name>`, for other plugins to fill. Widgets render inside an error boundary, so a broken plugin cannot crash the host UI.
+- **The event bus.** Typed, fire-and-forget notifications of core activity (organization created, device failed, zone controller saga completed). Handlers are observers. They cannot intercept the action, and one handler's failure never reaches its siblings.
 - **Lifecycle gates.** The blocking counterpart to events. The host awaits gate handlers, in priority order, before an irreversible action. A handler can reject the job or defer it until the plugin resumes it. A plugin may only register for gates declared in its manifest's `allowedGates` field. The host denies undeclared registrations.
 - **Host services.** Injection tokens for the database client, request identity (`requirePermission`, `requireOperator`, `requireInstanceOperator`, `requireSessionAuth`), lifecycle requests (provision, reprovision, deprovision, power control), device operations, IPAM provisioning, and email. Operator HTTP handlers should use `PluginOperatorGuard` rather than a plugin-local copy. See [Events, gates, and host services](/extend/events-gates-and-host-services).
 
@@ -60,16 +60,17 @@ export const helloWorldManifest = definePlugin({
   backendModule: () => import('./backend'),
   contract: contractFragment,
   configSchema: HelloWorldConfigSchema,
+  routePolicy: { default: 'tenant' },
 });
 
 export default helloWorldManifest;
 ```
 
-Every field is declarative. An installer can read a plugin's manifest and see what the plugin claims: its schema, its endpoints, and its settings. A plugin that holds gates also lists them in `allowedGates`. `hello-world` holds none.
+Every field is declarative. An installer can read a plugin's manifest and see what the plugin claims: its schema, its endpoints, and its settings. `routePolicy` names who can call the routes of the plugin, and `tenant` means each signed-in caller. A plugin that holds gates also lists them in `allowedGates`. `hello-world` holds none.
 
 ## The reference plugin
 
-`hello-world` (`packages/plugins/hello-world/`) ships in the open-source tree as a starting point for new plugins. It uses the same SDK surface available to third-party plugins. It is a plugin package that:
+`hello-world` (`packages/plugins/hello-world/`) ships in the open-source tree as a starting point for new plugins. It uses the same SDK surface available to third-party plugins. The hub does not load it until the package is a dependency of `@hydrahost/plugins-config` or of the operator root (see [Installing Plugins](/extend/installing-plugins)). Its `package.json` sets `private: true`, because the sample is not released to npm. Remove that line in your copy before you publish your plugin. It is a plugin package that:
 
 - owns the `plugin_hello_world` Postgres schema, with one SQL migration that creates a `greetings` table and inserts two rows
 - serves `GET /plugins/hello-world/greetings` from a ts-rest contract with `public` visibility
@@ -84,7 +85,7 @@ Every field is declarative. An installer can read a plugin's manifest and see wh
   plugin runs someone else's code with your database credentials.
 </Warning>
 
-Plugin code can query any data in the database and read any environment variable. It can also make outbound network requests. The per-plugin schema is a namespace convention. It does not provide isolation. This is the same trust model as a Rails engine or a WordPress plugin.
+Plugin code can read any environment variable and make outbound network requests. What it asks of the host is explicit. The manifest declares each gate it registers, each Content-Security-Policy source it adds, `dataAccess: 'full'` when it needs the full host database client, and each route that needs no session in `routePolicy.public`. The operator grants each item in config, and the hub refuses to boot while a declared item has no grant. A plugin without `dataAccess` gets `PLUGIN_SCHEMA_DB`, a client pinned to its own schema. A grant is not a sandbox, because a plugin runs in the hub process with the host's privileges. The grant records what you accepted. This is the same trust model as a Rails engine or a WordPress plugin. See [Grants](/extend/installing-plugins#grants).
 
 Before you install a third-party plugin:
 
@@ -117,4 +118,5 @@ The event bus is in-process today. A distributed transport is a possible future 
 - [Installing plugins](/extend/installing-plugins): register a package in the plugins-config workspace, then enable, disable, or uninstall it.
 - [Writing a plugin](/extend/writing-a-plugin): the full authoring walkthrough, from manifest to publishing checklist.
 - [Events, gates, and host services](/extend/events-gates-and-host-services): the backend integration surface in depth.
-- [Bridge and agent plugins](/extend/bridge-and-agent-plugins): extending zones and devices.
+- [Plugin CSP and documents](/extend/plugin-csp-and-documents): Content-Security-Policy sources and pages with their own headers.
+- [Zone controller and agent plugins](/extend/bridge-and-agent-plugins): extending zones and devices.

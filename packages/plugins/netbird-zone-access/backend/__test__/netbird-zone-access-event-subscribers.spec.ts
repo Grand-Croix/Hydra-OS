@@ -2,11 +2,8 @@ import type { BrokkrEventHandler, BrokkrEventMap, BrokkrEventName, PluginEventBu
 import { Logger } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  type GrantRevoker,
-  NetbirdZoneAccessEventSubscribers,
-  type ZoneReconciler,
-} from '../netbird-zone-access-event-subscribers';
+import { NetbirdZoneAccessEventSubscribers, type ZoneReconciler } from '../netbird-zone-access-event-subscribers';
+import { ACTIVE_ZONE_ID, DELETED_ZONE_ID, planModeHarness } from './plan-mode.harness';
 
 class FakeEventBus implements PluginEventBus {
   private readonly handlers = new Map<BrokkrEventName, Array<(payload: unknown) => void | Promise<void>>>();
@@ -32,20 +29,18 @@ class FakeEventBus implements PluginEventBus {
 
 function makeSubscriber() {
   const bus = new FakeEventBus();
-  const reconciler: ZoneReconciler = { reconcileZone: vi.fn(), teardownZone: vi.fn() };
-  const grants: GrantRevoker = { revokeActiveForZone: vi.fn() };
-  const subscriber = new NetbirdZoneAccessEventSubscribers(bus, reconciler, grants);
-  return { bus, reconciler, grants, subscriber };
+  const reconciler: ZoneReconciler = { reconcileZone: vi.fn() };
+  const subscriber = new NetbirdZoneAccessEventSubscribers(bus, reconciler);
+  return { bus, reconciler, subscriber };
 }
 
 describe('NetbirdZoneAccessEventSubscribers', () => {
   let bus: FakeEventBus;
   let reconciler: ZoneReconciler;
-  let grants: GrantRevoker;
   let subscriber: NetbirdZoneAccessEventSubscribers;
 
   beforeEach(() => {
-    ({ bus, reconciler, grants, subscriber } = makeSubscriber());
+    ({ bus, reconciler, subscriber } = makeSubscriber());
     subscriber.onModuleInit();
   });
 
@@ -54,23 +49,18 @@ describe('NetbirdZoneAccessEventSubscribers', () => {
     expect(reconciler.reconcileZone).toHaveBeenCalledWith('zone-1');
   });
 
-  it('revokes active grants then tears the zone down on zone.deactivated', async () => {
+  it('hands zone.deactivated to the reconciler, which revokes the grants and tears a soft-deleted zone down', async () => {
     await bus.emit('zone.deactivated', { id: 'zone-2' });
-    expect(grants.revokeActiveForZone).toHaveBeenCalledWith('zone-2');
-    expect(reconciler.teardownZone).toHaveBeenCalledWith('zone-2');
-    expect(vi.mocked(grants.revokeActiveForZone).mock.invocationCallOrder[0]).toBeLessThan(
-      vi.mocked(reconciler.teardownZone).mock.invocationCallOrder[0]!,
-    );
+    expect(reconciler.reconcileZone).toHaveBeenCalledWith('zone-2');
   });
 
-  it('tears the zone down even when grant revocation throws', async () => {
+  it('logs a failed teardown on zone.deactivated without rethrowing', async () => {
     const errorSpy = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-    vi.mocked(grants.revokeActiveForZone).mockRejectedValueOnce(new Error('db down'));
+    vi.mocked(reconciler.reconcileZone).mockRejectedValueOnce(new Error('netbird down'));
 
     await expect(bus.emit('zone.deactivated', { id: 'zone-5' })).resolves.toBeUndefined();
 
-    expect(reconciler.teardownZone).toHaveBeenCalledWith('zone-5');
-    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Failed to revoke grants for zone zone-5'));
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Failed to tear down zone zone-5'));
     errorSpy.mockRestore();
   });
 
@@ -86,11 +76,27 @@ describe('NetbirdZoneAccessEventSubscribers', () => {
     errorSpy.mockRestore();
   });
 
+  it('plans both events in plan mode with no write to NetBird or the database', async () => {
+    const harness = planModeHarness();
+    const planningBus = new FakeEventBus();
+    const error = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const planning = new NetbirdZoneAccessEventSubscribers(planningBus, harness.reconciler);
+    planning.onModuleInit();
+
+    await planningBus.emit('zone.created', { id: ACTIVE_ZONE_ID, name: 'zone-a', networkType: 'FLAT' });
+    await planningBus.emit('zone.deactivated', { id: DELETED_ZONE_ID });
+
+    expect(error).not.toHaveBeenCalled();
+    expect(harness.netbirdWrites).toEqual([]);
+    expect(harness.dbWrites).toEqual([]);
+    expect(harness.netbirdReads).toContain('/api/groups');
+    error.mockRestore();
+  });
+
   it('releases every subscription on destroy', async () => {
     subscriber.onModuleDestroy();
     await bus.emit('zone.created', { id: 'zone-4', name: 'Zone Four', networkType: 'PUBLIC' });
     await bus.emit('zone.deactivated', { id: 'zone-4' });
     expect(reconciler.reconcileZone).not.toHaveBeenCalled();
-    expect(reconciler.teardownZone).not.toHaveBeenCalled();
   });
 });

@@ -26,7 +26,7 @@ export const zoneTelemetrySettingsRoutes = c.router({
     },
     summary: 'Get zone telemetry settings',
     description:
-      'Returns the zone-level telegraf intervals, timeouts and addendum, with the defaults used for unset values. Delivered to bridges via a Redis config atom.',
+      'Returns the zone-level telegraf intervals, timeouts and addendum, with the defaults used for unset values. Delivered to zone controllers via a Redis config atom.',
     metadata: { visibility: 'public' } as RouteMetadata,
   },
 
@@ -59,7 +59,7 @@ export const zoneTelemetrySettingsRoutes = c.router({
     },
     summary: 'List zone devices with their collection state',
     description:
-      'Returns up to 100 collected devices in the zone matching the filters, by role then name, with the collection state the owning bridge last reported and per-role state counts.',
+      'Returns up to 100 collected devices in the zone matching the filters, by role then name, with the collection state the owning zone controller last reported and per-role state counts.',
     metadata: { visibility: 'public' } as RouteMetadata,
   },
 

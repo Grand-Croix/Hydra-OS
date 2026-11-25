@@ -21,7 +21,7 @@ describe('authedFetch credential resolution', () => {
     );
     vi.stubEnv('HOME', home);
     vi.stubEnv('BROKKR_BRIDGE', undefined);
-    vi.stubEnv('BROKKR_API_KEY', undefined);
+    vi.stubEnv('HYDRAOS_API_KEY', undefined);
     fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     vi.resetModules();
@@ -51,8 +51,8 @@ describe('authedFetch credential resolution', () => {
     return init && typeof init === 'object' && 'headers' in init ? init.headers : undefined;
   }
 
-  it('sends BROKKR_API_KEY when there is no session file and no config apiKey', async () => {
-    vi.stubEnv('BROKKR_API_KEY', ENV_KEY);
+  it('sends HYDRAOS_API_KEY when there is no session file and no config apiKey', async () => {
+    vi.stubEnv('HYDRAOS_API_KEY', ENV_KEY);
     const { authedFetch } = await import('../fetch.js');
 
     await authedFetch('/api/v1/organizations');
@@ -61,8 +61,8 @@ describe('authedFetch credential resolution', () => {
     expect(sentHeaders()).toEqual({ Origin: API_URL, 'x-api-key': ENV_KEY });
   });
 
-  it('prefers BROKKR_API_KEY over a stored session cookie, as the MCP client does', async () => {
-    vi.stubEnv('BROKKR_API_KEY', ENV_KEY);
+  it('prefers HYDRAOS_API_KEY over a stored session cookie, as the MCP client does', async () => {
+    vi.stubEnv('HYDRAOS_API_KEY', ENV_KEY);
     writeCookieSession();
     const { authedFetch } = await import('../fetch.js');
 
@@ -126,7 +126,7 @@ describe('authedFetch credential resolution', () => {
   });
 
   it('still lets an explicit cookie win, for login before the session is saved', async () => {
-    vi.stubEnv('BROKKR_API_KEY', ENV_KEY);
+    vi.stubEnv('HYDRAOS_API_KEY', ENV_KEY);
     const { authedFetch } = await import('../fetch.js');
 
     await authedFetch('/api/v1/auth/get-session', API_URL, 'better-auth.session_token=fresh');
@@ -135,8 +135,8 @@ describe('authedFetch credential resolution', () => {
   });
 
   describe('session-only endpoints (authedSessionFetch / authedSessionFetchWithBody)', () => {
-    it('sends the stored cookie and no x-api-key even with BROKKR_API_KEY set and a cookie session', async () => {
-      vi.stubEnv('BROKKR_API_KEY', ENV_KEY);
+    it('sends the stored cookie and no x-api-key even with HYDRAOS_API_KEY set and a cookie session', async () => {
+      vi.stubEnv('HYDRAOS_API_KEY', ENV_KEY);
       writeCookieSession();
       const { authedSessionFetch } = await import('../fetch.js');
 
@@ -146,7 +146,7 @@ describe('authedFetch credential resolution', () => {
     });
 
     it('sends the cookie on the with-body variant too', async () => {
-      vi.stubEnv('BROKKR_API_KEY', ENV_KEY);
+      vi.stubEnv('HYDRAOS_API_KEY', ENV_KEY);
       writeCookieSession();
       const { authedSessionFetchWithBody } = await import('../fetch.js');
 
@@ -160,7 +160,7 @@ describe('authedFetch credential resolution', () => {
     });
 
     it('falls back to resolveCredential when there is no stored session', async () => {
-      vi.stubEnv('BROKKR_API_KEY', ENV_KEY);
+      vi.stubEnv('HYDRAOS_API_KEY', ENV_KEY);
       const { authedSessionFetch } = await import('../fetch.js');
 
       await authedSessionFetch('/api/v1/organizations');

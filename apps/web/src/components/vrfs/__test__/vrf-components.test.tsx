@@ -101,7 +101,7 @@ describe('VrfsTable', () => {
 });
 
 describe('VrfDetailLayout', () => {
-  it('renders the rd badge, zone chip, tag editor and the tab counts', async () => {
+  it('renders the rd fact, zone fact, tag editor and the tab counts', async () => {
     useVrf.mockReturnValue({ item: vrf, isPending: false });
 
     renderInApp(
@@ -111,7 +111,7 @@ describe('VrfDetailLayout', () => {
       `/ipam/vrfs/${vrf.id}`,
     );
 
-    expect(await screen.findByText('RD 65000:9')).toBeInTheDocument();
+    expect(await screen.findByText('65000:9')).toBeInTheDocument();
     expect(screen.getByText('phx-1')).toBeInTheDocument();
     expect(screen.getByText('tags editor')).toBeInTheDocument();
     expect(screen.getAllByText('IP addresses (41)').length).toBeGreaterThan(0);

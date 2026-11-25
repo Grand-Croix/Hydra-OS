@@ -52,7 +52,7 @@
   #   };
   # };
 
-  # Two bridges in one zone = the HA pair a leader election (and the VRRP demo below) needs.
+  # Two zone controllers in one zone = the HA pair a leader election (and the VRRP demo below) needs.
   # fleet.zones."sim-zone".bridges = 2;
 
   ## Fleet — real hardware beside or instead of VMs ##########################################
@@ -113,14 +113,14 @@
   # false returns to the pre-ACL sim: spokes on the default user, hub flag off.
   # redisAcl.enable = false;
 
-  # VRRP VIP failover e2e: puts a sim ip/arping shim on each bridge's PATH so nothing binds a real
-  # address. Opt-in. A failover demo also needs two bridges in the zone (see above), and the VIP
-  # itself is created in IPAM and attached to a NIC through the hub UI, exactly like production.
+  # VRRP VIP failover e2e: puts a sim ip/arping shim on each zone controller's PATH so nothing binds
+  # a real address. Opt-in. A failover demo also needs two zone controllers in the zone (see above),
+  # and the VIP itself is created in IPAM and attached to a NIC through the hub UI, as in production.
   # vrrpSim.enable = true;
 
   ## Polyrepo + assets #########################################################################
   # Where the hub checkout lives, when it is not this repo. Empty means this repo.
-  # polyrepo.hub.path = "~/projects/work/hydra/brokkr-app";
+  # polyrepo.hub.path = "~/src/hub";
 
   # The CDN asset origin the OS-layer cache proxies and the spoke's DISCOVERY_BASE_URL derives
   # from — repoint it at a mirror for an air-gapped run.

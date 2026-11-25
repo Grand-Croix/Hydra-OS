@@ -65,4 +65,12 @@ describe('theme-init.js', () => {
     expect(doc.getAttribute('data-color')).toBe('gold');
     expect(doc.getAttribute('data-mode')).toBe('dark');
   });
+
+  it('migrates the legacy solarized-light theme to the solarized color', () => {
+    localStorage.setItem('brokkr-theme', 'solarized-light');
+    runThemeInit();
+    const doc = document.documentElement;
+    expect(doc.getAttribute('data-color')).toBe('solarized');
+    expect(doc.getAttribute('data-mode')).toBe('light');
+  });
 });

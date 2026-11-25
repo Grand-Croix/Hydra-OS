@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { mergePluginPermissions, type PluginPermissionDefinition } from '../plugin-permissions';
+import {
+  collectPluginRoleGrants,
+  mergePluginPermissions,
+  type PluginPermissionDefinition,
+} from '../plugin-permissions';
 
 const CORE: PluginPermissionDefinition[] = [
   { resource: 'organization', action: 'read', description: 'View organization', audit: 'read-only' },
@@ -19,6 +23,14 @@ const BILLING_UPDATE: PluginPermissionDefinition = {
   action: 'update',
   description: 'Update billing',
   audit: 'mutating',
+};
+
+const PROBE_OPERATE: PluginPermissionDefinition = {
+  resource: 'probe',
+  action: 'operate',
+  description: 'Probe',
+  audit: 'mutating',
+  scope: 'operator',
 };
 
 describe('mergePluginPermissions', () => {
@@ -132,5 +144,94 @@ describe('mergePluginPermissions', () => {
         },
       ]),
     ).toThrow('must set audit to mutating or read-only');
+  });
+
+  it('keeps the scope of a plugin key in the merged catalog', () => {
+    const merged = mergePluginPermissions(CORE, [{ plugin: { id: 'probe', permissions: [PROBE_OPERATE, BILLING_READ] } }]);
+
+    expect(merged.find((p) => p.resource === 'probe')?.scope).toBe('operator');
+    expect(merged.find((p) => p.resource === 'billing')?.scope).toBeUndefined();
+  });
+
+  it('rejects a scope value other than tenant or operator', () => {
+    expect(() =>
+      mergePluginPermissions(CORE, [
+        {
+          plugin: {
+            id: 'probe',
+            permissions: [
+              {
+                resource: 'probe',
+                action: 'operate',
+                description: 'Probe',
+                audit: 'mutating',
+                // @ts-expect-error runtime guard for untyped manifests
+                scope: 'staff',
+              },
+            ],
+          },
+        },
+      ]),
+    ).toThrow('Plugin "probe" permission probe:operate must set scope to tenant or operator');
+  });
+});
+
+describe('collectPluginRoleGrants', () => {
+  it('returns nothing when no plugin grants a role', () => {
+    expect(collectPluginRoleGrants([{ plugin: { id: 'webvm-terminal' } }]).size).toBe(0);
+  });
+
+  it('groups the granted keys by role slug across plugins', () => {
+    const grants = collectPluginRoleGrants([
+      {
+        plugin: {
+          id: 'commerce',
+          permissions: [BILLING_READ, BILLING_UPDATE],
+          roleGrants: { billing: ['billing:read', 'billing:update'], reader: ['billing:read'] },
+        },
+      },
+      {
+        plugin: {
+          id: 'other',
+          permissions: [{ resource: 'other', action: 'run', description: 'Run', audit: 'mutating' }],
+          roleGrants: { billing: ['other:run'] },
+        },
+      },
+    ]);
+
+    expect(grants.get('billing')).toEqual(['billing:read', 'billing:update', 'other:run']);
+    expect(grants.get('reader')).toEqual(['billing:read']);
+  });
+
+  it('rejects a grant of a key the plugin does not declare', () => {
+    expect(() =>
+      collectPluginRoleGrants([
+        { plugin: { id: 'commerce', permissions: [BILLING_READ], roleGrants: { billing: ['organization:read'] } } },
+      ]),
+    ).toThrow('Plugin "commerce" grants "organization:read" to role "billing" but does not declare it in permissions');
+  });
+
+  it('rejects a role grant of an operator-scope key', () => {
+    expect(() =>
+      collectPluginRoleGrants([
+        { plugin: { id: 'probe', permissions: [PROBE_OPERATE], roleGrants: { member: ['probe:operate'] } } },
+      ]),
+    ).toThrow(
+      'Plugin "probe" grants operator-scope key "probe:operate" to role "member"; a system role is granted tenant-scope keys only',
+    );
+  });
+
+  it('accepts a role grant of a tenant-scope key beside an operator-scope key', () => {
+    const grants = collectPluginRoleGrants([
+      {
+        plugin: {
+          id: 'probe',
+          permissions: [PROBE_OPERATE, { ...BILLING_READ, scope: 'tenant' }],
+          roleGrants: { member: ['billing:read'] },
+        },
+      },
+    ]);
+
+    expect(grants.get('member')).toEqual(['billing:read']);
   });
 });

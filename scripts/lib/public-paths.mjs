@@ -1,3 +1,11 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
+// only the internal tree holds .public-paths.
+export function isPublicMirror(root) {
+  return !existsSync(join(root, '.public-paths'));
+}
+
 // Mirrors read_paths() in tools/publish-monorepo.py; Python's rstrip("/") drops EVERY trailing
 // slash, so the naive /\/$/ diverges on `a/b//`.
 export function parsePathsManifest(raw) {

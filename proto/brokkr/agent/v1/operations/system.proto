@@ -26,7 +26,8 @@ enum SystemArchitecture {
 }
 
 // A single EFI boot entry from `jc --efibootmgr`. The proto captures the
-// two fields the bridge inspects; extra jc fields go in `extra_fields`.
+// two fields the zone controller inspects; extra jc fields go in
+// `extra_fields`.
 message SystemEfiBootOption {
   // EFI boot option reference, e.g. "Boot0001". Includes the "Boot" prefix.
   string boot_option_reference = 1;

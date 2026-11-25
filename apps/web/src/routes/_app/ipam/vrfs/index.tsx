@@ -1,3 +1,4 @@
+import { ListingTabs } from '@repo/domain-ui/components/listing-tabs';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { Card, CardContent } from '@repo/ui/components/card';
 import { PageHeader } from '@repo/ui/components/page-header';
@@ -6,6 +7,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { Plus } from 'lucide-react';
 import { entityIcon } from '~/components/entity-chip';
 import { VrfsTable } from '~/components/vrfs/vrf-table';
+import { ADDRESSING_GROUP_TABS } from '~/lib/listing-tabs';
 
 const VrfIcon = entityIcon('vrf');
 
@@ -29,7 +31,9 @@ function VrfsPage() {
         title="VRFs"
         description="Routing tables that keep each tenant's prefixes and addresses apart, with what each one holds."
         actions={createButton}
-      />
+      >
+        <ListingTabs tabs={ADDRESSING_GROUP_TABS} />
+      </PageHeader>
       <VrfsTable
         blankSlate={
           <Card>

@@ -3,13 +3,15 @@ import { CHANGELOG } from '@repo/domain-ui/hooks/catalog-tabs';
 import type { ServerTab } from '@repo/domain-ui/hooks/server-tabs';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { SummaryRow } from '@repo/ui/components/detail-section';
+import { FactGrid } from '@repo/ui/components/fact-grid';
+import { HeaderFactLink } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link2, Pencil, Trash2 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { EntityChip, entityIcon } from '~/components/entity-chip';
+import { EntityFact, entityIcon } from '~/components/entity-chip';
 import { FactCard } from '~/components/fact-card';
 import { PrefixesCard } from '~/components/ipam/related-cards';
 import { PermittedAction } from '~/components/permitted-action';
@@ -42,13 +44,21 @@ export function VlanDetailLayout({ vlanId, children }: { vlanId: string; childre
   return (
     <div className="space-y-6">
       <PageHeader
+        variant="detail"
         title={<TypewriterText text={`${vlan.name} (${vlan.vid})`} />}
-        description={vlan.description ?? undefined}
-        meta={
+        description={vlan.description}
+        meta={<IpamStatusBadge status={vlan.status} />}
+        facts={
           <>
-            <IpamStatusBadge status={vlan.status} />
-            {vlan.zone ? <EntityChip kind="zone" id={vlan.zone.id} label={vlan.zone.name} /> : null}
-            <span>Prefixes: {vlan.prefixCount}</span>
+            <EntityFact label="Zone" kind="zone" target={vlan.zone} />
+            <HeaderFactLink
+              to="/ipam/vlans/$vlanId/prefixes"
+              params={{ vlanId }}
+              label="Prefixes"
+              icon={entityIcon('prefix')}
+            >
+              {vlan.prefixCount}
+            </HeaderFactLink>
           </>
         }
         tags={
@@ -105,7 +115,7 @@ export function VlanOverview({ vlanId }: { vlanId: string }) {
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 sm:grid-cols-2">
+      <FactGrid>
         <FactCard icon={VlanIcon} title="VLAN">
           <SummaryRow label="VID">
             <span className="font-mono">{vlan.vid}</span>
@@ -118,7 +128,7 @@ export function VlanOverview({ vlanId }: { vlanId: string }) {
             <IpamRoleBadge role={vlan.role} />
           </SummaryRow>
           <SummaryRow label="Tag on servers">{vlan.tagServers ? 'Yes' : 'No'}</SummaryRow>
-          <SummaryRow label="Tag on bridges">{vlan.tagBridges ? 'Yes' : 'No'}</SummaryRow>
+          <SummaryRow label="Tag on zone controllers">{vlan.tagBridges ? 'Yes' : 'No'}</SummaryRow>
           <SummaryRow label="Description">{vlan.description}</SummaryRow>
         </FactCard>
         <FactCard icon={Link2} title="Assignment">
@@ -133,7 +143,7 @@ export function VlanOverview({ vlanId }: { vlanId: string }) {
           </SummaryRow>
           <SummaryRow label="Prefixes">{vlan.prefixCount}</SummaryRow>
         </FactCard>
-      </div>
+      </FactGrid>
     </div>
   );
 }

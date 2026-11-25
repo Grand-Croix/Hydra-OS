@@ -10,7 +10,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
-import { PrefixCombobox, PrefixRoleCombobox, ZoneCombobox } from '~/components/fk-comboboxes';
+import { PrefixCombobox, PrefixRoleCombobox, VrfCombobox, ZoneCombobox } from '~/components/fk-comboboxes';
 import { tsr } from '~/lib/api';
 
 const statusOptions = [
@@ -30,6 +30,7 @@ const createIpRangeSchema = z.object({
   zoneId: z.string().min(1, 'Zone is required'),
   prefixId: z.string().min(1, 'Prefix is required'),
   roleId: z.string(),
+  vrfId: z.string(),
 });
 
 type CreateIpRangeFormData = z.infer<typeof createIpRangeSchema>;
@@ -57,6 +58,7 @@ export function CreateIpRangePage() {
       zoneId: '',
       prefixId: '',
       roleId: '',
+      vrfId: '',
     },
   });
 
@@ -76,6 +78,7 @@ export function CreateIpRangePage() {
         prefixId: data.prefixId,
         zoneId: data.zoneId === UNASSIGNED_ZONE_VALUE ? null : data.zoneId,
         roleId: data.roleId || null,
+        vrfId: data.vrfId || undefined,
       },
     });
     await queryClient.invalidateQueries({ queryKey: ['ip-ranges'] });
@@ -123,6 +126,12 @@ export function CreateIpRangePage() {
               placeholder={selectedZoneId ? 'Select a prefix' : 'Select a zone first'}
             />
             <PrefixRoleCombobox control={control} name="roleId" label="Role" noneLabel="No role" />
+            <VrfCombobox
+              control={control}
+              name="vrfId"
+              noneLabel="Same as prefix"
+              description="Left blank, the range takes the VRF of its prefix; any other VRF must match it."
+            />
             <FormTextarea control={control} name="purpose" label="Purpose" />
           </CardContent>
         </Card>

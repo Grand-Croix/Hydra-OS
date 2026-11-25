@@ -36,7 +36,7 @@ The wipe step fails closed. Only an explicit pass verdict lets the saga continue
 4. On each wipe target, the agent writes validation markers: 1,000 random 512-byte patterns at evenly spaced sectors.
 5. The agent maps each disk to its storage controller, then wipes disks concurrently, walking each disk's method ladder until one method succeeds.
 6. The agent verifies each wiped disk by re-reading the marker sectors.
-7. The agent assembles the sanitization report and returns it to the Bridge, which persists it through Brokkr.
+7. The agent assembles the sanitization report and returns it to the zone controller, which persists it through Brokkr.
 
 ## Method ladders
 

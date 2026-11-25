@@ -17,9 +17,9 @@ export const zoneServiceTuningRoutes = c.router({
       200: ZoneServiceTuningSchema,
       404: ErrorResponseSchema,
     },
-    summary: 'Get zone bridge-service tuning',
+    summary: 'Get zone controller service tuning',
     description:
-      'Returns the zone-level runtime tuning for the bridge DHCP engine and VRRP failover, delivered to bridges via Redis config atoms.',
+      'Returns the zone-level runtime tuning for the zone controller DHCP engine and VRRP failover, delivered to zone controllers via Redis config atoms.',
     metadata: { visibility: 'public' } as RouteMetadata,
   },
 
@@ -34,9 +34,9 @@ export const zoneServiceTuningRoutes = c.router({
       400: ErrorResponseSchema,
       404: ErrorResponseSchema,
     },
-    summary: 'Update zone bridge-service tuning',
+    summary: 'Update zone controller service tuning',
     description:
-      'Replaces the zone-level DHCP/VRRP runtime tuning and republishes the affected config atoms to the bridges.',
+      'Replaces the zone-level DHCP/VRRP runtime tuning and republishes the affected config atoms to the zone controllers.',
     metadata: { visibility: 'public' } as RouteMetadata,
   },
 });

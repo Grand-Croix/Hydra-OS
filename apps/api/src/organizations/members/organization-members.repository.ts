@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { OrganizationMembersQuery } from '@repo/api-client';
 import { requireSystemRoleId } from '@repo/auth/rbac';
-import { Member, OrganizationMembershipRole, Prisma } from '@repo/database';
+import { humanUserWhere, Member, OrganizationMembershipRole, Prisma } from '@repo/database';
 import { PaginatedResult, paginateQuery } from '@repo/database/pagination';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { membersPaginationConfig } from './organization-members.pagination';
@@ -60,7 +60,7 @@ export class OrganizationMembershipsRepository {
 
   findByOrganizationId(organizationId: string) {
     return this.prisma.member.findMany({
-      where: { organizationId, deletedAt: null },
+      where: { organizationId, deletedAt: null, user: humanUserWhere },
       include: { user: { select: publicUserSelect } },
     });
   }
@@ -83,10 +83,11 @@ export class OrganizationMembershipsRepository {
             },
           },
           user: {
+            ...humanUserWhere,
             OR: [{ banned: false }, { banExpires: { lte: new Date() } }],
           },
         }
-      : {};
+      : { user: humanUserWhere };
     return paginateQuery<Member & { user: PublicUser; assignedRole: RoleSummary }>(
       this.prisma.member as any,
       paginationQuery,
@@ -131,6 +132,7 @@ export class OrganizationMembershipsRepository {
         id: memberId,
         organizationId,
         deletedAt: null,
+        user: humanUserWhere,
       },
       include: {
         organization: true,
@@ -146,6 +148,7 @@ export class OrganizationMembershipsRepository {
         id: memberId,
         organizationId,
         deletedAt: null,
+        user: humanUserWhere,
       },
       include: {
         assignedRole: { select: roleSummarySelect },

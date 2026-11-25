@@ -6,7 +6,6 @@ const now = new Date('2026-09-30T12:00:00.000Z');
 const state: HeartbeatObservationState = {
   zoneId: 'zone-a',
   isLeader: true,
-  netbirdIp: '100.64.0.1',
   brokkrWorkerVersion: '1.4.2',
   brokkrLiveVersion: '26.04',
   osImageVersion: 'img-1',
@@ -32,7 +31,6 @@ describe('continuesObservation', () => {
   it.each<[string, Partial<HeartbeatObservationState>]>([
     ['zoneId', { zoneId: 'zone-b' }],
     ['isLeader', { isLeader: false }],
-    ['netbirdIp', { netbirdIp: '100.64.0.2' }],
     ['brokkrWorkerVersion', { brokkrWorkerVersion: '1.5.0' }],
     ['brokkrLiveVersion', { brokkrLiveVersion: '26.10' }],
     ['osImageVersion', { osImageVersion: 'img-2' }],

@@ -9,7 +9,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from './dropdown-menu';
-import { THEME_COLORS, THEME_MODES, THEME_STYLES, useTheme } from './theme-provider';
+import { colorLabel, THEME_COLORS, THEME_MODES, THEME_STYLES, useTheme } from './theme-provider';
 import { cn } from './utils';
 
 export function ThemeSelector() {
@@ -74,7 +74,7 @@ export function ThemeSelector() {
                 key={option.value}
                 closeOnClick={false}
                 onClick={() => setColor(option.value)}
-                title={option.label}
+                title={colorLabel(option, resolvedMode)}
                 className="flex-1 justify-center p-0"
               >
                 <span

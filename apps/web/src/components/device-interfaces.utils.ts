@@ -1,6 +1,9 @@
 import {
+  type BulkCreateDcimInterface,
   type BulkUpdateDcimInterface,
   type DcimInterface,
+  DcimInterfaceLinkTypeSchema,
+  DcimInterfaceModeSchema,
   DcimInterfaceTypeSchema,
   INTERFACE_NAME_MESSAGE,
   INTERFACE_NAME_REGEX,
@@ -9,6 +12,13 @@ import {
 
 // sentinel for "no value" select options — base-ui Select forbids empty-string values
 export const NONE = '__none__';
+
+const orNone = (value: string | null): string => value ?? NONE;
+const noneToNull = (value: string): string | null => (value === NONE ? null : value);
+
+export function interfacesQueryKey(deviceId: string) {
+  return ['device-interfaces', deviceId];
+}
 
 export function formatSpeed(speed: number | null): string {
   if (!speed) return '--';
@@ -25,6 +35,11 @@ export interface Draft {
   mtu: string;
   enabled: boolean;
   markConnected: boolean;
+  mgmtOnly: boolean;
+  mode: string;
+  linkType: string;
+  lagId: string;
+  parentId: string;
 }
 
 // unsaved row in the add-interface flow — a Draft plus a client-side key
@@ -36,17 +51,23 @@ export interface NewRow extends Draft {
 // throws outside a secure context (http), which boss is sometimes served over.
 let newRowSeq = 0;
 
+const BLANK_DRAFT: Draft = {
+  name: '',
+  type: NONE,
+  macAddress: '',
+  speed: '',
+  mtu: '',
+  enabled: true,
+  markConnected: false,
+  mgmtOnly: false,
+  mode: NONE,
+  linkType: NONE,
+  lagId: NONE,
+  parentId: NONE,
+};
+
 export function blankNewRow(): NewRow {
-  return {
-    tempId: `new-${newRowSeq++}`,
-    name: '',
-    type: NONE,
-    macAddress: '',
-    speed: '',
-    mtu: '',
-    enabled: true,
-    markConnected: false,
-  };
+  return { tempId: `new-${newRowSeq++}`, ...BLANK_DRAFT };
 }
 
 export function toDraft(i: DcimInterface): Draft {
@@ -58,6 +79,11 @@ export function toDraft(i: DcimInterface): Draft {
     mtu: i.mtu?.toString() ?? '',
     enabled: i.enabled,
     markConnected: i.markConnected,
+    mgmtOnly: i.mgmtOnly,
+    mode: orNone(i.mode),
+    linkType: orNone(i.linkType),
+    lagId: orNone(i.lagId),
+    parentId: orNone(i.parentId),
   };
 }
 
@@ -79,9 +105,16 @@ export interface RowErrors {
   mtu?: string;
 }
 
-// is a not-yet-saved row worth validating/saving? (any field touched)
-export const isActiveNewRow = (r: NewRow): boolean =>
-  r.name.trim() !== '' || r.macAddress.trim() !== '' || r.speed.trim() !== '' || r.mtu.trim() !== '';
+// is a not-yet-saved row worth validating/saving? (any field off its blank value; whitespace counts as blank)
+export const isActiveNewRow = (r: NewRow): boolean => touched(BLANK_DRAFT, r);
+
+function touched<T extends object>(blank: T, row: T): boolean {
+  for (const key in blank) {
+    const value = row[key];
+    if ((typeof value === 'string' ? value.trim() : value) !== blank[key]) return true;
+  }
+  return false;
+}
 
 export function fieldErrors(
   name: string,
@@ -175,5 +208,31 @@ export function buildPatch(orig: DcimInterface, d: Draft): Omit<BulkUpdateDcimIn
   if (mtu !== (orig.mtu ?? null)) body.mtu = mtu;
   if (d.enabled !== orig.enabled) body.enabled = d.enabled;
   if (d.markConnected !== orig.markConnected) body.markConnected = d.markConnected;
+  if (d.mgmtOnly !== orig.mgmtOnly) body.mgmtOnly = d.mgmtOnly;
+  const mode = DcimInterfaceModeSchema.nullable().parse(noneToNull(d.mode));
+  if (mode !== orig.mode) body.mode = mode;
+  const linkType = DcimInterfaceLinkTypeSchema.nullable().parse(noneToNull(d.linkType));
+  if (linkType !== orig.linkType) body.linkType = linkType;
+  const lagId = noneToNull(d.lagId);
+  if (lagId !== orig.lagId) body.lagId = lagId;
+  const parentId = noneToNull(d.parentId);
+  if (parentId !== orig.parentId) body.parentId = parentId;
   return body;
+}
+
+export function buildCreateBody(r: NewRow): BulkCreateDcimInterface {
+  return {
+    name: r.name.trim(),
+    type: r.type === NONE ? undefined : DcimInterfaceTypeSchema.parse(r.type),
+    macAddress: r.macAddress.trim() || undefined,
+    speed: parseIntOrNull(r.speed) ?? undefined,
+    mtu: parseIntOrNull(r.mtu) ?? undefined,
+    enabled: r.enabled,
+    markConnected: r.markConnected,
+    mgmtOnly: r.mgmtOnly,
+    mode: DcimInterfaceModeSchema.nullable().parse(noneToNull(r.mode)) ?? undefined,
+    linkType: DcimInterfaceLinkTypeSchema.nullable().parse(noneToNull(r.linkType)) ?? undefined,
+    lagId: noneToNull(r.lagId) ?? undefined,
+    parentId: noneToNull(r.parentId) ?? undefined,
+  };
 }

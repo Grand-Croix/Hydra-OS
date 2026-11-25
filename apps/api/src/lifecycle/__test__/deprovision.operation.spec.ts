@@ -1,12 +1,12 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { DeviceTokenRevocationReason } from '@repo/database';
-import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
-import { BridgeDeprovisionService } from 'src/brokkr-bridge/lifecycle/deprovision.service';
-import { LifecyclePreparationService } from 'src/brokkr-bridge/lifecycle/lifecycle-preparation.service';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
 import { ReservationRecord } from 'src/reservations/reservation.record';
+import { DeviceContextService } from 'src/zctrl/device-context.service';
+import { ZctrlDeprovisionService } from 'src/zctrl/lifecycle/deprovision.service';
+import { LifecyclePreparationService } from 'src/zctrl/lifecycle/lifecycle-preparation.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DeprovisionOperation } from '../operations/deprovision.operation';
 
@@ -15,7 +15,7 @@ type FindOne = typeof DeploymentRecord.findOneUnscoped;
 
 describe('DeprovisionOperation', () => {
   const lifecyclePrep = { prepareForDeprovision: vi.fn().mockResolvedValue(undefined) };
-  const bridgeDeprovision = { deprovisionDevice: vi.fn().mockResolvedValue({ success: true }) };
+  const zctrlDeprovision = { deprovisionDevice: vi.fn().mockResolvedValue({ success: true }) };
   const deviceTokens = {
     revokeDeploymentTokensForDevice: vi.fn().mockResolvedValue(undefined),
     revokeBrokkrLiveTokensForDevice: vi.fn().mockResolvedValue(undefined),
@@ -36,7 +36,7 @@ describe('DeprovisionOperation', () => {
       providers: [
         DeprovisionOperation,
         { provide: LifecyclePreparationService, useValue: lifecyclePrep },
-        { provide: BridgeDeprovisionService, useValue: bridgeDeprovision },
+        { provide: ZctrlDeprovisionService, useValue: zctrlDeprovision },
         { provide: DeviceTokensService, useValue: deviceTokens },
         { provide: DeviceContextService, useValue: deviceContext },
       ],
@@ -58,7 +58,7 @@ describe('DeprovisionOperation', () => {
       await expect(operation.assembleContext('device-1', 'org-1')).rejects.toBeInstanceOf(NotFoundException);
     });
 
-    it('rejects a device whose bridge dispatch context does not resolve, before any write', async () => {
+    it('rejects a device whose zone-controller dispatch context does not resolve, before any write', async () => {
       vi.spyOn(DeploymentRecord, 'findAggregateUnscoped').mockResolvedValue({
         id: 'dep-1',
       } as Awaited<ReturnType<FindAggregate>>);
@@ -67,7 +67,7 @@ describe('DeprovisionOperation', () => {
       await expect(operation.assembleContext('device-1', 'org-1')).rejects.toBe(ipmiError);
       expect(deviceContext.resolve).toHaveBeenCalledWith('device-1');
       expect(lifecyclePrep.prepareForDeprovision).not.toHaveBeenCalled();
-      expect(bridgeDeprovision.deprovisionDevice).not.toHaveBeenCalled();
+      expect(zctrlDeprovision.deprovisionDevice).not.toHaveBeenCalled();
     });
 
     it('keeps the no-active-deployment 404 ahead of the dispatch-context check', async () => {
@@ -80,7 +80,7 @@ describe('DeprovisionOperation', () => {
   });
 
   describe('dispatch', () => {
-    it('prepares and enqueues the bridge wipe, THEN ends the deployment', async () => {
+    it('prepares and enqueues the zone-controller wipe, THEN ends the deployment', async () => {
       const record = {
         data: { isLocked: false },
         endDeployment: vi.fn().mockReturnThis(),
@@ -98,7 +98,7 @@ describe('DeprovisionOperation', () => {
       });
 
       expect(lifecyclePrep.prepareForDeprovision).toHaveBeenCalledWith('device-1', 'job-1');
-      expect(bridgeDeprovision.deprovisionDevice).toHaveBeenCalledWith('device-1', 'job-1');
+      expect(zctrlDeprovision.deprovisionDevice).toHaveBeenCalledWith('device-1', 'job-1');
       expect(record.endDeployment).toHaveBeenCalled();
       expect(record.save).toHaveBeenCalledWith({ tx: { tx: true } });
       expect(deviceTokens.runWithDeploymentTokenRevocation).toHaveBeenCalledWith(
@@ -111,7 +111,7 @@ describe('DeprovisionOperation', () => {
       );
       expect(deviceTokens.revokeBrokkrLiveTokensForDevice).not.toHaveBeenCalled();
 
-      const enqueueOrder = bridgeDeprovision.deprovisionDevice.mock.invocationCallOrder[0];
+      const enqueueOrder = zctrlDeprovision.deprovisionDevice.mock.invocationCallOrder[0];
       const endOrder = record.endDeployment.mock.invocationCallOrder[0];
       expect(enqueueOrder).toBeLessThan(endOrder);
     });
@@ -180,7 +180,7 @@ describe('DeprovisionOperation', () => {
       expect(endReservation).not.toHaveBeenCalled();
     });
 
-    it('leaves the deployment active when the bridge enqueue fails (retryable)', async () => {
+    it('leaves the deployment active when the zone-controller enqueue fails (retryable)', async () => {
       const record = {
         data: { isLocked: false },
         endDeployment: vi.fn().mockReturnThis(),
@@ -189,7 +189,7 @@ describe('DeprovisionOperation', () => {
       vi.spyOn(DeploymentRecord, 'findOneUnscoped').mockResolvedValue(
         record as unknown as Awaited<ReturnType<FindOne>>,
       );
-      bridgeDeprovision.deprovisionDevice.mockRejectedValueOnce(new Error('bridge unreachable'));
+      zctrlDeprovision.deprovisionDevice.mockRejectedValueOnce(new Error('zone controller unreachable'));
 
       await expect(
         operation.dispatch({
@@ -198,7 +198,7 @@ describe('DeprovisionOperation', () => {
           deploymentId: 'dep-1',
           jobId: 'job-1',
         }),
-      ).rejects.toThrow('bridge unreachable');
+      ).rejects.toThrow('zone controller unreachable');
 
       expect(record.endDeployment).not.toHaveBeenCalled();
       expect(record.save).not.toHaveBeenCalled();
@@ -217,7 +217,7 @@ describe('DeprovisionOperation', () => {
       ).rejects.toBeInstanceOf(NotFoundException);
 
       expect(lifecyclePrep.prepareForDeprovision).not.toHaveBeenCalled();
-      expect(bridgeDeprovision.deprovisionDevice).not.toHaveBeenCalled();
+      expect(zctrlDeprovision.deprovisionDevice).not.toHaveBeenCalled();
       expect(deviceTokens.revokeDeploymentTokensForDevice).toHaveBeenCalledWith(
         'device-1',
         DeviceTokenRevocationReason.DEPLOYMENT_ENDED,
@@ -245,7 +245,7 @@ describe('DeprovisionOperation', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
 
       expect(lifecyclePrep.prepareForDeprovision).not.toHaveBeenCalled();
-      expect(bridgeDeprovision.deprovisionDevice).not.toHaveBeenCalled();
+      expect(zctrlDeprovision.deprovisionDevice).not.toHaveBeenCalled();
       expect(record.endDeployment).not.toHaveBeenCalled();
       expect(deviceTokens.runWithDeploymentTokenRevocation).not.toHaveBeenCalled();
     });
@@ -258,9 +258,9 @@ describe('DeprovisionOperation', () => {
       await operation.dispatchWithoutDeployment({ deviceId: 'device-1', jobId: 'job-1' });
 
       expect(lifecyclePrep.prepareForDeprovision).toHaveBeenCalledWith('device-1', 'job-1');
-      expect(bridgeDeprovision.deprovisionDevice).toHaveBeenCalledWith('device-1', 'job-1');
+      expect(zctrlDeprovision.deprovisionDevice).toHaveBeenCalledWith('device-1', 'job-1');
       expect(lifecyclePrep.prepareForDeprovision.mock.invocationCallOrder[0]).toBeLessThan(
-        bridgeDeprovision.deprovisionDevice.mock.invocationCallOrder[0],
+        zctrlDeprovision.deprovisionDevice.mock.invocationCallOrder[0],
       );
     });
 
@@ -269,12 +269,12 @@ describe('DeprovisionOperation', () => {
         id: 'dep-1',
       } as Awaited<ReturnType<FindAggregate>>);
 
-      await expect(operation.dispatchWithoutDeployment({ deviceId: 'device-1', jobId: 'job-1' })).rejects.toBeInstanceOf(
-        BadRequestException,
-      );
+      await expect(
+        operation.dispatchWithoutDeployment({ deviceId: 'device-1', jobId: 'job-1' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
 
       expect(lifecyclePrep.prepareForDeprovision).not.toHaveBeenCalled();
-      expect(bridgeDeprovision.deprovisionDevice).not.toHaveBeenCalled();
+      expect(zctrlDeprovision.deprovisionDevice).not.toHaveBeenCalled();
     });
 
     it('does not enqueue the wipe when preparation fails', async () => {
@@ -284,15 +284,15 @@ describe('DeprovisionOperation', () => {
       await expect(operation.dispatchWithoutDeployment({ deviceId: 'device-1', jobId: 'job-1' })).rejects.toThrow(
         'prep failed',
       );
-      expect(bridgeDeprovision.deprovisionDevice).not.toHaveBeenCalled();
+      expect(zctrlDeprovision.deprovisionDevice).not.toHaveBeenCalled();
     });
 
-    it('rethrows when the bridge enqueue fails', async () => {
+    it('rethrows when the zone-controller enqueue fails', async () => {
       vi.spyOn(DeploymentRecord, 'findAggregateUnscoped').mockResolvedValue(null);
-      bridgeDeprovision.deprovisionDevice.mockRejectedValueOnce(new Error('bridge unreachable'));
+      zctrlDeprovision.deprovisionDevice.mockRejectedValueOnce(new Error('zone controller unreachable'));
 
       await expect(operation.dispatchWithoutDeployment({ deviceId: 'device-1', jobId: 'job-1' })).rejects.toThrow(
-        'bridge unreachable',
+        'zone controller unreachable',
       );
       expect(lifecyclePrep.prepareForDeprovision).toHaveBeenCalledWith('device-1', 'job-1');
     });

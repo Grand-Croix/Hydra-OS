@@ -1,6 +1,6 @@
 import type { LifecycleJobEvent } from '@repo/api-client';
 
-/** The last deadline the bridge published for the step; the running notification that carries it can follow the first. */
+/** The last deadline the zone controller published for the step; the running notification that carries it can follow the first. */
 export function stepDeadlineAtMs(
   events: readonly LifecycleJobEvent[],
   step: { sagaName: string; stepName: string; attempt: number },

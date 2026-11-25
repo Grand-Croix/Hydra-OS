@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-// Lives with device-tokens (the token owner), like device-secret-atom.schema.ts; brokkr-bridge/server-token imports it, never the reverse.
+// Lives with device-tokens (the token owner), like device-secret-atom.schema.ts; zctrl/server-token imports it, never the reverse.
 /** Minting rotates: the hub stores only HMAC hashes, so a render-on-miss must mint a successor. */
 export const ServerTokenSchema = z
   .object({

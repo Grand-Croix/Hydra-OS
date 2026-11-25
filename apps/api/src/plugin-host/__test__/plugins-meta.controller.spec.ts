@@ -25,6 +25,7 @@ const STATUS = vi.hoisted(
         ignoredSettings: [],
       },
     ],
+    grants: [],
   }),
 );
 
@@ -88,7 +89,10 @@ vi.mock(import('@hydrahost/plugins-config'), async (importOriginal) => ({
   contractBindings: BINDINGS,
 }));
 
-async function controller(isInstanceOperator = false): Promise<PluginsMetaController> {
+async function controller(
+  facts: { isInstanceOperator?: boolean; isOperatorAudience?: boolean; isStaff?: boolean } = {},
+): Promise<PluginsMetaController> {
+  const { isInstanceOperator = false, isOperatorAudience = false, isStaff = false } = facts;
   const module = await Test.createTestingModule({
     controllers: [PluginsMetaController],
     providers: [
@@ -97,6 +101,8 @@ async function controller(isInstanceOperator = false): Promise<PluginsMetaContro
         provide: ContextService,
         useValue: {
           isInstanceOperator,
+          isOperatorAudience,
+          isStaff,
           requireInstanceOperator: () => {
             if (!isInstanceOperator) throw new ForbiddenException('This action is restricted to the instance operator');
           },
@@ -134,15 +140,30 @@ describe('PluginsMetaController', () => {
     });
   });
 
-  it('returns whether the caller is the instance operator', async () => {
-    const handler = await (await controller(true)).getPluginHostContext();
+  it('returns the audience facts of the caller', async () => {
+    const handler = await (
+      await controller({ isInstanceOperator: true, isOperatorAudience: true })
+    ).getPluginHostContext();
     const response = await handler({ headers: {} });
 
-    expect(response).toEqual({ status: 200, body: { isInstanceOperator: true } });
+    expect(response).toEqual({
+      status: 200,
+      body: { isInstanceOperator: true, isOperatorAudience: true, isStaff: false },
+    });
+  });
+
+  it('reports a staff caller that is not the instance operator', async () => {
+    const handler = await (await controller({ isOperatorAudience: true, isStaff: true })).getPluginHostContext();
+    const response = await handler({ headers: {} });
+
+    expect(response).toEqual({
+      status: 200,
+      body: { isInstanceOperator: false, isOperatorAudience: true, isStaff: true },
+    });
   });
 
   it('returns the plugin status to the instance operator', async () => {
-    const handler = await (await controller(true)).getPluginStatus();
+    const handler = await (await controller({ isInstanceOperator: true })).getPluginStatus();
     const response = await handler({ headers: {} });
 
     expect(response).toEqual({
@@ -159,7 +180,7 @@ describe('PluginsMetaController', () => {
   });
 
   it('refuses the plugin status to every other caller', async () => {
-    const handler = await (await controller(false)).getPluginStatus();
+    const handler = await (await controller({ isInstanceOperator: false })).getPluginStatus();
 
     await expect(handler({ headers: {} })).rejects.toThrow(ForbiddenException);
   });

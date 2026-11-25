@@ -22,7 +22,6 @@ import { manufacturerPanel } from '~/routes/_app/manufacturers/-panel';
 import { tagPanel } from '~/routes/_app/tags/-panel';
 import { cablePanel } from './cables/cable-panel';
 import {
-  bridgePanel,
   cduPanel,
   patchPanelPanel,
   pduPanel,
@@ -30,6 +29,7 @@ import {
   routerPanel,
   serverPanel,
   switchPanel,
+  zctrlPanel,
 } from './devices/device-panel';
 import { interfacePanel } from './interfaces/interface-panel';
 import {
@@ -51,7 +51,8 @@ import type { EntityKind } from './entity-chip';
 export const panelRegistry: Partial<Record<EntityKind, PanelContent>> = {
   asn: asnPanel,
   bgpSession: bgpSessionPanel,
-  bridge: bridgePanel,
+  // Key stays `bridge`: entity-chip still keys the stored Bridge device role that way.
+  bridge: zctrlPanel,
   cable: cablePanel,
   cdu: cduPanel,
   circuit: circuitPanel,

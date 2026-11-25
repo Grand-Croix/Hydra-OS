@@ -34,7 +34,7 @@ export function IpAddressGatewayCard({
 
   const prefixes = prefixesData?.status === 200 ? prefixesData.body.data : [];
   const containingPrefix = findContainingPrefix(prefixes, address, vrfId);
-  const isCurrentGateway = containingPrefix !== null && containingPrefix.gatewayIpId === ipAddressId;
+  const isCurrentGateway = containingPrefix !== null && containingPrefix.gatewayIp?.id === ipAddressId;
   const pending = validateMutation.isPending || setMutation.isPending;
 
   const onSetGateway = async () => {

@@ -31,7 +31,7 @@ async function buildConfig(rawPrivateKey: string | undefined): Promise<ZoneCrypt
 
 describe('ZoneCryptoConfig', () => {
   describe('onModuleInit', () => {
-    it('stays dormant when BROKKR_HUB_PRIVATE_KEY is unset', async () => {
+    it('stays dormant when HYDRAOS_HUB_PRIVATE_KEY is unset', async () => {
       const config = await buildConfig(undefined);
       expect(config.isAvailable).toBe(false);
       expect(config.privateKey).toBeNull();

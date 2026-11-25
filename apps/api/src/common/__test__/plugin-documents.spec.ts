@@ -3,6 +3,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { PluginCspContribution } from '@hydrahost/plugin-sdk';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import type { Request, Response } from 'express';
@@ -31,13 +32,17 @@ const terminal: PluginDocumentEntry = {
   },
 };
 
+const TERM_GRANTS: ReadonlyMap<string, { csp: PluginCspContribution }> = new Map([
+  ['term', { csp: { scriptSrc: ['https://runtime.example'] } }],
+]);
+
 function withDocuments(id: string, documents: unknown): PluginDocumentEntry {
   return { enabled: true, plugin: { id, documents } };
 }
 
 function problemsOf(entries: readonly PluginDocumentEntry[], webDistDir?: string): readonly string[] {
   try {
-    collectPluginDocuments(entries, { webDistDir });
+    collectPluginDocuments(entries, { webDistDir, capabilities: new Map() });
     return [];
   } catch (error) {
     if (error instanceof PluginDocumentError) return error.problems;
@@ -52,7 +57,7 @@ async function serve(documents: readonly ServedPluginDocument[], path: string) {
   app.use((req: Request, res: Response) => {
     res.status(200).send(req.url);
   });
-  await app.init();
+  await app.listen(0, '127.0.0.1');
   try {
     return await request(app.getHttpServer()).get(path);
   } finally {
@@ -72,7 +77,7 @@ describe('collectPluginDocuments', () => {
   });
 
   it('returns the claimed paths, headers and csp of an enabled document', () => {
-    expect(collectPluginDocuments([terminal], {})).toEqual([
+    expect(collectPluginDocuments([terminal], { capabilities: TERM_GRANTS })).toEqual([
       {
         pluginId: 'term',
         paths: new Set(['/term', '/term/', '/term.html']),
@@ -86,8 +91,17 @@ describe('collectPluginDocuments', () => {
     ]);
   });
 
+  it('drops an ungranted source from a served document', () => {
+    const wasm = withDocuments('term', [
+      { paths: ['/term'], csp: { scriptSrc: ['https://runtime.example', "'wasm-unsafe-eval'"], workerSrc: ['blob:'] } },
+    ]);
+    expect(collectPluginDocuments([wasm], { capabilities: TERM_GRANTS }).map((document) => document.csp)).toEqual([
+      { scriptSrc: ['https://runtime.example'], workerSrc: [] },
+    ]);
+  });
+
   it('skips the documents of a disabled plugin', () => {
-    expect(collectPluginDocuments([{ ...terminal, enabled: false }], {})).toEqual([]);
+    expect(collectPluginDocuments([{ ...terminal, enabled: false }], { capabilities: TERM_GRANTS })).toEqual([]);
   });
 
   it('refuses a document path outside the plugin namespace', () => {
@@ -181,6 +195,38 @@ describe('collectPluginDocuments', () => {
     ]);
   });
 
+  it('refuses a staffCsp that does not match PluginCspContribution', () => {
+    expect(
+      problemsOf([
+        { enabled: true, plugin: { id: 'ops', staffCsp: { scriptSrc: 'https://x.example' } } },
+        { enabled: true, plugin: { id: 'tracker', csp: { scriptSrc: 'https://x.example' } } },
+      ]),
+    ).toEqual([
+      'plugin ops sets staffCsp to a value that does not match PluginCspContribution',
+      'plugin tracker sets csp to a value that does not match PluginCspContribution',
+    ]);
+    expect(problemsOf([{ enabled: true, plugin: { id: 'ops', staffCsp: 'https://x.example' } }])).toEqual([
+      'plugin ops sets staffCsp to a value that does not match PluginCspContribution',
+    ]);
+  });
+
+  it('refuses an unknown directive and a malformed source in staffCsp', () => {
+    expect(
+      problemsOf([
+        { enabled: true, plugin: { id: 'ops', staffCsp: { frameAncestors: ['*'], imgSrc: ['a b'] } } },
+      ]),
+    ).toEqual([
+      'plugin ops sets an unknown CSP directive "frameAncestors"',
+      'plugin ops adds CSP source "a b" to imgSrc: a source is one token with no space, ";" or ","',
+    ]);
+  });
+
+  it('checks no staffCsp of a disabled plugin', () => {
+    expect(problemsOf([{ enabled: false, plugin: { id: 'ops', staffCsp: { scriptSrc: 'https://x.example' } } }])).toEqual(
+      [],
+    );
+  });
+
   it('accepts an undefined csp directive and an undefined header, which the optional SDK types allow', () => {
     expect(
       problemsOf([
@@ -214,7 +260,10 @@ describe('collectPluginDocuments', () => {
 
   it('throws one error that lists every problem', () => {
     expect(() =>
-      collectPluginDocuments([withDocuments('a', [{ paths: ['/b'] }]), withDocuments('c', [{ paths: ['/c.htm'], file: '/c.htm' }])], {}),
+      collectPluginDocuments(
+        [withDocuments('a', [{ paths: ['/b'] }]), withDocuments('c', [{ paths: ['/c.htm'], file: '/c.htm' }])],
+        { capabilities: new Map() },
+      ),
     ).toThrow(
       'plugin documents failed the boot checks:\n' +
         '- plugin a declares document path "/b": a document path is /a, /a/, or starts with /a/ or /a.\n' +
@@ -224,7 +273,7 @@ describe('collectPluginDocuments', () => {
 });
 
 describe('applyPluginDocuments', () => {
-  const documents = collectPluginDocuments([terminal], {});
+  const documents = collectPluginDocuments([terminal], { capabilities: TERM_GRANTS });
 
   it('sets the declared headers on /term and rewrites it to the file with its query', async () => {
     const response = await serve(documents, '/term?tab=1');

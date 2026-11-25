@@ -20,7 +20,7 @@ class _StubSettings:
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     spoke = tmp_path / "spoke"
-    bridge = spoke / "apps" / "bridge"
+    bridge = spoke / "apps" / "zctrl"
     (bridge / "boot" / "ipxe").mkdir(parents=True)
     (bridge / "Dockerfile").write_text("FROM scratch\n")
 

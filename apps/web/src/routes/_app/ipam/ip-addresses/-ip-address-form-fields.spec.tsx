@@ -61,8 +61,6 @@ const ipAddress: IpAddressRead = {
   dnsName: null,
   organizationId: '00000000-0000-4000-8000-0000000000f1',
   vrfId: null,
-  assignedObjectType: null,
-  assignedObjectId: null,
   interfaceId: D1_ETH0,
   natInsideId: null,
   createdAt: NOW,

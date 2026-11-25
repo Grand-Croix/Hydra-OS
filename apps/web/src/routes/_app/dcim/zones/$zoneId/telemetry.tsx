@@ -1,13 +1,12 @@
-import { ErrorResponseSchema, type ZoneTelemetryDeviceRole, type ZoneTelemetrySettings } from '@repo/api-client';
+import { type ZoneTelemetryDeviceRole, type ZoneTelemetrySettings } from '@repo/api-client';
 import { ZoneSnmpCredentialsCard } from '@repo/domain-ui/components/zone-snmp-credentials-card';
 import { ZoneTelemetryDevicesCard } from '@repo/domain-ui/components/zone-telemetry-devices-card';
 import { ZoneTelemetrySettingsForm } from '@repo/domain-ui/components/zone-telemetry-settings-form';
+import { httpStatusOf, isNotFoundError } from '@repo/domain-ui/hooks/api-errors';
 import { Card, CardContent } from '@repo/ui/components/card';
 import { Skeleton } from '@repo/ui/components/skeleton';
-import { isRecord } from '@repo/utils';
 import { useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, Link, Navigate } from '@tanstack/react-router';
-import { toast } from 'sonner';
 import { type EntityKind, entityLink } from '~/components/entity-chip';
 import { tsr } from '~/lib/api';
 
@@ -17,8 +16,6 @@ const ROLE_KINDS: Record<ZoneTelemetryDeviceRole, EntityKind> = {
   CDU: 'cdu',
   Switch: 'switch',
 };
-
-const statusOf = (error: unknown): number => (isRecord(error) && typeof error.status === 'number' ? error.status : 0);
 
 export const Route = createFileRoute('/_app/dcim/zones/$zoneId/telemetry')({
   staticData: { breadcrumb: 'Telemetry' },
@@ -34,7 +31,9 @@ function ZoneTelemetryPage() {
     queryKey,
     queryData: { params: { zoneId } },
   });
-  const updateMutation = tsr.updateZoneTelemetrySettings.useMutation();
+  const updateMutation = tsr.updateZoneTelemetrySettings.useMutation({
+    meta: { successMessage: 'Telemetry settings updated' },
+  });
 
   if (isPending) {
     return (
@@ -44,7 +43,7 @@ function ZoneTelemetryPage() {
     );
   }
 
-  if (statusOf(error) === 404) return <Navigate to="/dcim/zones/$zoneId" params={{ zoneId }} replace />;
+  if (isNotFoundError(error)) return <Navigate to="/dcim/zones/$zoneId" params={{ zoneId }} replace />;
 
   if (isError || data.status !== 200) {
     return (
@@ -58,17 +57,10 @@ function ZoneTelemetryPage() {
 
   const onSave = async (body: ZoneTelemetrySettings) => {
     try {
-      const res = await updateMutation.mutateAsync({ params: { zoneId }, body });
-      if (res.status === 200) {
-        toast.success('Telemetry settings updated');
-        await queryClient.invalidateQueries({ queryKey });
-      } else {
-        toast.error('Failed to update telemetry settings.');
-      }
-    } catch (error) {
-      // a 400 carries the validation reasons (timeouts, rejected addendum lines) the operator needs to see
-      const rejected = isRecord(error) && error.status === 400 ? ErrorResponseSchema.safeParse(error.body) : null;
-      toast.error(rejected?.success ? rejected.data.message : 'Failed to update telemetry settings.');
+      await updateMutation.mutateAsync({ params: { zoneId }, body });
+      await queryClient.invalidateQueries({ queryKey });
+    } catch {
+      // Surfaced by the global mutation error toast (see main.tsx).
     }
   };
 
@@ -81,10 +73,10 @@ function ZoneTelemetryPage() {
           try {
             const res = await tsr.writeZoneSnmpCredentials.mutate({ params: { zoneId }, body });
             return res.status === 200
-              ? { ok: true, usingDefault: res.body.written, notPushed: res.body.failed.length }
+              ? { ok: true, usingDefault: res.body.written }
               : { ok: false, status: res.status };
           } catch (error) {
-            return { ok: false, status: statusOf(error) };
+            return { ok: false, status: httpStatusOf(error) ?? 0 };
           }
         }}
       />

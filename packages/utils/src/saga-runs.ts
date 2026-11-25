@@ -39,7 +39,7 @@ export const BROKKR_LIVE_CHECK_OPERATION = 'Check Brokkr Live readiness';
 /** Rows that close a saga instead of describing a step: the job.completed row and the plan-level failure. */
 export const SAGA_OUTCOME_STEP_NAMES: ReadonlySet<string> = new Set(['(saga)', SAGA_PLAN_STEP_NAME]);
 
-/** The plan manifest: the `__plan__` row the bridge sends as running once, before the first step. */
+/** The plan manifest: the `__plan__` row the zone controller sends as running once, before the first step. */
 export function isSagaPlanManifestRow(stepName: string, status: string): boolean {
   return stepName === SAGA_PLAN_STEP_NAME && status === 'running';
 }

@@ -4,6 +4,7 @@ import { Logger } from 'src/common/decorators/logger.decorator';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { DeviceContextBuilder } from '../device-context/device-context.builder';
+import { resolveOperatorNetplanOverride } from './netplan-override';
 import { renderNetworkPlan } from './network-plan';
 
 export type NetplanPhase = 'live' | 'deploy';
@@ -46,8 +47,8 @@ export class NetplanService {
     const ctx = await this.contextBuilder.build(deviceId);
     this.logger.debug(`Rendering ${phase} netplan for device ${deviceId}`);
 
-    const netplanOverride = ctx.device.server?.netplanOverride ?? ctx.device.netplanOverride;
-    if (!ignoreOverride && netplanOverride && netplanOverride.trim().length > 0) {
+    const netplanOverride = resolveOperatorNetplanOverride(ctx.device);
+    if (!ignoreOverride && netplanOverride) {
       return netplanOverride;
     }
 

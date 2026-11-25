@@ -70,7 +70,7 @@ The result is stored on the server record and drives both the provisioning form 
 
 ## Software RAID, 0 through 60
 
-RAID groups compile to Linux mdraid arrays. No hardware controller is required. Guardrails run three times: the provisioning form and the API validate with identical rules before anything touches a disk, and the Bridge re-checks minimum member counts when it compiles the curtin layout, before any partitioning.
+RAID groups compile to Linux mdraid arrays. No hardware controller is required. Guardrails run three times: the provisioning form and the API validate with identical rules before anything touches a disk, and the zone controller re-checks minimum member counts when it compiles the curtin layout, before any partitioning.
 
 | Level    | Minimum disks | Even count required |
 | -------- | ------------- | ------------------- |
@@ -103,7 +103,7 @@ Under `direct`, only the first disk is partitioned in either mode.
 
 ## Execution
 
-The Bridge compiles the disk groups into curtin `storage: version 2` YAML, and the Brokkr Live Agent executes it with curtin on the target machine. `encrypt: true` layers LUKS2 over a data group's RAID array or LVM volume. See [Disk encryption](/disk-encryption) for the zero-knowledge key model. `wipe: false` carries a data group's contents across a reprovision. See [Preserving data disks](/deployments/preserving-data-disks).
+The zone controller compiles the disk groups into curtin `storage: version 2` YAML, and the Brokkr Live Agent executes it with curtin on the target machine. `encrypt: true` layers LUKS2 over a data group's RAID array or LVM volume. See [Disk encryption](/disk-encryption) for the zero-knowledge key model. `wipe: false` carries a data group's contents across a reprovision. See [Preserving data disks](/deployments/preserving-data-disks).
 
 ## Hardware RAID is detection-only
 

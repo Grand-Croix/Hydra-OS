@@ -50,7 +50,7 @@ def sim_drives(ipmi_mac: str, disk_gb: int, disks: Sequence[DiskSpec] = ()) -> l
 
 def _capabilities(num_disks: int) -> list[str]:
     """Mirror of ``buildCapabilitiesList`` (its ``modelUniform`` branch: sim disks in a group are
-    identical) in ``apps/api/src/brokkr-bridge/discovery/composers/storage-layouts.composer.ts``."""
+    identical) in ``apps/api/src/zctrl/discovery/composers/storage-layouts.composer.ts``."""
     caps = ["direct", "lvm"]
     if num_disks >= 2:
         caps.append("raid0")

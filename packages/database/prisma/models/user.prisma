@@ -1,3 +1,8 @@
+enum UserKind {
+  Human
+  Service
+}
+
 model User {
   id            String    @id @default(uuid())
   email         String    @unique @db.Citext
@@ -7,45 +12,48 @@ model User {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime? @updatedAt
 
+  // Service accounts: no password/2FA/session, created directly by an admin action. Excluded
+  // from people-facing listings (see apps/admin-web/src/routes/users).
+  kind UserKind @default(Human)
+
   // Admin plugin fields
   role       String    @default("user")
   banned     Boolean   @default(false)
   banReason  String?
   banExpires DateTime?
 
-  auth0Id                   String?                     @unique
   firstName                 String?
   lastName                  String?
   phoneNumber               String?                     @unique
   phoneNumberVerified       Boolean?                    @default(false)
   userEmailVerificationCode UserEmailVerificationCode[]
 
-  organizationMembershipInvitations OrganizationMembershipInvitation[]
-  sshKeys                           SshKeys[]
-  organizationApiKey                OrganizationApiKey[]
-  reservations                      Reservation[]
-  deployments                       Deployment[]
-  deploymentLifecycleActions        DeploymentLifecycleAction[]
-  interruptibleClaim                InterruptibleClaim[]
-  sessions                          Session[]
-  accounts                          Account[]
-  members                           Member[]
-  invitations                       Invitation[]
-  twoFactor                         TwoFactor?
-  twoFactorEnabled                  Boolean?                           @default(false)
-  apiKeys                           ApiKey[]
-  lifecycleRequestsCreated          AdminLifecycleRequest[]            @relation("lifecycleRequestedBy")
-  lifecycleRequestsApproved         AdminLifecycleRequest[]            @relation("lifecycleApprovedBy")
-  cloudInitTemplates                CloudInitTemplate[]
-  deviceDocuments                   DeviceDocument[]
-  mintedZoneRegistrationTokens      ZoneRegistrationToken[] // S1 zone enrollment tokens minted by this admin
-  deviceSecretsCreated              DeviceSecret[] // device secret versions written by this user
-  sshCaKeysCreated                  SshCaKey[] // SSH CA keypairs whose generation this admin triggered
-  zoneSecretsCreated                ZoneSecret[] // zone secret versions written by this user
-  importedBuilds                    LayerBuild[]                       @relation("importedBuilds")
-  platformSettingsUpdates           PlatformSettings[]                 @relation("platformSettingsUpdates")
-  notifications                     Notification[]
-  ssoProviders                      SsoProvider[]
+  sshKeys                      SshKeys[]
+  organizationApiKey           OrganizationApiKey[]
+  reservations                 Reservation[]
+  deployments                  Deployment[]
+  deploymentLifecycleActions   DeploymentLifecycleAction[]
+  interruptibleClaim           InterruptibleClaim[]
+  sessions                     Session[]
+  accounts                     Account[]
+  members                      Member[]
+  invitations                  Invitation[]
+  twoFactor                    TwoFactor?
+  twoFactorEnabled             Boolean?                    @default(false)
+  apiKeys                      ApiKey[]
+  lifecycleRequestsCreated     AdminLifecycleRequest[]     @relation("lifecycleRequestedBy")
+  lifecycleRequestsApproved    AdminLifecycleRequest[]     @relation("lifecycleApprovedBy")
+  cloudInitTemplates           CloudInitTemplate[]
+  deviceDocuments              DeviceDocument[]
+  mintedZoneRegistrationTokens ZoneRegistrationToken[] // S1 zone enrollment tokens minted by this admin
+  deviceSecretsCreated         DeviceSecret[] // device secret versions written by this user
+  sshCaKeysCreated             SshCaKey[] // SSH CA keypairs whose generation this admin triggered
+  zoneSecretsCreated           ZoneSecret[] // zone secret versions written by this user
+  importedBuilds               LayerBuild[]                @relation("importedBuilds")
+  platformSettingsUpdates      PlatformSettings[]          @relation("platformSettingsUpdates")
+  notifications                Notification[]
+  notificationPreference       NotificationPreference?
+  ssoProviders                 SsoProvider[]
 }
 
 model Session {
@@ -65,6 +73,12 @@ model Session {
 
   activeOrganizationId String?
   activeOrganization   Organization? @relation(fields: [activeOrganizationId], references: [id])
+
+  // written by the auth session-create hook only; holds SsoProvider.providerId with no FK
+  ssoProviderId String?
+
+  // written by the auth session-create hook only; true for a session created on the staff hostname
+  staffHost Boolean @default(false)
 }
 
 model Account {
@@ -128,10 +142,4 @@ model UserEmailVerificationCode {
 
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
   userId String
-}
-
-model Whitelist {
-  id        String  @id @default(uuid())
-  auth0Id   String  @unique
-  isBlocked Boolean @default(false)
 }

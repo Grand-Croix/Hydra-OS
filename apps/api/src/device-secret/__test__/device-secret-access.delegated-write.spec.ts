@@ -82,7 +82,7 @@ describe('delegated device-secret write', () => {
     expect(ctx.eventLog.record).not.toHaveBeenCalled();
   });
 
-  it('refreshes the bridge atom for BMC but not for a purpose no bridge reads', async () => {
+  it('refreshes the zone-controller atom for BMC but not for a purpose no zone controller reads', async () => {
     await ctx.binding.writeDeviceSecret({
       deviceId: DEVICE_ID,
       purpose: 'BMC',

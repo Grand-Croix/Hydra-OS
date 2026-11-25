@@ -46,7 +46,7 @@ export function formatLiveMs(ms: number): string {
   return formatDuration(Math.floor(Math.max(0, ms) / 1000));
 }
 
-/** The time left until a bridge-published deadline, as a `<time>` whose dateTime is the deadline itself. */
+/** The time left until a zone-controller-published deadline, as a `<time>` whose dateTime is the deadline itself. */
 export function DeadlineCountdown({ deadlineAtMs, className }: { deadlineAtMs: number; className?: string }) {
   const iso = useMemo(() => new Date(deadlineAtMs).toISOString(), [deadlineAtMs]);
   const now = useNow(true);

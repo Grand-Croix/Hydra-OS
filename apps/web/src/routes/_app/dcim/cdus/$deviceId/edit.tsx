@@ -1,49 +1,38 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { AirflowSchema } from '@repo/api-client';
-import { Button } from '@repo/ui/components/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
-import { Skeleton } from '@repo/ui/components/skeleton';
+import { AirflowSchema, type Cdu, CduPowerStatusSchema } from '@repo/api-client';
+import { AIRFLOW_OPTIONS } from '@repo/domain-ui/components/device-views';
+import { powerStatusOptions } from '@repo/domain-ui/enum-options';
+import {
+  deviceCoreFormSchema,
+  deviceCoreFormValues,
+  deviceCoreUpdateBody,
+  DeviceEditForm,
+} from '@repo/domain-ui/form/device-core-form';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormSelect } from '@repo/ui/form/form-select';
-import { FormTextarea } from '@repo/ui/form/form-textarea';
-import { useQueryClient } from '@tanstack/react-query';
-import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
-import { useEffect } from 'react';
+import { createFileRoute } from '@tanstack/react-router';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { CDU_ROLE, invalidateRoleDevice } from '~/components/devices/device-roles';
+import { CDU_ROLE } from '~/components/devices/device-roles';
+import { RoleDeviceEditPage, useRoleDeviceEdit } from '~/components/devices/role-device-edit';
 import { tsr } from '~/lib/api';
 
-const wholeNumber = z.string().regex(/^\d*$/, 'Must be a whole number');
+const wholeNumber = z.string().regex(/^\d*$/, 'Must be a whole number, or empty to clear');
 const decimalNumber = z.string().regex(/^(\d+(\.\d*)?|\.\d+)?$/, 'Must be a number');
 
-const editSchema = z.object({
-  nickname: z.string(),
-  description: z.string(),
+const POWER_OPTIONS = powerStatusOptions(CduPowerStatusSchema);
+
+const editSchema = deviceCoreFormSchema.extend({
   coolantType: z.string(),
   ratedFlowRateLpm: decimalNumber,
   ratedThermalCapacityKw: wholeNumber,
   airflow: AirflowSchema,
-  powerStatus: z.enum(['', 'On', 'Off']),
+  powerStatus: z.union([z.literal(''), CduPowerStatusSchema]),
 });
 
 type EditFormData = z.infer<typeof editSchema>;
 
-const AIRFLOW_OPTIONS = [
-  { label: 'Front to rear', value: 'FrontToRear' },
-  { label: 'Rear to front', value: 'RearToFront' },
-  { label: 'Left to right', value: 'LeftToRight' },
-  { label: 'Right to left', value: 'RightToLeft' },
-  { label: 'Side to rear', value: 'SideToRear' },
-  { label: 'Passive', value: 'Passive' },
-  { label: 'Mixed', value: 'Mixed' },
-] as const;
-
-const POWER_OPTIONS = [
-  { label: 'Unknown', value: '' },
-  { label: 'On', value: 'On' },
-  { label: 'Off', value: 'Off' },
-] as const;
+const toNumber = (value: string) => (value.trim() === '' ? null : Number(value));
 
 export const Route = createFileRoute('/_app/dcim/cdus/$deviceId/edit')({
   staticData: { breadcrumb: 'Edit' },
@@ -52,126 +41,62 @@ export const Route = createFileRoute('/_app/dcim/cdus/$deviceId/edit')({
 
 function EditCduPage() {
   const { deviceId } = Route.useParams();
-  const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  return (
+    <RoleDeviceEditPage config={CDU_ROLE} deviceId={deviceId}>
+      {(device) => <CduEditForm device={device} />}
+    </RoleDeviceEditPage>
+  );
+}
 
-  const { item: cdu, isPending: isLoading } = CDU_ROLE.useItem(deviceId);
+function formValues(device: Cdu): EditFormData {
+  return {
+    ...deviceCoreFormValues(device),
+    coolantType: device.coolantType ?? '',
+    ratedFlowRateLpm: device.ratedFlowRateLpm != null ? String(device.ratedFlowRateLpm) : '',
+    ratedThermalCapacityKw: device.ratedThermalCapacityKw != null ? String(device.ratedThermalCapacityKw) : '',
+    airflow: device.airflow,
+    powerStatus: device.powerStatus ?? '',
+  };
+}
 
+function CduEditForm({ device }: { device: Cdu }) {
+  const { deviceId } = device;
+  const edit = useRoleDeviceEdit(CDU_ROLE, device);
   const updateMutation = tsr.updateCdu.useMutation({ meta: { successMessage: 'CDU updated' } });
-
-  const { control, handleSubmit, reset } = useForm<EditFormData>({
-    resolver: zodResolver(editSchema),
-    defaultValues: {
-      nickname: '',
-      description: '',
-      coolantType: '',
-      ratedFlowRateLpm: '',
-      ratedThermalCapacityKw: '',
-      airflow: 'FrontToRear',
-      powerStatus: '',
-    },
-  });
-
-  useEffect(() => {
-    if (cdu) {
-      reset(
-        {
-          nickname: cdu.nickname ?? '',
-          description: cdu.description ?? '',
-          coolantType: cdu.coolantType ?? '',
-          ratedFlowRateLpm: cdu.ratedFlowRateLpm != null ? String(cdu.ratedFlowRateLpm) : '',
-          ratedThermalCapacityKw: cdu.ratedThermalCapacityKw != null ? String(cdu.ratedThermalCapacityKw) : '',
-          airflow: cdu.airflow,
-          powerStatus: cdu.powerStatus ?? '',
-        },
-        { keepDirtyValues: true },
-      );
-    }
-  }, [cdu, reset]);
-
-  if (isLoading) return <Skeleton className="h-64" />;
-  if (!cdu) return null;
-
-  if (cdu.deletedAt) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle>CDU Decommissioned</CardTitle>
-          <CardDescription>This CDU has been decommissioned and can no longer be modified.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Button variant="outline" asChild>
-            <Link to="/dcim/cdus/$deviceId" params={{ deviceId }}>
-              Back to CDU
-            </Link>
-          </Button>
-        </CardContent>
-      </Card>
-    );
-  }
+  const form = useForm<EditFormData>({ resolver: zodResolver(editSchema), defaultValues: formValues(device) });
 
   const onSubmit = async (formData: EditFormData) => {
-    const toNum = (s: string) => (s.trim() === '' ? null : Number(s));
     await updateMutation.mutateAsync({
       params: { deviceId },
       body: {
-        nickname: formData.nickname.trim() || null,
-        description: formData.description,
+        ...deviceCoreUpdateBody(formData),
         coolantType: formData.coolantType.trim() || null,
-        ratedFlowRateLpm: toNum(formData.ratedFlowRateLpm),
-        ratedThermalCapacityKw: toNum(formData.ratedThermalCapacityKw),
+        ratedFlowRateLpm: toNumber(formData.ratedFlowRateLpm),
+        ratedThermalCapacityKw: toNumber(formData.ratedThermalCapacityKw),
         airflow: formData.airflow,
         powerStatus: formData.powerStatus === '' ? null : formData.powerStatus,
       },
     });
-    await invalidateRoleDevice(CDU_ROLE, queryClient, deviceId);
-    navigate({ to: '/dcim/cdus/$deviceId', params: { deviceId } });
+    await edit.saved();
   };
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Edit CDU</CardTitle>
-        <CardDescription>Update details for {cdu.nickname || cdu.name}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          <FormInput control={control} name="nickname" label="Nickname" />
-          <FormTextarea
-            control={control}
-            name="description"
-            label="Description"
-            description="Operator notes: what it feeds, quirks, who to call."
-          />
-          <FormInput control={control} name="coolantType" label="Coolant" description="e.g. water, glycol." />
-          <FormInput
-            control={control}
-            name="ratedFlowRateLpm"
-            label="Flow rate (L/min)"
-            description="Rated coolant flow at design conditions."
-          />
-          <FormInput
-            control={control}
-            name="ratedThermalCapacityKw"
-            label="Thermal capacity (kW)"
-            description="Rated heat-rejection capacity."
-          />
-          <FormSelect control={control} name="airflow" label="Airflow" options={AIRFLOW_OPTIONS} />
-          <FormSelect control={control} name="powerStatus" label="Power status" options={POWER_OPTIONS} />
-          <div className="flex gap-2 pt-2">
-            <Button type="submit" disabled={updateMutation.isPending}>
-              {updateMutation.isPending ? 'Saving...' : 'Save Changes'}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => navigate({ to: '/dcim/cdus/$deviceId', params: { deviceId } })}
-            >
-              Cancel
-            </Button>
-          </div>
-        </form>
-      </CardContent>
-    </Card>
+    <DeviceEditForm form={form} {...edit.formProps} pending={updateMutation.isPending} onSubmit={onSubmit}>
+      <FormInput control={form.control} name="coolantType" label="Coolant" description="e.g. water, glycol." />
+      <FormInput
+        control={form.control}
+        name="ratedFlowRateLpm"
+        label="Flow rate (L/min)"
+        description="Rated coolant flow at design conditions."
+      />
+      <FormInput
+        control={form.control}
+        name="ratedThermalCapacityKw"
+        label="Thermal capacity (kW)"
+        description="Rated heat-rejection capacity."
+      />
+      <FormSelect control={form.control} name="airflow" label="Airflow" options={AIRFLOW_OPTIONS} />
+      <FormSelect control={form.control} name="powerStatus" label="Power status" options={POWER_OPTIONS} />
+    </DeviceEditForm>
   );
 }

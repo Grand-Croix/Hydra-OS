@@ -74,6 +74,7 @@ describe('PrefixDhcpConfigSchema', () => {
     dhcpProxyAllowedMacs: [],
     dhcpProxyPeerAuthoritative: false,
     dhcpRelayAgentIp: null,
+    gatewayIp: null,
   };
 
   it('accepts a valid config', () => {
@@ -100,6 +101,7 @@ describe('PrefixDhcpConfigSchema', () => {
       dhcpProxyAllowedMacs: [],
       dhcpProxyPeerAuthoritative: false,
       dhcpRelayAgentIp: null,
+      gatewayIp: null,
     });
     expect(result.dhcpMode).toBeNull();
   });
@@ -203,7 +205,7 @@ describe('RESERVED_DHCP_OPTION_CODES', () => {
     expect(RESERVED_DHCP_OPTION_CODES.has(150)).toBe(false);
   });
 
-  it('reserves every code the hub/bridge auto-manages, so an operator override cannot fight them', () => {
+  it('reserves every code the hub/zctrl auto-manages, so an operator override cannot fight them', () => {
     for (const code of [1, 3, 6, 28, 43, 50, 51, 52, 53, 54, 55, 57, 58, 59, 60, 66, 67]) {
       expect(RESERVED_DHCP_OPTION_CODES.has(code), `code ${code} must be reserved`).toBe(true);
     }

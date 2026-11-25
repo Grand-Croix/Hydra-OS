@@ -10,18 +10,18 @@ WHERE "deletedAt" IS NULL AND "zoneId" = '00000000-0000-0000-0000-111111111111' 
   AND id <> '0e8c9981-6781-5e20-9d8e-a84ccf7f548a' AND "supplierId" = (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111');
 INSERT INTO "Device" (
     id, name, status, role,
-    "zoneId", "networkType",
+    "zoneId", "egressType",
     "supplierId",
     architecture, "updatedAt"
 ) VALUES (
     '0e8c9981-6781-5e20-9d8e-a84ccf7f548a', 'bench-1', 'ACTIVE'::"DeviceStatus", 'Server'::"DeviceRole",
-    '00000000-0000-0000-0000-111111111111', 'Public'::"DeviceNetworkType",
+    '00000000-0000-0000-0000-111111111111', 'Public'::"EgressType",
     (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111'),
     'amd64', NOW()
 )
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name,
-    "zoneId" = EXCLUDED."zoneId", "networkType" = EXCLUDED."networkType",
+    "zoneId" = EXCLUDED."zoneId", "egressType" = EXCLUDED."egressType",
     "supplierId" = EXCLUDED."supplierId",
     architecture = EXCLUDED.architecture,
     "updatedAt" = NOW();
@@ -59,9 +59,9 @@ ON CONFLICT ("deviceId", name) WHERE "deletedAt" IS NULL DO UPDATE SET
 DELETE FROM "IpAddress"
 WHERE "organizationId" = (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111') AND address = '198.51.100.250'::inet;
 INSERT INTO "IpAddress"
-    (id, address, status, "organizationId", "interfaceId", "assignedObjectType", "assignedObjectId", "updatedAt")
+    (id, address, status, "organizationId", "interfaceId", "updatedAt")
 SELECT gen_random_uuid(), '198.51.100.250'::inet, 'ACTIVE'::"IpStatus", (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111'),
-    id, 'Interface'::"AssignedObjectType", id, NOW()
+    id, NOW()
 FROM "Interface" WHERE "deviceId" = '0e8c9981-6781-5e20-9d8e-a84ccf7f548a' AND name = 'IPMI';
 
 -- bench-2 id=95cea2ca-2407-5fd7-886c-a36fe707c379 pxe=00:00:5e:00:53:c4 bmc=198.51.100.251 net=Public arch=arm64 zone=00000000-0000-0000-0000-111111111111
@@ -70,18 +70,18 @@ WHERE "deletedAt" IS NULL AND "zoneId" = '00000000-0000-0000-0000-111111111111' 
   AND id <> '95cea2ca-2407-5fd7-886c-a36fe707c379' AND "supplierId" = (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111');
 INSERT INTO "Device" (
     id, name, status, role,
-    "zoneId", "networkType",
+    "zoneId", "egressType",
     "supplierId",
     architecture, "updatedAt"
 ) VALUES (
     '95cea2ca-2407-5fd7-886c-a36fe707c379', 'bench-2', 'ACTIVE'::"DeviceStatus", 'Server'::"DeviceRole",
-    '00000000-0000-0000-0000-111111111111', 'Public'::"DeviceNetworkType",
+    '00000000-0000-0000-0000-111111111111', 'Public'::"EgressType",
     (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111'),
     'arm64', NOW()
 )
 ON CONFLICT (id) DO UPDATE SET
     name = EXCLUDED.name,
-    "zoneId" = EXCLUDED."zoneId", "networkType" = EXCLUDED."networkType",
+    "zoneId" = EXCLUDED."zoneId", "egressType" = EXCLUDED."egressType",
     "supplierId" = EXCLUDED."supplierId",
     architecture = EXCLUDED.architecture,
     "updatedAt" = NOW();
@@ -119,9 +119,9 @@ ON CONFLICT ("deviceId", name) WHERE "deletedAt" IS NULL DO UPDATE SET
 DELETE FROM "IpAddress"
 WHERE "organizationId" = (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111') AND address = '198.51.100.251'::inet;
 INSERT INTO "IpAddress"
-    (id, address, status, "organizationId", "interfaceId", "assignedObjectType", "assignedObjectId", "updatedAt")
+    (id, address, status, "organizationId", "interfaceId", "updatedAt")
 SELECT gen_random_uuid(), '198.51.100.251'::inet, 'ACTIVE'::"IpStatus", (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111'),
-    id, 'Interface'::"AssignedObjectType", id, NOW()
+    id, NOW()
 FROM "Interface" WHERE "deviceId" = '95cea2ca-2407-5fd7-886c-a36fe707c379' AND name = 'IPMI';
 
 COMMIT;

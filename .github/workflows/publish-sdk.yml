@@ -1,5 +1,5 @@
 # Publishes @hydrahost/plugin-sdk to npm from the public mirror. Inert on GitLab.
-# The verify and check jobs run on every release tag and on manual dispatch. The publish job runs only on a
+# The pack and check jobs run on every release tag and on manual dispatch. The publish job runs only on a
 # release tag, and only when the NPM_PUBLISH repository variable is `token` or `oidc`.
 name: Publish SDK
 
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   # check:pack installs without a lockfile, so publish ships only the tarball whose digest check recorded
-  verify:
+  pack:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -138,16 +138,30 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: [verify, check]
+    needs: [pack, check]
     if: github.event_name == 'push' && needs.check.outputs.path != 'off' && needs.check.outputs.published == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    environment: npm
     permissions:
       contents: read
       id-token: write
     env:
       VERSION: ${{ needs.check.outputs.version }}
     steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+
+      # a release tag publishes only from master; a tag on any other commit stops here
+      - name: Refuse a tag that is not on master
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "tag commit $GITHUB_SHA is not on master" >&2
+            exit 1
+          fi
+
       - name: Refuse a 0.x version
         run: |
           case "$VERSION" in

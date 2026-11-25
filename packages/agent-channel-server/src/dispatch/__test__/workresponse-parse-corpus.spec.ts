@@ -44,7 +44,7 @@ const corpus = loadCorpus<WorkResponseParseCorpus>({
 });
 
 // The package's unified WorkResponseStatus keys already carry the STATUS_ prefix
-// (unlike the bridge enum this corpus was recorded against).
+// (unlike the enum this corpus was recorded against).
 function statusName(status: number): string | null {
   const name: unknown = WorkResponseStatus[status];
   return typeof name === 'string' ? name : null;

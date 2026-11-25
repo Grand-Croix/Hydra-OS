@@ -27,7 +27,7 @@ variable "zone_id" {
 
 variable "bridge_api_image" {
   type        = string
-  description = "Full docker image ref for bridge-api (required)."
+  description = "Full docker image ref for the zone controller API (required)."
 }
 
 variable "bind_image" {
@@ -114,7 +114,7 @@ job "bridge-services" {
     }
   }
 
-  group "api" {
+  group "zone" {
     network {
       mode = "host"
 
@@ -130,7 +130,7 @@ job "bridge-services" {
       mode     = "delay"
     }
 
-    task "bridge-api" {
+    task "controller" {
       driver = "docker"
 
       config {
@@ -146,15 +146,15 @@ job "bridge-services" {
       }
 
       service {
-        name     = "bridge-api"
+        name     = "controller"
         port     = "api"
         address  = "${attr.unique.network.ip-address}"
         provider = "nomad"
-        tags     = ["bridge-api", "api", var.datacenter]
+        tags     = ["controller", "api", var.datacenter]
 
         check {
           type     = "http"
-          name     = "bridge-api-health"
+          name     = "controller-health"
           path     = "/api/health"
           interval = "10s"
           timeout  = "5s"

@@ -69,9 +69,10 @@ describe('API key authorization (e2e, live guards)', () => {
       await listKeys(member.authKey.key).expect(200);
     });
 
-    it('a member can edit the scope of a key they own', async () => {
-      const member = await actor(Member);
-      await updateKey(member.authKey.key, member.authKey.id, { permissions: null }).expect(200);
+    it('an admin can edit a key they own', async () => {
+      const admin = await actor(Admin);
+      const own = await mkKey(admin.userId, admin.orgId);
+      await updateKey(admin.authKey.key, own.id, { permissions: null }).expect(200);
     });
 
     it('an admin can edit another member’s key', async () => {
@@ -97,14 +98,31 @@ describe('API key authorization (e2e, live guards)', () => {
       expect(await prisma.apiKey.findUnique({ where: { id: bobKey.id } })).toBeNull();
     });
 
-    it('a member can delete their own key', async () => {
-      const member = await actor(Member);
-      const own = await mkKey(member.userId, member.orgId);
-      await deleteKey(member.authKey.key, own.id).expect(204);
+    it('an admin can delete their own key', async () => {
+      const admin = await actor(Admin);
+      const own = await mkKey(admin.userId, admin.orgId);
+      await deleteKey(admin.authKey.key, own.id).expect(204);
+      expect(await prisma.apiKey.findUnique({ where: { id: own.id } })).toBeNull();
     });
   });
 
   describe('sad paths — the guard blocks the attempt', () => {
+    it('a member API key CANNOT edit a key they own → 403', async () => {
+      const member = await actor(Member);
+      const before = await prisma.apiKey.findUnique({ where: { id: member.authKey.id } });
+      await updateKey(member.authKey.key, member.authKey.id, { permissions: null }).expect(403);
+      const after = await prisma.apiKey.findUnique({ where: { id: member.authKey.id } });
+      expect(before).not.toBeNull();
+      expect(after?.permissions).toEqual(before?.permissions);
+    });
+
+    it('a member API key CANNOT delete their own key → 403', async () => {
+      const member = await actor(Member);
+      const own = await mkKey(member.userId, member.orgId);
+      await deleteKey(member.authKey.key, own.id).expect(403);
+      expect(await prisma.apiKey.findUnique({ where: { id: own.id } })).not.toBeNull();
+    });
+
     it('member CANNOT edit another user’s key → 403', async () => {
       const org = await mkOrg();
       const alice = await mkUser();

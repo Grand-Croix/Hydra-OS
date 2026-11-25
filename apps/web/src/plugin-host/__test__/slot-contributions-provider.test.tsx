@@ -1,4 +1,5 @@
 import { useSlotContributions } from '@hydrahost/plugin-sdk/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -23,6 +24,16 @@ function WidgetFills() {
   return <div>fills:{fills.map((entry) => entry.pluginId).join(',')}</div>;
 }
 
+function renderWidgetFills() {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PluginRegistryProvider isCorePath={() => false}>
+        <WidgetFills />
+      </PluginRegistryProvider>
+    </QueryClientProvider>,
+  );
+}
+
 beforeEach(() => {
   state.registry = { slots: new Map(), routes: new Map(), publicRoutes: [] };
 });
@@ -34,21 +45,13 @@ describe('PluginRegistryProvider slot contributions', () => {
       { pluginId: 'p2', contribution: 'not an object' },
     ]);
 
-    render(
-      <PluginRegistryProvider isCorePath={() => false}>
-        <WidgetFills />
-      </PluginRegistryProvider>,
-    );
+    renderWidgetFills();
 
     expect(await screen.findByText('fills:p1')).toBeInTheDocument();
   });
 
   it('serves no entries for a slot without contributions', async () => {
-    render(
-      <PluginRegistryProvider isCorePath={() => false}>
-        <WidgetFills />
-      </PluginRegistryProvider>,
-    );
+    renderWidgetFills();
 
     expect(await screen.findByText('fills:')).toBeInTheDocument();
   });

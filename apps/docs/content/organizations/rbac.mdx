@@ -12,34 +12,48 @@ import { BRAND_NAME } from '~/lib/branding';
 
 ## The permission catalog
 
-Every capability is a permission key of the form `resource:action` (for example `deployment:create`, `device:power-control`, and `console:takeover`). The catalog defines 78 permissions across 22 resources:
+Every capability is a permission key of the form `resource:action` (for example `deployment:create`, `device:power-control`, and `device-secret:access`). The core catalog defines 85 permissions across 26 resources:
 
-| Resource              | Actions                                     |
-| --------------------- | ------------------------------------------- |
-| `organization`        | read, update, delete, manage-owners         |
-| `member`              | read, delete, change-role                   |
-| `invitation`          | read, create, delete                        |
-| `device`              | read, create, update, delete, power-control |
-| `device-model`        | read, create, update, delete                |
-| `device-secret`       | access                                      |
-| `deployment`          | read, create, update, delete                |
-| `deployment-project`  | read, create, update, delete                |
-| `lifecycle-request`   | read, create, approve                       |
-| `inventory`           | read, create                                |
-| `zone`                | read, create, update, delete, register      |
-| `dcim`                | read, create, update, delete                |
-| `ipam`                | read, create, update, delete                |
-| `network`             | read, create, update, delete                |
-| `cloud-init-template` | read, update, delete                        |
-| `ssh-key`             | read, create, delete                        |
-| `tag`                 | read, create, update, delete                |
-| `reservation-invite`  | read, create, update, delete                |
-| `console`             | read, open, takeover, share, ticket         |
-| `api-key`             | read, create, update, delete                |
-| `webhook`             | read, create, update, delete                |
-| `event-log`           | access                                      |
+| Resource              | Actions                                                                      |
+| --------------------- | ---------------------------------------------------------------------------- |
+| `organization`        | read, update, delete, manage-owners, configure-sso, manage-identity-provider |
+| `member`              | read, delete, change-role                                                    |
+| `device`              | read, create, update, delete, power-control, health-check                    |
+| `deployment`          | read, create, update, delete                                                 |
+| `lifecycle-request`   | read, create, approve                                                        |
+| `zone`                | read, create, update, delete, register                                       |
+| `api-key`             | read, create, update, delete                                                 |
+| `service-user`        | read, manage                                                                 |
+| `webhook`             | read, create, update, delete                                                 |
+| `invitation`          | read, create, delete                                                         |
+| `inventory`           | read, create                                                                 |
+| `deployment-project`  | read, create, update, delete                                                 |
+| `ssh-key`             | read, create, delete                                                         |
+| `dcim`                | read, create, update, delete                                                 |
+| `ipam`                | read, create, update, delete                                                 |
+| `network`             | read, create, update, delete                                                 |
+| `cloud-init-template` | read, update, delete                                                         |
+| `device-model`        | read, create, update, delete                                                 |
+| `manufacturer`        | read, create, update, delete                                                 |
+| `device-secret`       | access                                                                       |
+| `event-log`           | access                                                                       |
+| `job-log`             | access                                                                       |
+| `tag`                 | read, create, update, delete                                                 |
+| `reservation-invite`  | read, create, update, delete                                                 |
+| `job`                 | read                                                                         |
+| `device-token`        | access                                                                       |
 
-Two resources use `access` instead of `read`. The Member system role derives every `:read` key automatically. Device credentials (`device-secret:access`) and the organization event log (`event-log:access`) use `access` so that neither flows to Member by default.
+Plugins add permissions of their own, which appear when the plugin is loaded:
+
+| Resource        | Actions                                                             | Plugin                |
+| --------------- | ------------------------------------------------------------------- | --------------------- |
+| `nomad`         | inspect, run, manage                                                | Nomad                 |
+| `netbird`       | read, reconcile, mint-setup-key, request-grant                      | NetBird zone access   |
+| `rediscloud`    | reconcile, reveal-credential, status, list-zones, provision, cancel | Redis Cloud zone ACLs |
+| `billing`       | read, update                                                        | Commerce              |
+| `hydra-connect` | read                                                                | Hydra Connect         |
+
+Four resources use `access` instead of `read`. The Member system role derives every `:read` key automatically. Device credentials (`device-secret:access`), device tokens (`device-token:access`), job logs (`job-log:access`) and the organization event log (`event-log:access`) use `access` so that none of them flows to Member by default.
 
 Every permission also carries an audit classification (`mutating` or `read-only`) that decides whether exercising it is captured in the [event log](/security/audit-and-event-log). The classification follows what an auditor needs to see. Whether the verb changes state does not decide it. `device-secret:access` is a read, but a credential disclosure must be logged, so it classifies as `mutating`.
 
@@ -47,13 +61,18 @@ To browse the catalog with descriptions, open **Org Settings → Roles → View 
 
 ## System roles
 
-Three system roles ship with every installation. They are global and seeded. You cannot edit or archive them.
+Five system roles ship with every installation, and Billing ships whenever the commerce plugin is loaded. They are global and seeded. You cannot edit or archive them.
 
-| Role       | Grant                                                                                                                                                                                                                                                                                                                                                      |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Owner**  | All 78 permissions                                                                                                                                                                                                                                                                                                                                         |
-| **Admin**  | Everything except `organization:delete` and `organization:manage-owners`                                                                                                                                                                                                                                                                                   |
-| **Member** | Every `:read` permission, plus an operational set: deployment and deployment-project lifecycle, provisioning from inventory, power control, SSH keys, console open and takeover, lifecycle requests, API key creation, create rights on IPAM, DCIM, network, tag, and zone records, and full write control (create, update, delete) of reservation invites |
+| Role         | Grant                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Owner**    | Every tenant-scope permission in the catalog, including the tenant-scope plugin permissions of loaded plugins                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| **Admin**    | Everything except `organization:delete`, `organization:manage-owners`, and `organization:manage-identity-provider`                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| **Member**   | Every `:read` permission, plus an operational set: deployment and deployment-project lifecycle, provisioning from inventory, power control, SSH keys, lifecycle requests, API key creation, create rights on IPAM, DCIM, network, tag, and zone records, and full write control (create, update, delete) of reservation invites                                                                                                                                                                                                                      |
+| **Operator** | Everything Member holds, plus the credential and platform work operators do: reveal and write device credentials (`device-secret:access`), mint zone registration tokens, update devices and request health checks, read job logs, device tokens and the event log, create and update DCIM, IPAM, network, tag, and zone records, and the operator permissions of the Nomad, NetBird zone access, and Redis Cloud zone ACLs plugins. No member, invitation, API key update, service user, webhook, SSO, or billing control, and no delete on records |
+| **Reader**   | Read-only access to the organization, its members, devices, deployments, deployment projects, lifecycle requests, zones, inventory, SSH keys, DCIM, IPAM, network, cloud-init templates, device models, manufacturers, tags, reservation invites, and jobs. No API keys, service users, webhooks, invitations, billing, credentials, or logs                                                                                                                                                                                                         |
+| **Billing**  | `billing:read` and `billing:update`, plus read access to the organization, its members, deployments, and deployment projects. Nothing on devices or infrastructure                                                                                                                                                                                                                                                                                                                                                                                   |
+
+A plugin can mark a permission as operator-scope. No system role has a row for an operator-scope permission, and a request outside the operator audience does not get one. In the operator audience, an owner-capable role such as Owner holds every operator-scope permission of the catalog, and Admin does not. See [Declare permissions](/extend/writing-a-plugin#declare-permissions).
 
 To adjust a system role, clone it. The clone becomes a custom role that you own.
 
@@ -77,14 +96,14 @@ Three rules gate every role and member write:
 
 - **Within-actor grants.** You cannot put a permission that you do not hold yourself into a role or into the scope of an API key you own. The server rejects the request and names the escalated keys. Editing another member's key with `api-key:update` substitutes the key owner's permissions as the cap, so a key never carries a permission its owner does not hold.
 - **Strict dominance.** Managing another member (removing them or changing their role) requires that your permission set strictly dominates theirs. You must hold everything they hold plus at least one permission they lack. Equal peers cannot manage each other. Actions on yourself are exempt.
-- **Owner capability.** A role is owner-capable only when it holds every permission in the catalog, and `organization:manage-owners` can only be granted inside an owner-capable role. There is no partial owner. Granting, revoking, or transferring owner access runs through dedicated flows that only an owner-capable actor can invoke. Ordinary role assignment refuses owner-capable roles and members. An edit can never flip a role's owner capability, and the last owner-capable member cannot be removed. Every owner mutation for an organization serializes under a database advisory lock, so concurrent requests cannot race past the checks.
+- **Owner capability.** A role is owner-capable only when it holds every tenant-scope permission in the catalog, and `organization:manage-owners` can only be granted inside an owner-capable role. There is no partial owner. Granting, revoking, or transferring owner access runs through dedicated flows that only an owner-capable actor can invoke. Ordinary role assignment refuses owner-capable roles and members. An edit can never flip a role's owner capability, and the last owner-capable member cannot be removed. Only people count toward that: a service user holding an owner-capable role never stands in for the last human owner. Every owner mutation for an organization serializes under a database advisory lock, so concurrent requests cannot race past the checks.
 
 ## API key scoping
 
 An API key's scope is set at creation and is one of two kinds. The key's owner can edit the scope afterwards. A holder of `api-key:update` can edit the scope of another member's key.
 
-- **Inherit** (the default): the key mirrors its owner's role.
-- **Explicit**: a subset of permission keys. Grants into an explicit scope are gated at grant time by the key owner's own permissions, by the within-actor rule when you scope a key of your own, and by delegability. `api-key:create`, `api-key:update`, `api-key:delete`, and `organization:manage-owners` can never be placed in a scope, because a leaked key that can mint or edit keys is a standing escalation path. `api-key:read` remains delegable.
+- **Inherit** (the default): the key mirrors its owner's role. A service user's key can never be switched to Inherit.
+- **Explicit**: a subset of permission keys. Grants into an explicit scope are gated at grant time by the key owner's own permissions, by the within-actor rule when you scope a key of your own or a service user's key, and by delegability. `api-key:create`, `api-key:update`, `api-key:delete`, `service-user:manage`, and `organization:manage-owners` can never be placed in a scope, because a leaked key that can mint or edit keys is a standing escalation path. `api-key:read` remains delegable.
 
 Effective permissions are recomputed on every call as the stored scope intersected with the owner's live role permissions. If you demote the owner, every one of their keys narrows immediately. If you remove the owner from the organization, their keys stop authenticating. A malformed stored scope resolves to zero permissions, so the key fails closed.
 

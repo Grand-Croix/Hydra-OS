@@ -171,9 +171,10 @@ function serveApiReferenceDev(): Plugin {
   };
 }
 
-export default defineConfig(() => {
+export default defineConfig(({ command, isPreview }) => {
   const pluginDocSources = resolvePluginDocs();
   return {
+    base: command === 'build' || isPreview ? '/docs/' : '/',
     plugins: [
       // MDX docs compile to components; `pre` so output exists before the React plugin runs.
       // The `frontmatter` export feeds src/lib/docs-manifest.ts.

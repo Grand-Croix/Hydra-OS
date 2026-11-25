@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
 
 import { useSession } from '@repo/auth/client';
+import { holdsPermission, organizationPermissions, ORGANIZATIONS_QUERY } from '~/hooks/organizations-query';
+import { activeOrganizationIdOf } from '~/hooks/use-active-organization-id';
 import { tsr } from '~/lib/api';
 
 export interface ActionGate {
@@ -16,19 +18,17 @@ export function usePermissions(): {
   isLoading: boolean;
 } {
   const { data: session, isPending: isSessionPending } = useSession();
-  const activeOrgId = (session?.session as { activeOrganizationId?: string } | undefined)?.activeOrganizationId;
+  const activeOrgId = activeOrganizationIdOf(session);
 
-  const { data: organizationsData, isPending: isOrganizationsPending } = tsr.listOrganizations.useQuery({
-    queryKey: ['organizations'],
-    queryData: { query: { pageSize: 100 } },
-  });
+  const { data: organizationsData, isPending: isOrganizationsPending } =
+    tsr.listOrganizations.useQuery(ORGANIZATIONS_QUERY);
 
-  const activeOrg = organizationsData?.body?.data?.find((o) => o.id === activeOrgId);
+  const organizationsPage = organizationsData?.body;
   const isLoading = isSessionPending || isOrganizationsPending;
 
   return useMemo(() => {
-    const permissions = new Set(activeOrg?.permissions ?? []);
-    const can = (resource: string, action: string) => permissions.has(`${resource}:${action}`);
+    const permissions = organizationPermissions(organizationsPage, activeOrgId);
+    const can = (resource: string, action: string) => holdsPermission(permissions, resource, action);
     return {
       permissions,
       can,
@@ -38,5 +38,5 @@ export function usePermissions(): {
       }),
       isLoading,
     };
-  }, [activeOrg?.permissions, isLoading]);
+  }, [organizationsPage, activeOrgId, isLoading]);
 }

@@ -8,7 +8,7 @@ import type {
   PrefixBootReadinessQuery,
   PrefixDhcpConfig,
   ZoneBootReadiness,
-  ZoneBridgeDhcpHealth,
+  ZoneControllerDhcpHealth,
 } from '@repo/api-client';
 import type { IpamRole } from '@repo/database';
 import {
@@ -23,13 +23,13 @@ import {
 } from '@repo/utils';
 import type { BootIdentity, BootPrefixSelection, PrefixGateway } from './prefix-boot-queries';
 
-// silence counts as a finding only after the bridge itself would have given up waiting for the offer
+// silence counts as a finding only after the zone controller itself would have given up waiting for the offer
 export const BOOT_GRACE_MS = BOOT_STEP_BUDGET_MS.wait_for_dhcp_offer;
 
 interface BootCheckSubject {
   dhcpMode: DhcpMode | null;
   ipxeBuildTarget: IpxeBuildTarget | null;
-  // the effective allowlist the bridge enforces (operator entries plus reservations), not the operator column alone
+  // the effective allowlist the zone controller enforces (operator entries plus reservations), not the operator column alone
   dhcpProxyAllowedMacs: readonly string[];
   mac: string;
   // present exactly when identity is, since resolving an identity is what needs the address
@@ -54,7 +54,7 @@ interface MachineBootCheck {
 
 type BootCheck = PrefixBootCheck | MachineBootCheck;
 
-// Keyed by registry code and typed against it, so a code the bridge does not register is a compile
+// Keyed by registry code and typed against it, so a code the zone controller does not register is a compile
 // error; the severity is read from the @repo/utils registry, never restated here.
 type HubBootCode = Extract<
   BootCode,
@@ -80,7 +80,7 @@ export const HUB_BOOT_CHECKS = {
   },
   [BOOT_CODE.allowlistExcludes]: {
     scope: 'machine',
-    // The allowlist is read only in PROXY mode; any other mode would name a field the bridge never consults.
+    // The allowlist is read only in PROXY mode; any other mode would name a field the zone controller never consults.
     fails: (subject: BootCheckSubject) =>
       subject.dhcpMode === 'PROXY' && !subject.dhcpProxyAllowedMacs.includes(subject.mac),
     message: (subject: BootCheckSubject) =>
@@ -143,7 +143,7 @@ export function zonePrefixFindings(config: PrefixCheckSubject): PrefixBootReadin
   }).sort((a, b) => a.code.localeCompare(b.code));
 }
 
-/** What the hub learns from rendering the netplan the bridge would: its default route and whether its addresses reach a NIC. */
+/** What the hub learns from rendering the netplan the zone controller would: its default route and whether its addresses reach a NIC. */
 export interface GatewayDryRun {
   // the planner placed no address on any NIC, so the rendered netplan is the wildcard DHCP fallback
   wouldFallBackToDhcp: boolean;
@@ -152,11 +152,11 @@ export interface GatewayDryRun {
   // every addressed interface lacks a MAC, so the fallback above comes from the rows, not the gateway
   addressesReachNoNic: boolean;
   prefixDhcpMode: DhcpMode | null;
-  // null when the bridge health could not be read or the bridges predate the DHCP health report
+  // null when the zone controller health could not be read or the zone controllers predate the DHCP health report
   zoneServesDhcp: boolean | null;
 }
 
-// NULL and OFF both build no subnet; a zone whose online bridges answer nothing serves none either way
+// NULL and OFF both build no subnet; a zone whose online zone controllers answer nothing serves none either way
 export function hasNoDhcpService(dhcpMode: DhcpMode | null, zoneServesDhcp: boolean | null): boolean {
   return dhcpMode === null || dhcpMode === 'OFF' || zoneServesDhcp === false;
 }
@@ -271,23 +271,29 @@ export interface ZoneBootPrefixInput {
   gateway: PrefixGateway | null;
 }
 
-export interface ZoneBootReadinessInput {
+interface ZoneBootReadinessInputFields {
   zoneId: string;
-  // null when the bridge presence could not be read
-  bridges: ZoneBridgeDhcpHealth[] | null;
   prefixes: ZoneBootPrefixInput[];
   checkedAt: string;
 }
 
-/** true when an online bridge reports it answers DHCP, false when none does, null when no online bridge can say. */
-export function zoneServesDhcp(bridges: ZoneBridgeDhcpHealth[] | null): boolean | null {
-  if (bridges === null) return null;
-  const online = bridges.filter((b) => b.online);
-  if (online.some((b) => b.dhcp?.answering === true)) return true;
-  return online.some((b) => b.dhcp === null) ? null : false;
+/** The presence list — null when the zone controller presence could not be read — under its new key `zctrls`,
+ * or under the deprecated `bridges` key for a caller that has not moved yet. */
+export type ZoneBootReadinessInput = ZoneBootReadinessInputFields &
+  (
+    | { zctrls: ZoneControllerDhcpHealth[] | null }
+    | { /** @deprecated Use `zctrls`. */ bridges: ZoneControllerDhcpHealth[] | null }
+  );
+
+/** true when an online zone controller reports it answers DHCP, false when none does, null when no online zone controller can say. */
+export function zoneServesDhcp(zctrls: ZoneControllerDhcpHealth[] | null): boolean | null {
+  if (zctrls === null) return null;
+  const online = zctrls.filter((z) => z.online);
+  if (online.some((z) => z.dhcp?.answering === true)) return true;
+  return online.some((z) => z.dhcp === null) ? null : false;
 }
 
-function bridgeFindings(bridges: ZoneBridgeDhcpHealth[] | null): BootReadinessFinding[] {
+function zctrlFindings(zctrls: ZoneControllerDhcpHealth[] | null): BootReadinessFinding[] {
   const finding = (code: BootCode, message: string): BootReadinessFinding => ({
     code,
     severity: bootCodeSpec(code).severity,
@@ -295,46 +301,49 @@ function bridgeFindings(bridges: ZoneBridgeDhcpHealth[] | null): BootReadinessFi
     source: 'bridge-health',
     prefixId: null,
   });
-  if (bridges === null) {
+  if (zctrls === null) {
     return [
       finding(
         TRAIL_BOOT_CODES.unevaluated,
-        'Bridge presence for this zone could not be read, so whether a bridge answers DHCP is unknown.',
+        'Zone controller presence for this zone could not be read, so whether a zone controller answers DHCP is unknown.',
       ),
     ];
   }
-  const online = bridges.filter((b) => b.online);
+  const online = zctrls.filter((z) => z.online);
   if (online.length === 0) {
     return [
       finding(
         BOOT_CODE.bridgeNotAnswering,
-        `No bridge of this zone is online (${bridges.length} registered), so nothing answers DHCP.`,
+        `No zone controller of this zone is online (${zctrls.length} registered), so nothing answers DHCP.`,
       ),
     ];
   }
-  const serves = zoneServesDhcp(bridges);
+  const serves = zoneServesDhcp(zctrls);
   if (serves === true) return [];
   if (serves === null) {
-    const unknown = online.filter((b) => b.dhcp === null).length;
+    const unknown = online.filter((z) => z.dhcp === null).length;
     return [
       finding(
         TRAIL_BOOT_CODES.unevaluated,
-        `${unknown} of ${online.length} online bridges predate the DHCP health report, so whether the zone answers DHCP is unknown.`,
+        `${unknown} of ${online.length} online zone controllers predate the DHCP health report, so whether the zone answers DHCP is unknown.`,
       ),
     ];
   }
-  const leader = online.find((b) => b.isLeader)?.instanceId ?? 'none';
+  const leader = online.find((z) => z.isLeader)?.instanceId ?? 'none';
   return [
     finding(
       BOOT_CODE.bridgeNotAnswering,
-      `None of the ${online.length} online bridges is answering DHCP; leader: ${leader}.`,
+      `None of the ${online.length} online zone controllers is answering DHCP; leader: ${leader}.`,
     ),
   ];
 }
 
-export function zoneBootReadiness({ zoneId, bridges, prefixes, checkedAt }: ZoneBootReadinessInput): ZoneBootReadiness {
-  const serves = zoneServesDhcp(bridges);
-  const findings: BootReadinessFinding[] = bridgeFindings(bridges);
+export function zoneBootReadiness(input: ZoneBootReadinessInput): ZoneBootReadiness {
+  const { zoneId, prefixes, checkedAt } = input;
+  // a caller that still passes the old key reads as the new one, so an out-of-tree call keeps working
+  const zctrls = 'zctrls' in input ? input.zctrls : input.bridges;
+  const serves = zoneServesDhcp(zctrls);
+  const findings: BootReadinessFinding[] = zctrlFindings(zctrls);
 
   const primary = prefixes.filter((p) => p.role === 'PRIMARY');
   if (primary.length === 0) {
@@ -362,12 +371,13 @@ export function zoneBootReadiness({ zoneId, bridges, prefixes, checkedAt }: Zone
     }
   }
 
-  const evaluated = { bridgeHealth: bridges !== null, gateway: primary.length > 0, checkedAt };
+  const evaluated = { bridgeHealth: zctrls !== null, gateway: primary.length > 0, checkedAt };
   return {
     zoneId,
     ready: evaluated.bridgeHealth && evaluated.gateway && findings.every((f) => f.severity !== 'error'),
     zoneServesDhcp: serves,
-    bridges: bridges ?? [],
+    // the response field name is a wire key, so the renamed array keeps it
+    bridges: zctrls ?? [],
     prefixes: prefixes.map((p) => ({
       prefixId: p.id,
       cidr: p.cidr,

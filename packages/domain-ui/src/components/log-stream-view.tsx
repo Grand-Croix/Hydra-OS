@@ -30,7 +30,7 @@ function levelBadge(level: string): Pick<LogLevel, 'short' | 'variant'> {
   return LOG_LEVELS.find((item) => item.value === level) ?? { short: level, variant: 'outline' };
 }
 
-// serial lines carry the bridge's zone-less local time, and production bridges run in UTC
+// serial lines carry the zone controller's zone-less local time, and production zone controllers run in UTC
 const ZONELESS_TIME_RE = /T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/;
 
 /** Epoch milliseconds of a log timestamp; one with no zone designator is read in UTC. */

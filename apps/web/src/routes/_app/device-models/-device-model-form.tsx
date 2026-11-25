@@ -1,7 +1,9 @@
-import type { CreateDeviceModelRequest, DeviceModel } from '@repo/api-client';
+import { AirflowSchema, type CreateDeviceModelRequest, type DeviceModel } from '@repo/api-client';
+import { AIRFLOW_OPTIONS } from '@repo/domain-ui/components/device-views';
 import { FormCheckbox } from '@repo/ui/form/form-checkbox';
 import { FormInput } from '@repo/ui/form/form-input';
 import { FormNumberInput } from '@repo/ui/form/form-number-input';
+import { FormSelect } from '@repo/ui/form/form-select';
 import { FormTextarea } from '@repo/ui/form/form-textarea';
 import type { Control } from 'react-hook-form';
 import { z } from 'zod';
@@ -15,6 +17,7 @@ export const deviceModelFormSchema = z.object({
   isFullDepth: z.boolean(),
   heightU: z.number().int().min(0).optional(),
   maxPowerW: z.number().int().min(0).optional(),
+  airflow: z.union([z.literal(''), AirflowSchema]),
 });
 
 export type DeviceModelFormData = z.infer<typeof deviceModelFormSchema>;
@@ -28,6 +31,7 @@ export function deviceModelFormValues(model?: DeviceModel): DeviceModelFormData 
     isFullDepth: model?.isFullDepth ?? true,
     heightU: model?.heightU ?? undefined,
     maxPowerW: model?.maxPowerW ?? undefined,
+    airflow: model?.airflow ?? '',
   };
 }
 
@@ -40,6 +44,7 @@ export function deviceModelRequestBody(data: DeviceModelFormData): CreateDeviceM
     isFullDepth: data.isFullDepth,
     heightU: data.heightU ?? null,
     maxPowerW: data.maxPowerW ?? null,
+    airflow: data.airflow || null,
   };
 }
 
@@ -62,6 +67,15 @@ export function DeviceModelFields({
         <FormInput control={control} name="formFactor" label="Form factor" description="e.g. 1U, 2U, blade" />
         <FormNumberInput control={control} name="heightU" label="Height (U)" min={0} />
         <FormNumberInput control={control} name="maxPowerW" label="Max power (W)" min={0} />
+        <FormSelect
+          control={control}
+          name="airflow"
+          label="Airflow"
+          options={AIRFLOW_OPTIONS}
+          placeholder="Unknown"
+          description="Direction air moves through the chassis"
+          clearable
+        />
         <FormCheckbox
           control={control}
           name="isFullDepth"

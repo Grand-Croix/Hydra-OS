@@ -71,6 +71,10 @@ function pluginDirectories(): string[] {
     .map((entry) => entry.name);
 }
 
+function manifestPluginDirectories(): string[] {
+  return pluginDirectories().filter((dir) => existsSync(join(pluginsDir, dir, 'manifest.ts')));
+}
+
 const pluginPackageJson = z.object({
   name: z.string(),
   files: z.array(z.string()).default([]),
@@ -79,6 +83,36 @@ const pluginPackageJson = z.object({
 
 const typesExport = z.object({ types: z.string() });
 const esmOnlyExport = z.object({ import: z.string().startsWith('./dist/esm/'), require: z.undefined() });
+
+const RECORDS_PACKAGE = '@repo/active-record';
+const DATABASE_PACKAGE = '@repo/database';
+
+const dependencyFields = z.object({
+  dependencies: z.record(z.string()).default({}),
+  optionalDependencies: z.record(z.string()).default({}),
+  peerDependencies: z.record(z.string()).default({}),
+  devDependencies: z.record(z.string()).default({}),
+});
+
+function recordsFormProblems(packageJson: unknown): string[] {
+  const pkg = dependencyFields.parse(packageJson);
+  const problems: string[] = [];
+  if (RECORDS_PACKAGE in pkg.dependencies) problems.push(`lists ${RECORDS_PACKAGE} in dependencies`);
+  if (RECORDS_PACKAGE in pkg.optionalDependencies) problems.push(`lists ${RECORDS_PACKAGE} in optionalDependencies`);
+  if (RECORDS_PACKAGE in pkg.peerDependencies) {
+    for (const name of [RECORDS_PACKAGE, DATABASE_PACKAGE]) {
+      if (name in pkg.devDependencies) continue;
+      problems.push(`has the ${RECORDS_PACKAGE} peer and no ${name} dev dependency`);
+    }
+  }
+  return problems;
+}
+
+const lockfilePath = fileURLToPath(new URL('../../../pnpm-lock.yaml', import.meta.url));
+
+function workspaceFileCopies(text: string): string[] {
+  return [...new Set([...text.matchAll(/file:(?:packages|apps)\/[^\s'"()]+/g)].map((match) => match[0]))];
+}
 
 function parseSource(file: string): ts.SourceFile {
   return ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
@@ -220,7 +254,15 @@ describe('hydraos package keys', () => {
       const meta = metaOf(name);
       return meta === undefined
         ? []
-        : [{ name, meta, packageJson: require.resolve(`${name}/package.json`), installedIn: 'plugins-config' }];
+        : [
+            {
+              name,
+              meta,
+              packageJson: require.resolve(`${name}/package.json`),
+              installedIn: 'plugins-config',
+              usesRecords: false,
+            },
+          ];
     });
     const installedIds = keys.map((key) => key.meta.id);
     const ordered = frontendPackages(keys).map((key) => key.meta.id);
@@ -263,7 +305,7 @@ describe('hydraos package keys', () => {
 
   it('types the settings of exactly the plugins whose manifest declares a config schema', () => {
     const typed: string[] = [];
-    for (const dir of pluginDirectories()) {
+    for (const dir of manifestPluginDirectories()) {
       const pkg = pluginPackageJson.parse(JSON.parse(readFileSync(join(pluginsDir, dir, 'package.json'), 'utf8')));
       const manifestFile = join(pluginsDir, dir, typesExport.parse(pkg.exports['.']).types);
       const hasConfigSchema = declaresConfigSchema(manifestFile);
@@ -287,8 +329,77 @@ describe('hydraos package keys', () => {
   });
 });
 
+describe('record package form and the lockfile', () => {
+  const range = 'workspace:*';
+
+  it(`no plugin lists ${RECORDS_PACKAGE} as a dependency or an optional dependency, and a peer has its two dev dependencies`, () => {
+    const dirs = pluginDirectories();
+    const problems = dirs.flatMap((dir) => {
+      const pkgJson: unknown = JSON.parse(readFileSync(join(pluginsDir, dir, 'package.json'), 'utf8'));
+      return recordsFormProblems(pkgJson).map((problem) => `${dir} ${problem}`);
+    });
+
+    expect(dirs.length).toBeGreaterThan(0);
+    expect(problems).toEqual([]);
+  });
+
+  it('accepts the peer with its two dev dependencies and a dev-only use, and names each other form', () => {
+    expect(
+      recordsFormProblems({
+        peerDependencies: { [RECORDS_PACKAGE]: range },
+        devDependencies: { [RECORDS_PACKAGE]: range, [DATABASE_PACKAGE]: range },
+      }),
+    ).toEqual([]);
+    expect(recordsFormProblems({ devDependencies: { [RECORDS_PACKAGE]: range } })).toEqual([]);
+    expect(recordsFormProblems({ dependencies: { [RECORDS_PACKAGE]: range } })).toEqual([
+      `lists ${RECORDS_PACKAGE} in dependencies`,
+    ]);
+    expect(recordsFormProblems({ optionalDependencies: { [RECORDS_PACKAGE]: range } })).toEqual([
+      `lists ${RECORDS_PACKAGE} in optionalDependencies`,
+    ]);
+    expect(
+      recordsFormProblems({
+        peerDependencies: { [RECORDS_PACKAGE]: range },
+        devDependencies: { [RECORDS_PACKAGE]: range },
+      }),
+    ).toEqual([`has the ${RECORDS_PACKAGE} peer and no ${DATABASE_PACKAGE} dev dependency`]);
+    expect(recordsFormProblems({ peerDependencies: { [RECORDS_PACKAGE]: range } })).toEqual([
+      `has the ${RECORDS_PACKAGE} peer and no ${RECORDS_PACKAGE} dev dependency`,
+      `has the ${RECORDS_PACKAGE} peer and no ${DATABASE_PACKAGE} dev dependency`,
+    ]);
+  });
+
+  it('finds a file: copy of a workspace package in lockfile text, and ignores package names that hold "file"', () => {
+    const copy = 'file:packages/active-record';
+
+    expect(workspaceFileCopies(`        version: ${copy}(@nestjs/common@11.2.7)`)).toEqual([copy]);
+    expect(workspaceFileCopies(`  '${RECORDS_PACKAGE}@${copy}':`)).toEqual([copy]);
+    expect(workspaceFileCopies(`      '${RECORDS_PACKAGE}': ${copy}(@nestjs/common@11.2.7)`)).toEqual([copy]);
+    expect(workspaceFileCopies('        version: file:apps/api(@nestjs/common@11.2.7)')).toEqual(['file:apps/api']);
+    expect(
+      workspaceFileCopies(
+        [
+          '      vfile: 6.0.3',
+          "  'vfile@6.0.3':",
+          '      jsonfile: 6.2.1',
+          '      proper-lockfile: 4.1.2',
+          '        version: link:../../packages/active-record',
+          '        version: link:packages/eslint-config',
+        ].join('\n'),
+      ),
+    ).toEqual([]);
+  });
+
+  it('pnpm-lock.yaml holds no file: copy of a workspace package', () => {
+    const lockfile = readFileSync(lockfilePath, 'utf8');
+
+    expect(lockfile).toContain('version: link:');
+    expect(workspaceFileCopies(lockfile)).toEqual([]);
+  });
+});
+
 describe('plugin manifests', () => {
-  it.each(pluginDirectories())('%s takes its id, version and operatorOnly from manifest.ts', async (dir) => {
+  it.each(manifestPluginDirectories())('%s takes its id, version and operatorOnly from manifest.ts', async (dir) => {
     const root = join(pluginsDir, dir);
     const pkgJson: unknown = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
     const pkg = manifestPackageJson.parse(pkgJson);
@@ -310,5 +421,29 @@ describe('plugin manifests', () => {
         importsManifest: true,
       });
     }
+  });
+
+  it('declares full data access in every plugin that names PLUGIN_PRISMA_CLIENT', () => {
+    const naming: string[] = [];
+    const undeclared: string[] = [];
+    for (const dir of pluginDirectories()) {
+      const root = join(pluginsDir, dir);
+      const backend = join(root, 'backend');
+      if (!existsSync(join(root, 'plugin.ts')) || !existsSync(backend)) continue;
+      const namesFullClient = readdirSync(backend, { recursive: true, encoding: 'utf8' })
+        .filter((file) => file.endsWith('.ts') && !file.includes('__test__'))
+        .some((file) => readFileSync(join(backend, file), 'utf8').includes('PLUGIN_PRISMA_CLIENT'));
+      if (!namesFullClient) continue;
+      naming.push(dir);
+      const manifest = defineArgument(parseSource(join(root, 'plugin.ts')), 'definePlugin');
+      const properties: readonly ts.ObjectLiteralElementLike[] = manifest?.properties ?? [];
+      const declared = properties.some(
+        (property) => ts.isPropertyAssignment(property) && propertyName(property.name) === 'dataAccess',
+      );
+      if (!declared) undeclared.push(dir);
+    }
+
+    expect(naming).not.toEqual([]);
+    expect(undeclared).toEqual([]);
   });
 });

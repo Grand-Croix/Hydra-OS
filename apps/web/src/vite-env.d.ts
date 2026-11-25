@@ -10,6 +10,13 @@ interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
 
+declare module 'virtual:brand' {
+  import type { BrandModule } from '@hydrahost/plugin-sdk';
+  const brand: BrandModule;
+  export default brand;
+  export const brandName: string;
+}
+
 declare module '*.css' {
   const content: string;
   export default content;

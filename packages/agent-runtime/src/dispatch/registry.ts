@@ -1,5 +1,5 @@
 import type { AgentOperationContext } from '@hydrahost/plugin-sdk';
-import type { CollectionResult, WorkProgress } from '@repo/bridge-agent-protocol';
+import type { CollectionResult, WorkProgress } from '@repo/zctrl-agent-protocol';
 import type { z } from 'zod';
 
 export type IntermediateMessage = WorkProgress | CollectionResult;

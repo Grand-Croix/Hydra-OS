@@ -10,7 +10,8 @@ import { loadTelegrafManagerConfig } from '../../config/telegraf-manager.config'
 import { DEFAULT_SCRAPE_TIMEOUT, type RenderConfig, type RenderGroup } from './telegraf-config-renderer.service';
 import type { TelegrafConfigWriterConfig } from './telegraf-config-writer.service';
 
-// the zone settings the bridge forwarded, with the addendum already validated and re-serialised (null if rejected)
+// the zone settings the zone controller forwarded, with the addendum already validated and re-serialised
+// (null if rejected)
 export interface AppliedZoneConfig {
   readonly config: ZoneTelegrafConfig;
   readonly addendum: string | null;
@@ -77,8 +78,8 @@ export function buildWriterConfig(env: NodeJS.ProcessEnv = process.env): Telegra
     outputPath: cfg.outputConfPath,
     fileGid: cfg.confGid,
     renderConfig: {
-      // /ping (ICMP) stays on the bridge (address resolution + ping); /device/sensors is the manager.
-      bridge_api_url: cfg.bridgeApiUrl,
+      // /ping (ICMP) stays on the zone controller (address resolution + ping); /device/sensors is the manager.
+      zctrl_api_url: cfg.zctrlApiUrl,
       sensors_base_url: env.TELEGRAF_SCRAPE_BASE_URL ?? `http://${cfg.host}:${cfg.port}`,
       timeout: env.TELEGRAF_HTTP_TIMEOUT ?? `${TELEGRAF_DEFAULT_SNMP_TIMEOUT_SECONDS}s`,
       scrape_timeout: env.TELEGRAF_SCRAPE_TIMEOUT ?? DEFAULT_SCRAPE_TIMEOUT,

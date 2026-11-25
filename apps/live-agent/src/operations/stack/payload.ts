@@ -1,4 +1,4 @@
-import { STACK_MAX_LOG_TAIL_CHARS, type OperationInput, type StepResult } from '@repo/bridge-agent-protocol';
+import { STACK_MAX_LOG_TAIL_CHARS, type OperationInput, type StepResult } from '@repo/zctrl-agent-protocol';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { HandlerContext } from '../../dispatch/registry';

@@ -66,12 +66,16 @@ describe('cable edit request body', () => {
     expect(toUpdateCableBody({ ...metadata, color: 'aabbcc' }).color).toBe('aabbcc');
   });
 
-  it('omits the fields that are left blank', () => {
-    expect(toUpdateCableBody(metadata)).toMatchObject({
-      label: undefined,
-      length: undefined,
-      lengthUnit: undefined,
-      description: undefined,
+  it('clears the fields that are left blank, but leaves a blank status unchanged', () => {
+    expect(toUpdateCableBody(metadata)).toEqual({
+      type: null,
+      status: undefined,
+      label: null,
+      color: null,
+      length: null,
+      lengthUnit: null,
+      description: null,
+      cableDetails: null,
     });
   });
 });

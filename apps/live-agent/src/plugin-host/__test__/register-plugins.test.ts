@@ -1,5 +1,5 @@
 import type { AgentPluginContext } from '@hydrahost/plugin-sdk';
-import type { CollectionResult, WorkProgress, WorkRequest, WorkResponse } from '@repo/bridge-agent-protocol';
+import type { CollectionResult, WorkProgress, WorkRequest, WorkResponse } from '@repo/zctrl-agent-protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 

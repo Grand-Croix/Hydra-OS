@@ -6,31 +6,73 @@ import { firstValueFrom } from 'rxjs';
 import { z, ZodError } from 'zod';
 
 import {
-  type NetbirdAccount,
-  NetbirdAccountListSchema,
   type NetbirdGroup,
   NetbirdGroupListSchema,
   NetbirdGroupSchema,
   type NetbirdNetwork,
   NetbirdNetworkListSchema,
   type NetbirdNetworkResource,
+  NetbirdNetworkResourceListSchema,
   NetbirdNetworkResourceSchema,
   NetbirdNetworkSchema,
+  type NetbirdPeer,
+  NetbirdPeerListSchema,
   type NetbirdPolicy,
   type NetbirdPolicyDetail,
+  NetbirdPolicyDetailSchema,
   NetbirdPolicyListSchema,
   NetbirdPolicySchema,
+  type NetbirdRouter,
+  NetbirdRouterListSchema,
   NetbirdRouterSchema,
   NetbirdSetupKeySchema,
   type NetbirdZoneAccessConfig,
 } from '../schemas';
+import { isPlanMode, NetbirdPlanModeException } from './netbird-mode';
 
 const NETBIRD_CONFIG_TOKEN = getPluginConfigToken('netbird-zone-access');
 
 const REQUEST_TIMEOUT_MS = 15_000;
-const MAX_RETRIES = 5;
+const MAX_ATTEMPTS = 5;
 const RETRY_BACKOFF_MS = 500;
+const RATE_LIMIT_BACKOFF_MS = 2_000;
+const MAX_BACKOFF_MS = 10_000;
+const MAX_RETRY_AFTER_MS = 60_000;
 const NON_IDEMPOTENT_METHODS = new Set(['POST', 'PATCH', 'PUT']);
+
+function backoff(baseMs: number, attempt: number): number {
+  return Math.min(baseMs * 2 ** (attempt - 1), MAX_BACKOFF_MS);
+}
+
+function retryAfterMs(header: unknown): number | undefined {
+  if (typeof header !== 'string' || header.trim() === '') return undefined;
+  const seconds = Number(header);
+  const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - Date.now();
+  return Number.isFinite(ms) ? Math.max(ms, 0) : undefined;
+}
+
+export interface NetbirdNetworkResourceSpec {
+  name: string;
+  description?: string;
+  address: string;
+  enabled: boolean;
+  groups: string[];
+}
+
+/** A NetBird error with a message body, kept as a 500 with the upstream status beside it. */
+export class UpstreamHttpException extends HttpException {
+  constructor(
+    message: string,
+    readonly upstreamStatus: number,
+  ) {
+    super(message, HttpStatus.INTERNAL_SERVER_ERROR);
+  }
+}
+
+function upstreamMessage(data: unknown): string | undefined {
+  if (data === null || typeof data !== 'object' || !('message' in data)) return undefined;
+  return typeof data.message === 'string' && data.message.length > 0 ? data.message : undefined;
+}
 
 export interface NetbirdPolicySpec {
   name: string;
@@ -46,6 +88,13 @@ export interface NetbirdPolicySpec {
     destinations: string[];
   }>;
 }
+
+const routerBody = (peerGroupId: string) => ({
+  peer_groups: [peerGroupId],
+  metric: 9999,
+  masquerade: true,
+  enabled: true,
+});
 
 @Injectable()
 export class NetbirdApiClient {
@@ -69,6 +118,10 @@ export class NetbirdApiClient {
     },
   ): Promise<z.infer<T>> {
     const { method, url, schema, params, data, headers } = cfg;
+    const verb = (method ?? 'GET').toUpperCase();
+    if (verb !== 'GET' && isPlanMode(this.config)) {
+      throw new NetbirdPlanModeException(`NetBird ${verb} ${url ?? ''}`);
+    }
 
     const requestConfig: AxiosRequestConfig = {
       headers: { ...this.baseHeaders, ...headers },
@@ -81,22 +134,28 @@ export class NetbirdApiClient {
     };
 
     let lastError: unknown;
-    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+    for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       try {
         const response = await firstValueFrom(this.httpService.request(requestConfig));
         return schema.parse(response.data);
       } catch (error) {
         lastError = error;
-        if (attempt < MAX_RETRIES && this.isRetryable(error, method)) {
-          const delay = RETRY_BACKOFF_MS * Math.pow(2, attempt - 1);
-          await new Promise((resolve) => setTimeout(resolve, delay));
-          continue;
-        }
-        break;
+        const delay = attempt < MAX_ATTEMPTS ? this.retryDelay(error, method, attempt) : undefined;
+        if (delay === undefined) break;
+        await new Promise((resolve) => setTimeout(resolve, delay));
       }
     }
 
     return this.throwHttpException(lastError);
+  }
+
+  private retryDelay(error: unknown, method: AxiosRequestConfig['method'], attempt: number): number | undefined {
+    if (error instanceof AxiosError && error.response?.status === 429) {
+      const retryAfter = retryAfterMs(error.response.headers['retry-after']);
+      if (retryAfter === undefined) return backoff(RATE_LIMIT_BACKOFF_MS, attempt);
+      return retryAfter <= MAX_RETRY_AFTER_MS ? retryAfter : undefined;
+    }
+    return this.isRetryable(error, method) ? backoff(RETRY_BACKOFF_MS, attempt) : undefined;
   }
 
   private isRetryable(error: unknown, method: AxiosRequestConfig['method']): boolean {
@@ -117,12 +176,18 @@ export class NetbirdApiClient {
       );
     }
     if (error instanceof AxiosError) {
+      const status = error.response?.status;
+      const data = error.response?.data;
       // NetBird returns 404 for a missing resource, but 400 with a "not found" body for a missing group.
-      if (error.response?.status === 404 || this.bodyIndicatesNotFound(error.response?.data)) {
+      if (status === 404 || this.bodyIndicatesNotFound(data)) {
         throw new NotFoundException('NetBird resource not found');
       }
+      const message = upstreamMessage(data);
+      if (status !== undefined && message !== undefined) {
+        throw new UpstreamHttpException(`NetBird request failed (${status}): ${message}`, status);
+      }
       throw new HttpException(
-        `NetBird request failed: ${error.response?.status ?? 'no-response'} ${error.message}`,
+        `NetBird request failed: ${status ?? 'no-response'} ${error.message}`,
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
     }
@@ -136,12 +201,16 @@ export class NetbirdApiClient {
     return /not found|does not exist|no such/i.test(message);
   }
 
-  listAccounts(): Promise<NetbirdAccount[]> {
-    return this.request({ method: 'GET', url: '/api/accounts', schema: NetbirdAccountListSchema });
-  }
-
   listGroups(): Promise<NetbirdGroup[]> {
     return this.request({ method: 'GET', url: '/api/groups', schema: NetbirdGroupListSchema });
+  }
+
+  listPeers(): Promise<NetbirdPeer[]> {
+    return this.request({ method: 'GET', url: '/api/peers', schema: NetbirdPeerListSchema });
+  }
+
+  getGroup(id: string): Promise<NetbirdGroup> {
+    return this.request({ method: 'GET', url: `/api/groups/${id}`, schema: NetbirdGroupSchema });
   }
 
   createGroup(name: string): Promise<NetbirdGroup> {
@@ -181,9 +250,27 @@ export class NetbirdApiClient {
     return this.request({
       method: 'POST',
       url: `/api/networks/${networkId}/routers`,
-      data: { peer_groups: [peerGroupId], metric: 9999, masquerade: true, enabled: true },
+      data: routerBody(peerGroupId),
       schema: NetbirdRouterSchema,
     });
+  }
+
+  updateRouter(networkId: string, id: string, peerGroupId: string) {
+    return this.request({
+      method: 'PUT',
+      url: `/api/networks/${networkId}/routers/${id}`,
+      data: routerBody(peerGroupId),
+      schema: NetbirdRouterSchema,
+    });
+  }
+
+  async listRouters(networkId: string): Promise<NetbirdRouter[]> {
+    const routers = await this.request({
+      method: 'GET',
+      url: `/api/networks/${networkId}/routers`,
+      schema: NetbirdRouterListSchema,
+    });
+    return routers ?? [];
   }
 
   async deleteRouter(networkId: string, id: string): Promise<void> {
@@ -199,19 +286,20 @@ export class NetbirdApiClient {
     });
   }
 
-  listNetworkResources(networkId: string): Promise<NetbirdNetworkResource[]> {
-    return this.request({
+  async listNetworkResources(networkId: string): Promise<NetbirdNetworkResource[]> {
+    const resources = await this.request({
       method: 'GET',
       url: `/api/networks/${networkId}/resources`,
-      schema: z.array(NetbirdNetworkResourceSchema),
+      schema: NetbirdNetworkResourceListSchema,
     });
+    return resources ?? [];
   }
 
-  updateNetworkResource(networkId: string, id: string, name: string, address: string, groups: string[]) {
+  updateNetworkResource(networkId: string, id: string, spec: NetbirdNetworkResourceSpec) {
     return this.request({
       method: 'PUT',
       url: `/api/networks/${networkId}/resources/${id}`,
-      data: { name, address, enabled: true, groups },
+      data: spec,
       schema: NetbirdNetworkResourceSchema,
     });
   }
@@ -228,6 +316,10 @@ export class NetbirdApiClient {
     return this.request({ method: 'GET', url: '/api/policies', schema: NetbirdPolicyListSchema });
   }
 
+  getPolicy(id: string): Promise<NetbirdPolicyDetail> {
+    return this.request({ method: 'GET', url: `/api/policies/${id}`, schema: NetbirdPolicyDetailSchema });
+  }
+
   updatePolicy(id: string, spec: NetbirdPolicySpec): Promise<NetbirdPolicy> {
     return this.request({ method: 'PUT', url: `/api/policies/${id}`, data: spec, schema: NetbirdPolicySchema });
   }
@@ -240,18 +332,20 @@ export class NetbirdApiClient {
     name: string;
     expiresSeconds: number;
     autoGroups: string[];
+    usageLimit?: number;
     ephemeral?: boolean;
     allowExtraDnsLabels?: boolean;
   }) {
+    const usageLimit = input.usageLimit ?? 1;
     return this.request({
       method: 'POST',
       url: '/api/setup-keys',
       data: {
         name: input.name,
-        type: 'one-off',
+        type: usageLimit === 1 ? 'one-off' : 'reusable',
         expires_in: input.expiresSeconds,
         auto_groups: input.autoGroups,
-        usage_limit: 1,
+        usage_limit: usageLimit,
         ...(input.ephemeral !== undefined && { ephemeral: input.ephemeral }),
         ...(input.allowExtraDnsLabels !== undefined && { allow_extra_dns_labels: input.allowExtraDnsLabels }),
       },

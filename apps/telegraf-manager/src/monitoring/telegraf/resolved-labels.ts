@@ -26,4 +26,8 @@ export const CORRECTED_LABELS: Readonly<Record<string, Readonly<Record<string, s
   drive_model_info: { source: 'redfish' },
   drive_serial_info: { source: 'redfish' },
   drive_size_bytes: { source: 'redfish' },
+  // Not in the generated catalog: per-breaker power, which BayTech is the first profile to read.
+  pdu_branch_power_factor_percent: { component: 'pdu', metric_type: 'power_factor' },
+  pdu_branch_power_va: { component: 'pdu', metric_type: 'power', power_type: 'apparent' },
+  pdu_branch_power_watts: { component: 'pdu', metric_type: 'power', power_type: 'real' },
 };

@@ -1,14 +1,28 @@
-import { ExecutionContext, HttpException, HttpStatus, UnauthorizedException } from '@nestjs/common';
+import { IS_PUBLIC_KEY, organizationSsoProviderId, type RouteAudience } from '@hydrahost/plugin-sdk';
+import {
+  ExecutionContext,
+  ForbiddenException,
+  HttpException,
+  HttpStatus,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { type PermissionDefinition, RbacResolverService } from '@repo/auth/rbac';
 import { OrganizationMembershipRole } from '@repo/database';
 import { randomUUID } from 'crypto';
 import { describe, expect, it, vi } from 'vitest';
+import { ssoStaffRuleFor } from '../../common/authz/__test__/staff-rule-test-helpers';
+import { OperatorAudienceService } from '../../common/authz/operator-audience';
+import { DesignationOperatorPolicy } from '../../common/authz/operator-policy';
+import { NoStaffPolicy, type StaffCandidate, type StaffPolicy } from '../../common/authz/staff-policy';
+import { ContextService } from '../../common/context/context.service';
 import { IS_SESSION_ONLY_KEY } from '../decorators/session-only.decorator';
 import { AuthType } from '../identity-context';
 import { UnifiedIdentityGuard } from '../unified-identity.guard';
 import { makeContextWithRequest } from './guard-test-helpers';
 
 const ORG_ID = randomUUID();
+const STAFF_ORG_ID = randomUUID();
 const USER_ID = randomUUID();
 const API_KEY_ID = randomUUID();
 
@@ -59,6 +73,7 @@ function makeMember() {
       logo: null,
       metadata: null,
       deletedAt: null,
+      isInstanceOperator: false,
       createdAt: now,
       updatedAt: now,
       members: [],
@@ -66,11 +81,34 @@ function makeMember() {
   };
 }
 
-function makeSession(overrides: { activeOrganizationId?: string | null; userId?: string } = {}) {
+function makeStaffMember() {
+  const member = makeMember();
   return {
-    session: { activeOrganizationId: 'activeOrganizationId' in overrides ? overrides.activeOrganizationId : ORG_ID },
+    ...member,
+    organizationId: STAFF_ORG_ID,
+    assignedRoleId: 'role-staff',
+    organization: { ...member.organization, id: STAFF_ORG_ID },
+  };
+}
+
+const SESSION_CREATED_AT = new Date('2026-11-01T00:00:00Z');
+
+function makeSession(
+  overrides: { activeOrganizationId?: string | null; userId?: string; ssoProviderId?: string; staffHost?: boolean } = {},
+) {
+  return {
+    session: {
+      activeOrganizationId: 'activeOrganizationId' in overrides ? overrides.activeOrganizationId : ORG_ID,
+      createdAt: SESSION_CREATED_AT,
+      ...(overrides.ssoProviderId === undefined ? {} : { ssoProviderId: overrides.ssoProviderId }),
+      ...(overrides.staffHost === undefined ? {} : { staffHost: overrides.staffHost }),
+    },
     user: { id: overrides.userId ?? USER_ID, name: 'Test User', email: 'test@example.com' },
   };
+}
+
+function makeOperatorAudience(staffPolicy: StaffPolicy = new NoStaffPolicy()) {
+  return new OperatorAudienceService(new DesignationOperatorPolicy(), staffPolicy);
 }
 
 function makeExecutionContext(headers: Record<string, string> = { 'x-api-key': 'test_key_value' }): ExecutionContext {
@@ -87,6 +125,11 @@ function makeGuard(
     apiKeyOrgColumn?: string | null;
     apiKeyStoredPermissions?: unknown;
     memberPermissions?: string[];
+    staffPolicy?: StaffPolicy;
+    publicMark?: boolean;
+    routeAudience?: RouteAudience;
+    onStaffHost?: boolean;
+    membersByOrganization?: Record<string, ReturnType<typeof makeMember> | null>;
   } = {},
 ) {
   const authClient = {
@@ -96,8 +139,13 @@ function makeGuard(
     },
   };
 
+  const { membersByOrganization } = opts;
   const repo = {
-    findOrganizationMember: vi.fn().mockResolvedValue(memberResult),
+    findOrganizationMember:
+      membersByOrganization === undefined
+        ? vi.fn().mockResolvedValue(memberResult)
+        : vi.fn(async (_userId: string, organizationId: string) => membersByOrganization[organizationId] ?? null),
+    findStrictSsoGate: vi.fn().mockResolvedValue(null),
   };
 
   const apiKeyOrgColumn = 'apiKeyOrgColumn' in opts ? opts.apiKeyOrgColumn : ORG_ID;
@@ -114,11 +162,14 @@ function makeGuard(
   };
 
   const reflector = {
-    getAllAndOverride: vi.fn((key: unknown) => Boolean(opts.sessionOnly) && key === IS_SESSION_ONLY_KEY),
+    getAllAndOverride: vi.fn(
+      (key: unknown) =>
+        (Boolean(opts.sessionOnly) && key === IS_SESSION_ONLY_KEY) || (Boolean(opts.publicMark) && key === IS_PUBLIC_KEY),
+    ),
   } as unknown as Reflector;
 
   const identitySetter = vi.fn();
-  const contextService = {};
+  const contextService = { onStaffHost: opts.onStaffHost ?? false };
   Object.defineProperty(contextService, 'identity', {
     set: identitySetter,
     get: vi.fn(),
@@ -144,12 +195,35 @@ function makeGuard(
     reflector,
     contextService as any,
     rbacResolver as any,
+    makeOperatorAudience(opts.staffPolicy),
     { get: vi.fn() } as any,
     logger as any,
+    { audienceOf: () => opts.routeAudience },
   );
 
-  return { guard, authClient, repo, prisma, logger, identitySetter };
+  return { guard, authClient, repo, prisma, logger, identitySetter, rbacResolver };
 }
+
+describe('UnifiedIdentityGuard — plugin route table', () => {
+  it('lets a route through with no session when the route table says public', async () => {
+    const { guard, authClient } = makeGuard(null, makeMember(), { routeAudience: 'public' });
+
+    await expect(guard.canActivate(makeExecutionContext({}))).resolves.toBe(true);
+    expect(authClient.api.getSession).not.toHaveBeenCalled();
+  });
+
+  it('asks for an identity when the route table says tenant, also with the public mark', async () => {
+    const { guard } = makeGuard(null, makeMember(), { publicMark: true, routeAudience: 'tenant' });
+
+    await expect(guard.canActivate(makeExecutionContext({}))).rejects.toThrow(UnauthorizedException);
+  });
+
+  it('keeps the public mark for a handler that the route table does not know', async () => {
+    const { guard } = makeGuard(null, makeMember(), { publicMark: true });
+
+    await expect(guard.canActivate(makeExecutionContext({}))).resolves.toBe(true);
+  });
+});
 
 describe('UnifiedIdentityGuard — API key path', () => {
   it('allows access when the api-key row has a server-assigned organizationId', async () => {
@@ -252,6 +326,18 @@ describe('UnifiedIdentityGuard — API key path', () => {
     await expect(guard.canActivate(makeExecutionContext())).rejects.toThrow(UnauthorizedException);
   });
 
+  it('rejects with 403 a key whose owner is a disabled service user', async () => {
+    const key = makeApiKey();
+    const member = makeMember();
+    const disabled = { ...member, user: { ...member.user, kind: 'Service', banned: true } };
+    const { guard, identitySetter } = makeGuard(makeVerifyApiKeyResult(key), disabled, {
+      memberPermissions: ['device:read'],
+    });
+
+    await expect(guard.canActivate(makeExecutionContext())).rejects.toMatchObject({ status: HttpStatus.FORBIDDEN });
+    expect(identitySetter).not.toHaveBeenCalled();
+  });
+
   it('rejects when API key owner belongs to a deleted organization', async () => {
     const key = makeApiKey();
     const member = makeMember();
@@ -273,6 +359,7 @@ describe('UnifiedIdentityGuard — API key path', () => {
       reflector,
       {} as any,
       {} as any,
+      makeOperatorAudience(),
       { get: vi.fn() } as any,
       { error: vi.fn(), warn: vi.fn() } as any,
     );
@@ -353,18 +440,20 @@ describe('UnifiedIdentityGuard — session path', () => {
 
   it('rejects with 401 when the session has no activeOrganizationId', async () => {
     const session = makeSession({ activeOrganizationId: null });
-    const { guard, repo } = makeGuard(null, makeMember(), { session });
+    const { guard, repo, logger } = makeGuard(null, makeMember(), { session });
 
     await expect(guard.canActivate(makeExecutionContext(SESSION_HEADERS))).rejects.toThrow(UnauthorizedException);
     expect(repo.findOrganizationMember).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith('Session is missing an active organization ID');
   });
 
   it('rejects with 401 when the session user id is missing', async () => {
     const session = makeSession({ userId: '' });
-    const { guard, repo } = makeGuard(null, makeMember(), { session });
+    const { guard, repo, logger } = makeGuard(null, makeMember(), { session });
 
     await expect(guard.canActivate(makeExecutionContext(SESSION_HEADERS))).rejects.toThrow(UnauthorizedException);
     expect(repo.findOrganizationMember).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith('Session is missing a user ID');
   });
 
   it('rejects with 401 when no matching organization member is found', async () => {
@@ -390,6 +479,459 @@ describe('UnifiedIdentityGuard — session path', () => {
   });
 });
 
+describe('UnifiedIdentityGuard — operator audience', () => {
+  function makeOperatorMember() {
+    const member = makeMember();
+    member.organization.isInstanceOperator = true;
+    return member;
+  }
+
+  it('resolves a tenant session without the operator audience', async () => {
+    const { guard, rbacResolver } = makeGuard(null, makeMember(), { session: makeSession() });
+
+    await guard.canActivate(makeExecutionContext(SESSION_HEADERS));
+
+    expect(rbacResolver.resolveEffectivePermissions).toHaveBeenCalledWith('role-member', { operatorAudience: false });
+  });
+
+  it('resolves an instance operator session with the operator audience', async () => {
+    const { guard, rbacResolver } = makeGuard(null, makeOperatorMember(), { session: makeSession() });
+
+    await guard.canActivate(makeExecutionContext(SESSION_HEADERS));
+
+    expect(rbacResolver.resolveEffectivePermissions).toHaveBeenCalledWith('role-member', { operatorAudience: true });
+  });
+
+  it('resolves a tenant API key without the operator audience', async () => {
+    const { guard, rbacResolver } = makeGuard(makeVerifyApiKeyResult(makeApiKey()), makeMember());
+
+    await guard.canActivate(makeExecutionContext());
+
+    expect(rbacResolver.resolveEffectivePermissions).toHaveBeenCalledWith('role-member', { operatorAudience: false });
+  });
+
+  it('resolves an instance operator API key with the operator audience', async () => {
+    const { guard, rbacResolver } = makeGuard(makeVerifyApiKeyResult(makeApiKey()), makeOperatorMember());
+
+    await guard.canActivate(makeExecutionContext());
+
+    expect(rbacResolver.resolveEffectivePermissions).toHaveBeenCalledWith('role-member', { operatorAudience: true });
+  });
+
+  it('hands the staff policy the user, organization and session start of a session', async () => {
+    const isStaff = vi.fn().mockReturnValue(true);
+    const { guard, rbacResolver } = makeGuard(null, makeMember(), {
+      session: makeSession(),
+      staffPolicy: { staffOrganizationId: () => null, isStaff },
+    });
+
+    await guard.canActivate(makeExecutionContext(SESSION_HEADERS));
+
+    expect(isStaff).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: USER_ID,
+        memberOrganizationIds: [ORG_ID],
+        authType: 'session',
+        sessionProviderId: null,
+        sessionCreatedAt: SESSION_CREATED_AT,
+        onStaffHost: false,
+      }),
+    );
+    expect(rbacResolver.resolveEffectivePermissions).toHaveBeenCalledWith('role-member', { operatorAudience: true });
+  });
+
+  it('hands the staff policy the SSO provider of a stamped session', async () => {
+    const isStaff = vi.fn().mockReturnValue(false);
+    const { guard } = makeGuard(null, makeMember(), {
+      session: makeSession({ ssoProviderId: 'org-staff' }),
+      staffPolicy: { staffOrganizationId: () => null, isStaff },
+    });
+
+    await guard.canActivate(makeExecutionContext(SESSION_HEADERS));
+
+    expect(isStaff).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionProviderId: 'org-staff', sessionCreatedAt: SESSION_CREATED_AT }),
+    );
+  });
+
+  it('hands the staff policy an API key with no session', async () => {
+    const isStaff = vi.fn().mockReturnValue(false);
+    const { guard } = makeGuard(makeVerifyApiKeyResult(makeApiKey()), makeMember(), {
+      staffPolicy: { staffOrganizationId: () => null, isStaff },
+    });
+
+    await guard.canActivate(makeExecutionContext());
+
+    expect(isStaff).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: USER_ID,
+        memberOrganizationIds: [ORG_ID],
+        authType: 'api-key',
+        sessionProviderId: null,
+        sessionCreatedAt: null,
+        onStaffHost: false,
+      }),
+    );
+  });
+
+  it('hands the staff policy the hostname fact of the request context', async () => {
+    const isStaff = vi.fn().mockReturnValue(false);
+    const staffPolicy = { staffOrganizationId: () => null, isStaff };
+    const session = makeSession({ staffHost: true });
+    const onSession = makeGuard(null, makeMember(), { session, staffPolicy, onStaffHost: true });
+    const onApiKey = makeGuard(makeVerifyApiKeyResult(makeApiKey()), makeMember(), { staffPolicy, onStaffHost: true });
+
+    await onSession.guard.canActivate(makeExecutionContext(SESSION_HEADERS));
+    await onApiKey.guard.canActivate(makeExecutionContext());
+
+    expect(isStaff).toHaveBeenCalledTimes(2);
+    expect(isStaff).toHaveBeenNthCalledWith(1, expect.objectContaining({ authType: 'session', onStaffHost: true }));
+    expect(isStaff).toHaveBeenNthCalledWith(2, expect.objectContaining({ authType: 'api-key', onStaffHost: true }));
+  });
+});
+
+describe('UnifiedIdentityGuard — operator-scope key of an owner-capable role', () => {
+  const SCOPE_CATALOG: PermissionDefinition[] = [
+    { resource: 'device', action: 'read', description: '', audit: 'read-only' },
+    { resource: 'member', action: 'read', description: '', audit: 'read-only' },
+    { resource: 'scope-probe', action: 'read', description: '', audit: 'read-only', scope: 'operator' },
+  ];
+  const ROLE_ROWS: Record<string, string[]> = {
+    'role-owner': ['device:read', 'member:read'],
+    'role-reader': ['device:read'],
+  };
+  const staffRule = ssoStaffRuleFor(STAFF_ORG_ID);
+
+  function memberOf(organizationId: string, assignedRoleId: string, isInstanceOperator = false) {
+    const member = makeMember();
+    return {
+      ...member,
+      organizationId,
+      assignedRoleId,
+      organization: { ...member.organization, id: organizationId, isInstanceOperator },
+    };
+  }
+
+  async function requireProbeAfterGuard(opts: {
+    member: ReturnType<typeof memberOf>;
+    staffPolicy?: StaffPolicy;
+    onStaffHost?: boolean;
+    session?: ReturnType<typeof makeSession>;
+    apiKey?: boolean;
+  }) {
+    const staffPolicy = opts.staffPolicy ?? new NoStaffPolicy();
+    const contextService = new ContextService(new DesignationOperatorPolicy(), staffPolicy);
+    const rolePrisma = {
+      rolePermission: {
+        findMany: vi.fn(async ({ where }: { where: { roleId: string } }) =>
+          (ROLE_ROWS[where.roleId] ?? []).map((key) => {
+            const [resource, action] = key.split(':');
+            return { permission: { resource, action } };
+          }),
+        ),
+      },
+    };
+    const guard = new UnifiedIdentityGuard(
+      {
+        api: {
+          getSession: vi.fn().mockResolvedValue(opts.session ?? null),
+          verifyApiKey: vi.fn().mockResolvedValue(makeVerifyApiKeyResult(makeApiKey())),
+        },
+      } as any,
+      { findOrganizationMember: vi.fn().mockResolvedValue(opts.member), findStrictSsoGate: vi.fn().mockResolvedValue(null) } as any,
+      {
+        apiKey: {
+          findUnique: vi.fn().mockResolvedValue({ organizationId: opts.member.organizationId, permissions: null }),
+        },
+      } as any,
+      { getAllAndOverride: vi.fn().mockReturnValue(false) } as unknown as Reflector,
+      contextService,
+      new RbacResolverService(rolePrisma as never, { permissions: SCOPE_CATALOG, systemRoles: [] }),
+      new OperatorAudienceService(new DesignationOperatorPolicy(), staffPolicy),
+      { get: vi.fn() } as any,
+      { log: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn(), verbose: vi.fn() } as any,
+    );
+    const headers = opts.apiKey ? { 'x-api-key': 'test_key_value' } : SESSION_HEADERS;
+
+    const attempt = (resource: string, action: string): 'passed' | 'refused' => {
+      try {
+        contextService.requirePermission(resource, action);
+        return 'passed';
+      } catch (error) {
+        if (error instanceof ForbiddenException) return 'refused';
+        throw error;
+      }
+    };
+
+    return new Promise<{ probe: 'passed' | 'refused'; tenantKey: 'passed' | 'refused' }>((resolve, reject) => {
+      contextService.run({ requestId: 'req-1', onStaffHost: opts.onStaffHost ?? false }, () => {
+        guard
+          .canActivate(makeExecutionContext(headers))
+          .then(() => resolve({ probe: attempt('scope-probe', 'read'), tenantKey: attempt('device', 'read') }), reject);
+      });
+    });
+  }
+
+  const PASSED = { probe: 'passed', tenantKey: 'passed' };
+  const TENANT_KEY_ONLY = { probe: 'refused', tenantKey: 'passed' };
+
+  it('passes requirePermission for an owner-capable session of the instance operator organization', async () => {
+    const outcome = await requireProbeAfterGuard({
+      member: memberOf(ORG_ID, 'role-owner', true),
+      session: makeSession(),
+    });
+
+    expect(outcome).toEqual(PASSED);
+  });
+
+  it('refuses requirePermission for an owner-capable session of a tenant organization', async () => {
+    const outcome = await requireProbeAfterGuard({
+      member: memberOf(ORG_ID, 'role-owner'),
+      session: makeSession(),
+    });
+
+    expect(outcome).toEqual(TENANT_KEY_ONLY);
+  });
+
+  it('refuses requirePermission for an instance operator session whose role is not owner-capable', async () => {
+    const outcome = await requireProbeAfterGuard({
+      member: memberOf(ORG_ID, 'role-reader', true),
+      session: makeSession(),
+    });
+
+    expect(outcome).toEqual(TENANT_KEY_ONLY);
+  });
+
+  it('passes for an owner-capable staff session on the staff hostname and refuses the same session facts elsewhere', async () => {
+    const staffSession = (staffHost: boolean) =>
+      makeSession({
+        activeOrganizationId: STAFF_ORG_ID,
+        ssoProviderId: organizationSsoProviderId(STAFF_ORG_ID),
+        ...(staffHost ? { staffHost } : {}),
+      });
+    const member = memberOf(STAFF_ORG_ID, 'role-owner');
+
+    const onStaffHost = await requireProbeAfterGuard({
+      member,
+      staffPolicy: staffRule,
+      onStaffHost: true,
+      session: staffSession(true),
+    });
+    const onCustomerHost = await requireProbeAfterGuard({ member, staffPolicy: staffRule, session: staffSession(false) });
+
+    expect(onStaffHost).toEqual(PASSED);
+    expect(onCustomerHost).toEqual(TENANT_KEY_ONLY);
+  });
+
+  it('refuses a session on the staff hostname that another SSO provider created', async () => {
+    const outcome = await requireProbeAfterGuard({
+      member: memberOf(STAFF_ORG_ID, 'role-owner'),
+      staffPolicy: staffRule,
+      onStaffHost: true,
+      session: makeSession({
+        activeOrganizationId: STAFF_ORG_ID,
+        ssoProviderId: organizationSsoProviderId(ORG_ID),
+        staffHost: true,
+      }),
+    });
+
+    expect(outcome).toEqual(TENANT_KEY_ONLY);
+  });
+
+  it('refuses an API key of an owner-capable member of the staff organization, also on the staff hostname', async () => {
+    const outcome = await requireProbeAfterGuard({
+      member: memberOf(STAFF_ORG_ID, 'role-owner'),
+      staffPolicy: staffRule,
+      onStaffHost: true,
+      apiKey: true,
+    });
+
+    expect(outcome).toEqual(TENANT_KEY_ONLY);
+  });
+
+  it('passes for an API key with an inherited scope of an owner-capable member of the instance operator organization', async () => {
+    const outcome = await requireProbeAfterGuard({
+      member: memberOf(ORG_ID, 'role-owner', true),
+      apiKey: true,
+    });
+
+    expect(outcome).toEqual(PASSED);
+  });
+});
+
+describe('UnifiedIdentityGuard — staff organization on the staff hostname', () => {
+  function staffPolicyFor(isStaff = vi.fn((_candidate: StaffCandidate) => false)) {
+    return { staffOrganizationId: () => STAFF_ORG_ID, isStaff };
+  }
+
+  const bothMemberships = () => ({ [ORG_ID]: makeMember(), [STAFF_ORG_ID]: makeStaffMember() });
+
+  it('uses the staff membership for a staff member whose active organization is another one', async () => {
+    const isStaff = vi.fn((_candidate: StaffCandidate) => false);
+    const { guard, identitySetter, repo, rbacResolver } = makeGuard(null, null, {
+      session: makeSession({ staffHost: true }),
+      membersByOrganization: bothMemberships(),
+      onStaffHost: true,
+      staffPolicy: staffPolicyFor(isStaff),
+    });
+
+    await expect(guard.canActivate(makeExecutionContext(SESSION_HEADERS))).resolves.toBe(true);
+
+    expect(identitySetter).toHaveBeenCalledWith(
+      expect.objectContaining({ organizationId: STAFF_ORG_ID, assignedRoleId: 'role-staff' }),
+    );
+    expect(rbacResolver.resolveEffectivePermissions).toHaveBeenCalledWith('role-staff', expect.anything());
+    expect(isStaff).toHaveBeenCalledWith(expect.objectContaining({ memberOrganizationIds: [STAFF_ORG_ID] }));
+    expect(repo.findOrganizationMember.mock.calls).toEqual([[USER_ID, STAFF_ORG_ID]]);
+  });
+
+  it('keeps the active organization for a user outside the staff organization', async () => {
+    const { guard, identitySetter, repo } = makeGuard(null, null, {
+      session: makeSession({ staffHost: true }),
+      membersByOrganization: { [ORG_ID]: makeMember() },
+      onStaffHost: true,
+      staffPolicy: staffPolicyFor(),
+    });
+
+    await guard.canActivate(makeExecutionContext(SESSION_HEADERS));
+
+    expect(identitySetter).toHaveBeenCalledWith(expect.objectContaining({ organizationId: ORG_ID }));
+    expect(repo.findOrganizationMember.mock.calls).toEqual([
+      [USER_ID, STAFF_ORG_ID],
+      [USER_ID, ORG_ID],
+    ]);
+  });
+
+  it('keeps the active organization off the staff hostname', async () => {
+    const { guard, identitySetter, repo } = makeGuard(null, null, {
+      session: makeSession(),
+      membersByOrganization: bothMemberships(),
+      onStaffHost: false,
+      staffPolicy: staffPolicyFor(),
+    });
+
+    await guard.canActivate(makeExecutionContext(SESSION_HEADERS));
+
+    expect(identitySetter).toHaveBeenCalledWith(expect.objectContaining({ organizationId: ORG_ID }));
+    expect(repo.findOrganizationMember.mock.calls).toEqual([[USER_ID, ORG_ID]]);
+  });
+
+  it('makes no staff lookup when the policy names no staff organization', async () => {
+    const { guard, repo } = makeGuard(null, null, {
+      session: makeSession({ staffHost: true }),
+      membersByOrganization: bothMemberships(),
+      onStaffHost: true,
+      staffPolicy: new NoStaffPolicy(),
+    });
+
+    await guard.canActivate(makeExecutionContext(SESSION_HEADERS));
+
+    expect(repo.findOrganizationMember.mock.calls).toEqual([[USER_ID, ORG_ID]]);
+  });
+
+  it('reads the membership once when the active organization is the staff organization', async () => {
+    const session = makeSession({ staffHost: true, activeOrganizationId: STAFF_ORG_ID });
+    const options = { session, onStaffHost: true, staffPolicy: staffPolicyFor() };
+    const asMember = makeGuard(null, null, { ...options, membersByOrganization: bothMemberships() });
+    const asStranger = makeGuard(null, null, { ...options, membersByOrganization: { [ORG_ID]: makeMember() } });
+
+    await asMember.guard.canActivate(makeExecutionContext(SESSION_HEADERS));
+    await expect(asStranger.guard.canActivate(makeExecutionContext(SESSION_HEADERS))).rejects.toThrow(
+      UnauthorizedException,
+    );
+
+    expect(asMember.identitySetter).toHaveBeenCalledWith(expect.objectContaining({ organizationId: STAFF_ORG_ID }));
+    expect(asMember.repo.findOrganizationMember.mock.calls).toEqual([[USER_ID, STAFF_ORG_ID]]);
+    expect(asStranger.repo.findOrganizationMember.mock.calls).toEqual([[USER_ID, STAFF_ORG_ID]]);
+  });
+
+  it('accepts a staff member whose session has no active organization', async () => {
+    const { guard, identitySetter } = makeGuard(null, null, {
+      session: makeSession({ staffHost: true, activeOrganizationId: null }),
+      membersByOrganization: { [STAFF_ORG_ID]: makeStaffMember() },
+      onStaffHost: true,
+      staffPolicy: staffPolicyFor(),
+    });
+
+    await expect(guard.canActivate(makeExecutionContext(SESSION_HEADERS))).resolves.toBe(true);
+
+    expect(identitySetter).toHaveBeenCalledWith(expect.objectContaining({ organizationId: STAFF_ORG_ID }));
+  });
+
+  it('rejects with 401 a session with no active organization for a user outside the staff organization', async () => {
+    const { guard, repo } = makeGuard(null, null, {
+      session: makeSession({ staffHost: true, activeOrganizationId: null }),
+      membersByOrganization: {},
+      onStaffHost: true,
+      staffPolicy: staffPolicyFor(),
+    });
+
+    await expect(guard.canActivate(makeExecutionContext(SESSION_HEADERS))).rejects.toThrow(UnauthorizedException);
+    expect(repo.findOrganizationMember).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses the member of a deleted staff organization', async () => {
+    const staffMember = makeStaffMember();
+    staffMember.organization.deletedAt = new Date();
+    const { guard } = makeGuard(null, null, {
+      session: makeSession({ staffHost: true }),
+      membersByOrganization: { [ORG_ID]: makeMember(), [STAFF_ORG_ID]: staffMember },
+      onStaffHost: true,
+      staffPolicy: staffPolicyFor(),
+    });
+
+    await expect(guard.canActivate(makeExecutionContext(SESSION_HEADERS))).rejects.toThrow(HttpException);
+  });
+
+  it('does not use the staff organization for an API key', async () => {
+    const { guard, identitySetter, repo } = makeGuard(makeVerifyApiKeyResult(makeApiKey()), null, {
+      membersByOrganization: bothMemberships(),
+      onStaffHost: true,
+      staffPolicy: staffPolicyFor(),
+    });
+
+    await guard.canActivate(makeExecutionContext());
+
+    expect(identitySetter).toHaveBeenCalledWith(
+      expect.objectContaining({ authType: AuthType.ApiKey, organizationId: ORG_ID }),
+    );
+    expect(repo.findOrganizationMember.mock.calls).toEqual([[USER_ID, ORG_ID]]);
+  });
+
+  describe('with a policy that passes each member of the staff organization', () => {
+    const memberRule = () =>
+      staffPolicyFor(vi.fn((candidate: StaffCandidate) => candidate.memberOrganizationIds.includes(STAFF_ORG_ID)));
+
+    it('resolves the role of the staff organization with the operator audience for a staff member', async () => {
+      const { guard, rbacResolver } = makeGuard(null, null, {
+        session: makeSession({ staffHost: true }),
+        membersByOrganization: bothMemberships(),
+        onStaffHost: true,
+        staffPolicy: memberRule(),
+      });
+
+      await guard.canActivate(makeExecutionContext(SESSION_HEADERS));
+
+      expect(rbacResolver.resolveEffectivePermissions.mock.calls).toEqual([['role-staff', { operatorAudience: true }]]);
+    });
+
+    it('gives no operator audience to the role of a customer organization', async () => {
+      const { guard, rbacResolver } = makeGuard(null, null, {
+        session: makeSession({ staffHost: true }),
+        membersByOrganization: { [ORG_ID]: makeMember() },
+        onStaffHost: true,
+        staffPolicy: memberRule(),
+      });
+
+      await guard.canActivate(makeExecutionContext(SESSION_HEADERS));
+
+      expect(rbacResolver.resolveEffectivePermissions.mock.calls).toEqual([
+        ['role-member', { operatorAudience: false }],
+      ]);
+    });
+  });
+});
+
 describe('UnifiedIdentityGuard — session-only path', () => {
   it('rejects a banned user via rejectIfBanned and exercises prisma.user.findUnique', async () => {
     const { guard, prisma } = makeGuard(null, makeMember(), {
@@ -406,16 +948,22 @@ describe('UnifiedIdentityGuard — session-only path', () => {
   });
 
   function makeSessionOnlyGuard(
-    session: { user: { id: string; email: string; firstName: string | null; lastName: string | null } } | null,
+    session: {
+      session: { createdAt: Date; ssoProviderId?: string };
+      user: { id: string; email: string; firstName: string | null; lastName: string | null };
+    } | null,
   ) {
-    const authClient = { api: { getSession: vi.fn().mockResolvedValue(session), verifyApiKey: vi.fn() } };
+    const resolved = session === null ? null : { session: {}, ...session };
+    const authClient = { api: { getSession: vi.fn().mockResolvedValue(resolved), verifyApiKey: vi.fn() } };
     const prisma = { user: { findUnique: vi.fn().mockResolvedValue({ banned: false, banExpires: null }) } };
     const reflector = {
       getAllAndOverride: vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true),
     } as unknown as Reflector;
     const sessionUserSetter = vi.fn();
+    const sessionOnlyFactsSetter = vi.fn();
     const contextService = {};
     Object.defineProperty(contextService, 'sessionUser', { set: sessionUserSetter, configurable: true });
+    Object.defineProperty(contextService, 'sessionOnlyFacts', { set: sessionOnlyFactsSetter, configurable: true });
     const logger = { error: vi.fn(), warn: vi.fn() };
     const guard = new UnifiedIdentityGuard(
       authClient as any,
@@ -424,14 +972,16 @@ describe('UnifiedIdentityGuard — session-only path', () => {
       reflector,
       contextService as any,
       {} as any,
+      makeOperatorAudience(),
       { get: vi.fn() } as any,
       logger as any,
     );
-    return { guard, sessionUserSetter };
+    return { guard, sessionUserSetter, sessionOnlyFactsSetter };
   }
 
   it('populates contextService.sessionUser from the session', async () => {
     const { guard, sessionUserSetter } = makeSessionOnlyGuard({
+      session: { createdAt: SESSION_CREATED_AT },
       user: { id: USER_ID, email: 'me@example.com', firstName: 'Ada', lastName: 'Lovelace' },
     });
 
@@ -448,6 +998,7 @@ describe('UnifiedIdentityGuard — session-only path', () => {
 
   it('coalesces null name columns on legacy users to empty strings', async () => {
     const { guard, sessionUserSetter } = makeSessionOnlyGuard({
+      session: { createdAt: SESSION_CREATED_AT },
       user: { id: USER_ID, email: 'me@example.com', firstName: null, lastName: null },
     });
 
@@ -459,6 +1010,34 @@ describe('UnifiedIdentityGuard — session-only path', () => {
       email: 'me@example.com',
       firstName: '',
       lastName: '',
+    });
+  });
+
+  it('stores the start and the SSO provider of the session for a route that binds no identity', async () => {
+    const { guard, sessionOnlyFactsSetter } = makeSessionOnlyGuard({
+      session: { createdAt: SESSION_CREATED_AT, ssoProviderId: 'org-staff' },
+      user: { id: USER_ID, email: 'me@example.com', firstName: 'Ada', lastName: 'Lovelace' },
+    });
+
+    await guard.canActivate(makeExecutionContext({}));
+
+    expect(sessionOnlyFactsSetter).toHaveBeenCalledWith({
+      sessionProviderId: 'org-staff',
+      sessionCreatedAt: SESSION_CREATED_AT,
+    });
+  });
+
+  it('stores a null provider for a session that no SSO provider created', async () => {
+    const { guard, sessionOnlyFactsSetter } = makeSessionOnlyGuard({
+      session: { createdAt: SESSION_CREATED_AT },
+      user: { id: USER_ID, email: 'me@example.com', firstName: 'Ada', lastName: 'Lovelace' },
+    });
+
+    await guard.canActivate(makeExecutionContext({}));
+
+    expect(sessionOnlyFactsSetter).toHaveBeenCalledWith({
+      sessionProviderId: null,
+      sessionCreatedAt: SESSION_CREATED_AT,
     });
   });
 

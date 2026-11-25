@@ -11,6 +11,7 @@ export function defineConfig<E extends PluginEntry>(config: {
   plugins?: readonly ExactEntry<E>[];
   bind?: Record<string, string | Record<string, string>>;
   prefer?: Record<string, string[]>;
+  grants?: Record<string, string[]>;
 }): HydraosConfig {
   return { ...config, plugins: config.plugins === undefined ? undefined : [...config.plugins] };
 }

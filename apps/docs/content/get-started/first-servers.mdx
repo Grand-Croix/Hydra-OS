@@ -12,17 +12,17 @@ Commissioning turns the servers on a management subnet into provisionable invent
 
 ## Prerequisites
 
-- A zone with a running Bridge, enrolled in zone-crypto. BMC credentials are sealed to the zone's key, and sealing fails until enrollment completes. See [Create and enroll a zone](/zones/create-and-enroll) and [Secrets and device tokens](/security/secrets-and-device-tokens).
-- BMCs reachable from the Bridge on a subnet recorded in [IPAM](/network/ipam) with the `MANAGEMENT` role. [Zone network setup](/zones/network-setup) covers marking one. You can also add one from the commissioning page.
+- A zone with a running zone controller, enrolled in zone-crypto. BMC credentials are sealed to the zone's key, and sealing fails until enrollment completes. See [Create and enroll a zone](/zones/create-and-enroll) and [Secrets and device tokens](/security/secrets-and-device-tokens).
+- BMCs reachable from the zone controller on a subnet recorded in [IPAM](/network/ipam) with the `MANAGEMENT` role. [Zone network setup](/zones/network-setup) covers marking one. You can also add one from the commissioning page.
 - Permission to create devices in the zone.
 
 If you have no hardware, run the same flow against simulated BMCs in the [sim lab](/get-started/sim-lab).
 
 ## Step 1: Scan the management subnet
 
-Open **Zones → your zone → Commission**. Pick a single management subnet or scan all of them, then click **Scan**. Brokkr starts one scan per subnet on the Bridge and polls the results every few seconds.
+Open **Zones → your zone → Commission**. Pick a single management subnet or scan all of them, then click **Scan**. Brokkr starts one scan per subnet on the zone controller and polls the results every few seconds.
 
-The Bridge runs the probes locally:
+The zone controller runs the probes locally:
 
 | Probe                                                                                             | What it establishes              |
 | ------------------------------------------------------------------------------------------------- | -------------------------------- |
@@ -31,7 +31,7 @@ The Bridge runs the probes locally:
 | IPMI ping (RMCP, UDP 623)                                                                         | The **IPMI** capability badge    |
 | HTTPS `GET /redfish/v1`                                                                           | The **Redfish** capability badge |
 
-The Bridge's own addresses and the subnet gateway are excluded from results. Subnets of /16 or broader are refused as too large. Split them before scanning. If some subnets fail, the page shows partial results. It tells you how many subnets to rescan.
+The zone controller's own addresses and the subnet gateway are excluded from results. Subnets of /16 or broader are refused as too large. Split them before scanning. If some subnets fail, the page shows partial results. It tells you how many subnets to rescan.
 
 Devices already commissioned in the zone are hidden. Devices mid-commissioning appear with their live status instead of a duplicate row.
 
@@ -39,13 +39,13 @@ Devices already commissioned in the zone are hidden. Devices mid-commissioning a
 
 A freshly scanned device is **Detected**. At this point the scan has a BMC IP, usually a MAC, and the capability badges. Enrichment fills in the hardware identity: NIC MAC and IP, serial numbers, and manufacturer.
 
-If a machine has already PXE-booted into the discovery OS, its facts merge into the scan results automatically. Otherwise, enter the BMC username and password and click **Enrich**. Brokkr seals the credentials for the Bridge and reboots the device into the discovery OS over PXE. The row shows **Enriching** until the facts arrive. A failed enrichment shows its error on the row.
+If a machine has already PXE-booted into the discovery OS, its facts merge into the scan results automatically. Otherwise, enter the BMC username and password and click **Enrich**. Brokkr seals the credentials for the zone controller and reboots the device into the discovery OS over PXE. The row shows **Enriching** until the facts arrive. A failed enrichment shows its error on the row.
 
 <Note>Brokkr refuses the enrich request unless the zone is enrolled in zone-crypto.</Note>
 
 ## Step 3: Validate credentials
 
-Enter the BMC username and password and click **Validate**. Brokkr seals the credentials into a one-shot envelope and dispatches a power-status check through the Bridge. Plaintext credentials never enter the queue, and validation never stores them. A pass marks the device **Ready**.
+Enter the BMC username and password and click **Validate**. Brokkr seals the credentials into a one-shot envelope and dispatches a power-status check through the zone controller. Plaintext credentials never enter the queue, and validation never stores them. A pass marks the device **Ready**.
 
 ## Step 4: Commission
 
@@ -53,14 +53,14 @@ Click **Commission**. For each device, Brokkr:
 
 1. Creates the device record, named from its BMC MAC.
 2. Registers the BMC interface and IP in IPAM, plus the NIC interface when known.
-3. Seals the BMC credentials as a versioned device secret. Brokkr seals on write and cannot decrypt the result. Only the zone's Bridge can decrypt it.
-4. Enqueues the commissioning saga on the zone's Bridge.
+3. Seals the BMC credentials as a versioned device secret. Brokkr seals on write and cannot decrypt the result. Only the zone's zone controller can decrypt it.
+4. Enqueues the commissioning saga on the zone's zone controller.
 
 A BMC MAC that already exists in the zone is rejected as a duplicate. The device record and its sealed credentials are created in one transaction, so a sealing failure creates nothing. If enqueueing fails, Brokkr soft-deletes the just-created device. If that cleanup also fails, Brokkr logs a critical error and the device needs manual cleanup.
 
 ## The commissioning saga
 
-Commissioning runs three phases on the Bridge. The page renders each phase as a progress ring you can click for per-step detail:
+Commissioning runs three phases on the zone controller. The page renders each phase as a progress ring you can click for per-step detail:
 
 | Phase              | What happens                                                                                                                    |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------- |

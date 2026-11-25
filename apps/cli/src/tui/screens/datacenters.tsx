@@ -1,10 +1,10 @@
 import React from 'react';
 import type { CliApiClient } from '../../core/client.js';
 import {
-  bridgeColumns,
   contactColumns,
   datacenterDetailFields,
   datacenterListColumns,
+  zctrlColumns,
 } from '../../core/dcim/columns.js';
 import {
   getDatacenter,
@@ -62,7 +62,7 @@ export function DatacenterDetailScreen({ client, id }: { client: CliApiClient; i
   return (
     <DetailView title={dc.name} subtitle={dc.id} fields={datacenterDetailFields(dc)} onBack={pop}>
       <StaticTable title="Contacts" columns={contactColumns} rows={contacts} />
-      <StaticTable title="Bridges" columns={bridgeColumns} rows={dc.bridges} />
+      <StaticTable title="Zone Controllers" columns={zctrlColumns} rows={dc.bridges} />
     </DetailView>
   );
 }

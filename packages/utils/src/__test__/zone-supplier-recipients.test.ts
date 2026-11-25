@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { findZoneSupplierRecipients } from '../zone-supplier-recipients';
+import { findZoneSupplierRecipients, type FindZoneSupplierMembers } from '../zone-supplier-recipients';
 
 describe('findZoneSupplierRecipients', () => {
   it('returns members of distinct supplier orgs for the zone', async () => {
@@ -21,8 +21,27 @@ describe('findZoneSupplierRecipients', () => {
       distinct: ['supplierId'],
     });
     expect(findMembers).toHaveBeenCalledWith({
-      where: { organizationId: { in: ['sup-a', 'sup-b'] }, deletedAt: null },
+      where: { organizationId: { in: ['sup-a', 'sup-b'] }, deletedAt: null, user: { kind: 'Human' } },
       select: { organizationId: true, user: { select: { id: true } } },
+    });
+  });
+
+  it('leaves service users out of the recipients', async () => {
+    const findDevices = vi.fn().mockResolvedValue([{ supplierId: 'sup-a' }]);
+    const members = [
+      { organizationId: 'sup-a', user: { id: 'u-human', kind: 'Human' } },
+      { organizationId: 'sup-a', user: { id: 'u-service', kind: 'Service' } },
+    ];
+    const findMembers: FindZoneSupplierMembers = ({ where }) =>
+      Promise.resolve(
+        members
+          .filter((m) => where.organizationId.in.includes(m.organizationId) && m.user.kind === where.user.kind)
+          .map((m) => ({ organizationId: m.organizationId, user: { id: m.user.id } })),
+      );
+
+    await expect(findZoneSupplierRecipients('zone-1', findDevices, findMembers)).resolves.toEqual({
+      userIds: ['u-human'],
+      organizationId: 'sup-a',
     });
   });
 

@@ -30,6 +30,8 @@ const createSchema = z.object({
     .int()
     .min(1, 'Starting unit must be at least 1')
     .max(1000, 'Starting unit must be at most 1000'),
+  serial: z.string(),
+  assetTag: z.string(),
   description: z.string(),
 });
 
@@ -61,6 +63,8 @@ function CreateRackPage() {
       zoneId: '',
       heightU: 42,
       startingUnit: 1,
+      serial: '',
+      assetTag: '',
       description: '',
     },
   });
@@ -76,6 +80,8 @@ function CreateRackPage() {
         heightU: data.heightU,
         startingUnit: data.startingUnit,
         description: data.description || undefined,
+        serial: data.serial || undefined,
+        assetTag: data.assetTag || undefined,
       },
     });
     await queryClient.invalidateQueries({ queryKey: ['dcim-racks'] });
@@ -110,6 +116,8 @@ function CreateRackPage() {
               <FormSelect control={control} name="status" label="Status" options={RACK_STATUS_OPTIONS} />
               <FormNumberInput control={control} name="heightU" label="Height (U)" min={1} />
               <FormNumberInput control={control} name="startingUnit" label="Starting unit" min={1} />
+              <FormInput control={control} name="serial" label="Serial" />
+              <FormInput control={control} name="assetTag" label="Asset tag" />
             </div>
             <FormTextarea control={control} name="description" label="Description" />
             <div className="flex justify-end gap-2">

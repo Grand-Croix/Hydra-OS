@@ -1,0 +1,16 @@
+---
+title: 'Hydra Connect'
+description: 'The usage data a hub shares with Hydra Host, and how to turn it off.'
+section: self-host
+order: 7
+slug: self-host/hydra-connect
+---
+
+A hub shares usage data with Hydra Host through the Hydra Connect plugin. It is on by default. The data helps Hydra Host fix bugs, guide the roadmap, and share aggregated market insights.
+
+- The [privacy policy](https://hydrahost.com/legal/self-hosted-privacy-policy/) says how Hydra Host uses the data.
+- The plugin [README](https://github.com/Hydra-Host/Hydra-OS/blob/master/packages/plugins/hydra-connect/README.md) says what the plugin sends.
+
+## Turn it off
+
+Set `HYDRA_CONNECT_ENABLED=false` and restart the hub. The hub then sends nothing, and its boot log says that reporting is off.

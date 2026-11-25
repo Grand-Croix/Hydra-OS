@@ -1,9 +1,9 @@
 // Bridge dependency boundary rules.
 // Phase 0: report violations as warnings without blocking CI.
 const path = require('node:path');
-const { scanBridgeFiles } = require('./apps/bridge/tools/tiers.cjs');
+const { scanZctrlFiles } = require('./apps/zctrl/tools/tiers.cjs');
 // Convert tier patterns into dependency-cruiser path patterns.
-const bridgeSrc = '^apps/bridge/src/';
+const bridgeSrc = '^apps/zctrl/src/';
 
 // Build tier patterns from files classified by the shared tier function.
 const filesByTier = {
@@ -14,7 +14,7 @@ const filesByTier = {
   app: [],
 };
 
-for (const file of scanBridgeFiles()) {
+for (const file of scanZctrlFiles()) {
   filesByTier[file.category].push(file.path);
 }
 const tierPaths = (name) =>
@@ -109,7 +109,7 @@ module.exports = {
   ],
   options: {
     tsConfig: {
-      fileName: path.resolve(__dirname, 'apps/bridge/tsconfig.json'),
+      fileName: path.resolve(__dirname, 'apps/zctrl/tsconfig.json'),
     },
     exclude: {
       path: 'node_modules/|__test__/|\\.(spec|test)\\.ts$',

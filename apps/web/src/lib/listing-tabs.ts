@@ -4,6 +4,12 @@ export const ZONE_GROUP_TABS: NavTab[] = [
   { title: 'Zones', url: '/dcim/zones' },
   { title: 'Regions', url: '/dcim/regions' },
   { title: 'Facilities', url: '/dcim/facilities' },
+  { title: 'Zone Controllers', url: '/dcim/zctrls' },
+];
+
+export const RACK_GROUP_TABS: NavTab[] = [
+  { title: 'Racks', url: '/dcim/racks' },
+  { title: 'Rack Roles', url: '/dcim/rack-roles' },
 ];
 
 export const DEVICE_MODEL_GROUP_TABS: NavTab[] = [
@@ -24,10 +30,15 @@ export const PORT_GROUP_TABS: NavTab[] = [
   { title: 'Power Ports', url: '/dcim/power-ports' },
   { title: 'Front Ports', url: '/dcim/front-ports' },
   { title: 'Rear Ports', url: '/dcim/rear-ports' },
+  { title: 'Power Outlets', url: '/dcim/power-outlets' },
 ];
 
-export const PREFIX_GROUP_TABS: NavTab[] = [
+export const ADDRESSING_GROUP_TABS: NavTab[] = [
   { title: 'Prefixes', url: '/ipam/prefixes' },
+  { title: 'IP Addresses', url: '/ipam/ip-addresses' },
+  { title: 'IP Ranges', url: '/ipam/ip-ranges' },
+  { title: 'VRFs', url: '/ipam/vrfs' },
+  { title: 'Gateways', url: '/ipam/gateways' },
   { title: 'Roles', url: '/ipam/roles' },
 ];
 
@@ -36,15 +47,11 @@ export const VLAN_GROUP_TABS: NavTab[] = [
   { title: 'VLAN Groups', url: '/ipam/vlan-groups' },
 ];
 
-export const IP_GROUP_TABS: NavTab[] = [
-  { title: 'IP Addresses', url: '/ipam/ip-addresses' },
-  { title: 'IP Ranges', url: '/ipam/ip-ranges' },
-];
-
 export const BGP_GROUP_TABS: NavTab[] = [
   { title: 'Sessions', url: '/bgp/sessions' },
   { title: 'Peer Groups', url: '/bgp/peer-groups' },
   { title: 'Prefix Lists', url: '/bgp/prefix-lists' },
+  { title: 'ASNs', url: '/ipam/asns' },
 ];
 
 export const CIRCUIT_GROUP_TABS: NavTab[] = [

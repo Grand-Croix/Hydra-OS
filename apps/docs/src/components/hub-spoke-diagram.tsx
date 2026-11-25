@@ -11,7 +11,7 @@ export function HubSpokeDiagram() {
           #bz-arch .bz-brokkr{stroke:var(--color-status-info,#60a5fa)}
           #bz-arch .bz-pg{stroke:var(--color-status-online,#6fec4f)}
           #bz-arch .bz-redis{stroke:var(--color-status-price,#ff8400)}
-          #bz-arch .bz-bridge{stroke:var(--color-accent-dim,#8f86fa)}
+          #bz-arch .bz-zctrl{stroke:var(--color-accent-dim,#8f86fa)}
           #bz-arch .bz-srv{stroke:var(--color-text-dim,#706b8e)}
           #bz-arch .bz-srv-front{stroke:var(--color-border,#a8a3c4)}
           #bz-arch .bz-wire{fill:none;stroke:var(--color-accent-dim,#8f86fa);stroke-width:2;stroke-linejoin:round}
@@ -65,16 +65,16 @@ export function HubSpokeDiagram() {
         <rect className="bz-box bz-srv" x="270" y="1036" width="160" height="90" rx="12" />
         <rect className="bz-box bz-srv" x="282" y="1048" width="160" height="90" rx="12" />
         <rect className="bz-box bz-srv-front" x="294" y="1060" width="160" height="90" rx="12" />
-        <rect className="bz-box bz-bridge" x="530" y="1060" width="160" height="90" rx="12" />
-        <rect className="bz-box bz-bridge" x="950" y="1060" width="160" height="90" rx="12" />
+        <rect className="bz-box bz-zctrl" x="530" y="1060" width="160" height="90" rx="12" />
+        <rect className="bz-box bz-zctrl" x="950" y="1060" width="160" height="90" rx="12" />
         <rect className="bz-box bz-srv" x="1210" y="1036" width="160" height="90" rx="12" />
         <rect className="bz-box bz-srv" x="1198" y="1048" width="160" height="90" rx="12" />
         <rect className="bz-box bz-srv-front" x="1186" y="1060" width="160" height="90" rx="12" />
         <rect className="bz-box bz-srv" x="270" y="1244" width="160" height="90" rx="12" />
         <rect className="bz-box bz-srv" x="282" y="1256" width="160" height="90" rx="12" />
         <rect className="bz-box bz-srv-front" x="294" y="1268" width="160" height="90" rx="12" />
-        <rect className="bz-box bz-bridge" x="530" y="1268" width="160" height="90" rx="12" />
-        <rect className="bz-box bz-bridge" x="950" y="1268" width="160" height="90" rx="12" />
+        <rect className="bz-box bz-zctrl" x="530" y="1268" width="160" height="90" rx="12" />
+        <rect className="bz-box bz-zctrl" x="950" y="1268" width="160" height="90" rx="12" />
         <rect className="bz-box bz-srv" x="1210" y="1244" width="160" height="90" rx="12" />
         <rect className="bz-box bz-srv" x="1198" y="1256" width="160" height="90" rx="12" />
         <rect className="bz-box bz-srv-front" x="1186" y="1268" width="160" height="90" rx="12" />
@@ -109,11 +109,17 @@ export function HubSpokeDiagram() {
             Live Agent
           </tspan>
         </text>
-        <text className="bz-lbl" x="610" y="1111">
-          Bridge
+        <text className="bz-lbl" x="610" y="1100">
+          Zone
+          <tspan x="610" dy="24">
+            controller
+          </tspan>
         </text>
-        <text className="bz-lbl" x="1030" y="1111">
-          Bridge
+        <text className="bz-lbl" x="1030" y="1100">
+          Zone
+          <tspan x="1030" dy="24">
+            controller
+          </tspan>
         </text>
         <text className="bz-lbl" x="1266" y="1100">
           Servers
@@ -127,11 +133,17 @@ export function HubSpokeDiagram() {
             Live Agent
           </tspan>
         </text>
-        <text className="bz-lbl" x="610" y="1319">
-          Bridge
+        <text className="bz-lbl" x="610" y="1308">
+          Zone
+          <tspan x="610" dy="24">
+            controller
+          </tspan>
         </text>
-        <text className="bz-lbl" x="1030" y="1319">
-          Bridge
+        <text className="bz-lbl" x="1030" y="1308">
+          Zone
+          <tspan x="1030" dy="24">
+            controller
+          </tspan>
         </text>
         <text className="bz-lbl" x="1266" y="1308">
           Servers

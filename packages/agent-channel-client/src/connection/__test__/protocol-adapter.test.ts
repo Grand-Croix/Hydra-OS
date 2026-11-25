@@ -17,7 +17,7 @@ import {
   zodWorkResponseToProto,
 } from '.././protocol-adapter';
 
-import type { CollectionResult, WorkProgress, WorkResponse } from '@repo/bridge-agent-protocol';
+import type { CollectionResult, WorkProgress, WorkResponse } from '@repo/zctrl-agent-protocol';
 
 describe('protocol-adapter', () => {
   describe('jsonToBytes / bytesToJson', () => {

@@ -35,12 +35,12 @@ describe('isDuplicateCommissionError (real migrated Postgres)', () => {
     supplierId = org.id;
     const zone = await prisma.zone.create({ data: { name: 'dup-zone', organizationId: org.id } });
     zoneId = zone.id;
-  });
+  }, 180_000);
 
   afterAll(async () => {
     await prisma?.$disconnect();
     await database?.drop();
-  });
+  }, 60_000);
 
   it('recognizes a second live device with the same name in the zone as a duplicate commission', async () => {
     await createDevice('aabbccddee01');

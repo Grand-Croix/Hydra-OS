@@ -36,7 +36,7 @@ export interface DhcpConfigRow {
   dhcpRelayAgentIp: string | null;
 }
 
-export function toDhcpConfig(row: DhcpConfigRow): PrefixDhcpConfig {
+export function toDhcpConfig(row: DhcpConfigRow, gatewayIp: string | null = null): PrefixDhcpConfig {
   const rawOptions = Array.isArray(row.dhcpOptions) ? row.dhcpOptions : [];
   // Fail-closes an out-of-band (direct-SQL) oversized dhcpOptions row that writes already cap.
   const parsed = PrefixDhcpConfigSchema.shape.dhcpOptions.safeParse(rawOptions);
@@ -51,6 +51,7 @@ export function toDhcpConfig(row: DhcpConfigRow): PrefixDhcpConfig {
     dhcpProxyAllowedMacs: row.dhcpProxyAllowedMacs ?? [],
     dhcpProxyPeerAuthoritative: row.dhcpProxyPeerAuthoritative,
     dhcpRelayAgentIp: row.dhcpRelayAgentIp,
+    gatewayIp,
   };
 }
 
@@ -91,7 +92,7 @@ interface ProxyAllowlistRow {
   reserved: string[] | null;
 }
 
-/** What the bridge enforces in PROXY mode: the operator column plus every MAC with a reserved IPv4 inside the prefix. */
+/** What the zone controller enforces in PROXY mode: the operator column plus every MAC with a reserved IPv4 inside the prefix. */
 export async function readProxyAllowlist(
   client: BootQueryClient,
   { prefixId, organizationId }: { prefixId: string; organizationId?: string },

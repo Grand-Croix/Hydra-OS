@@ -292,15 +292,9 @@ async function insertDeployment(
       [deployment.interfaceId, macFor(deployment.interfaceId), deployment.deviceId],
     );
     await client.query(
-      `INSERT INTO "IpAddress" (id, address, status, "organizationId", "assignedObjectType", "assignedObjectId", "interfaceId", "updatedAt")
-       VALUES ($1, $2::inet, 'ACTIVE', $3, 'Interface', $4, $5, NOW())`,
-      [
-        deployment.ipId,
-        `${deployment.ipv4}/32`,
-        SUPPLIER_ORGANIZATION_ID,
-        deployment.interfaceId,
-        deployment.interfaceId,
-      ],
+      `INSERT INTO "IpAddress" (id, address, status, "organizationId", "interfaceId", "updatedAt")
+       VALUES ($1, $2::inet, 'ACTIVE', $3, $4, NOW())`,
+      [deployment.ipId, `${deployment.ipv4}/32`, SUPPLIER_ORGANIZATION_ID, deployment.interfaceId],
     );
     await client.query(`UPDATE "Device" SET "primaryIp4Id" = $2 WHERE id = $1`, [deployment.deviceId, deployment.ipId]);
     await client.query(

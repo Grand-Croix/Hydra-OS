@@ -16,7 +16,7 @@ export async function deviceModelCountsByManufacturer(
   return (manufacturerId) => counts.get(manufacturerId) ?? 0;
 }
 
-/** Bridge `device_type` key of a device model; '' when the names hold no slug characters. */
+/** Zone controller `device_type` key of a device model; '' when the names hold no slug characters. */
 export function deviceModelSlug(manufacturerName: string, model: string): string {
   return slugify(`${manufacturerName} ${model}`);
 }

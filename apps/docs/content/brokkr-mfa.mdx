@@ -89,7 +89,7 @@ The [CLI](/api/cli) signs in as you or with a key. `brokkr login` prompts for yo
 
 Most commands resolve credentials in this order:
 
-1. The `BROKKR_API_KEY` environment variable (whitespace-trimmed).
+1. The `HYDRAOS_API_KEY` environment variable (whitespace-trimmed).
 2. The saved session for the active environment (`~/.config/brokkr/session-<env>.json`). An API-key login stores the key here, and a password login stores the session cookie.
 3. The `apiKey` field on the active environment in `~/.config/brokkr/config.json`.
 
@@ -97,7 +97,7 @@ If none resolve, the CLI exits with `Not logged in. Run: brokkr login`.
 
 <Note>
   The profile fetch and organization listing skip the environment variable and start at the saved session. With
-  `BROKKR_API_KEY` set and a password session still on disk, those two commands answer as the session user while other
+  `HYDRAOS_API_KEY` set and a password session still on disk, those two commands answer as the session user while other
   commands, including `brokkr whoami`, act as the key.
 </Note>
 

@@ -9,11 +9,11 @@ export const ownedDomainSchema = z
   .min(1)
   .max(253)
   .regex(DOMAIN_NAME_RE, 'Must be a valid DNS domain (RFC 1035 labels)')
-  .describe('The authoritative domain suffix the bridge owns (e.g. "lan")');
+  .describe('The authoritative domain suffix the zone controller owns (e.g. "lan")');
 
 export const ZoneDnsConfigSchema = z
   .object({
-    enabled: z.boolean().describe('Whether the bridge DNS server is active for this zone'),
+    enabled: z.boolean().describe('Whether the zone controller DNS server is active for this zone'),
     upstreamResolvers: z
       .array(z.string().ip({ version: 'v4' }))
       .describe('Upstream DNS resolver IPv4 addresses (e.g. 8.8.8.8)'),
@@ -25,7 +25,7 @@ export const ZoneDnsConfigSchema = z
       .number()
       .int()
       .min(1)
-      .describe('Bridge-side poll interval in milliseconds for DNS config/records atom changes'),
+      .describe('Zone-controller-side poll interval in milliseconds for DNS config/records atom changes'),
     tcpMaxConnections: z
       .number()
       .int()
@@ -56,7 +56,7 @@ export const ZoneDnsConfigSchema = z
       .int()
       .min(0)
       .nullable()
-      .describe('Maximum TTL for cache entries (0 = no cap, null = bridge default)'),
+      .describe('Maximum TTL for cache entries (0 = no cap, null = zone controller default)'),
     minCacheTtlSeconds: z
       .number()
       .int()
@@ -86,7 +86,7 @@ export const PrefixDnsOverrideSchema = z.object({
     .boolean()
     .nullable()
     .describe(
-      'Whether DNS is served on this prefix (null = inherit zone default). When true, the bridge binds DNS listeners on its local IPs inside this prefix even if DHCP is not served here. Enabling requires an IPv4 prefix.',
+      'Whether DNS is served on this prefix (null = inherit zone default). When true, the zone controller binds DNS listeners on its local IPs inside this prefix even if DHCP is not served here. Enabling requires an IPv4 prefix.',
     ),
   upstreamOverride: z
     .array(z.string().ip({ version: 'v4' }))

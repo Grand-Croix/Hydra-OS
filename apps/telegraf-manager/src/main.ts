@@ -11,7 +11,9 @@ async function bootstrap(): Promise<void> {
   const logger = new Logger('telegraf-manager');
   const config = loadTelegrafManagerConfig();
 
-  const app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter());
+  const app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter(), {
+    logger: config.logLevels,
+  });
 
   // Own the shutdown path explicitly; do not enableShutdownHooks (it installs competing signal
   // listeners + process.exit(0)).
@@ -26,7 +28,7 @@ async function bootstrap(): Promise<void> {
   process.on('SIGINT', () => void shutdown());
 
   await app.listen({ port: config.port, host: config.host });
-  logger.log(`telegraf-manager listening on ${config.host}:${config.port}, bridge=${config.bridgeApiUrl}`);
+  logger.log(`telegraf-manager listening on ${config.host}:${config.port}, zctrl=${config.zctrlApiUrl}`);
 }
 
 void bootstrap();

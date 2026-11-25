@@ -2,7 +2,20 @@ export { CreateZoneRequestSchema, ZoneSchema, type CreateZoneRequest, type Zone 
 
 export { InterfaceSchema, type Interface } from './interface';
 
-export { BridgeResponseSchema, BridgeTypeEnum, type BridgeResponse, type BridgeType } from './dcim-bridges';
+export {
+  BridgeResponseSchema,
+  BridgeTypeEnum,
+  BridgesQuerySchema,
+  ZoneControllerResponseSchema,
+  ZoneControllerTypeEnum,
+  ZoneControllersQuerySchema,
+  type BridgeResponse,
+  type BridgeType,
+  type BridgesQuery,
+  type ZoneControllerResponse,
+  type ZoneControllerType,
+  type ZoneControllersQuery,
+} from './dcim-zctrls';
 
 export {
   CommissionServerRequestSchema as CommissionDcimDeviceRequestSchema,
@@ -228,7 +241,7 @@ export const DcimInterfaceSchema = z.object({
   enabled: z.boolean().describe('Whether the interface is enabled'),
   mtu: z.number().int().nullable().describe('Maximum transmission unit'),
   macAddress: z.string().nullable().describe('MAC address'),
-  speed: z.number().int().nullable().describe('Link speed in Kbps'),
+  speed: z.number().int().nullable().describe('Link speed in Mbps'),
   mgmtOnly: z.boolean().describe('Whether this is a management-only interface'),
   markConnected: z
     .boolean()
@@ -272,6 +285,7 @@ export const INTERFACE_NAME_REGEX = /^[A-Za-z0-9][A-Za-z0-9._@:-]{0,14}$/;
 // a single source of truth for the name-format message across client and contract.
 export const INTERFACE_MTU_MIN = 68;
 export const INTERFACE_MTU_MAX = 65536;
+// Interface speed is stored in Mbps: discovery, the seeds and the forms all write that unit.
 export const INTERFACE_SPEED_MAX = INT4_MAX;
 export const INTERFACE_MTU_MESSAGE = `MTU must be between ${INTERFACE_MTU_MIN} and ${INTERFACE_MTU_MAX}`;
 export const INTERFACE_NAME_MESSAGE =
@@ -287,7 +301,7 @@ export const CreateDcimInterfaceRequestSchema = z.object({
   enabled: z.boolean().optional().describe('Whether the interface is enabled'),
   mtu: z.number().int().optional().describe('Maximum transmission unit'),
   macAddress: macAddressSchema.optional().describe('MAC address'),
-  speed: z.number().int().positive().max(INTERFACE_SPEED_MAX).optional().describe('Positive link speed in Kbps'),
+  speed: z.number().int().positive().max(INTERFACE_SPEED_MAX).optional().describe('Positive link speed in Mbps'),
   mgmtOnly: z.boolean().optional().describe('Whether this is management-only'),
   markConnected: z.boolean().optional().describe('Whether the interface is treated as connected without a live link'),
   mode: DcimInterfaceModeSchema.optional().describe('VLAN mode'),
@@ -320,7 +334,7 @@ export const UpdateDcimInterfaceRequestSchema = z.object({
     .max(INTERFACE_SPEED_MAX)
     .nullable()
     .optional()
-    .describe('Positive link speed in Kbps'),
+    .describe('Positive link speed in Mbps'),
   mgmtOnly: z.boolean().optional().describe('Whether this is management-only'),
   markConnected: z.boolean().optional().describe('Whether the interface is treated as connected without a live link'),
   mode: DcimInterfaceModeSchema.nullable().optional().describe('VLAN mode'),

@@ -1,4 +1,4 @@
-import { DeviceStatus, RackFace } from '@repo/database/enums';
+import { DeviceStatus, EgressType, RackFace } from '@repo/database/enums';
 import { z } from 'zod';
 import { BooleanQueryParamSchema } from './common';
 import { DevicePrimaryIpsSchema } from './device-primary-ips';
@@ -14,11 +14,14 @@ import { TagIdFilterSchema } from './tags';
 
 export const DeviceStatusSchema = zodEnumFromPrisma(DeviceStatus).describe('Coarse device lifecycle status');
 
+export const EgressTypeSchema = zodEnumFromPrisma(EgressType);
+export type { EgressType };
+
 export const ZoneUuidSuffixSchema = z
   .string()
   .nullable()
   .describe(
-    'Stored 5-character zone suffix used for device names, bridge Nomad datacenters and secret paths; null for zones that never had one',
+    'Stored 5-character zone suffix used for device names, zone controller Nomad datacenters and secret paths; null for zones that never had one',
   );
 
 export const DeviceCoreZoneSchema = z
@@ -66,6 +69,8 @@ export type DeviceCounts = z.infer<typeof DeviceCountsSchema>;
 export const DeviceCoreSchema = z.object({
   status: DeviceStatusSchema,
   serial: z.string().nullable().describe('System serial number, falling back to the legacy serial column'),
+  systemSerial: z.string().nullable().describe('Board/system serial number as stored'),
+  chassisSerial: z.string().nullable().describe('Physical enclosure serial number'),
   assetTag: z.string().nullable().describe('Operator-assigned asset tag'),
   description: z.string().nullable().describe('Free-text operator notes'),
   zone: DeviceCoreZoneSchema.nullable().describe('Zone the device sits in, with its region'),
@@ -97,6 +102,40 @@ export const DeviceDescriptionUpdateSchema = z
   .nullable()
   .optional()
   .describe('Free-text operator notes; empty clears them');
+
+const clearableIdentifier = (description: string) =>
+  z
+    .string()
+    .trim()
+    .max(255)
+    .transform((value) => value || null)
+    .nullable()
+    .optional()
+    .describe(`${description}; empty clears it`);
+
+/** Device columns every role update accepts; role is absent because it is write-once. */
+export const DeviceCoreUpdateSchema = z.object({
+  name: z.string().trim().min(1, 'Name is required').max(100).optional().describe('Device name, 1–100 characters'),
+  nickname: z
+    .string()
+    .trim()
+    .min(1)
+    .nullable()
+    .optional()
+    .describe('Operator-supplied display nickname; null clears it'),
+  systemSerial: clearableIdentifier('Board/system serial number'),
+  chassisSerial: clearableIdentifier('Physical enclosure serial number'),
+  assetTag: clearableIdentifier('Operator-assigned asset tag, unique among live devices'),
+  description: DeviceDescriptionUpdateSchema,
+  status: DeviceStatusSchema.optional(),
+  deviceModelId: z.string().uuid().nullable().optional().describe('Device model; null clears it'),
+  zoneId: z
+    .string()
+    .uuid()
+    .optional()
+    .describe('Zone of the caller organization to move the device to; refused while the device is racked'),
+});
+export type DeviceCoreUpdate = z.infer<typeof DeviceCoreUpdateSchema>;
 
 /**
  * Longest free-text role descriptor — a router type, switch role or switch fabric — a write accepts.

@@ -9,12 +9,12 @@ setup() {
   PC=/nix/store/cccccccc-process-compose-1.64.1/bin/process-compose
   cat >"$TMP/proctable" <<EOF
 999900|$PC|1|$PC -f process-compose.yaml|$OWN
-999301|$NODE|1|$NODE --watch apps/bridge/dist/main.js|$OWN|999301
-999302|$NODE|999301|$NODE apps/bridge/dist/main.js|$OWN|999301
-999311|$NODE|1|$NODE apps/bridge/dist/main.js|$OWN
-999321|$NODE|999900|$NODE --watch apps/bridge/dist/main.js|$OWN|999321
-999322|$NODE|999321|$NODE apps/bridge/dist/main.js|$OWN|999321
-999331|$NODE|1|$NODE apps/bridge/dist/main.js|$SIB
+999301|$NODE|1|$NODE --watch apps/zctrl/dist/main.js|$OWN|999301
+999302|$NODE|999301|$NODE apps/zctrl/dist/main.js|$OWN|999301
+999311|$NODE|1|$NODE apps/zctrl/dist/main.js|$OWN
+999321|$NODE|999900|$NODE --watch apps/zctrl/dist/main.js|$OWN|999321
+999322|$NODE|999321|$NODE apps/zctrl/dist/main.js|$OWN|999321
+999331|$NODE|1|$NODE apps/zctrl/dist/main.js|$SIB
 999341|/usr/bin/python3|1|/usr/bin/python3 -m http.server 9082|/tmp
 EOF
   proc_table "$TMP/proctable"
@@ -85,7 +85,7 @@ guard() { # <port>...
   export PORTMAP="8000=999322"
   guard 8000 9082
   [ "$status" -eq 1 ]
-  [[ "$output" == *"✗ spoke: port 8000 is held by PID 999322 — $NODE apps/bridge/dist/main.js"* ]]
+  [[ "$output" == *"✗ spoke: port 8000 is held by PID 999322 — $NODE apps/zctrl/dist/main.js"* ]]
   [[ "$output" != *started* ]]
   [ ! -e "$KILLLOG" ]
 }
@@ -120,7 +120,7 @@ guard() { # <port>...
   guard 8000 9082
   [ "$status" -eq 1 ]
   [[ "$output" == *"✗ spoke: port 8000 held by an orphaned bridge (PID 999311, group 999311) — BROKK_NO_REAP=1, not reaping"* ]]
-  [[ "$output" == *"$NODE apps/bridge/dist/main.js (running since "* ]]
+  [[ "$output" == *"$NODE apps/zctrl/dist/main.js (running since "* ]]
   [[ "$output" == *"reap it:  kill -TERM -- -999311"* ]]
   [[ "$output" != *"ending it"* ]]
   [[ "$output" != *started* ]]

@@ -16,8 +16,10 @@ import {
 import {
   AuthClient,
   isGrantableApiKeyPermission as isDelegableApiKeyPermission,
+  mintApiKeyWithOrgScope,
   parseApiKeyPermissionScope,
   permissionKeysToRecord,
+  type MintedApiKey,
 } from '@repo/auth';
 import {
   normalizePermissionSet,
@@ -25,28 +27,37 @@ import {
   roleBelongsToCatalog,
   type RolePermissionSource,
 } from '@repo/auth/rbac';
+import { UserKind } from '@repo/database';
 import { PaginatedResult, paginateQuery, PaginationQuery } from '@repo/database/pagination';
+import { AuthType } from 'src/auth/identity-context';
+import { apiKeyAudienceFacts, OperatorAudienceService } from 'src/common/authz/operator-audience';
 import { ContextService, type PermissionIntentHandle } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
+import { buildContextEventWrite, type ContextEvent } from 'src/event-log/context-event-write';
 import { EventLogService } from 'src/event-log/event-log.service';
 import type { EventLogMetadata, EventLogWrite } from 'src/event-log/event-log.types';
 import { LoggerService } from 'src/logger/logger.service';
 import { MAIN_APP_PERMISSIONS } from 'src/permissions/permissions.constants';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { requireServiceUserManageSession } from '../service-users/service-user-manage-session';
 import { apiKeysPaginationConfig } from './organization-api-keys.pagination';
 
 const API_KEY_CREATED = { resource: 'api-key', action: 'created', actionKey: 'api-key.created' };
 const API_KEY_SCOPE_CHANGED = { resource: 'api-key', action: 'scope-changed', actionKey: 'api-key.scope-changed' };
 const API_KEY_REVOKED = { resource: 'api-key', action: 'revoked', actionKey: 'api-key.revoked' };
 
-interface ApiKeyEvent {
-  resource: string;
-  action: string;
-  actionKey: string;
-  targetId: string;
-  targetLabel: string | null;
-  metadata?: EventLogMetadata;
+const SERVICE_USER_KEY_INHERIT_MESSAGE =
+  "A service user's API key always has an explicit scope. Select at least one permission.";
+
+export type ApiKeyLifecycleEvent = Omit<ContextEvent, 'targetId' | 'targetLabel'>;
+
+export interface MintOrganizationApiKeyInput {
+  ownerUserId: string;
+  name: string;
+  expiresIn: number | undefined;
+  permissions: string[] | null;
+  headers?: Record<string, string>;
 }
 
 function displayRole(role: ({ name: string } & RolePermissionSource) | null | undefined): string {
@@ -76,6 +87,8 @@ export class OrganizationApiKeysService {
     private readonly prisma: PrismaClient,
     @Inject('AUTH_CLIENT') private readonly authClient: AuthClient,
     private readonly rbacResolver: RbacResolverService,
+    @Inject(OperatorAudienceService)
+    private readonly operatorAudience: Pick<OperatorAudienceService, 'isOperatorAudience'>,
     private readonly eventLog: EventLogService,
     @Logger(OrganizationApiKeysService.name) private readonly logger: LoggerService,
   ) {}
@@ -214,8 +227,7 @@ export class OrganizationApiKeysService {
 
     const permissions = assertNonEmptyScope(data.permissions, API_KEY_EMPTY_PERMISSIONS_CREATE_MESSAGE);
     if (permissions) {
-      this.assertPermissionsWithinActor(permissions);
-      this.assertDelegablePermissions(permissions);
+      await this.assertScopeGrantableTo(this.contextService.userId, permissions);
     }
 
     // The legacy enum on the context is not updated by role assignments, so derive the role as the reads do.
@@ -233,42 +245,17 @@ export class OrganizationApiKeysService {
     });
     const role = displayRole(ownerMember?.assignedRole);
 
-    const result = await this.authClient.api.createApiKey({
-      body: {
+    const result = await this.mintOrganizationApiKey(
+      handle,
+      {
+        ownerUserId: this.contextService.userId,
         name: data.name,
-        expiresIn: data.expiresIn === undefined ? undefined : data.expiresIn / 1000,
-        metadata: { organizationId },
-        userId: this.contextService.userId,
-        ...(permissions ? { permissions: permissionKeysToRecord(permissions) } : {}),
+        expiresIn: data.expiresIn,
+        permissions,
+        headers,
       },
-    });
-
-    if (!result) {
-      throw new HttpException('Failed to create API key', HttpStatus.BAD_REQUEST);
-    }
-
-    try {
-      await this.prisma.apiKey.update({
-        where: { id: result.id },
-        data: { organizationId },
-      });
-    } catch (error) {
-      const rollback = await this.authClient.api
-        .deleteApiKey({ body: { keyId: result.id }, headers })
-        .catch(() => null);
-      if (!rollback?.success) {
-        this.logger.error(`Failed to roll back orphaned API key ${result.id} after org-scope update failure`);
-      }
-      throw error;
-    }
-
-    // After the compensating path, so a rolled-back creation records nothing.
-    await this.recordPostCommit(handle, {
-      ...API_KEY_CREATED,
-      targetId: result.id,
-      targetLabel: result.name ?? null,
-      metadata: this.scopeMetadata(permissions),
-    });
+      API_KEY_CREATED,
+    );
 
     const user = this.contextService.user;
 
@@ -301,18 +288,84 @@ export class OrganizationApiKeysService {
     };
   }
 
+  async assertScopeGrantableTo(ownerUserId: string, permissions: string[]): Promise<void> {
+    this.assertPermissionsWithinActor(permissions);
+    this.assertDelegablePermissions(permissions);
+    await this.assertPermissionsWithinOwner(ownerUserId, this.contextService.organizationId, permissions);
+  }
+
+  async mintOrganizationApiKey(
+    handle: PermissionIntentHandle | undefined,
+    input: MintOrganizationApiKeyInput,
+    event: ApiKeyLifecycleEvent,
+  ): Promise<MintedApiKey> {
+    const organizationId = this.contextService.organizationId;
+
+    const result = await mintApiKeyWithOrgScope({
+      authClient: this.authClient,
+      prisma: this.prisma,
+      logger: this.logger,
+      organizationId,
+      logLabel: 'API key',
+      headers: input.headers,
+      body: {
+        name: input.name,
+        expiresIn: input.expiresIn === undefined ? undefined : input.expiresIn / 1000,
+        metadata: { organizationId },
+        userId: input.ownerUserId,
+        ...(input.permissions ? { permissions: permissionKeysToRecord(input.permissions) } : {}),
+      },
+    });
+
+    if (!result) {
+      throw new HttpException('Failed to create API key', HttpStatus.BAD_REQUEST);
+    }
+
+    await this.recordPostCommit(handle, {
+      ...event,
+      targetId: result.id,
+      targetLabel: result.name ?? null,
+      metadata: { ...event.metadata, ...this.scopeMetadata(input.permissions) },
+    });
+
+    return result;
+  }
+
+  async revokeOrganizationApiKey(
+    handle: PermissionIntentHandle | undefined,
+    key: { id: string; name: string | null },
+    event: ApiKeyLifecycleEvent,
+  ): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.apiKey.delete({ where: { id: key.id } });
+      await this.eventLog.recordInTransaction(tx, {
+        ...buildContextEventWrite(this.contextService, { ...event, targetId: key.id, targetLabel: key.name }),
+        durability: 'ATOMIC',
+        outcome: 'SUCCEEDED',
+      });
+    });
+    this.supersede(handle);
+  }
+
   async updateApiKey(apiKeyId: string, permissions: string[] | null): Promise<ApiKeyWithCreator> {
     const organizationId = this.contextService.organizationId;
 
-    const key = await this.prisma.apiKey.findUnique({ where: { id: apiKeyId, organizationId } });
+    const key = await this.prisma.apiKey.findUnique({
+      where: { id: apiKeyId, organizationId },
+      select: { userId: true, name: true, user: { select: { kind: true } } },
+    });
     if (!key) {
       throw new NotFoundException('API key not found');
     }
 
-    const handle = this.assertCanManageKey(key.userId, 'update');
+    const handle = this.assertCanManageKey(key.userId, key.user.kind, 'update');
+    const ownedByServiceUser = key.user.kind === UserKind.Service;
     const requestedPermissions = assertNonEmptyScope(permissions, API_KEY_EMPTY_PERMISSIONS_UPDATE_MESSAGE);
+    if (!requestedPermissions && ownedByServiceUser) {
+      throw new BadRequestException(SERVICE_USER_KEY_INHERIT_MESSAGE);
+    }
     if (requestedPermissions) {
-      if (key.userId === this.contextService.userId) {
+      if (ownedByServiceUser || key.userId === this.contextService.userId) {
         this.assertPermissionsWithinActor(requestedPermissions);
       }
       this.assertDelegablePermissions(requestedPermissions);
@@ -342,35 +395,32 @@ export class OrganizationApiKeysService {
     return this.loadApiKeyWithCreator(apiKeyId, { enabledOnly: false });
   }
 
-  /** Ownership manages a key without holding the permission, so that branch records its own intent —
-   *  otherwise a self-service revoke would leave tier 2 nothing to fall back on. */
-  private assertCanManageKey(ownerUserId: string, action: 'update' | 'delete'): PermissionIntentHandle | undefined {
-    if (ownerUserId === this.contextService.userId) {
+  private assertCanManageKey(
+    ownerUserId: string,
+    ownerKind: UserKind,
+    action: 'update' | 'delete',
+  ): PermissionIntentHandle | undefined {
+    if (ownerKind === UserKind.Service) {
+      return requireServiceUserManageSession(this.contextService);
+    }
+    // API-key auth sets userId to the key owner, so same-owner is not proof of a session.
+    if (
+      ownerUserId === this.contextService.userId &&
+      this.contextService.requireIdentity.authType !== AuthType.ApiKey
+    ) {
       return this.contextService.pushIntent('api-key', action, false);
     }
     return this.contextService.requirePermission('api-key', action);
   }
 
-  private baseWrite(event: ApiKeyEvent): Omit<EventLogWrite, 'durability' | 'outcome'> {
-    return {
-      organizationId: this.contextService.organizationId,
-      tier: 'EVIDENCE',
-      resource: event.resource,
-      action: event.action,
-      actionKey: event.actionKey,
-      ...this.contextService.actorFields(),
-      ...this.contextService.requestFields(),
-      targetId: event.targetId,
-      targetLabel: event.targetLabel,
-      requestId: this.contextService.requestId ?? null,
-      ...(event.metadata ? { metadata: event.metadata } : {}),
-    };
-  }
-
   /** The Better Auth write has already committed, so the handle is finalized only once the row lands: a crash
    *  between the two loses it, and throwing would answer a live key with a 500 instead of letting tier 2 record. */
-  private async recordPostCommit(handle: PermissionIntentHandle | undefined, event: ApiKeyEvent): Promise<void> {
-    const write: EventLogWrite = { ...this.baseWrite(event), durability: 'POST_COMMIT', outcome: 'SUCCEEDED' };
+  private async recordPostCommit(handle: PermissionIntentHandle | undefined, event: ContextEvent): Promise<void> {
+    const write: EventLogWrite = {
+      ...buildContextEventWrite(this.contextService, event),
+      durability: 'POST_COMMIT',
+      outcome: 'SUCCEEDED',
+    };
     try {
       await this.eventLog.record(write);
       this.supersede(handle);
@@ -419,7 +469,11 @@ export class OrganizationApiKeysService {
   }
 
   private async resolveOwnerPermissions(ownerUserId: string, organizationId: string): Promise<ReadonlySet<string>> {
-    if (ownerUserId === this.contextService.userId) {
+    // the facts of a request with the key on this hostname, which a session caller's own facts can exceed
+    const operatorAudience = this.operatorAudience.isOperatorAudience(
+      apiKeyAudienceFacts(this.contextService.organization, ownerUserId, this.contextService.onStaffHost),
+    );
+    if (ownerUserId === this.contextService.userId && operatorAudience === this.contextService.isOperatorAudience) {
       return this.contextService.permissions;
     }
     const ownerMember = await this.prisma.member.findFirst({
@@ -427,7 +481,7 @@ export class OrganizationApiKeysService {
       select: { assignedRoleId: true },
     });
     return ownerMember
-      ? await this.rbacResolver.resolveEffectivePermissions(ownerMember.assignedRoleId)
+      ? await this.rbacResolver.resolveEffectivePermissions(ownerMember.assignedRoleId, { operatorAudience })
       : new Set<string>();
   }
 
@@ -439,23 +493,16 @@ export class OrganizationApiKeysService {
         id: apiKeyId,
         organizationId,
       },
+      select: { userId: true, name: true, user: { select: { kind: true } } },
     });
 
     if (!key) {
       throw new NotFoundException('API key not found');
     }
 
-    const handle = this.assertCanManageKey(key.userId, 'delete');
+    const handle = this.assertCanManageKey(key.userId, key.user.kind, 'delete');
 
-    await this.prisma.$transaction(async (tx) => {
-      await tx.apiKey.delete({ where: { id: apiKeyId } });
-      await this.eventLog.recordInTransaction(tx, {
-        ...this.baseWrite({ ...API_KEY_REVOKED, targetId: apiKeyId, targetLabel: key.name }),
-        durability: 'ATOMIC',
-        outcome: 'SUCCEEDED',
-      });
-    });
-    this.supersede(handle);
+    await this.revokeOrganizationApiKey(handle, { id: apiKeyId, name: key.name }, API_KEY_REVOKED);
 
     const audit = this.contextService.buildAuditPayload();
     this.logger.log(

@@ -183,7 +183,7 @@ describe('okta (real discovery document shape, fully compliant)', () => {
   });
 
   it('does not misclassify an Okta issuer as an unsubstituted Entra multi-tenant one', () => {
-    // Reuses sso-oidc-compat.ts's own check: guards organization-sso.service.ts's
+    // Reuses sso-oidc-compat.ts's own check: guards organization-sso-provider.writer.ts's
     // discoverOrReject against misfiring its Entra-only guard on a valid Okta issuer.
     expect(isUnsubstitutedEntraMultiTenantIssuer(ISSUER)).toBe(false);
     expect(describeSsoDiscoveryError(new Error('unrelated network error'))).toBeNull();

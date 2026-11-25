@@ -1,7 +1,13 @@
+import { organizationSsoProviderId } from '@hydrahost/plugin-sdk';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { type PermissionDefinition, RbacResolverService } from '@repo/auth/rbac';
 import { OrganizationMembershipRole, TenantType } from '@repo/database';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ssoStaffRuleFor } from '../../common/authz/__test__/staff-rule-test-helpers';
+import { OperatorAudienceService, type SessionFacts } from '../../common/authz/operator-audience';
+import { DesignationOperatorPolicy } from '../../common/authz/operator-policy';
+import { NoStaffPolicy, type StaffCandidate } from '../../common/authz/staff-policy';
 import type { ContextService } from '../../common/context/context.service';
 import { DeploymentProjectRecord } from '../../deployments/deployment-project.record';
 import { OrganizationsService } from '../organizations.service';
@@ -13,8 +19,14 @@ function build(opts: {
   allowedTypes?: TenantType[];
   membership?: unknown;
   sessionCache?: unknown;
+  memberships?: unknown[];
+  rbacResolver?: Pick<RbacResolverService, 'resolveEffectivePermissions'>;
+  operatorAudience?: Pick<OperatorAudienceService, 'isOperatorAudience'>;
+  sessionOnlyFacts?: SessionFacts;
+  onStaffHost?: boolean;
 }) {
   const repo = {
+    listMembershipsForUser: vi.fn().mockResolvedValue(opts.memberships ?? []),
     createOrganization: vi.fn().mockResolvedValue({ id: 'org-1', name: 'Org', tenantType: TenantType.DemandCustomer }),
     updateOrganization: vi.fn().mockResolvedValue({ id: 'org-1' }),
     findOrganizationById: vi
@@ -28,6 +40,8 @@ function build(opts: {
     role: opts.callerRole ?? Owner,
     organizationId: 'org-1',
     userId: 'u1',
+    sessionOnlyFacts: opts.sessionOnlyFacts,
+    onStaffHost: opts.onStaffHost ?? false,
     requirePermission: vi.fn((_resource: string, _action: string) => {
       if ((opts.callerRole ?? Owner) === Member) throw new ForbiddenException('missing permission');
     }),
@@ -45,7 +59,11 @@ function build(opts: {
   } as unknown as ContextService;
   const allowedOrgTypes = { getAllowedOrgTypes: () => opts.allowedTypes ?? [TenantType.DemandCustomer] };
   const logger = { warn: vi.fn(), log: vi.fn() };
-  const rbacResolver = { resolveEffectivePermissions: vi.fn().mockResolvedValue(new Set<string>()) };
+  const rbacResolver = opts.rbacResolver ?? {
+    resolveEffectivePermissions: vi.fn().mockResolvedValue(new Set<string>()),
+  };
+  const operatorAudience =
+    opts.operatorAudience ?? new OperatorAudienceService(new DesignationOperatorPolicy(), new NoStaffPolicy());
   const membershipsRepo = {
     create: vi.fn().mockResolvedValue({}),
     requireSystemRoleId: vi.fn().mockResolvedValue('role-owner'),
@@ -63,12 +81,180 @@ function build(opts: {
     (opts.sessionCache ?? null) as never,
     allowedOrgTypes as never,
     rbacResolver as never,
+    operatorAudience,
     prisma as never,
     eventLog as never,
     logger as never,
   );
   return { service, repo, logger, ctx, eventLog, membershipsRepo };
 }
+
+describe('OrganizationsService.listForUser — permission audience of each membership', () => {
+  const SCOPE_CATALOG: PermissionDefinition[] = [
+    { resource: 'device', action: 'read', description: '', audit: 'read-only' },
+    { resource: 'member', action: 'read', description: '', audit: 'read-only' },
+    { resource: 'scope-probe', action: 'read', description: '', audit: 'read-only', scope: 'operator' },
+  ];
+  const ROLE_ROWS: Record<string, string[]> = {
+    'role-owner': ['device:read', 'member:read'],
+    'role-reader': ['device:read'],
+    'role-probe': ['device:read', 'scope-probe:read'],
+  };
+  const SESSION_START = new Date('2026-11-01T00:00:00Z');
+
+  function resolver() {
+    const prisma = {
+      rolePermission: {
+        findMany: vi.fn(async ({ where }: { where: { roleId: string } }) =>
+          (ROLE_ROWS[where.roleId] ?? []).map((key) => {
+            const [resource, action] = key.split(':');
+            return { permission: { resource, action } };
+          }),
+        ),
+      },
+    };
+    return new RbacResolverService(prisma as never, { permissions: SCOPE_CATALOG, systemRoles: [] });
+  }
+
+  function membership(organizationId: string, isInstanceOperator: boolean, assignedRoleId: string) {
+    return {
+      organization: { id: organizationId, name: organizationId, tenantType: TenantType.DemandCustomer, logo: null, isInstanceOperator },
+      assignedRoleId,
+      assignedRole: { id: assignedRoleId, name: assignedRoleId, slug: assignedRoleId, rolePermissions: [] },
+      isDefaultOrg: false,
+    };
+  }
+
+  async function permissionsByOrganization(opts: Parameters<typeof build>[0]) {
+    const { service } = build({
+      rbacResolver: resolver(),
+      sessionOnlyFacts: { sessionProviderId: null, sessionCreatedAt: SESSION_START },
+      ...opts,
+    });
+    const page = await service.listForUser('u1', { page: 1, limit: 50 });
+    return Object.fromEntries(page.data.map((organization) => [organization.id, [...organization.permissions].sort()]));
+  }
+
+  it('returns the operator-scope key for an owner-capable membership of the operator organization only', async () => {
+    const permissions = await permissionsByOrganization({
+      memberships: [membership('org-operator', true, 'role-owner'), membership('org-tenant', false, 'role-owner')],
+    });
+
+    expect(permissions).toEqual({
+      'org-operator': ['device:read', 'member:read', 'scope-probe:read'],
+      'org-tenant': ['device:read', 'member:read'],
+    });
+  });
+
+  it('adds no operator-scope key to an operator organization membership whose role is not owner-capable', async () => {
+    const permissions = await permissionsByOrganization({
+      memberships: [membership('org-operator', true, 'role-reader')],
+    });
+
+    expect(permissions).toEqual({ 'org-operator': ['device:read'] });
+  });
+
+  it('returns an operator-scope key that a role holds as a row in the operator organization only', async () => {
+    const permissions = await permissionsByOrganization({
+      memberships: [membership('org-operator', true, 'role-probe'), membership('org-tenant', false, 'role-probe')],
+    });
+
+    expect(permissions).toEqual({
+      'org-operator': ['device:read', 'scope-probe:read'],
+      'org-tenant': ['device:read'],
+    });
+  });
+
+  it('asks the staff policy with the session facts and the organization of each membership', async () => {
+    const isStaff = vi.fn((candidate: StaffCandidate) => candidate.memberOrganizationIds.includes('org-staff'));
+    const operatorAudience = new OperatorAudienceService(new DesignationOperatorPolicy(), {
+      staffOrganizationId: () => 'org-staff',
+      isStaff,
+    });
+
+    const permissions = await permissionsByOrganization({
+      operatorAudience,
+      sessionOnlyFacts: { sessionProviderId: 'org-idp', sessionCreatedAt: SESSION_START },
+      onStaffHost: true,
+      memberships: [membership('org-staff', false, 'role-owner'), membership('org-tenant', false, 'role-owner')],
+    });
+
+    expect(permissions).toEqual({
+      'org-staff': ['device:read', 'member:read', 'scope-probe:read'],
+      'org-tenant': ['device:read', 'member:read'],
+    });
+    expect(isStaff.mock.calls.map(([candidate]) => candidate)).toEqual(
+      ['org-staff', 'org-tenant'].map((organizationId) => ({
+        userId: 'u1',
+        memberOrganizationIds: [organizationId],
+        authType: 'session',
+        sessionProviderId: 'org-idp',
+        sessionCreatedAt: SESSION_START,
+        onStaffHost: true,
+        staffKey: false,
+      })),
+    );
+  });
+
+  describe('with a staff rule: a session, on the staff hostname, from the SSO provider of the staff organization', () => {
+    const STAFF_ORG = 'org-staff';
+    const staffRule = ssoStaffRuleFor(STAFF_ORG);
+    const staffSession: SessionFacts = {
+      sessionProviderId: organizationSsoProviderId(STAFF_ORG),
+      sessionCreatedAt: SESSION_START,
+    };
+    const ownerInBoth = [membership(STAFF_ORG, false, 'role-owner'), membership('org-tenant', false, 'role-owner')];
+    const WITH_THE_KEY = ['device:read', 'member:read', 'scope-probe:read'];
+    const TENANT_ONLY = ['device:read', 'member:read'];
+
+    const listWith = (opts: Parameters<typeof build>[0]) =>
+      permissionsByOrganization({
+        operatorAudience: new OperatorAudienceService(new DesignationOperatorPolicy(), staffRule),
+        memberships: ownerInBoth,
+        ...opts,
+      });
+
+    it('returns the operator-scope key for the staff organization membership of a staff session only', async () => {
+      const permissions = await listWith({ sessionOnlyFacts: staffSession, onStaffHost: true });
+
+      expect(permissions).toEqual({ [STAFF_ORG]: WITH_THE_KEY, 'org-tenant': TENANT_ONLY });
+    });
+
+    it('returns no operator-scope key to the same session facts on the customer hostname', async () => {
+      const permissions = await listWith({ sessionOnlyFacts: staffSession, onStaffHost: false });
+
+      expect(permissions).toEqual({ [STAFF_ORG]: TENANT_ONLY, 'org-tenant': TENANT_ONLY });
+    });
+
+    it.each([
+      ['the SSO provider of another organization', organizationSsoProviderId('org-tenant')],
+      ['no SSO provider', null],
+    ])('returns no operator-scope key to a session from %s', async (_, sessionProviderId) => {
+      const permissions = await listWith({
+        sessionOnlyFacts: { sessionProviderId, sessionCreatedAt: SESSION_START },
+        onStaffHost: true,
+      });
+
+      expect(permissions).toEqual({ [STAFF_ORG]: TENANT_ONLY, 'org-tenant': TENANT_ONLY });
+    });
+
+    it('returns no operator-scope key when the context holds no session facts', async () => {
+      const permissions = await listWith({ sessionOnlyFacts: undefined, onStaffHost: true });
+
+      expect(permissions).toEqual({ [STAFF_ORG]: TENANT_ONLY, 'org-tenant': TENANT_ONLY });
+    });
+
+    it('returns no operator-scope key to a staff session whose role in the staff organization is not owner-capable', async () => {
+      const permissions = await listWith({
+        sessionOnlyFacts: staffSession,
+        onStaffHost: true,
+        memberships: [membership(STAFF_ORG, false, 'role-reader')],
+      });
+
+      expect(permissions).toEqual({ [STAFF_ORG]: ['device:read'] });
+    });
+  });
+});
 
 describe('OrganizationsService.create — server-side tenant-type enforcement', () => {
   it('rejects a tenant type not permitted on the instance (client cannot forge type)', async () => {

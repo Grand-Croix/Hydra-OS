@@ -25,6 +25,15 @@ export class TargetRegistry {
     this.primed = true;
   }
 
+  has(deviceId: string): boolean {
+    return this.devices.has(deviceId);
+  }
+
+  // moves when the zone controller heard of a change to the device; secrets cached for it are stale from then on
+  secretsRevOf(deviceId: string): number | undefined {
+    return this.devices.get(deviceId)?.secrets_rev;
+  }
+
   // Sorted so the rendered conf is byte-stable regardless of push ordering.
   list(): OwnedDevice[] {
     return [...this.devices.values()].sort((a, b) => a.device_id.localeCompare(b.device_id));
@@ -37,7 +46,7 @@ export class TargetRegistry {
     return changed;
   }
 
-  // null until the bridge forwards one: env and code defaults apply
+  // null until the zone controller forwards one: env and code defaults apply
   zoneConfig(): AppliedZoneConfig | null {
     return this.appliedZoneConfig;
   }
@@ -53,7 +62,7 @@ export class TargetRegistry {
     return this.primed;
   }
 
-  // the bridge's tier floor; null until the bridge has seen an outcome for the device
+  // the zone controller's tier floor; null until it has seen an outcome for the device
   tierOf(deviceId: string): MonitoringTier | null {
     return this.devices.get(deviceId)?.monitoring_tier ?? null;
   }

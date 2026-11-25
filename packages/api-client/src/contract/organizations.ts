@@ -352,8 +352,9 @@ export const organizationRoutes = c.router({
       400: ErrorResponseSchema,
       404: ErrorResponseSchema,
     },
-    summary: 'Update permissions for a custom role',
-    description: 'Replaces the entire permission set for a custom role. System roles cannot be modified.',
+    summary: 'Update a custom role',
+    description:
+      'Updates the name, description and/or permission set of a custom role; at least one of the three must be provided. A provided permission list replaces the entire set, a new name must not match another active role or a system role, and the slug is immutable. System roles cannot be modified.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 

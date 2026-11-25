@@ -444,7 +444,7 @@ describe('PrefixRepository validation methods', () => {
       .fn()
       .mockResolvedValueOnce([makeVipIpRow({ address: '2001:db8::5' })])
       .mockResolvedValueOnce([{ contained: true }])
-      .mockResolvedValueOnce([{ family: 6, interfaceId: null, assignedObjectId: null }]);
+      .mockResolvedValueOnce([{ family: 6, interfaceId: null }]);
 
     const repo = makeVipRepo(queryRawSpy);
 
@@ -457,7 +457,7 @@ describe('PrefixRepository validation methods', () => {
       .fn()
       .mockResolvedValueOnce([makeVipIpRow()])
       .mockResolvedValueOnce([{ contained: true }])
-      .mockResolvedValueOnce([{ family: 4, interfaceId: 'iface-1', assignedObjectId: null }]);
+      .mockResolvedValueOnce([{ family: 4, interfaceId: 'iface-1' }]);
 
     const repo = makeVipRepo(queryRawSpy);
 
@@ -470,7 +470,7 @@ describe('PrefixRepository validation methods', () => {
       .fn()
       .mockResolvedValueOnce([makeVipIpRow()])
       .mockResolvedValueOnce([{ contained: true }])
-      .mockResolvedValueOnce([{ family: 4, interfaceId: null, assignedObjectId: null }])
+      .mockResolvedValueOnce([{ family: 4, interfaceId: null }])
       .mockResolvedValueOnce([]);
 
     const repo = makeVipRepo(queryRawSpy);

@@ -25,7 +25,10 @@ function sessionIdentity(permissions: string[]): IdentityContext {
     organizationId: ORG,
     organization: { id: ORG },
     permissions: new Set(permissions),
-    session: { user: { id: USER, email: 'admin@example.com', name: 'Admin', firstName: 'Ada', lastName: 'Min' } },
+    session: {
+      session: { createdAt: new Date('2026-11-01T00:00:00Z') },
+      user: { id: USER, email: 'admin@example.com', name: 'Admin', firstName: 'Ada', lastName: 'Min' },
+    },
   } as unknown as IdentityContext;
 }
 
@@ -116,6 +119,7 @@ function build(args: { identity?: IdentityContext; ownerUserId?: string } = {}) 
     prisma as never,
     authClient as never,
     rbacResolver as never,
+    { isOperatorAudience: () => false } as never,
     eventLog as never,
     logger as never,
   );

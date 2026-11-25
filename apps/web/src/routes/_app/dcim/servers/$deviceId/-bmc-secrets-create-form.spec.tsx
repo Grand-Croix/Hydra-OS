@@ -12,7 +12,7 @@ vi.mock('@tanstack/react-router', async (importOriginal) => ({
 import { CreateVersionForm } from './bmc-secrets';
 
 const DEVICE_ID = 'f75269ec-5d7d-48b4-9792-c9128a705720';
-const UNENROLLED_COPY = 'The device’s zone is not enrolled yet — its bridge key is required to seal secrets.';
+const UNENROLLED_COPY = 'The device’s zone is not enrolled yet — its zone controller key is required to seal secrets.';
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });

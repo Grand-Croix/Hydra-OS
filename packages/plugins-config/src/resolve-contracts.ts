@@ -1,4 +1,5 @@
 import type { ContractCardinality } from '@hydrahost/plugin-sdk';
+import { RECOMMENDED_PRESET } from './edition-env.js';
 
 import { type BindSetting, CONTRACT_ID, CONTRACT_KEY, type PreferSetting } from './hydraos-config.js';
 import { overlayKey } from './overlay.js';
@@ -92,7 +93,7 @@ export class ContractBindingError extends Error {
   readonly problems: readonly ContractProblem[];
 
   constructor(problems: readonly ContractProblem[]) {
-    super(formatProblems(problems));
+    super(formatProblems('contract bindings failed', problems));
     this.name = 'ContractBindingError';
     this.problems = problems;
   }
@@ -166,9 +167,10 @@ export function assertContractBindings(table: ContractBindingTable, logger: Cont
   }
 }
 
-function formatProblems(problems: readonly ContractProblem[]): string {
+// the hub boot smoke reads this layout, so the header stays `<header> (<n> problems):`
+export function formatProblems(header: string, problems: readonly ContractProblem[]): string {
   const count = `${problems.length} problem${problems.length === 1 ? '' : 's'}`;
-  return [`contract bindings failed (${count}):`, ...problems.map((problem) => bullet(problem.message))].join('\n');
+  return [`${header} (${count}):`, ...problems.map((problem) => bullet(problem.message))].join('\n');
 }
 
 function bullet(message: string): string {
@@ -602,7 +604,7 @@ function notCandidate(
       ...(byPackage === undefined
         ? []
         : [`bind takes plugin ids: the id of ${byPackage.packageName} is ${byPackage.id}`]),
-      ...(bound.basePreset ? ['Or set HYDRAOS_BASE_PRESET= to drop that preset'] : []),
+      ...(bound.basePreset ? [`Or set HYDRAOS_BASE_PRESET=${RECOMMENDED_PRESET} to replace that preset`] : []),
     ].join('\n'),
   );
 }
@@ -731,14 +733,14 @@ function compareIds(a: string, b: string): number {
   return a < b ? -1 : 1;
 }
 
-function fail(code: string, message: string): ContractProblem {
+export function fail(code: string, message: string): ContractProblem {
   return { level: 'fail', code, message };
 }
 
-function warn(code: string, message: string): ContractProblem {
+export function warn(code: string, message: string): ContractProblem {
   return { level: 'warn', code, message };
 }
 
-function info(code: string, message: string): ContractProblem {
+export function info(code: string, message: string): ContractProblem {
   return { level: 'info', code, message };
 }

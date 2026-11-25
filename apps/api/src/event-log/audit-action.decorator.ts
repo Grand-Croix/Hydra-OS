@@ -9,7 +9,7 @@ export interface AuditActionTarget {
 }
 
 export interface AuditActionOptions {
-  actionKey: string;
+  actionKey: string | ((request: unknown) => string);
   /** Used to mint an intent where no authorization mechanism records one — operator/tenant guards also cover reads, so they are not instrumented. */
   resource: string;
   action: string;

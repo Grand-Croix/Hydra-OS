@@ -68,7 +68,7 @@ interface JobDetailProps {
   logs?: boolean;
 }
 
-// the bridge flushes log lines in batches, so a window reaches a little past each execution
+// the zone controller flushes log lines in batches, so a window reaches a little past each execution
 const LINK_LEAD_MS = 500;
 const LINK_TRAIL_MS = 1_000;
 const STEPS_WIDTH_KEY = 'job-detail-steps-width';

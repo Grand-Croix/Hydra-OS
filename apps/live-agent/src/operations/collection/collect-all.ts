@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { DEFAULT_COLLECTORS } from '@repo/bridge-agent-protocol';
+import { DEFAULT_COLLECTORS } from '@repo/zctrl-agent-protocol';
 import { getHandler, registerOperation } from '../../dispatch/registry';
 import { getErrorMessage } from '../../errors';
 import { makeLogger } from '../../logger';

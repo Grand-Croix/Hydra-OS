@@ -1,16 +1,25 @@
 import { Inject, Logger, Module, type OnModuleDestroy } from '@nestjs/common';
-import { createAuthClient, type EmailVerificationOtpType, type SecondaryStorage, type SignInEvent } from '@repo/auth';
+import {
+  createAuthClient,
+  type EmailVerificationOtpType,
+  LOCAL_DEV_TRUSTED_ORIGINS,
+  type SecondaryStorage,
+  type SignInEvent,
+} from '@repo/auth';
 import { RequestSource } from '@repo/database';
 import { createSsoOidcDiscovery, type SsoOidcDiscovery } from '@repo/sso';
 import { ContextModule } from 'src/common/context/context.module';
 import { ContextService } from 'src/common/context/context.service';
+import { getErrorMessage } from 'src/common/error-utils';
 import { BYPASS_MIN_PASSWORD_LENGTH, resolveAuthBypassPolicy } from 'src/common/local-simulation';
+import { STAFF_HOST, type StaffHost } from 'src/common/staff-host';
 import { EmailModule } from 'src/email/email.module';
 import { EmailService } from 'src/email/email.service';
 import { EventLogService } from 'src/event-log/event-log.service';
 import type { EventLogWrite } from 'src/event-log/event-log.types';
 import { MembershipCoreModule } from 'src/organizations/membership-core.module';
 import { OrganizationSsoRepositoryModule } from 'src/organizations/sso/organization-sso-repository.module';
+import { OrganizationSsoRepository } from 'src/organizations/sso/organization-sso.repository';
 import { SsoRoleMappingModule } from 'src/organizations/sso/sso-role-mapping.module';
 import { PrismaModule } from 'src/prisma';
 import { PrismaClient } from 'src/prisma/prisma.client';
@@ -98,33 +107,59 @@ export function isUnverifiedSignUpAllowed(env: NodeJS.ProcessEnv = process.env):
   return env.AUTH_ALLOW_UNVERIFIED_SIGNUP === 'true';
 }
 
-/** Best-effort so a logging failure never turns a successful sign-in into a 500; skipped when the user
- *  has no organization yet (nothing for EventLogWrite's required tenant field to attribute to). */
-export function buildOnSignIn(eventLog: EventLogService, contextService: ContextService) {
+/** Best-effort so a logging failure never turns a successful sign-in into a 500. The sign-in row needs an
+ *  organization; a break-glass row goes to the organization of each strict provider that names the user. */
+export function buildOnSignIn(
+  eventLog: EventLogService,
+  contextService: ContextService,
+  ssoProviders: Pick<OrganizationSsoRepository, 'findStrictByBreakGlassUser'>,
+) {
   return async (event: SignInEvent): Promise<void> => {
-    if (!event.organizationId) return;
-
-    const write: EventLogWrite = {
-      organizationId: event.organizationId,
+    const shared = {
       tier: 'EVIDENCE',
       durability: 'BEST_EFFORT',
-      resource: 'session',
-      action: 'signed-in',
-      actionKey: 'session.signed-in',
       actorType: RequestSource.UI,
       actorId: event.userId,
       actorLabel: event.email,
       apiKeyId: null,
       apiKeyLabel: null,
       ...contextService.requestFields(),
-      targetId: event.userId,
       targetLabel: event.email,
       outcome: 'SUCCEEDED',
       requestId: contextService.requestId ?? null,
       metadata: { mechanism: event.mechanism, twoFactorVerified: event.twoFactorVerified },
-    };
+    } satisfies Partial<EventLogWrite>;
 
-    await eventLog.recordBestEffort(write);
+    if (event.organizationId) {
+      await eventLog.recordBestEffort({
+        ...shared,
+        organizationId: event.organizationId,
+        resource: 'session',
+        action: 'signed-in',
+        actionKey: 'session.signed-in',
+        targetId: event.userId,
+      });
+    }
+
+    try {
+      for (const provider of await ssoProviders.findStrictByBreakGlassUser(event.userId)) {
+        await eventLog.recordBestEffort({
+          ...shared,
+          organizationId: provider.organizationId,
+          resource: 'sso-provider',
+          action: 'break-glass-signed-in',
+          actionKey: 'sso-provider.break-glass-signed-in',
+          targetId: provider.providerId,
+        });
+        authClientModuleLogger.warn(
+          `Break-glass sign-in user=${event.userId} provider=${provider.providerId} org=${provider.organizationId} requestId=${shared.requestId ?? 'none'}`,
+        );
+      }
+    } catch (error) {
+      authClientModuleLogger.error(
+        `Failed to record a break-glass sign-in user=${event.userId} requestId=${shared.requestId ?? 'none'}: ${getErrorMessage(error)}`,
+      );
+    }
   };
 }
 
@@ -150,8 +185,10 @@ function deriveConfiguredOrigins(env: NodeJS.ProcessEnv): string[] {
   return origins;
 }
 
+// localhost is the value for a hub with no configured origin only, the rule of the CORS setup
 export function deriveTrustedOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
-  return [...new Set([...deriveConfiguredOrigins(env), 'http://localhost:5173', 'http://localhost:3000'])];
+  const configured = [...new Set(deriveConfiguredOrigins(env))];
+  return configured.length > 0 ? configured : [...LOCAL_DEV_TRUSTED_ORIGINS];
 }
 
 export function deriveSsoDiscoveryTrustedOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
@@ -168,6 +205,8 @@ export function buildAuthClient(
   ssoProvisioning: Pick<SsoProvisioningService, 'provision'>,
   eventLogService: EventLogService,
   contextService: ContextService,
+  ssoProviders: Pick<OrganizationSsoRepository, 'findStrictByBreakGlassUser'>,
+  staffHost: StaffHost | null = null,
 ) {
   const bypass = resolveAuthBypassPolicy();
   const allowUnverifiedSignUp = isUnverifiedSignUpAllowed();
@@ -204,7 +243,16 @@ export function buildAuthClient(
     },
     sendExistingAccountNotice: buildSendExistingAccountNotice(emailService),
     sendVerificationOtp: buildSendVerificationOtp(prismaClient, emailService),
-    onSignIn: buildOnSignIn(eventLogService, contextService),
+    onSignIn: buildOnSignIn(eventLogService, contextService, ssoProviders),
+    staffHost:
+      staffHost === null
+        ? undefined
+        : {
+            host: staffHost.host,
+            protocol: staffHost.protocol,
+            fallbackBaseUrl: staffHost.customerBaseUrl,
+            isStaffHostRequest: () => contextService.onStaffHost,
+          },
   });
 }
 
@@ -239,6 +287,8 @@ export function buildAuthClient(
         SsoProvisioningService,
         EventLogService,
         ContextService,
+        OrganizationSsoRepository,
+        STAFF_HOST,
       ],
     },
     {

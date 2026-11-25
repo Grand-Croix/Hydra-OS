@@ -127,7 +127,7 @@ export const baremetalRoutes = c.router({
     },
     summary: 'Run hardware discovery collection for a device',
     description:
-      'Enqueues the inventory_collection saga for the device: the bridge waits for it to reach Brokkr Live, collects hardware facts (disks, CPU, NICs, memory), and reports back via discovery.complete. Asynchronous — returns the stable per-device job id immediately. If a collection is already active the same id is returned without starting a duplicate.',
+      'Enqueues the inventory_collection saga for the device: the zone controller waits for it to reach Brokkr Live, collects hardware facts (disks, CPU, NICs, memory), and reports back via discovery.complete. Asynchronous — returns the stable per-device job id immediately. If a collection is already active the same id is returned without starting a duplicate.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -145,7 +145,7 @@ export const baremetalRoutes = c.router({
     },
     summary: 'Power on, off, or cycle an inventory device',
     description:
-      'Enqueues the bridge power saga for a device in inventory, the same saga the deployment power routes use, and returns the lifecycle job id. A device outside inventory, one with an active deployment (queued or running), or one already changing power state, is refused; use the deployment power routes for a deployed device.',
+      'Enqueues the zone controller power saga for a device in inventory, the same saga the deployment power routes use, and returns the lifecycle job id. A device outside inventory, one with an active deployment (queued or running), or one already changing power state, is refused; use the deployment power routes for a deployed device.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -193,10 +193,11 @@ export const baremetalRoutes = c.router({
       200: ServerUpdateResponseSchema,
       400: ErrorResponseSchema,
       404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
     },
-    summary: 'Update baremetal device info (nickname, eco mode, PXE target)',
+    summary: 'Update baremetal device info',
     description:
-      'Updates mutable device properties such as nickname, eco mode setting, and per-device PXE boot firmware override. Only provided fields are updated.',
+      'Updates the shared device fields (name, serials, asset tag, description, status, model, zone) and the server settings (nickname, eco mode, PXE firmware override, live OS). Only provided fields are updated; a duplicate serial or asset tag, or a zone move while racked or deployed, returns 409.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -281,7 +282,7 @@ export const baremetalRoutes = c.router({
     },
     summary: 'Create a reservation invite for demand customer',
     description:
-      'Creates a new reservation invite for one or more devices, specifying pricing, contract terms, and a buyer email. The invite can be accepted by the buyer to start a reservation. Returns 409 when the server already has an active invite or its latest burn-in failed.',
+      'Creates a new reservation invite for one device, specifying pricing, contract terms, and a buyer email. The device id in the body must match the device id in the path. The invite can be accepted by the buyer to start a reservation. Returns 409 when the server already has an active invite or its latest burn-in failed.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -293,12 +294,13 @@ export const baremetalRoutes = c.router({
     responses: {
       ...authedErrorResponses,
       200: DeviceReservationInviteSchema,
+      400: ErrorResponseSchema,
       404: ErrorResponseSchema,
       409: ErrorResponseSchema,
     },
     summary: 'Edit a reservation invite',
     description:
-      'Updates the pricing, contract terms, or device list for an existing pending reservation invite. Returns 409 when a listed server has another active invite or an added server failed its latest burn-in.',
+      'Updates the pricing, contract terms, or device for an existing pending reservation invite. Returns 409 when the server has another active invite or a newly chosen server failed its latest burn-in.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 

@@ -9,8 +9,7 @@ model BridgeFacts {
   zone   Zone?   @relation(fields: [zoneId], references: [id], onDelete: SetNull)
   zoneId String?
 
-  // Zone path used as the Nomad datacenter (the zone UUID today; the staged
-  // cutover may swap in the fleet naming convention, mirroring resolveZonePath).
+  // Zone path = the zone's uuidSuffix (its Nomad datacenter), mirroring resolveZonePath.
   zonePath String
   // Nomad node name = the host identity within a zone; nodeId can churn on re-register.
   nodeName String

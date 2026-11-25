@@ -1,7 +1,7 @@
 import { createPrismaClient } from '@repo/database';
-import { encryptSsoClientSecret } from '@repo/sso';
+import { encryptSsoClientSecret, type SsoProvisionUser } from '@repo/sso';
 import { vi } from 'vitest';
-import { createAuthClient } from '../index';
+import { createAuthClient, type SecondaryStorage } from '../index';
 
 export type Row = Record<string, unknown>;
 export type Where = Record<string, unknown>;
@@ -122,6 +122,7 @@ export const providerRow = (overrides: Row = {}): Row => ({
   organizationId: 'org-1',
   enabled: true,
   required: false,
+  exactDomain: false,
   createdAt: new Date(),
   updatedAt: new Date(),
   domainVerifiedAt: new Date(),
@@ -155,11 +156,20 @@ export interface SignInOptions {
   /** Hits the shared, parameterless `/sso/callback` route (what `redirectURI: '/sso/callback'`
    *  makes every real IdP redirect actually use) instead of the legacy `/sso/callback/:providerId` one. */
   sharedCallback?: boolean;
+  secondaryStorage?: SecondaryStorage;
+  ssoProvisionUser?: SsoProvisionUser;
 }
 
 export const attemptSsoSignIn = async (
   claims: Row,
-  { seed = {}, body, providerId = PROVIDER_ID, sharedCallback = false }: SignInOptions = {},
+  {
+    seed = {},
+    body,
+    providerId = PROVIDER_ID,
+    sharedCallback = false,
+    secondaryStorage,
+    ssoProvisionUser,
+  }: SignInOptions = {},
 ) => {
   const tables: Tables = {
     user: [],
@@ -171,7 +181,13 @@ export const attemptSsoSignIn = async (
     ssoProvider: [providerRow()],
     ...seed,
   };
-  const auth = createAuthClient({ prismaClient: buildDatabase(tables), ssoSecretPepper: PEPPER, relaxRateLimit: true });
+  const auth = createAuthClient({
+    prismaClient: buildDatabase(tables),
+    ssoSecretPepper: PEPPER,
+    relaxRateLimit: true,
+    secondaryStorage,
+    ssoProvisionUser,
+  });
   stubIdp(claims);
 
   const start = await auth.handler(
@@ -181,7 +197,7 @@ export const attemptSsoSignIn = async (
       body: JSON.stringify(body ?? { providerId, callbackURL: `${ORIGIN}/` }),
     }),
   );
-  if (start.status !== 200) return { start, callback: null, tables };
+  if (start.status !== 200) return { start, callback: null, tables, auth };
   const authorizeUrl = new URL((await start.json()).url);
 
   const callbackPath = sharedCallback ? '/api/v1/auth/sso/callback' : `/api/v1/auth/sso/callback/${providerId}`;
@@ -190,11 +206,11 @@ export const attemptSsoSignIn = async (
       headers: { cookie: cookieHeader(start), origin: ORIGIN },
     }),
   );
-  return { start, callback, tables };
+  return { start, callback, tables, auth };
 };
 
 export const signInViaSso = async (claims: Row, options: SignInOptions = {}) => {
-  const { start, callback, tables } = await attemptSsoSignIn(claims, options);
+  const { start, callback, tables, auth } = await attemptSsoSignIn(claims, options);
   if (!callback) throw new Error(`sso sign-in start was refused with ${start.status}`);
-  return { callback, tables };
+  return { callback, tables, auth };
 };

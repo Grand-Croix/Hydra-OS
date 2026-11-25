@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { BooleanQueryParamSchema, INT4_MAX } from './common';
-import { DeviceCoreSchema, DeviceDescriptionUpdateSchema, DeviceListFiltersSchema } from './device-core';
+import { DeviceCoreSchema, DeviceCoreUpdateSchema, DeviceListFiltersSchema } from './device-core';
 import { PaginationQuerySchema, createPaginatedResponseSchema } from './pagination';
 
 export const PatchPanelSchema = z.object({
@@ -20,9 +20,7 @@ export const PatchPanelSchema = z.object({
 });
 export type PatchPanel = z.infer<typeof PatchPanelSchema>;
 
-export const UpdatePatchPanelRequestSchema = z.object({
-  nickname: z.string().trim().min(1).nullable().optional().describe('Operator-supplied display nickname.'),
-  description: DeviceDescriptionUpdateSchema,
+export const UpdatePatchPanelRequestSchema = DeviceCoreUpdateSchema.extend({
   panelType: z.string().trim().min(1).nullable().optional().describe('Panel medium, such as fiber or copper.'),
   portCount: z
     .number()

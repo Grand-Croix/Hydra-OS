@@ -57,6 +57,7 @@ function tokenRow(overrides: Record<string, unknown> = {}): Record<string, unkno
     revokedReason: null,
     revokedNote: null,
     issuedBy: 'system',
+    jobId: null,
     createdAt: new Date('2026-01-01T00:00:00Z'),
     updatedAt: new Date('2026-01-01T00:00:00Z'),
     ...overrides,
@@ -66,22 +67,27 @@ function tokenRow(overrides: Record<string, unknown> = {}): Record<string, unkno
 describe('DeviceTokensService', () => {
   let service: DeviceTokensService;
   let findUnique: Mock;
+  let findFirst: Mock;
   let deviceFindUnique: Mock;
   let auditCreate: Mock;
   let redisSet: Mock;
   let writeAtomJson: Mock;
   let delKey: Mock;
   let transaction: Mock;
-  let txTokenFindMany: Mock;
   let txTokenFindFirst: Mock;
   let txTokenCreate: Mock;
   let txTokenUpdate: Mock;
+  let txTokenFindUnique: Mock;
+  let txTokenUpdateMany: Mock;
+  let txRevoke: Mock;
+  let txQueryRaw: Mock;
   let txAuditCreate: Mock;
   let configGet: Mock;
   let sealEphemeral: Mock;
 
   beforeEach(async () => {
     findUnique = vi.fn();
+    findFirst = vi.fn();
     deviceFindUnique = vi.fn();
     auditCreate = vi.fn().mockResolvedValue({});
     redisSet = vi.fn().mockResolvedValue(null);
@@ -95,7 +101,6 @@ describe('DeviceTokensService', () => {
       return rows;
     };
 
-    txTokenFindMany = vi.fn(async () => []);
     txTokenFindFirst = vi.fn(async () => null);
     txTokenCreate = vi.fn((args: { data: Record<string, unknown> }) => ({
       ...tokenRow(),
@@ -110,10 +115,17 @@ describe('DeviceTokensService', () => {
       updatedAt: new Date('2026-03-01T00:00:00Z'),
     }));
     txAuditCreate = vi.fn().mockResolvedValue({});
+    txTokenFindUnique = vi.fn(async () => null);
+    txTokenUpdateMany = vi.fn(async () => ({ count: 1 }));
+    txRevoke = vi.fn(async () => []);
+    txQueryRaw = vi.fn(async () => []);
 
     const tx = {
+      $queryRaw: txQueryRaw,
       deviceToken: {
-        findMany: async (args?: object) => remember(((await txTokenFindMany(args)) ?? []) as Record<string, unknown>[]),
+        findUnique: txTokenFindUnique,
+        updateMany: txTokenUpdateMany,
+        updateManyAndReturn: txRevoke,
         findFirst: async (args?: object) => {
           const row = (await txTokenFindFirst(args)) as Record<string, unknown> | null;
           return row ? remember([row])[0] : null;
@@ -134,7 +146,7 @@ describe('DeviceTokensService', () => {
           provide: PrismaClient,
           useValue: {
             device: { findUnique: deviceFindUnique },
-            deviceToken: { findUnique },
+            deviceToken: { findUnique, findFirst },
             deviceTokenAuditEvent: { create: auditCreate },
             $transaction: transaction,
           },
@@ -225,15 +237,116 @@ describe('DeviceTokensService', () => {
     });
   });
 
-  it('rejects a pending token without recording use', async () => {
-    findUnique.mockResolvedValue({ ...activeToken, status: DeviceTokenStatus.PENDING });
+  describe('first use of a PENDING token', () => {
+    const pendingToken = { ...activeToken, status: DeviceTokenStatus.PENDING };
 
-    await expect(
-      service.verifyPlaintextToken({ plaintext: PLAINTEXT, allowedContexts: [DeviceTokenContext.DEPLOYMENT_OS] }),
-    ).rejects.toThrow(UnauthorizedException);
+    beforeEach(() => {
+      txTokenFindUnique.mockResolvedValue({
+        deviceId: 'device-id',
+        context: DeviceTokenContext.DEPLOYMENT_OS,
+        displayId: 'dtok_new',
+      });
+    });
 
-    expect(redisSet).not.toHaveBeenCalled();
-    expect(auditCreate).not.toHaveBeenCalled();
+    it('promotes it and revokes the prior ACTIVE token before authenticating', async () => {
+      findUnique.mockResolvedValue(pendingToken);
+      txQueryRaw.mockResolvedValue([
+        { id: 'old-token', status: DeviceTokenStatus.ACTIVE, jobId: null },
+        { id: 'token-id', status: DeviceTokenStatus.PENDING, jobId: null },
+      ]);
+      txRevoke.mockResolvedValue([tokenRow({ id: 'old-token' })]);
+
+      await expect(
+        service.verifyPlaintextToken({ plaintext: PLAINTEXT, allowedContexts: [DeviceTokenContext.DEPLOYMENT_OS] }),
+      ).resolves.toMatchObject({ tokenId: 'token-id' });
+
+      expect(txRevoke).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            deviceId: 'device-id',
+            context: DeviceTokenContext.DEPLOYMENT_OS,
+            status: DeviceTokenStatus.ACTIVE,
+            id: { not: 'token-id' },
+          },
+          data: expect.objectContaining({ revokedReason: DeviceTokenRevocationReason.REPROVISION }),
+        }),
+      );
+      expect(txTokenUpdateMany).toHaveBeenCalledWith({
+        where: { id: 'token-id', status: DeviceTokenStatus.PENDING },
+        data: { status: DeviceTokenStatus.ACTIVE },
+      });
+      expect(txRevoke.mock.invocationCallOrder[0]).toBeLessThan(txTokenUpdateMany.mock.invocationCallOrder[0]);
+      expect(txAuditCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({ tokenId: 'token-id', event: DeviceTokenAuditEventType.PROMOTED }),
+      });
+    });
+
+    it('authenticates without writes when a concurrent promoter already made it ACTIVE', async () => {
+      findUnique.mockResolvedValue(pendingToken);
+      txQueryRaw.mockResolvedValue([{ id: 'token-id', status: DeviceTokenStatus.ACTIVE, jobId: null }]);
+
+      await expect(
+        service.verifyPlaintextToken({ plaintext: PLAINTEXT, allowedContexts: [DeviceTokenContext.DEPLOYMENT_OS] }),
+      ).resolves.toMatchObject({ tokenId: 'token-id' });
+
+      expect(txRevoke).not.toHaveBeenCalled();
+      expect(txTokenUpdateMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects with 401 when it was revoked before the promotion took its lock', async () => {
+      findUnique.mockResolvedValue(pendingToken);
+      txQueryRaw.mockResolvedValue([{ id: 'token-id', status: DeviceTokenStatus.REVOKED, jobId: null }]);
+
+      await expect(
+        service.verifyPlaintextToken({ plaintext: PLAINTEXT, allowedContexts: [DeviceTokenContext.DEPLOYMENT_OS] }),
+      ).rejects.toThrow(UnauthorizedException);
+
+      expect(txTokenUpdateMany).not.toHaveBeenCalled();
+      expect(redisSet).not.toHaveBeenCalled();
+      expect(auditCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({ tokenId: 'token-id', event: DeviceTokenAuditEventType.USED_AFTER_REVOKE }),
+      });
+    });
+  });
+
+  describe('promoteDeploymentOsTokenForJob', () => {
+    it("promotes only the plan's PENDING token", async () => {
+      findFirst.mockResolvedValue({ id: 'token-id' });
+      txTokenFindUnique.mockResolvedValue({
+        deviceId: 'device-id',
+        context: DeviceTokenContext.DEPLOYMENT_OS,
+        displayId: 'dtok_new',
+      });
+      txQueryRaw.mockResolvedValue([{ id: 'token-id', status: DeviceTokenStatus.PENDING, jobId: 'plan-1' }]);
+
+      await expect(service.promoteDeploymentOsTokenForJob('device-id', 'plan-1')).resolves.toBe(true);
+
+      expect(findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            deviceId: 'device-id',
+            context: DeviceTokenContext.DEPLOYMENT_OS,
+            status: DeviceTokenStatus.PENDING,
+            jobId: 'plan-1',
+          },
+        }),
+      );
+      expect(txAuditCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          tokenId: 'token-id',
+          event: DeviceTokenAuditEventType.PROMOTED,
+          payload: { jobId: 'plan-1' },
+        }),
+      });
+    });
+
+    it('is a no-op for a plan with no PENDING token (duplicate or stale result)', async () => {
+      findFirst.mockResolvedValue(null);
+
+      await expect(service.promoteDeploymentOsTokenForJob('device-id', 'plan-stale')).resolves.toBe(false);
+
+      expect(transaction).not.toHaveBeenCalled();
+    });
   });
 
   it('audits used-after-expiry attempts', async () => {
@@ -339,8 +452,6 @@ describe('DeviceTokensService', () => {
         if (key === 'BASE_URL') return 'http://localhost:3000';
         return undefined;
       });
-      txTokenFindMany.mockResolvedValue([]);
-
       const issued = await service.issueDeploymentOsToken({ deviceId: 'device-id' });
 
       expect(issued.material.endpoint).toBe('http://192.168.200.1:8001/api/v1/bmc/phone-home');
@@ -352,8 +463,6 @@ describe('DeviceTokensService', () => {
         if (key === 'BASE_URL') return 'https://hub.example';
         return undefined;
       });
-      txTokenFindMany.mockResolvedValue([]);
-
       const issued = await service.issueDeploymentOsToken({ deviceId: 'device-id' });
 
       expect(issued.material.endpoint).toBe('https://hub.example/api/v1/bmc/phone-home');
@@ -361,22 +470,35 @@ describe('DeviceTokensService', () => {
   });
 
   describe('issueToken (DEPLOYMENT_OS)', () => {
-    it('revokes any existing active token before issuing, writes an ISSUED audit row, and returns deployment-os material', async () => {
-      const existing = tokenRow({ id: 'old-deployment-token', context: DeviceTokenContext.DEPLOYMENT_OS });
-      txTokenFindMany.mockResolvedValue([existing]);
+    it('mints a PENDING plan-bound token and revokes only the prior PENDING, never the ACTIVE one', async () => {
+      txRevoke.mockResolvedValue([tokenRow({ id: 'old-pending-token', status: DeviceTokenStatus.PENDING })]);
 
-      const issued = await service.issueDeploymentOsToken({ deviceId: 'device-id', issuedBy: 'admin' });
+      const issued = await service.issueDeploymentOsToken({
+        deviceId: 'device-id',
+        jobId: 'plan-2',
+        issuedBy: 'admin',
+      });
 
-      const updateOrder = txTokenUpdate.mock.invocationCallOrder[0];
-      const createOrder = txTokenCreate.mock.invocationCallOrder[0];
-      expect(updateOrder).toBeLessThan(createOrder);
-      expect(txTokenUpdate).toHaveBeenCalledWith(
+      expect(txRevoke).toHaveBeenCalledOnce();
+      expect(txRevoke).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: expect.objectContaining({ id: 'old-deployment-token' }),
+          where: {
+            deviceId: 'device-id',
+            context: DeviceTokenContext.DEPLOYMENT_OS,
+            status: { in: [DeviceTokenStatus.PENDING] },
+          },
           data: expect.objectContaining({ status: DeviceTokenStatus.REVOKED }),
         }),
       );
-
+      expect(txRevoke.mock.invocationCallOrder[0]).toBeLessThan(txTokenCreate.mock.invocationCallOrder[0]);
+      expect(txTokenCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ status: DeviceTokenStatus.PENDING, jobId: 'plan-2' }),
+        }),
+      );
+      expect(txAuditCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({ tokenId: 'old-pending-token', event: DeviceTokenAuditEventType.REVOKED }),
+      });
       expect(txAuditCreate).toHaveBeenCalledWith({
         data: expect.objectContaining({
           tokenId: 'new-token',
@@ -384,7 +506,6 @@ describe('DeviceTokensService', () => {
           actor: 'admin',
         }),
       });
-
       expect(issued.material).toEqual({
         deployment_os_token: issued.plaintext,
         endpoint: expect.stringContaining('/bmc/phone-home'),
@@ -393,7 +514,7 @@ describe('DeviceTokensService', () => {
     });
 
     it('does not clear any Redis atom when only DEPLOYMENT_OS tokens are revoked', async () => {
-      txTokenFindMany.mockResolvedValue([tokenRow({ id: 'old-deployment-token' })]);
+      txRevoke.mockResolvedValue([tokenRow({ id: 'old-deployment-token', status: DeviceTokenStatus.PENDING })]);
       await service.issueDeploymentOsToken({ deviceId: 'device-id' });
       expect(delKey).not.toHaveBeenCalled();
     });
@@ -401,8 +522,6 @@ describe('DeviceTokensService', () => {
 
   describe('issueToken (BROKKR_LIVE)', () => {
     it('writes an ISSUED audit row and returns brokkr-live material with an exp', async () => {
-      txTokenFindMany.mockResolvedValue([]);
-
       const issued = await service.issueBrokkrLiveToken({ deviceId: 'device-id', issuedBy: 'system' });
 
       expect(txAuditCreate).toHaveBeenCalledWith({
@@ -415,22 +534,32 @@ describe('DeviceTokensService', () => {
       });
     });
 
-    it('clears the published Redis atom when an existing BROKKR_LIVE token is revoked on rotation', async () => {
-      txTokenFindMany.mockResolvedValue([tokenRow({ id: 'old-live-token', context: DeviceTokenContext.BROKKR_LIVE })]);
+    it('revokes the ACTIVE BROKKR_LIVE token on rotation and clears the published Redis atom', async () => {
+      txRevoke.mockResolvedValue([tokenRow({ id: 'old-live-token', context: DeviceTokenContext.BROKKR_LIVE })]);
       deviceFindUnique.mockResolvedValue({ zoneId: 'zone-id' });
 
       await service.issueBrokkrLiveToken({ deviceId: 'device-id' });
 
-      expect(txTokenUpdate).toHaveBeenCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ status: DeviceTokenStatus.REVOKED }) }),
+      expect(txRevoke).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            deviceId: 'device-id',
+            context: DeviceTokenContext.BROKKR_LIVE,
+            status: { in: [DeviceTokenStatus.ACTIVE] },
+          },
+          data: expect.objectContaining({ status: DeviceTokenStatus.REVOKED }),
+        }),
+      );
+      expect(txTokenCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ status: DeviceTokenStatus.ACTIVE }) }),
       );
       expect(delKey).toHaveBeenCalledWith('zone-id', 'device:device-id:server_token');
     });
   });
 
-  describe('revokeRecord (via revokeToken)', () => {
+  describe('revokeWhereTx (via revokeToken)', () => {
     it('writes a ROTATED audit row when the revocation reason is ROTATION', async () => {
-      txTokenFindFirst.mockResolvedValue(tokenRow({ id: 'tok-rotate', context: DeviceTokenContext.BROKKR_LIVE }));
+      txRevoke.mockResolvedValue([tokenRow({ id: 'tok-rotate', context: DeviceTokenContext.BROKKR_LIVE })]);
       deviceFindUnique.mockResolvedValue({ zoneId: 'zone-id' });
 
       await service.revokeToken({ tokenId: 'tok-rotate', reason: DeviceTokenRevocationReason.ROTATION });
@@ -441,7 +570,7 @@ describe('DeviceTokensService', () => {
     });
 
     it('writes a REVOKED audit row for non-rotation reasons', async () => {
-      txTokenFindFirst.mockResolvedValue(tokenRow({ id: 'tok-manual' }));
+      txRevoke.mockResolvedValue([tokenRow({ id: 'tok-manual' })]);
 
       await service.revokeToken({ tokenId: 'tok-manual', reason: DeviceTokenRevocationReason.MANUAL });
 
@@ -451,14 +580,27 @@ describe('DeviceTokensService', () => {
     });
 
     it('is a no-op (no audit row, no atom clear) when the token is already revoked', async () => {
-      txTokenFindFirst.mockResolvedValue(
-        tokenRow({ id: 'tok-already', context: DeviceTokenContext.BROKKR_LIVE, status: DeviceTokenStatus.REVOKED }),
-      );
+      txRevoke.mockResolvedValue([]);
 
       await service.revokeToken({ tokenId: 'tok-already', reason: DeviceTokenRevocationReason.MANUAL });
 
       expect(txAuditCreate).not.toHaveBeenCalled();
       expect(delKey).not.toHaveBeenCalled();
+    });
+
+    it('revokes a PENDING token as live, conditional on its prior status', async () => {
+      txRevoke.mockResolvedValue([tokenRow({ id: 'tok-pending', status: DeviceTokenStatus.PENDING })]);
+
+      await service.revokeToken({ tokenId: 'tok-pending', reason: DeviceTokenRevocationReason.REPROVISION });
+
+      expect(txRevoke).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'tok-pending', status: { in: [DeviceTokenStatus.ACTIVE, DeviceTokenStatus.PENDING] } },
+        }),
+      );
+      expect(txAuditCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({ tokenId: 'tok-pending', event: DeviceTokenAuditEventType.REVOKED }),
+      });
     });
   });
 
@@ -469,11 +611,10 @@ describe('DeviceTokensService', () => {
         order.push('action');
         return 'action-result';
       });
-      txTokenUpdate.mockImplementation((args: { where: { id: string }; data: Record<string, unknown> }) => {
+      txRevoke.mockImplementation(async () => {
         order.push('revoke');
-        return { ...tokenRow({ id: args.where.id }), ...args.data, updatedAt: new Date() };
+        return [tokenRow({ id: 'dep-token' })];
       });
-      txTokenFindMany.mockResolvedValue([tokenRow({ id: 'dep-token' })]);
 
       const result = await service.runWithDeploymentTokenRevocation(
         { deviceId: 'device-id', reason: DeviceTokenRevocationReason.DEPLOYMENT_ENDED },
@@ -483,11 +624,30 @@ describe('DeviceTokensService', () => {
       expect(result).toBe('action-result');
       expect(order).toEqual(['action', 'revoke']);
     });
+
+    it('revokes ACTIVE and PENDING deployment tokens after locking them', async () => {
+      await service.runWithDeploymentTokenRevocation(
+        { deviceId: 'device-id', reason: DeviceTokenRevocationReason.DEPLOYMENT_ENDED },
+        async () => undefined,
+      );
+
+      expect(txQueryRaw).toHaveBeenCalledOnce();
+      expect(txQueryRaw.mock.invocationCallOrder[0]).toBeLessThan(txRevoke.mock.invocationCallOrder[0]);
+      expect(txRevoke).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            deviceId: 'device-id',
+            context: DeviceTokenContext.DEPLOYMENT_OS,
+            status: { in: [DeviceTokenStatus.ACTIVE, DeviceTokenStatus.PENDING] },
+          },
+        }),
+      );
+    });
   });
 
   describe('clearPublishedAuthMaterialForRevokedTokens (BROKKR_LIVE-only filter)', () => {
     it('clears the Redis atom only for BROKKR_LIVE devices and filters DEPLOYMENT_OS out', async () => {
-      txTokenFindMany.mockResolvedValue([
+      txRevoke.mockResolvedValue([
         tokenRow({ id: 'live-1', deviceId: 'device-live', context: DeviceTokenContext.BROKKR_LIVE }),
       ]);
       deviceFindUnique.mockResolvedValue({ zoneId: 'zone-live' });
@@ -498,7 +658,7 @@ describe('DeviceTokensService', () => {
 
       delKey.mockClear();
 
-      txTokenFindMany.mockResolvedValue([
+      txRevoke.mockResolvedValue([
         tokenRow({ id: 'dep-1', deviceId: 'device-dep', context: DeviceTokenContext.DEPLOYMENT_OS }),
       ]);
       await service.revokeDeploymentTokensForDevice('device-dep', DeviceTokenRevocationReason.SUSPECTED_LEAK);

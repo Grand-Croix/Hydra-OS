@@ -9,6 +9,10 @@ model SsoProvider {
   organizationId             String?
   enabled                    Boolean   @default(true)
   required                   Boolean   @default(false)
+  // Subdomains of `domain` do not match when true.
+  exactDomain                Boolean   @default(false)
+  // Role of a member that SSO provisions with no invitation and no mapped role. Null means the system Member role.
+  defaultRoleId              String?
   // Random per-provider value the owner publishes at `_hydraos-sso.<domain>`; not a secret.
   domainVerificationToken    String?
   domainVerifiedAt           DateTime?
@@ -17,6 +21,14 @@ model SsoProvider {
   // Name of the ID-token claim carrying IdP role/group values to sync into an internal role on every
   // login (e.g. Entra App Roles default "roles"). Null disables role-claim sync for this provider.
   rolesClaimName             String?
+  // Members act in the organization only through a session of this provider. Needs `required`.
+  strict                     Boolean   @default(false)
+  // The one user who keeps password sign-in while `strict` is true. No foreign key: an id that names no user exempts nobody.
+  breakGlassUserId           String?
+  // A claim-synced member with no mapped claim value moves to `defaultRoleId` at SSO sign-in.
+  demoteOnMissingClaim       Boolean   @default(false)
+  // The strict gate refuses a session of this provider that started before this time. An issuer change sets it to now.
+  sessionsValidFrom          DateTime  @default(now())
   // Best-effort, most-recent-success snapshot of role-claim resolution (not a history); null means
   // resolution has never succeeded for this provider yet.
   lastRoleSyncVerifiedAt     DateTime?
@@ -28,11 +40,14 @@ model SsoProvider {
   user                     User?                   @relation(fields: [userId], references: [id], onDelete: SetNull)
   organization             Organization?           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   roleMappings             SsoRoleMapping[]
-  lastRoleSyncResolvedRole OrganizationMemberRole? @relation(fields: [lastRoleSyncResolvedRoleId], references: [id], onDelete: SetNull)
+  defaultRole              OrganizationMemberRole? @relation("SsoProviderDefaultRole", fields: [defaultRoleId], references: [id], onDelete: SetNull)
+  lastRoleSyncResolvedRole OrganizationMemberRole? @relation("SsoProviderLastRoleSync", fields: [lastRoleSyncResolvedRoleId], references: [id], onDelete: SetNull)
 
   // Uniqueness is among verified rows only (partial index SsoProvider_verified_domain_key); Prisma cannot express it.
   @@index([domain])
   @@index([organizationId])
   @@index([userId])
+  @@index([breakGlassUserId])
   @@index([lastRoleSyncResolvedRoleId])
+  @@index([defaultRoleId])
 }

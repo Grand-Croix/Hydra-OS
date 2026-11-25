@@ -370,4 +370,33 @@ describe('operator docs drift', () => {
     });
     expect([...redfish, ...copies]).toEqual([]);
   });
+
+  it('mounts the docs SPA under the prefix the docs router strips', () => {
+    const base = /base: command === 'build' \|\| isPreview \? '\/([\w-]+)\/' : '\/'/.exec(
+      read('apps/docs/vite.config.ts'),
+    )?.[1];
+    const hcl = read('nomad/docs.hcl');
+    const rule = /boss-docs\.rule=.*Path\(`\/([\w-]+)`\) \|\| PathPrefix\(`\/([\w-]+)\/`\)/.exec(hcl);
+    const strip = /boss-docs-strip\.stripprefix\.prefixes=\/([\w-]+)"/.exec(hcl)?.[1];
+    expect(base).toBeDefined();
+    expect([rule?.[1], rule?.[2], strip]).toEqual([base, base, base]);
+  });
+
+  it('routes the docs path on every host of the hub', () => {
+    const hub = read('nomad/hub.hcl');
+    const docs = read('nomad/docs.hcl');
+    const hostname = (hcl: string) => /^\s*hostname\s*= "([^"]+)"$/m.exec(hcl)?.[1];
+    const fronts = /^\s*fronts\s*= \{([^}]+)\}$/m
+      .exec(hub)?.[1]
+      .split(',')
+      .map((entry) => entry.split('=')[1]?.trim());
+    const hosts = /host_rule = join\(" \|\| ", \[for host in \[([^\]]+)\] : "Host\(`\$\{host\}`\)"\]\)/
+      .exec(docs)?.[1]
+      .split(',')
+      .map((entry) => entry.trim());
+    expect(fronts).toBeDefined();
+    expect(hosts).toEqual(fronts);
+    expect(hostname(docs)).toBe(hostname(hub));
+    expect(docs).toMatch(/boss-docs\.rule=\(\$\{local\.host_rule\}\) && \(Path\(/);
+  });
 });

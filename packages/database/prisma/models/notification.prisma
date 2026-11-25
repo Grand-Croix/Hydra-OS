@@ -9,6 +9,12 @@ model Notification {
   href           String?
   readAt         DateTime?
   createdAt      DateTime  @default(now())
+  // False for an email-only delivery. The row still dedupes on (userId, idempotencyKey) and stays out of the inbox.
+  // classification: internal
+  visible        Boolean   @default(true)
+  // Claimed just before the email is sent and cleared if the send fails. Null on a duplicate publish means a retry.
+  // classification: internal
+  emailSentAt    DateTime?
 
   user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
@@ -16,4 +22,14 @@ model Notification {
   @@unique([userId, idempotencyKey])
   @@index([userId, createdAt])
   @@index([organizationId])
+}
+
+// classification: internal; per-user delivery switches (in-app, email), the same class as Notification.
+model NotificationPreference {
+  userId    String   @id
+  inApp     Boolean  @default(true)
+  email     Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }

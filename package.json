@@ -19,7 +19,7 @@
     "knip": "knip",
     "knip:deps": "knip --dependencies",
     "knip:ci": "knip --include files,unlisted,unresolved,binaries,enumMembers --no-config-hints",
-    "depcruise": "depcruise --config .dependency-cruiser.cjs apps/bridge/src",
+    "depcruise": "depcruise --config .dependency-cruiser.cjs apps/zctrl/src",
     "docker:build:api": "docker build -t api -f apps/api/Dockerfile .",
     "ci:test:e2e": "turbo run test:e2e",
     "verify": "pnpm --filter @repo/verify verify",
@@ -31,6 +31,7 @@
     "plugins:root": "node packages/plugins-config/scripts/plugins-root.mjs",
     "licenses:third-party": "node scripts/generate-third-party-licenses.mjs",
     "lint:coverage": "node scripts/check-lint-coverage.mjs",
+    "lint:plugin-schemas": "node scripts/check-plugin-schema-ownership.mjs",
     "licenses:check": "node scripts/generate-third-party-licenses.mjs --check",
     "licenses:test": "node --test scripts/generate-third-party-licenses.test.mjs"
   },

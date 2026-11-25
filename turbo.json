@@ -4,7 +4,12 @@
   "remoteCache": {
     "signature": true
   },
-  "globalDependencies": ["**/.env.*local"],
+  "globalDependencies": [
+    ".env.*local",
+    "apps/*/.env.*local",
+    "packages/*/.env.*local",
+    "packages/plugins/*/.env.*local"
+  ],
   // Strict env strips these before a task spawns. Without verify_deps pnpm 11 reinstalls inside
   // every task; without SSL_CERT_FILE the nix node has no CA roots, so pnpm's registry lookup of
   // its own version fails and retries for 142 s before every cache-miss task starts.
@@ -49,7 +54,7 @@
       "envMode": "loose",
       "dependsOn": ["@repo/agent-channel-client#gen"]
     },
-    "bridge-agent#dev": {
+    "zctrl-agent#dev": {
       "cache": false,
       "persistent": true,
       "envMode": "loose",
@@ -67,6 +72,18 @@
       "dependsOn": ["^build", "gen"],
       "outputs": ["dist/**"],
       "env": ["AGENT_VERSION"]
+    },
+    // The web build bakes in the enabled brand, which these variables and the operator files choose.
+    "web#build": {
+      "dependsOn": ["^build", "gen"],
+      "outputs": ["dist/**"],
+      "env": ["AGENT_VERSION", "HYDRAOS_BASE_PRESET", "HYDRAOS_CONFIG", "HYDRAOS_PLUGIN_*", "HH_FORCE_BOSS"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/hydraos.config.{ts,mts,cts,js,mjs,cjs,json}",
+        "$TURBO_ROOT$/plugins/package.json",
+        "$TURBO_ROOT$/plugins/pnpm-lock.yaml"
+      ]
     },
     "@repo/docs#build": {
       "dependsOn": ["^build", "gen"],
@@ -200,8 +217,25 @@
       "env": ["DATABASE_URL", "E2E_DATABASE_SERVER_URL"],
       "passThroughEnv": ["DATABASE_URL", "PGBOUNCER_CONNECTION_STRING", "DEVICE_TOKEN_PEPPER"]
     },
+    // the deploy drift specs under apps/api/src/common/__test__ read the job specs and env templates of nomad/,
+    // three terraform files, the ops taskfile and one deploy guide; without these inputs a change there replays a cached pass.
+    "api#test": {
+      "dependsOn": ["^build", "gen", "@repo/database#db:generate"],
+      "env": ["DATABASE_URL", "E2E_DATABASE_SERVER_URL"],
+      "passThroughEnv": ["DATABASE_URL", "PGBOUNCER_CONNECTION_STRING", "DEVICE_TOKEN_PEPPER"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/nomad/**",
+        "$TURBO_ROOT$/terraform/admin-oidc.tf",
+        "$TURBO_ROOT$/terraform/load-balancer.tf",
+        "$TURBO_ROOT$/terraform-config/sso.tf",
+        "$TURBO_ROOT$/taskfiles/ops.yml",
+        "$TURBO_ROOT$/docs/architecture/staff-group.md"
+      ]
+    },
     // the catalog drift test reads the plugin keys, plugins-config deps and .public-paths (via scripts/lib/public-paths.mjs);
     // the guide drift test reads CONTRIBUTING-PLUGINS.md and checks its Code-line files (SDK ones arrive through ^build).
+    // the RBAC drift test reads the core permission catalog, the system-role key lists and the plugin permissions through plugins-config.
     "@repo/docs#test": {
       "dependsOn": ["^build", "gen", "@repo/database#db:generate"],
       "env": ["DATABASE_URL", "E2E_DATABASE_SERVER_URL"],
@@ -215,7 +249,9 @@
         "$TURBO_ROOT$/packages/plugins-config/src/**",
         "$TURBO_ROOT$/scripts/lib/public-paths.mjs",
         "$TURBO_ROOT$/packages/plugins-config/package.json",
-        "$TURBO_ROOT$/packages/plugins/*/package.json"
+        "$TURBO_ROOT$/packages/plugins/*/package.json",
+        "$TURBO_ROOT$/packages/auth/src/rbac/main-app-permissions.ts",
+        "$TURBO_ROOT$/apps/api/src/permissions/permissions.constants.ts"
       ]
     },
     "test:int": {

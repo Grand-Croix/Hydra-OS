@@ -1,4 +1,4 @@
-// Proves: on the Access tab the operator mints a bridge registration token shown once with its 24-hour expiry, and can then invalidate it.
+// Proves: on the Access tab the operator mints a zone controller registration token shown once with its 24-hour expiry, and can then invalidate it.
 // Setup: the seeded owner (the instance operator) on a fresh zone, deleted afterwards.
 import { test } from '@e2e-dev/web';
 import { credentials, expect } from 'e2e';

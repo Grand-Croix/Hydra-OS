@@ -1,5 +1,6 @@
 import { Badge } from '@repo/ui/components/badge';
 import { Button } from '@repo/ui/components/button';
+import { SummaryRow } from '@repo/ui/components/detail-section';
 import { cn } from '@repo/ui/utils';
 import {
   capitalizeFirstLetter,
@@ -46,12 +47,7 @@ export interface CategoryItemCardProps {
 
 function DetailListItem({ name, value }: { name: string; value: string | number | null | undefined }) {
   if (!value) return null;
-  return (
-    <div className="flex justify-between py-2">
-      <dt className="text-muted-foreground">{name}</dt>
-      <dd className="text-card-foreground">{value}</dd>
-    </div>
-  );
+  return <SummaryRow label={name}>{value}</SummaryRow>;
 }
 
 export function PrivateCategoryItemCard({
@@ -116,7 +112,7 @@ export function PrivateCategoryItemCard({
               )}
             </div>
             <div>
-              <dl className="mb-5 flex flex-col divide-y px-5">
+              <div className="mb-5 px-5">
                 <DetailListItem name="GPUs" value={gpuModel ? `${gpuCount}x ${gpuModel}` : null} />
                 <DetailListItem
                   name="CPUs"
@@ -131,7 +127,7 @@ export function PrivateCategoryItemCard({
                 <DetailListItem name="NVMe Total" value={nvmeSize ? formatSize(nvmeSize, 'GB', 2) : null} />
                 <DetailListItem name="NVMe Disks" value={nvmeCount} />
                 <DetailListItem name="Location" value={location ? location.replace(/_/g, ' ') : ''} />
-              </dl>
+              </div>
             </div>
           </div>
           <div className="border-t" />

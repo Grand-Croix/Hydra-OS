@@ -238,7 +238,7 @@ class NodeRaw(BaseModel):
     seed: SeedMode = "server"
     # Deprecated alias for ``seed``, kept one release: false → 'commissioning', true → 'server'.
     seed_as_server: bool | None = None
-    # Seeded ``Device.networkType``; None = Public (sim data-plane IPs are host-reachable).
+    # Seeded ``Device.egressType``; None = Public (sim data-plane IPs are host-reachable).
     network_type: Literal["nat", "public"] | None = None
 
     @field_validator("name")

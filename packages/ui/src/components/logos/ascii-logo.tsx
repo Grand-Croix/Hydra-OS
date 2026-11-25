@@ -1,6 +1,5 @@
-import { useMemo } from 'react';
-import { ASCII_LOGOS } from '../ascii-art/logos';
 import { cn } from '../utils';
+import { useAsciiLogoLines } from './use-ascii-logo-lines';
 
 interface AsciiLogoProps {
   className?: string;
@@ -26,13 +25,7 @@ function getLineColor(lineIndex: number, totalLines: number): string {
 }
 
 export function AsciiLogo({ className, logoIndex }: AsciiLogoProps) {
-  const stableIndex = useMemo(() => {
-    if (logoIndex !== undefined) return logoIndex;
-    return Math.floor(Math.random() * ASCII_LOGOS.length);
-  }, [logoIndex]);
-
-  const logo = ASCII_LOGOS[stableIndex % ASCII_LOGOS.length];
-  const lines = logo.split('\n');
+  const lines = useAsciiLogoLines(logoIndex);
 
   return (
     <pre className={cn('font-ascii overflow-hidden text-[0.5rem] leading-tight whitespace-pre select-none', className)}>
@@ -46,13 +39,7 @@ export function AsciiLogo({ className, logoIndex }: AsciiLogoProps) {
 }
 
 export function AsciiLogoCompact({ className, logoIndex }: AsciiLogoProps) {
-  const stableIndex = useMemo(() => {
-    if (logoIndex !== undefined) return logoIndex;
-    return Math.floor(Math.random() * ASCII_LOGOS.length);
-  }, [logoIndex]);
-
-  const logo = ASCII_LOGOS[stableIndex % ASCII_LOGOS.length];
-  const lines = logo.split('\n');
+  const lines = useAsciiLogoLines(logoIndex);
 
   return (
     <pre

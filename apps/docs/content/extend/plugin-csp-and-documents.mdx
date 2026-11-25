@@ -1,0 +1,118 @@
+---
+title: 'Plugin CSP and documents'
+description: Add Content-Security-Policy sources to the hub, serve a page with its own headers and policy, and get each source granted before the hub boots.
+section: extend
+order: 5
+slug: extend/plugin-csp-and-documents
+---
+
+A plugin can load resources from origins that the hub's own policy does not allow. The manifest declares each source, and the operator grants each source. This page covers the two manifest fields that carry sources, `csp` and `documents`, and the grant each source needs. Both fields are `@experimental`.
+
+## Sources on the app policy
+
+The hub sends one `Content-Security-Policy` header on every response except the API docs pages. The base policy allows `'self'` on each directive. It also allows `'unsafe-inline'` styles, `data:` fonts, and `data:` and `blob:` images. The `csp` field of a manifest appends sources to that policy while the plugin is enabled:
+
+```typescript
+export const leadsManifest = definePlugin({
+  ...pluginManifest,
+  csp: {
+    scriptSrc: ['https://js.example-crm.com'],
+    connectSrc: ['https://api.example-crm.com'],
+  },
+});
+```
+
+| Key          | Directive     |
+| ------------ | ------------- |
+| `scriptSrc`  | `script-src`  |
+| `workerSrc`  | `worker-src`  |
+| `styleSrc`   | `style-src`   |
+| `imgSrc`     | `img-src`     |
+| `fontSrc`    | `font-src`    |
+| `connectSrc` | `connect-src` |
+| `frameSrc`   | `frame-src`   |
+
+A source is one token with no space, `;` or `,`. The hub rejects any other value at boot. The hub emits `frame-src` only when a plugin lists a `frameSrc` source. A source in `csp` reaches every page of the host, so list only what your UI needs on those pages.
+
+## Documents
+
+A **document** is a page that the hub serves with its own headers and its own policy. Declare it under `documents`:
+
+```typescript
+export const webvmTerminalManifest = definePlugin({
+  ...pluginManifest,
+  documents: [
+    {
+      paths: ['/webvm-terminal', '/webvm-terminal/', '/webvm-terminal.html'],
+      file: '/webvm-terminal.html',
+      headers: {
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'credentialless',
+      },
+      csp: {
+        scriptSrc: ['https://cxrtnc.leaningtech.com', "'wasm-unsafe-eval'"],
+        workerSrc: ['blob:'],
+        connectSrc: ['data:', 'wss://disks.webvm.io', 'https://cxrtnc.leaningtech.com'],
+      },
+    },
+  ],
+});
+```
+
+| Field     | Meaning                                                                                                                                                                                                                                |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `paths`   | The request paths of the page. Each one is `/<id>`, `/<id>/`, or starts with `/<id>/` or `/<id>.`, where `<id>` is the plugin id. A path that another document claims fails boot                                                       |
+| `file`    | The `.html` file of the web bundle that the hub serves for `paths`. The hub rewrites each other path to it and claims the file path too                                                                                                |
+| `headers` | Response headers of the page. Only `Cross-Origin-Embedder-Policy` (`credentialless` or `require-corp`) and `Cross-Origin-Opener-Policy` (`same-origin`) are allowed, because each one only adds isolation. Any other header fails boot |
+| `csp`     | Sources for this page only, with the keys of the table above                                                                                                                                                                           |
+
+A document gets its own policy, built from the base policy and its own `csp`. It gets no `csp` source of any plugin, so a source such as `'wasm-unsafe-eval'` stays on the page that needs it. The hub sets the headers and rewrites the path to `file` in one middleware that sees every request.
+
+## Sources on a staff hostname
+
+A hub can have a second hostname for staff, which `STAFF_BASE_URL` names. On that hostname no source of `csp` and no source of a document applies. A plugin lists the sources that its staff pages need in `staffCsp`, with the keys of `csp`:
+
+```ts
+export default definePlugin({
+  id: 'acme-ops',
+  version: '1.0.0',
+  staffCsp: { connectSrc: ['https://ops.acme.example'] },
+});
+```
+
+Each source of `staffCsp` is the capability item `csp-staff:<source>`, and it needs its own grant. A `csp:` grant does not cover it. A document page on the staff hostname gets the staff policy, and its headers still apply. `staffCsp` is `@experimental`.
+
+## The grant each source needs
+
+Each source becomes one capability item, `csp:<source>`, in the plugin's declared list. The list holds the sources of `csp` first and then the sources of each document. Each source appears once. The grant check at boot needs the same item in a `grants` entry of a config layer. A declared source with no grant stops the hub:
+
+```text
+capability grants failed (1 problem):
+  • Plugin "webvm-terminal" declares csp:https://cxrtnc.leaningtech.com, csp:'wasm-unsafe-eval', csp:blob:, csp:data: and csp:wss://disks.webvm.io, and no layer grants them.
+    Fix: add this to /etc/hydraos/hydraos.config.json:
+      "grants": { "webvm-terminal": ["csp:https://cxrtnc.leaningtech.com", "csp:'wasm-unsafe-eval'", "csp:blob:", "csp:data:", "csp:wss://disks.webvm.io"] }
+    Or set HYDRAOS_PLUGIN_WEBVM_TERMINAL_GRANTS=csp:https://cxrtnc.leaningtech.com,csp:'wasm-unsafe-eval',csp:blob:,csp:data:,csp:wss://disks.webvm.io
+    Or disable it: HYDRAOS_PLUGIN_WEBVM_TERMINAL_ENABLED=false
+```
+
+The item keeps the quotes and colons of the source. The grammar splits on the first colon only, so `csp:blob:` is one item. The environment variable splits on commas, which a source cannot contain.
+
+The app policy carries the granted sources of each enabled plugin's `csp`. Each document policy carries the granted subset of its own `csp`. Because boot fails on a missing grant, both equal the declaration at runtime.
+
+`@hydrahost/preset-recommended` grants `webvm-terminal` the five items of the document above. `https://cxrtnc.leaningtech.com` appears in two directives of that document and is one item:
+
+```json
+{
+  "grants": {
+    "webvm-terminal": [
+      "csp:https://cxrtnc.leaningtech.com",
+      "csp:'wasm-unsafe-eval'",
+      "csp:blob:",
+      "csp:data:",
+      "csp:wss://disks.webvm.io"
+    ]
+  }
+}
+```
+
+A grant is not a sandbox. A plugin runs in the hub process, and the grant records that the operator accepted the sources the plugin asks for. See [Grants](/extend/installing-plugins#grants) for the config keys. The other three capability kinds are `gate` and `db`, in [Events, gates, and host services](/extend/events-gates-and-host-services), and `route`, in [Declare a typed endpoint](/extend/writing-a-plugin#declare-a-typed-endpoint).

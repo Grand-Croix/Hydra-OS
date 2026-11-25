@@ -1,4 +1,4 @@
-import { operations } from '@repo/bridge-agent-protocol';
+import { operations } from '@repo/zctrl-agent-protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { clearOperationsForTests, getHandler, type HandlerContext } from '../../../dispatch/registry';

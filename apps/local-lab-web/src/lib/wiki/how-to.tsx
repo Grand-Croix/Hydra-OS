@@ -217,8 +217,8 @@ export const HOW_TO_ENTRIES: WikiEntry[] = [
         </P>
         <P>
           On a machine with nothing on it, one command does every step below — it installs <Code>git</Code>, Nix,
-          direnv, devenv and the virt stack, clones the repo into <Code>./boss</Code>, and brings the stack up. It asks
-          once before it needs <Code>sudo</Code>, and it is idempotent, so re-running it resumes after any failure.
+          direnv, devenv and the virt stack, clones the repo into <Code>./hydra-os</Code>, and brings the stack up. It
+          asks once before it needs <Code>sudo</Code>, and it is idempotent, so re-running it resumes after any failure.
         </P>
         <CommandCheck
           command={'curl -fsSL https://raw.githubusercontent.com/Hydra-Host/Hydra-OS/master/install.sh | sh'}
@@ -247,9 +247,8 @@ export const HOW_TO_ENTRIES: WikiEntry[] = [
         <H>2. Point at your checkouts</H>
         <P>
           The <WikiLink slug="hub">hub</WikiLink> (<Code>apps/api</Code>) and <WikiLink slug="spoke">spoke</WikiLink> (
-          <Code>apps/bridge</Code>) live in this monorepo, so the default layout needs no wiring.{' '}
-          <Code>task setup</Code> creates your SSH key and clones any missing checkout — run it once before your first{' '}
-          <Code>task up</Code>.
+          <Code>apps/zctrl</Code>) live in this monorepo, so the default layout needs no wiring. <Code>task setup</Code>{' '}
+          creates your SSH key and clones any missing checkout — run it once before your first <Code>task up</Code>.
         </P>
         <CommandCheck command={'( cd "$(git rev-parse --show-toplevel)" && task setup )'} />
         <Expand summary="Hub checkout lives somewhere else?">

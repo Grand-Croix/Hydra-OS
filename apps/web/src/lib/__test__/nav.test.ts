@@ -38,51 +38,80 @@ describe('buildAppNav', () => {
   it('lists the physical infrastructure items', () => {
     expect(visibleTitles(supplierNav, 'Physical Infrastructure')).toEqual([
       'Zones',
-      'Bridges',
+      'Racks',
       'Switches',
       'Routers',
+      'Patch Panels',
       'PDUs',
       'CDUs',
-      'Patch Panels',
       'Rack Brushes',
       'Device Models',
-      'Racks',
       'Interfaces',
       'Cables',
-      'Power Outlets',
       'Ports',
       'Tags',
-      'Rack Roles',
     ]);
   });
 
   it('lists the networking items', () => {
-    expect(visibleTitles(supplierNav, 'Networking')).toEqual([
-      'VRFs',
-      'Prefixes',
-      'VLANs',
-      'IPs',
-      'ASNs',
-      'Gateways',
-      'BGP',
-      'Circuits',
-    ]);
+    expect(visibleTitles(supplierNav, 'Networking')).toEqual(['IP Addressing', 'VLANs', 'BGP', 'Circuits']);
   });
 
   it('opens each grouped item on its first tab', () => {
     const grouped = supplierNav.flatMap((section) => section.items).filter((leaf) => leaf.tabs);
     expect(grouped.map((leaf) => leaf.title)).toEqual([
       'Zones',
+      'Racks',
       'Device Models',
       'Cables',
       'Ports',
-      'Prefixes',
+      'IP Addressing',
       'VLANs',
-      'IPs',
       'BGP',
       'Circuits',
     ]);
     for (const leaf of grouped) expect(leaf.url).toBe(leaf.tabs?.[0]?.url);
+  });
+
+  it('still reaches every page the sidebar listed before the regrouping', () => {
+    const urls = new Set(getAllLeaves(supplierNav).map((leaf) => leaf.url));
+    for (const url of [
+      '/dcim/zones',
+      '/dcim/zctrls',
+      '/dcim/switches',
+      '/dcim/routers',
+      '/dcim/pdus',
+      '/dcim/cdus',
+      '/dcim/patch-panels',
+      '/dcim/rack-brushes',
+      '/device-models',
+      '/dcim/racks',
+      '/dcim/interfaces',
+      '/dcim/cables',
+      '/dcim/power-outlets',
+      '/dcim/console-ports',
+      '/tags',
+      '/dcim/rack-roles',
+      '/ipam/vrfs',
+      '/ipam/prefixes',
+      '/ipam/vlans',
+      '/ipam/ip-addresses',
+      '/ipam/asns',
+      '/ipam/gateways',
+      '/bgp/sessions',
+      '/circuits/circuits',
+    ]) {
+      expect(urls.has(url), url).toBe(true);
+    }
+  });
+
+  it('files the moved pages under their new item', () => {
+    const sectionOf = (url: string) => getAllLeaves(supplierNav).find((leaf) => leaf.url === url)?.sectionTitle;
+    expect(sectionOf('/dcim/zctrls')).toBe('Physical Infrastructure · Zones');
+    expect(sectionOf('/dcim/rack-roles')).toBe('Physical Infrastructure · Racks');
+    expect(sectionOf('/dcim/power-outlets')).toBe('Physical Infrastructure · Ports');
+    expect(sectionOf('/ipam/vrfs')).toBe('Networking · IP Addressing');
+    expect(sectionOf('/ipam/asns')).toBe('Networking · BGP');
   });
 
   it('keeps every tab page searchable under its item', () => {
@@ -129,5 +158,30 @@ describe('buildAppNav with plugin sections', () => {
       'Support & Tools',
     ]);
     expect(merged[0]?.items.at(-1)?.url).toBe('/plugins/device-monitoring');
+  });
+});
+
+describe('buildAppNav views', () => {
+  const plugin = (title: string, url: string) => ({ title, icon: Icon, items: [{ title: url, url, icon: Icon }] });
+
+  it('gives the operator view the plugin sections and no host section', () => {
+    const operator = buildAppNav({
+      isSupplier: true,
+      docsUrl: '/docs',
+      view: 'operator',
+      pluginSections: [plugin('Fleet', '/plugins/operator-hub/fleet')],
+    });
+    expect(operator.map((section) => section.title)).toEqual(['Fleet']);
+  });
+
+  it('does not merge an operator section into a host section of the same title', () => {
+    const operator = buildAppNav({
+      isSupplier: true,
+      docsUrl: '/docs',
+      view: 'operator',
+      pluginSections: [plugin('Networking', '/plugins/operator-hub/networking')],
+    });
+    expect(operator.map((section) => section.title)).toEqual(['Networking']);
+    expect(operator[0]?.items.map((leaf) => leaf.url)).toEqual(['/plugins/operator-hub/networking']);
   });
 });

@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { Client } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { createFreshDatabase, type FreshDatabase } from '../../__test__/fresh-database';
+
 const skip = !process.env.DATABASE_URL;
 
 const migrationSql = readFileSync(
@@ -30,12 +32,13 @@ const ORPHANS = EXTENSIONS.map((ext, i) => ({
   device: `20261104-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
 }));
 const SOFT_DELETED_ORPHAN = '20261104-0000-4000-8001-000000000001';
-const HEALTHY_BRIDGE = '20261104-0000-4000-8002-000000000001';
-const HEALTHY_BRIDGE_EXTENSION = '20261104-0000-4000-8003-000000000001';
+const HEALTHY_ZCTRL = '20261104-0000-4000-8002-000000000001';
+const HEALTHY_ZCTRL_EXTENSION = '20261104-0000-4000-8003-000000000001';
 const NETWORK_SWITCH = '20261104-0000-4000-8004-000000000001';
 const SERVER_DEVICE = '20261104-0000-4000-8005-000000000001';
 const UNASSIGNED = '20261104-0000-4000-8006-000000000001';
 
+let database: FreshDatabase;
 let pg: Client;
 
 async function extensionRows(table: string, deviceIds: string[]): Promise<{ id: string; deviceId: string }[]> {
@@ -48,13 +51,15 @@ async function extensionRows(table: string, deviceIds: string[]): Promise<{ id: 
 
 describe.skipIf(skip)('backfill device role extension rows migration', () => {
   beforeAll(async () => {
-    pg = new Client({ connectionString: process.env.DATABASE_URL });
+    database = await createFreshDatabase('brokkr_role_extension_backfill');
+    pg = new Client({ connectionString: database.url });
     await pg.connect();
-  });
+  }, 180_000);
 
   afterAll(async () => {
-    await pg.end();
-  });
+    await pg?.end();
+    await database?.drop();
+  }, 60_000);
 
   it('adds the missing extension row for each orphan device, leaves others alone, and is idempotent', async () => {
     await pg.query('BEGIN');
@@ -67,10 +72,10 @@ describe.skipIf(skip)('backfill device role extension rows migration', () => {
 
       for (const orphan of ORPHANS) await insertDevice(orphan.device, orphan.role);
       await insertDevice(SOFT_DELETED_ORPHAN, 'Bridge', new Date());
-      await insertDevice(HEALTHY_BRIDGE, 'Bridge');
+      await insertDevice(HEALTHY_ZCTRL, 'Bridge');
       await pg.query(`INSERT INTO "Bridge" ("id", "deviceId", "updatedAt") VALUES ($1, $2, now())`, [
-        HEALTHY_BRIDGE_EXTENSION,
-        HEALTHY_BRIDGE,
+        HEALTHY_ZCTRL_EXTENSION,
+        HEALTHY_ZCTRL,
       ]);
       await insertDevice(NETWORK_SWITCH, 'NetworkSwitch');
       await insertDevice(SERVER_DEVICE, 'Server');
@@ -83,8 +88,8 @@ describe.skipIf(skip)('backfill device role extension rows migration', () => {
         expect(rows.map((r) => r.deviceId)).toEqual([orphan.device]);
       }
       expect((await extensionRows('Bridge', [SOFT_DELETED_ORPHAN])).length).toBe(1);
-      expect(await extensionRows('Bridge', [HEALTHY_BRIDGE])).toEqual([
-        { id: HEALTHY_BRIDGE_EXTENSION, deviceId: HEALTHY_BRIDGE },
+      expect(await extensionRows('Bridge', [HEALTHY_ZCTRL])).toEqual([
+        { id: HEALTHY_ZCTRL_EXTENSION, deviceId: HEALTHY_ZCTRL },
       ]);
       for (const ext of EXTENSIONS) {
         expect(await extensionRows(ext.table, [NETWORK_SWITCH, SERVER_DEVICE, UNASSIGNED])).toEqual([]);
@@ -94,7 +99,7 @@ describe.skipIf(skip)('backfill device role extension rows migration', () => {
         const all: { id: string; deviceId: string }[] = [];
         for (const ext of EXTENSIONS) {
           all.push(
-            ...(await extensionRows(ext.table, [...ORPHANS.map((o) => o.device), SOFT_DELETED_ORPHAN, HEALTHY_BRIDGE])),
+            ...(await extensionRows(ext.table, [...ORPHANS.map((o) => o.device), SOFT_DELETED_ORPHAN, HEALTHY_ZCTRL])),
           );
         }
         return all;

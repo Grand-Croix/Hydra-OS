@@ -74,6 +74,7 @@ export class EventLogInterceptor implements NestInterceptor {
     const actor = this.contextService.resolveActor();
     const target = this.resolveTarget(request, options, body);
     const errorCode = error === undefined ? null : resolveErrorCode(error);
+    const actionKey = typeof options?.actionKey === 'function' ? options.actionKey(request) : options?.actionKey;
 
     for (const intent of intents) {
       const write: EventLogWrite = {
@@ -82,7 +83,7 @@ export class EventLogInterceptor implements NestInterceptor {
         durability: 'BEST_EFFORT',
         resource: intent.resource,
         action: intent.action,
-        actionKey: options?.actionKey ?? `${intent.resource}.${intent.action}`,
+        actionKey: actionKey ?? `${intent.resource}.${intent.action}`,
         ...actor,
         ...target,
         outcome: resolveOutcome(intent, error),

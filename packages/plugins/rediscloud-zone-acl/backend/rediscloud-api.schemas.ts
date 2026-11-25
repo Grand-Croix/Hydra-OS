@@ -13,9 +13,22 @@ export const DatabaseSchema = z
   .object({
     databaseId: z.number().describe('RedisCloud database id within its subscription.'),
     name: z.string().describe('RedisCloud database name.'),
+    publicEndpoint: z.string().optional().describe('Public hostname:port the database accepts connections on.'),
+    security: z
+      .object({ enableTls: z.boolean().optional().describe('Whether the database requires TLS.') })
+      .passthrough()
+      .optional()
+      .describe('Database security settings.'),
   })
   .passthrough()
   .describe('A RedisCloud database belonging to a subscription.');
+
+export const DatabaseStatusSchema = z
+  .object({
+    status: z.string().describe('RedisCloud database lifecycle status, e.g. active, active-change-pending.'),
+  })
+  .passthrough()
+  .describe('RedisCloud Cloud API database status response.');
 
 export const SubscriptionListSchema = z
   .object({
@@ -42,6 +55,72 @@ export const DatabaseListSchema = z
   })
   .passthrough()
   .describe('RedisCloud database list response.');
+
+export const AclUserSchema = z
+  .object({
+    id: z.number().describe('RedisCloud ACL user id.'),
+    name: z.string().describe('RedisCloud ACL user name, e.g. brokkr-spoke-<zoneId> for a zone spoke user.'),
+  })
+  .passthrough()
+  .describe('A RedisCloud Cloud API ACL user.');
+
+export const AclRoleSchema = z
+  .object({
+    id: z.number().describe('RedisCloud ACL role id.'),
+    name: z.string().describe('RedisCloud ACL role name.'),
+    redisRules: z
+      .array(
+        z
+          .object({
+            databases: z
+              .array(
+                z
+                  .object({
+                    subscriptionId: z.number().describe('Subscription id this database binding targets.'),
+                    databaseId: z.number().describe('Database id within the subscription this binding targets.'),
+                  })
+                  .passthrough(),
+              )
+              .default([])
+              .describe('Databases this rule binding grants the role access to.'),
+          })
+          .passthrough(),
+      )
+      .default([])
+      .describe('Rule-to-database bindings attached to the role.'),
+  })
+  .passthrough()
+  .describe('A RedisCloud Cloud API ACL role.');
+
+export const AclRuleSchema = z
+  .object({
+    id: z.number().describe('RedisCloud ACL rule id.'),
+    name: z.string().describe('RedisCloud ACL rule name.'),
+    acl: z.string().describe('The rule\'s ACL command string, e.g. "+@all -@admin ~zone-id:*".'),
+  })
+  .passthrough()
+  .describe('A RedisCloud Cloud API ACL rule.');
+
+export const AclUserListSchema = z
+  .object({
+    users: z.array(AclUserSchema).describe('ACL users visible to the API credentials.'),
+  })
+  .passthrough()
+  .describe('RedisCloud ACL user list response.');
+
+export const AclRoleListSchema = z
+  .object({
+    roles: z.array(AclRoleSchema).describe('ACL roles visible to the API credentials.'),
+  })
+  .passthrough()
+  .describe('RedisCloud ACL role list response.');
+
+export const AclRuleListSchema = z
+  .object({
+    redisRules: z.array(AclRuleSchema).describe('ACL rules visible to the API credentials.'),
+  })
+  .passthrough()
+  .describe('RedisCloud ACL rule list response.');
 
 export const TaskStatus = {
   Received: 'received',
@@ -78,4 +157,7 @@ export const TaskEnvelopeSchema = z
 
 export type Subscription = z.infer<typeof SubscriptionSchema>;
 export type Database = z.infer<typeof DatabaseSchema>;
+export type AclUser = z.infer<typeof AclUserSchema>;
+export type AclRole = z.infer<typeof AclRoleSchema>;
+export type AclRule = z.infer<typeof AclRuleSchema>;
 export type TaskEnvelope = z.infer<typeof TaskEnvelopeSchema>;

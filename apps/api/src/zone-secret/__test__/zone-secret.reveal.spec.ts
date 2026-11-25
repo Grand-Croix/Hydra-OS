@@ -42,7 +42,7 @@ function build() {
     $transaction: vi.fn(async (cb: (tx: unknown) => unknown) => cb(prisma)),
   };
   const audit = { record: vi.fn() };
-  const bridgeQueue = { enqueueSagaJob: vi.fn() };
+  const zctrlQueue = { enqueueSagaJob: vi.fn() };
   const redis = revealRedisFake(redisStore);
   const service = new ZoneSecretService(
     prisma as never,
@@ -50,15 +50,16 @@ function build() {
     { findEnrollmentByZoneId: vi.fn().mockResolvedValue({ id: 'zk-1', generation: 3 }) } as never,
     audit as never,
     redis as never,
-    bridgeQueue as never,
+    zctrlQueue as never,
     { log: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
+    {} as never,
   );
   const stash = (secret: Record<string, string>) =>
     redisStore.set(
       revealStashKey(AAD_ID, REQUEST_ID),
       encryptStash(deriveStashKey(HUB_PRIV), Buffer.from(JSON.stringify(secret)), revealStashAad(AAD_ID, REQUEST_ID)),
     );
-  return { service, prisma, audit, bridgeQueue, stash };
+  return { service, prisma, audit, zctrlQueue, stash };
 }
 
 describe('zone-secret reveal', () => {
@@ -84,7 +85,7 @@ describe('zone-secret reveal', () => {
       },
       ctx.prisma,
     );
-    expect(ctx.bridgeQueue.enqueueSagaJob).toHaveBeenCalledWith(
+    expect(ctx.zctrlQueue.enqueueSagaJob).toHaveBeenCalledWith(
       ZONE_ID,
       'secret_reveal',
       requestId,
@@ -113,7 +114,7 @@ describe('zone-secret reveal', () => {
     await expect(ctx.service.requestRevealFor(ACTOR, ZONE_ID, ROW.purpose, 2)).rejects.toBeInstanceOf(
       ConflictException,
     );
-    expect(ctx.bridgeQueue.enqueueSagaJob).not.toHaveBeenCalled();
+    expect(ctx.zctrlQueue.enqueueSagaJob).not.toHaveBeenCalled();
   });
 
   it('answers 404 for a version that was never written', async () => {

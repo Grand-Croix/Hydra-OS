@@ -1,6 +1,6 @@
 ---
 title: 'Docker Compose'
-description: 'Production bring-up with Docker Compose: the hub unit with TLS and real authentication, then a registration-token-enrolled Bridge in each zone.'
+description: 'Production bring-up with Docker Compose: the hub unit with TLS and real authentication, then a registration-token-enrolled zone controller in each zone.'
 section: self-host
 order: 3
 slug: self-host/docker-compose
@@ -8,16 +8,16 @@ slug: self-host/docker-compose
 
 import { BRAND_NAME } from '~/lib/branding';
 
-The production footprint is two Compose units: one hub unit on a central machine, and one bridge unit in each zone, next to the bare metal. Both come up with `docker compose up -d`. The stacks use real authentication and terminate TLS at the edge, and Bridges enroll with registration tokens.
+The production footprint is two Compose units: one hub unit on a central machine, and one zone controller unit in each zone, next to the bare metal. Both come up with `docker compose up -d`. The stacks use real authentication and terminate TLS at the edge, and zone controllers enroll with registration tokens.
 
 This page is self-contained. Every file each unit needs — `compose.yaml`, `.env`, `nginx.conf` — is printed in full under [Complete example files](#complete-example-files); the walkthrough below assumes you save them from there. Check [system requirements](/self-host/system-requirements) first.
 
-The deploy order is fixed. Deploy the hub first. Create a zone and mint a registration token in the UI. Then deploy the Bridge. A Bridge reaches the hub only over the hub's Redis bus, plus one enrollment call to the hub API.
+The deploy order is fixed. Deploy the hub first. Create a zone and mint a registration token in the UI. Then deploy the zone controller. A zone controller reaches the hub only over the hub's Redis bus, plus one enrollment call to the hub API.
 
-| Unit      | Runs on                           | Services                                                     |
-| --------- | --------------------------------- | ------------------------------------------------------------ |
-| `hub/`    | one central machine               | Postgres, Redis, hub app (`:3000`), nginx (TLS)              |
-| `bridge/` | each zone, next to the bare metal | One container: BMC control, PXE/TFTP/HTTP boot, job consumer |
+| Unit      | Runs on                           | Services                                                                             |
+| --------- | --------------------------------- | ------------------------------------------------------------------------------------ |
+| `hub/`    | one central machine               | Postgres, Redis, hub app (`:3000`), nginx (TLS)                                      |
+| `bridge/` | each zone, next to the bare metal | One container for the zone controller: BMC control, PXE/TFTP/HTTP boot, job consumer |
 
 ## Deploy the hub
 
@@ -34,21 +34,21 @@ Generate the secrets. The block from the top of `.env` is idempotent. It only fi
 sed -i "s|^PG_PASSWORD=CHANGE_ME.*|PG_PASSWORD=$(openssl rand -hex 16)|" .env
 sed -i "s|^BETTER_AUTH_SECRET=CHANGE_ME.*|BETTER_AUTH_SECRET=$(openssl rand -hex 32)|" .env
 sed -i "s|^DEVICE_TOKEN_PEPPER=CHANGE_ME.*|DEVICE_TOKEN_PEPPER=$(openssl rand -hex 32)|" .env
-sed -i "s|^BROKKR_HUB_PRIVATE_KEY=CHANGE_ME.*|BROKKR_HUB_PRIVATE_KEY=$(openssl rand -base64 32)|" .env
+sed -i "s|^HYDRAOS_HUB_PRIVATE_KEY=CHANGE_ME.*|HYDRAOS_HUB_PRIVATE_KEY=$(openssl rand -base64 32)|" .env
 ```
 
 Back these secrets up together with the `pgdata` volume. See [upgrades and backups](/self-host/upgrades-and-backups).
 
 <Warning>
   Rotating `DEVICE_TOKEN_PEPPER` invalidates every device token. Rotating `BETTER_AUTH_SECRET` invalidates all sessions.
-  Rotating `BROKKR_HUB_PRIVATE_KEY` invalidates all zone enrollments.
+  Rotating `HYDRAOS_HUB_PRIVATE_KEY` invalidates all zone enrollments.
 </Warning>
 
 Then edit `.env` and set:
 
 - `BASE_URL`: the public URL browsers hit (auth callbacks and CORS). It must match your TLS certificate.
 - `PHONE_HOME_BASE_URL`: the address provisioned servers call home to. It must be reachable from your provisioning networks. This is usually the host's internal IP. The public FQDN would hairpin provisioning traffic out to the internet and back.
-- `BROKKR_ADMIN_PASSWORD`: the initial admin credential, covered under first boot below. Set it before first boot on any reachable deployment.
+- `HYDRAOS_OPERATOR_PASSWORD`: the initial admin credential, covered under first boot below. Set it before first boot on any reachable deployment.
 
 ### TLS: the `certs/` directory
 
@@ -67,26 +67,26 @@ docker compose logs -f brokkr-hub   # look for: Hub crypto loaded; hub_pub=<hex>
 ```
 
 <Note>
-  `BROKKR_HUB_PRIVATE_KEY` must load. If it is unset, the hub boots with "zone enrollment endpoint is dormant" in the
-  log and every enrollment call returns 503, so no Bridge can join. A malformed key does not go dormant. It fails the
-  boot outright.
+  `HYDRAOS_HUB_PRIVATE_KEY` must load. If it is unset, the hub boots with "zone enrollment endpoint is dormant" in the
+  log and every enrollment call returns 503, so no zone controller can join. A malformed key does not go dormant. It
+  fails the boot outright.
 </Note>
 
-Expose only ports 80 and 443 at your edge. `:3000` stays published on the LAN because provisioned servers phone home to `PHONE_HOME_BASE_URL` over the internal network. Postgres binds to loopback only. Redis is published beyond loopback so Bridges can reach the bus. Keep Redis on a private network or VPN, and lock it down with Redis ACLs. See [{BRAND_NAME} security](/brokkr-security).
+Expose only ports 80 and 443 at your edge. `:3000` stays published on the LAN because provisioned servers phone home to `PHONE_HOME_BASE_URL` over the internal network. Postgres binds to loopback only. Redis is published beyond loopback so zone controllers can reach the bus. Keep Redis on a private network or VPN, and lock it down with Redis ACLs. See [{BRAND_NAME} security](/brokkr-security).
 
 <Warning>Never forward `:3000`, `:5432`, or `:6379` to the internet.</Warning>
 
 ## First boot: rotate the admin credential
 
-On every boot, Brokkr ensures an operator organization and an admin Owner exist. This step is idempotent. The defaults are well known: `admin@brokkr.local` / `brokkr`. The password is written only on first creation. Changing `BROKKR_ADMIN_PASSWORD` in `.env` after that does nothing. If you booted with the default, log in at `https://<your-FQDN>`. Rotate the password in the app immediately.
+On every boot, Brokkr ensures an operator organization and an admin Owner exist. This step is idempotent. The defaults are well known: `admin@brokkr.local` / `brokkr`. The password is written only on first creation. Changing `HYDRAOS_OPERATOR_PASSWORD` in `.env` after that does nothing. If you booted with the default, log in at `https://<your-FQDN>`. Rotate the password in the app immediately.
 
 ## Create a zone, mint a token
 
-In the hub UI, create a zone for the location the Bridge will serve, then mint a registration token on the zone's overview page. Mint the token right before you deploy the Bridge. The token is shown once and can be used once. It expires after 24 hours if unused. See [Create and enroll a zone](/zones/create-and-enroll).
+In the hub UI, create a zone for the location the zone controller will serve, then mint a registration token on the zone's overview page. Mint the token right before you deploy the zone controller. The token is shown once and can be used once. It expires after 24 hours if unused. See [Create and enroll a zone](/zones/create-and-enroll).
 
-## Deploy the bridge
+## Deploy the zone controller
 
-The Bridge machine sits in the zone, attached to both the BMC network and the provisioning network servers boot on. It needs network reachability to the hub's Redis. The container uses host networking with `CAP_NET_ADMIN` because DHCP, TFTP, and the VRRP VIP must live on the host's real NICs.
+The zone controller machine sits in the zone, attached to both the BMC network and the provisioning network servers boot on. It needs network reachability to the hub's Redis. The container uses host networking with `CAP_NET_ADMIN` because DHCP, TFTP, and the VRRP VIP must live on the host's real NICs.
 
 ```bash
 mkdir -p brokkr-bridge/keys && cd brokkr-bridge
@@ -98,38 +98,39 @@ docker compose logs -f brokkr-bridge
 
 ### SSH: the `keys/` directory
 
-`keys/` holds the Bridge's own SSH keypair, mounted read-only at `/opt/brokkr/keys` (the `SSH_KEY_PATH` and `BRIDGE_SSH_PRIVKEY_PATH` variables in the unit point at it). The Bridge bakes the public key into the discovery and rescue images it PXE-boots, so machines running those images accept SSH from the holder of the private key — that is how the Bridge (and an operator debugging a boot) reaches a machine in the discovery OS. These are not customer SSH keys, and they never reach a deployed customer OS.
+`keys/` holds the zone controller's own SSH keypair, mounted read-only at `/opt/brokkr/keys` (the `SSH_KEY_PATH` and `BRIDGE_SSH_PRIVKEY_PATH` variables in the unit point at it). The zone controller bakes the public key into the discovery and rescue images it PXE-boots, so machines running those images accept SSH from the holder of the private key. That is how the zone controller (and an operator debugging a boot) reaches a machine in the discovery OS. These are not customer SSH keys, and they never reach a deployed customer OS.
 
-Generate the pair once with the `ssh-keygen` line above and back it up with the Bridge's `.env`. Without it the Bridge still runs — it logs `Bridge SSH public key not configured` — but neither the Bridge nor you can SSH into machines it boots.
+Generate the pair once with the `ssh-keygen` line above and back it up with the zone controller's `.env`. Without it the zone controller still runs. It logs the configured-key warning, but neither the zone controller nor you can SSH into machines it boots.
 
 Set these in `.env` before starting:
 
-| Variable                    | Value                                                                                                                          |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `REDIS_URL`                 | The hub's Redis, including any Redis ACL credential you set.                                                                   |
-| `BROKKR_HUB_URL`            | The hub API, used for the enrollment call.                                                                                     |
-| `BROKKR_ZONE_ID`            | The zone's UUID from the hub UI. Also the Bridge's Redis namespace; it must match the zone the hub enqueues jobs under.        |
-| `BROKKR_REGISTRATION_TOKEN` | The freshly minted token.                                                                                                      |
-| `BRIDGE_HOSTNAME`           | Unique name for this Bridge (leader election and agent dial-back).                                                             |
-| `BRIDGE_AT_REST_KEY`        | AES-256-GCM key (`openssl rand -base64 32`) for device secrets this Bridge caches. The Bridge fails closed on the placeholder. |
-| `BRIDGE_URL`                | Base URL advertised to servers in iPXE chain scripts and phone-home.                                                           |
+| Variable                    | Value                                                                                                                                                                                                                                    |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REDIS_URL`                 | The hub's Redis, including any Redis ACL credential you set.                                                                                                                                                                             |
+| `REDIS_ALLOW_PLAINTEXT`     | `true` lets a plaintext `redis://` URL reach another host. The hub's bundled Redis has no TLS, so it needs this. Without it, the zone controller refuses to start. Set it only on a private network. A `rediss://` URL does not need it. |
+| `BROKKR_HUB_URL`            | The hub API, used for the enrollment call.                                                                                                                                                                                               |
+| `BROKKR_ZONE_ID`            | The zone's UUID from the hub UI. Also the zone controller's Redis namespace; it must match the zone the hub enqueues jobs under.                                                                                                         |
+| `BROKKR_REGISTRATION_TOKEN` | The freshly minted token.                                                                                                                                                                                                                |
+| `BRIDGE_HOSTNAME`           | Unique name for this zone controller (leader election and agent dial-back).                                                                                                                                                              |
+| `BRIDGE_AT_REST_KEY`        | AES-256-GCM key (`openssl rand -base64 32`) for device secrets this zone controller caches. It fails closed on the placeholder.                                                                                                          |
+| `BRIDGE_URL`                | Base URL advertised to servers in iPXE chain scripts and phone-home.                                                                                                                                                                     |
 
 <Warning>
-  Generate `BRIDGE_AT_REST_KEY` once per zone, use the same value on every Bridge in the zone, and keep it stable
-  forever. Rotating it orphans stored device secrets. See [secrets and device
+  Generate `BRIDGE_AT_REST_KEY` once per zone, use the same value on every zone controller in the zone, and keep it
+  stable forever. Rotating it orphans stored device secrets. See [secrets and device
   tokens](/security/secrets-and-device-tokens).
 </Warning>
 
 <Warning>
-  `BRIDGE_URL` must be reachable from the servers on the provisioning network. Use the Bridge's provisioning-NIC IP. A
-  loopback address or a public name is almost always wrong.
+  `BRIDGE_URL` must be reachable from the servers on the provisioning network. Use the zone controller's
+  provisioning-NIC IP. A loopback address or a public name is almost always wrong.
 </Warning>
 
-The Bridge enrolls and appears under its zone. Configure the zone's DHCP subnets, DNS, and VIPs in the hub UI. The Bridge applies them on its reconcile loop. There are no bridge-side environment variables for them. [Zone network setup](/zones/network-setup) walks through the sequence, from gateway to DHCP pool to management subnet.
+The zone controller enrolls and appears under its zone. Configure the zone's DHCP subnets, DNS, and VIPs in the hub UI. The zone controller applies them on its reconcile loop. There are no zone controller environment variables for them. [Zone network setup](/zones/network-setup) walks through the sequence, from gateway to DHCP pool to management subnet.
 
 ## Fail-safe by default
 
-The Bridge's REST surface is unauthenticated, so the image fails safe. It binds loopback (`127.0.0.1`) by default, even in the container. It stays unreachable off-box until an operator opts in. This Compose unit opts in with `HOST=0.0.0.0` because host networking must serve the zone's L2.
+The zone controller's REST surface is unauthenticated, so the image fails safe. It binds loopback (`127.0.0.1`) by default, even in the container. It stays unreachable off-box until an operator opts in. This Compose unit opts in with `HOST=0.0.0.0` because host networking must serve the zone's L2.
 
 <Warning>
   Firewall the REST port (`8000` here) to the management network. Treat reachability to that port as control over the
@@ -138,19 +139,19 @@ The Bridge's REST surface is unauthenticated, so the image fails safe. It binds 
 
 ## HTTPS boot with your own CA
 
-The provisioning boot path defaults to plain HTTP, which is acceptable on an isolated provisioning network. For verified HTTPS end to end, build the Bridge image yourself with your PEM root CA in `apps/bridge/ca/`. The build threads the CA through every trust surface: iPXE's `TRUST=` store, the brokkr-live initrd trust bundle, and the runtime image's trust store. `*.crt` and `*.pem` files in that directory are gitignored, so no certificate is ever committed. The Brokkr Live Agent needs no extra wiring. It reads the system bundle the initrd feeds it.
+The provisioning boot path defaults to plain HTTP, which is acceptable on an isolated provisioning network. For verified HTTPS end to end, build the zone controller image yourself with your PEM root CA in `apps/zctrl/ca/`. The build threads the CA through every trust surface: iPXE's `TRUST=` store, the brokkr-live initrd trust bundle, and the runtime image's trust store. `*.crt` and `*.pem` files in that directory are gitignored, so no certificate is ever committed. The Brokkr Live Agent needs no extra wiring. It reads the system bundle the initrd feeds it.
 
-Front the Bridge port with a TLS terminator that presents a certificate signed by that CA. Keep the `CHAIN_BASE_URL` build argument, `BRIDGE_URL`, and `BRIDGE_PORT` consistent. See [network boot](/network/network-boot).
+Front the zone controller port with a TLS terminator that presents a certificate signed by that CA. Keep the `CHAIN_BASE_URL` build argument, `BRIDGE_URL`, and `BRIDGE_PORT` consistent. See [network boot](/network/network-boot).
 
-## Add a second bridge (HA)
+## Add a second zone controller (HA)
 
-A second Bridge in the same zone needs the same `BRIDGE_AT_REST_KEY` and a unique `BRIDGE_HOSTNAME`. It does not re-enroll. When it joins a live zone, it loads the zone's crypto snapshot from the hub Redis cache. A registration token is consumed only when that cache is empty, which is the case for the first Bridge or after a flushed Redis. Deploy the Bridge the same way on a second machine in the zone. See [high availability](/zones/high-availability) for failover behavior.
+A second zone controller in the same zone needs the same `BRIDGE_AT_REST_KEY` and a unique `BRIDGE_HOSTNAME`. It does not re-enroll. When it joins a live zone, it loads the zone's crypto snapshot from the hub Redis cache. A registration token is consumed only when that cache is empty, which is the case for the first instance or after a flushed Redis. Deploy the zone controller the same way on a second machine in the zone. See [high availability](/zones/high-availability) for failover behavior.
 
 <Note>The `HA_ENABLED` variable in the repo's Compose files is vestigial. Nothing reads it.</Note>
 
 ## Per-zone Redis ACLs
 
-By default every Bridge connects to the hub's Redis as the **default user with full access**. Key-prefix isolation between zones is by convention only. To scope each zone to its own Redis credential, set on the hub:
+By default every zone controller connects to the hub's Redis as the **default user with full access**. Key-prefix isolation between zones is by convention only. To scope each zone to its own Redis credential, set on the hub:
 
 ```
 REDIS_ACL_MANAGEMENT_ENABLED=true
@@ -159,29 +160,29 @@ REDIS_ACL_MANAGEMENT_ENABLED=true
 With it on (default **off**, so leave it off if something else owns your Redis ACLs):
 
 - **Creating a zone** provisions a Redis ACL user `brokkr-spoke-<zoneId>` restricted to that zone's key namespace plus the shared results inbox (`~<zoneId>:* ~results:*`), and returns its password **exactly once** in the create response. The hub stores only the SHA-256 hash. Zone creation **fails** if the ACL user can't be provisioned. There is no zone without its credential.
-- Put that credential in the zone's Bridge `REDIS_URL`: `redis://brokkr-spoke-<zoneId>:<password>@<HUB_HOST>:6379`. HA Bridges in the same zone share the one user.
+- Put that credential in the zone controller's `REDIS_URL`: `redis://brokkr-spoke-<zoneId>:<password>@<HUB_HOST>:6379`. All zone controllers in the same zone share the one user.
 - **Deleting a zone** revokes the user immediately (and fails the delete if revocation fails, since a torn-down zone must not keep Redis access).
 - On **startup** the hub reconciles from the stored hashes: it re-applies users (surviving a Redis restart or flush), creates **locked** users for zones that predate the flag (rotate to get a usable password), and removes users for deleted zones.
 
 ### Rotate a zone's Redis credential
 
-Rotation is operator-driven. The hub does **not** push the new password to the Bridge. From the zone overview page (or `POST /zones/:zoneId/redis-credential/rotate`):
+Rotation is operator-driven. The hub does **not** push the new password to the zone controller. From the zone overview page (or `POST /zones/:zoneId/redis-credential/rotate`):
 
 1. Rotate on the hub and copy the new `REDIS_URL` from the show-once dialog.
-2. Update that zone's Bridge `.env` `REDIS_URL` (all HA Bridges in the zone share the one user). Paste it verbatim; the password is intentionally un-encoded and the Bridge encodes it for you.
-3. Recreate the Bridge container(s) so the new env takes effect (`docker compose up -d`).
+2. Update that zone's zone controller `.env` `REDIS_URL` (all instances in the zone share the one user). Paste it verbatim; the password is intentionally un-encoded and the zone controller encodes it for you.
+3. Recreate the zone controller container or containers so the new env takes effect (`docker compose up -d`).
 
-Until step 3 completes, the zone's Bridges fail Redis AUTH, so rotate during a maintenance window, or roll Bridges one at a time so the zone keeps a leader.
+Until step 3 completes, the zone's zone controllers fail Redis AUTH. Rotate during a maintenance window, or roll them one at a time so the zone keeps a leader.
 
 <Note>
   The zone users only confine clients that use them. Also set a password on (or otherwise lock down) the **default**
-  Redis user in your `redis.conf`, or a Bridge could just connect unauthenticated. The hub's own `REDIS_URL` user needs
-  ACL-admin rights (the default user on a stock Redis has them); only Bridges get scoped users.
+  Redis user in your `redis.conf`, or a zone controller could connect unauthenticated. The hub's own `REDIS_URL` user
+  needs ACL-admin rights (the default user on a stock Redis has them); only zone controllers get scoped users.
 </Note>
 
 ## Complete example files
 
-The files below are a complete working set from a single-zone lab: the hub on one LAN machine and one Bridge on a small fanless box next to the metal. Save each block under the filename in its heading, inside the unit directory the walkthrough created. Secrets and instance identifiers are placeholders; everything else is verbatim from the running deployment.
+The files below are a complete working set from a single-zone lab: the hub on one LAN machine and one zone controller on a small fanless box next to the metal. Save each block under the filename in its heading, inside the unit directory the walkthrough created. Secrets and instance identifiers are placeholders; everything else is verbatim from the running deployment.
 
 ### Hub: compose.yaml
 
@@ -190,7 +191,7 @@ The files below are a complete working set from a single-zone lab: the hub on on
 #
 # The control plane: Postgres + Redis + the hub app (which applies schema migrations at start),
 # fronted by nginx terminating TLS for your hub FQDN. Runs on ONE machine.
-# Bridges run at each site and connect back to THIS machine's Redis, so Redis
+# One zone controller runs at each site and connects back to THIS machine's Redis, so Redis
 # is published beyond loopback. Keep it on a private network and scope zones with Redis ACL users.
 #
 #   Save .env and nginx.conf alongside this file, then:
@@ -225,7 +226,7 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    # Published so bridges on other machines can reach the bus. Keep it on a private network/VPN
+    # Published so zone controllers on other machines can reach the bus. Keep it on a private network/VPN
     # link, never expose to the public internet, and scope zones with Redis ACL users (see below).
     ports:
       - '${REDIS_HOST_PORT:-6379}:6379'
@@ -239,7 +240,7 @@ services:
       retries: 30
 
   brokkr-hub:
-    image: ${BROKKR_APP_IMAGE:-hydrahost/hydra-os-hub:latest}
+    image: ${HYDRAOS_HUB_IMAGE:-hydrahost/hydra-os-hub:latest}
     restart: unless-stopped
     env_file: .env
     environment:
@@ -300,13 +301,13 @@ volumes:
 #   sed -i "s|^PG_PASSWORD=CHANGE_ME.*|PG_PASSWORD=$(openssl rand -hex 16)|" .env
 #   sed -i "s|^BETTER_AUTH_SECRET=CHANGE_ME.*|BETTER_AUTH_SECRET=$(openssl rand -hex 32)|" .env
 #   sed -i "s|^DEVICE_TOKEN_PEPPER=CHANGE_ME.*|DEVICE_TOKEN_PEPPER=$(openssl rand -hex 32)|" .env
-#   sed -i "s|^BROKKR_HUB_PRIVATE_KEY=CHANGE_ME.*|BROKKR_HUB_PRIVATE_KEY=$(openssl rand -base64 32)|" .env
+#   sed -i "s|^HYDRAOS_HUB_PRIVATE_KEY=CHANGE_ME.*|HYDRAOS_HUB_PRIVATE_KEY=$(openssl rand -base64 32)|" .env
 #
 # Back these up. Rotating DEVICE_TOKEN_PEPPER invalidates every device token,
-# BETTER_AUTH_SECRET all sessions, BROKKR_HUB_PRIVATE_KEY all zone enrollments.
+# BETTER_AUTH_SECRET all sessions, HYDRAOS_HUB_PRIVATE_KEY all zone enrollments.
 
 # ---- image (published at release; override with your locally built image) ----
-BROKKR_APP_IMAGE=hydrahost/hydra-os-hub:latest
+HYDRAOS_HUB_IMAGE=hydrahost/hydra-os-hub:latest
 
 # ---- core posture ----
 # NODE_ENV=production turns auth ON (sim bypass is refused) and serves the web UI.
@@ -334,19 +335,19 @@ BETTER_AUTH_SECRET=CHANGE_ME_64_HEX
 DEVICE_TOKEN_PEPPER=CHANGE_ME_64_HEX
 # X25519 private key (base64, 32 bytes) for zone enrollment + device-secret
 # crypto. REQUIRED: without it the hub logs "crypto dormant" and every
-# POST /zones/<id>/enroll returns 503, so no bridge can ever enroll. Confirm it
+# POST /zones/<id>/enroll returns 503, so no zone controller can ever enroll. Confirm it
 # loaded via the boot log line "Hub crypto loaded; hub_pub=<hex>".
-BROKKR_HUB_PRIVATE_KEY=CHANGE_ME_BASE64_32_BYTES
+HYDRAOS_HUB_PRIVATE_KEY=CHANGE_ME_BASE64_32_BYTES
 
 # ---- first admin (operator bootstrap; all optional) ----
 # The hub idempotently ensures an operator org + admin Owner exist on boot.
 # The password is written ONLY on first creation. Changing it here later does
 # nothing (rotate in-app instead). Change it away from well-known defaults
 # BEFORE first boot on any reachable deployment.
-BROKKR_ADMIN_EMAIL=admin@example.com
-BROKKR_ADMIN_PASSWORD=CHANGE_ME_BEFORE_FIRST_BOOT
-# BROKKR_ADMIN_ORG_ID=00000000-0000-0000-0000-000000000000
-# BROKKR_ADMIN_ORG_NAME=Brokkr
+HYDRAOS_OPERATOR_EMAIL=admin@example.com
+HYDRAOS_OPERATOR_PASSWORD=CHANGE_ME_BEFORE_FIRST_BOOT
+# HYDRAOS_OPERATOR_ORG_ID=00000000-0000-0000-0000-000000000000
+# HYDRAOS_OPERATOR_ORG_NAME=Brokkr
 
 # ---- published HOST ports (container-internal ports are fixed) ----
 # HUB_HOST_PORT=3000
@@ -418,14 +419,14 @@ http {
 }
 ```
 
-### Bridge: compose.yaml
+### Zone controller: compose.yaml
 
 ```yaml
-# Brokkr bridge (spoke): self-hosted production deployment.
+# Brokkr zone controller (spoke): self-hosted production deployment.
 #
 # Runs on each SITE machine, next to the bare metal: it drives BMCs
 # (IPMI/Redfish) and PXE-boots machines on the provisioning network, and pulls
-# its work from the HUB machine's Redis bus. One bridge deployment per zone.
+# its work from the HUB machine's Redis bus. One zone controller deployment per zone.
 #
 #   Save .env alongside this file (zone id, token, at-rest key), then:
 #   mkdir -p keys && ssh-keygen -t ed25519 -N '' -f keys/id_ed25519
@@ -433,15 +434,15 @@ http {
 #
 # HTTPS/trust for the provisioning path: on isolated provisioning networks the
 # default plain-HTTP chainload posture needs no CA at all. To serve verified
-# HTTPS to booting machines instead, put your root CA in apps/bridge/ca/ before
-# building the image (see apps/bridge/ca/README.md) and front :${BRIDGE_PORT}
+# HTTPS to booting machines instead, put your root CA in apps/zctrl/ca/ before
+# building the image (see apps/zctrl/ca/README.md) and front :${BRIDGE_PORT}
 # with a TLS terminator using a cert that CA signed.
 
 name: brokkr-bridge
 
 services:
   brokkr-bridge:
-    image: ${BROKKR_BRIDGE_IMAGE:-hydrahost/hydra-os-bridge:latest}
+    image: ${HYDRAOS_ZCTRL_IMAGE:-hydrahost/hydra-os-bridge:latest}
     restart: unless-stopped
     # Host networking: PXE/DHCP/TFTP and the VRRP floating IP must live on the
     # host's real NICs, because an isolated container netns can't serve the site L2.
@@ -463,12 +464,12 @@ services:
       # Serve boot artifacts to machines (iPXE over TFTP, kernel/initrd over HTTP).
       TFTP_ENABLED: 'true'
       PERSISTENT_STORAGE_PATH: /opt/brokkr/state
-      # SSH keypair the bridge bakes into discovery images so it can reach the
+      # SSH keypair the zone controller bakes into discovery images so it can reach the
       # machines it boots (generate into ./keys, see header).
       SSH_KEY_PATH: /opt/brokkr/keys/id_ed25519
       BRIDGE_SSH_PRIVKEY_PATH: /opt/brokkr/keys/id_ed25519
       # Plaintext device-agent gRPC by default. For TLS, build the image with
-      # your CA in apps/bridge/ca/ and front the gRPC port with a terminator
+      # your CA in apps/zctrl/ca/ and front the gRPC port with a terminator
       # presenting a cert that CA signed, then set GRPC_INSECURE=false in .env.
       GRPC_INSECURE: ${GRPC_INSECURE:-true}
       HEARTBEAT_ENABLED: 'true'
@@ -483,8 +484,10 @@ services:
       LOG_FORMAT: ${LOG_FORMAT:-console}
       # --- DHCP / DNS / VRRP ---
       # Configured entirely from the hub via config atoms: create the zone's
-      # subnets/VIPs in the hub UI and the bridge applies them on its reconcile
-      # loop. There are no bridge-side env vars for them.
+      # subnets/VIPs in the hub UI and the zone controller applies them on its reconcile
+      # loop. There are no zone controller env vars for them. One optional knob,
+      # CONFIG_SAFETY_SCAN_SECONDS (default 60, minimum 1), sets how often the
+      # zone controller runs a full config scan even when the hub reports no change.
     volumes:
       - bridge-state:/opt/brokkr/state
       - ./keys:/opt/brokkr/keys:ro
@@ -499,11 +502,13 @@ volumes:
   bridge-state:
 ```
 
-### Bridge: .env
+### Zone controller: .env
 
 ```bash
-BROKKR_BRIDGE_IMAGE=hydrahost/hydra-os-bridge:latest
+HYDRAOS_ZCTRL_IMAGE=hydrahost/hydra-os-bridge:latest
 REDIS_URL=redis://brokkr-spoke-<zoneId>:CHANGE_ME@10.10.0.10:6379
+# The hub's bundled Redis has no TLS. Keep this on a private network only, or use rediss://.
+REDIS_ALLOW_PLAINTEXT=true
 BROKKR_HUB_URL=https://hub.example.com
 BROKKR_ZONE_ID=00000000-0000-0000-0000-000000000000
 BROKKR_REGISTRATION_TOKEN=CHANGE_ME_TOKEN_FROM_HUB_UI
@@ -521,14 +526,14 @@ DISCOVERY_ARCHITECTURES=amd64
 GRPC_EXTERNAL_PORT=9082
 ```
 
-### Bridge: nginx.conf (optional)
+### Zone controller: nginx.conf (optional)
 
-Production Bridges run an nginx sidecar in front of the Bridge API. It adds two things the bare container does not have: a local caching proxy for OS layer blobs (one cold fetch per blob per site, whatever the fleet size) and an optional TLS front for the API and agent gRPC. The plain-HTTP posture below works as shipped; the TLS server block is commented out until you provide certificates.
+Production zone controllers run an nginx sidecar in front of the zone controller API. It adds two things the bare container does not have: a local caching proxy for OS layer blobs (one cold fetch per blob per site, whatever the fleet size) and an optional TLS front for the API and agent gRPC. The plain-HTTP posture below works as shipped; the TLS server block is commented out until you provide certificates.
 
 ```nginx
-# Brokkr Bridge nginx sidecar: iPXE ISO serve, R2 layer cache, optional TLS front.
+# Brokkr zone controller nginx sidecar: iPXE ISO serve, R2 layer cache, optional TLS front.
 
-# Pinned: auto spawns one worker per host core and saturates the bridge with keepalive churn.
+# Pinned: auto spawns one worker per host core and saturates the zone controller with keepalive churn.
 worker_processes 4;
 error_log /dev/stderr info;
 pid /tmp/nginx.pid;
@@ -707,7 +712,7 @@ http {
 
 ## Next steps
 
-- [Configuration reference](/self-host/configuration-reference): every hub and bridge variable
+- [Configuration reference](/self-host/configuration-reference): every hub and zone controller variable
 - [Zone network setup](/zones/network-setup): give the enrolled zone its provisioning and management networks
 - [Commissioning your first servers](/get-started/first-servers): turn the enrolled zone into inventory
 - [Upgrades and backups](/self-host/upgrades-and-backups): what to snapshot, and in what pairs

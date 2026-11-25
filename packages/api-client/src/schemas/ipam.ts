@@ -1,5 +1,4 @@
 import {
-  AssignedObjectType,
   DhcpMode,
   IpamRole,
   IpRangeStatus,
@@ -21,6 +20,7 @@ import { ASN_MAX } from './asn';
 import { BooleanQueryParamSchema, INT4_MAX } from './common';
 import { EventActorTypeSchema } from './event-log';
 import { createPaginatedResponseSchema, PaginationQuerySchema } from './pagination';
+import { PLAIN_TEXT_RULES, plainTextInputSchema } from './plain-text';
 import { zodEnumFromPrisma } from './prisma-enum';
 import {
   DeviceRoleSummarySchema,
@@ -48,9 +48,6 @@ export type { IpamRole };
 
 export const IpStatusSchema = zodEnumFromPrisma(IpStatus);
 export type { IpStatus };
-
-export const AssignedObjectTypeSchema = zodEnumFromPrisma(AssignedObjectType);
-export type { AssignedObjectType };
 
 export const VlanStatusSchema = zodEnumFromPrisma(VlanStatus);
 export type { VlanStatus };
@@ -161,18 +158,13 @@ export const PrefixSchema = z.object({
     .nullable()
     .describe('Identifier of the parent prefix this is nested under, or null if top-level.'),
   vlanId: z.string().uuid().nullable().describe('Identifier of the VLAN associated with this prefix, or null if none.'),
-  gatewayIpId: z
-    .string()
-    .uuid()
-    .nullable()
-    .describe("Identifier of the IP address designated as this prefix's gateway, or null if unset."),
   vrrpVipId: z
     .string()
     .uuid()
     .nullable()
     .describe(
-      "Identifier of the IP address advertised to the zone's bridges as this prefix's VRRP floating IP, or null if unset. " +
-        'The per-bridge NIC to bind it on is set separately (see the VRRP bindings endpoints).',
+      "Identifier of the IP address advertised to the zone's zone controllers as this prefix's VRRP floating IP, or " +
+        'null if unset. The NIC to bind it on per zone controller is set separately (see the VRRP bindings endpoints).',
     ),
   associatedPrefixId: z
     .string()
@@ -235,19 +227,21 @@ export const VrrpBindingSchema = z.object({
   bridgeId: z
     .string()
     .uuid()
-    .describe("Identifier of a bridge (a Device with role Bridge) in the prefix's zone that binds the VIP."),
+    .describe(
+      "Identifier of a zone controller (a Device with the stored Bridge role) in the prefix's zone that binds the VIP.",
+    ),
   iface: z
     .string()
     .min(1)
     .max(15)
     .describe(
-      'That bridge\'s own NIC name to bind the VIP on (e.g. "eth0.100"), max 15 chars (Linux IFNAMSIZ-1). Chosen from the bridge\'s interfaces.',
+      'That zone controller\'s own NIC name to bind the VIP on (e.g. "eth0.100"), max 15 chars (Linux IFNAMSIZ-1). Chosen from its interfaces.',
     ),
 });
 export type VrrpBinding = z.infer<typeof VrrpBindingSchema>;
 
 export const PrefixVrrpBindingSchema = VrrpBindingSchema.extend({
-  bridge: DeviceSummarySchema.describe('Bridge that binds the VIP.'),
+  bridge: DeviceSummarySchema.describe('Zone controller that binds the VIP.'),
 });
 export type PrefixVrrpBinding = z.infer<typeof PrefixVrrpBindingSchema>;
 
@@ -259,15 +253,27 @@ export const VrrpBindingsSchema = z
       if (seen.has(binding.bridgeId)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: 'Duplicate bridge in VRRP bindings',
+          message: 'Duplicate zone controller in VRRP bindings',
           path: [index, 'bridgeId'],
         });
       }
       seen.add(binding.bridgeId);
     });
   })
-  .describe('Per-bridge NIC bindings for the VIP; each bridge may appear at most once.');
+  .describe('NIC bindings per zone controller for the VIP; each zone controller may appear at most once.');
 
+export const SetPrefixVrrpVipRequestSchema = z.object({
+  vrrpVipId: z
+    .string()
+    .uuid()
+    .describe('Identifier of an existing IP address (within this prefix) to advertise as the VRRP floating IP.'),
+  bindings: VrrpBindingsSchema.describe(
+    'Per zone controller NIC bindings: each zone controller that should hold the VIP, with its own NIC name ' +
+      '(each zone controller at most once). Zone controllers in the zone that are omitted will not bind the ' +
+      'VIP. Replaces any existing bindings for this prefix.',
+  ),
+});
+export type SetPrefixVrrpVipRequest = z.infer<typeof SetPrefixVrrpVipRequestSchema>;
 export const IpAddressSchema = z.object({
   id: z.string().uuid().describe('Unique identifier of the IP address record.'),
   address: z.string().describe('IP address, optionally in CIDR notation with a host mask (e.g. "10.0.0.5/24").'),
@@ -279,13 +285,6 @@ export const IpAddressSchema = z.object({
     .uuid()
     .nullable()
     .describe('Identifier of the VRF this address belongs to, or null for the global table.'),
-  assignedObjectType: AssignedObjectTypeSchema.nullable().describe(
-    'Type of object this address is assigned to (Interface, VirtualMachine, or Device), or null if unassigned.',
-  ),
-  assignedObjectId: z
-    .string()
-    .nullable()
-    .describe('Identifier of the object this address is assigned to, or null if unassigned.'),
   interfaceId: z
     .string()
     .uuid()
@@ -376,7 +375,7 @@ export const VlanSchema = z.object({
     .describe('Whether netplan tags this VLAN on servers; false renders it untagged on the parent.'),
   tagBridges: z
     .boolean()
-    .describe('Whether netplan tags this VLAN on bridges; false renders it untagged on the parent.'),
+    .describe('Whether netplan tags this VLAN on zone controllers; false renders it untagged on the parent.'),
   organizationId: z.string().uuid().describe('Identifier of the organization that owns this VLAN.'),
   vrfId: z
     .string()
@@ -550,12 +549,6 @@ export const UpdatePrefixRequestSchema = z.object({
     .nullable()
     .optional()
     .describe('New VLAN association, or null to clear it; omit to leave unchanged.'),
-  gatewayIpId: z
-    .string()
-    .uuid()
-    .nullable()
-    .optional()
-    .describe('New gateway IP assignment, or null to clear it; omit to leave unchanged.'),
   prefixRoleId: z
     .string()
     .uuid()
@@ -713,13 +706,6 @@ export const IpAddressListQuerySchema = PaginationQuerySchema.extend({
     .uuid()
     .optional()
     .describe("Only return addresses inside this prefix's network, in the prefix's VRF."),
-  assignedObjectType: AssignedObjectTypeSchema.optional().describe(
-    'Only return addresses assigned to objects of this type (Interface, VirtualMachine, or Device).',
-  ),
-  assignedObjectId: z
-    .string()
-    .optional()
-    .describe('Only return addresses assigned to the object with this identifier.'),
   zoneId: z.string().uuid().optional().describe('Only return addresses on interfaces of devices in this zone.'),
   deviceId: z.string().uuid().optional().describe('Only return addresses on interfaces of this device.'),
   interfaceId: z.string().uuid().optional().describe('Only return addresses assigned to this interface.'),
@@ -817,6 +803,12 @@ export const VlanNameSchema = z
   .min(1, 'VLAN name is required')
   .max(100, 'VLAN name must be at most 100 characters');
 
+export function vlanDescriptionInputSchema(storedDescription: string | null = null) {
+  return plainTextInputSchema('VLAN description', storedDescription);
+}
+
+export const VlanDescriptionSchema = vlanDescriptionInputSchema();
+
 export const CreateVlanRequestSchema = z.object({
   name: VlanNameSchema.describe(
     'Human-readable name for the new VLAN, 1–100 characters once surrounding whitespace is trimmed.',
@@ -827,14 +819,16 @@ export const CreateVlanRequestSchema = z.object({
     .min(VLAN_VID_MIN)
     .max(VLAN_VID_MAX)
     .describe(`802.1Q VLAN ID (${VLAN_VID_MIN}–${VLAN_VID_MAX}).`),
-  description: z.string().trim().optional().describe('Optional free-text description of the VLAN.'),
+  description: VlanDescriptionSchema.optional().describe(
+    `Optional free-text description of the VLAN. ${PLAIN_TEXT_RULES}`,
+  ),
   status: VlanStatusSchema.optional().describe('Lifecycle status; defaults to ACTIVE if omitted.'),
   vrfId: z.string().uuid().nullable().optional().describe('VRF to assign the VLAN to, or null for the global table.'),
   zoneId: z.string().uuid().nullable().optional().describe('Zone to scope the VLAN to, or null for none.'),
   vlanGroupId: z.string().uuid().nullable().optional().describe('VLAN group to place the VLAN in, or null for none.'),
   role: IpamRoleSchema.nullable().optional().describe('Functional role of the VLAN, or null for none.'),
   tagServers: z.boolean().optional().describe('Whether netplan tags this VLAN on servers; defaults to true.'),
-  tagBridges: z.boolean().optional().describe('Whether netplan tags this VLAN on bridges; defaults to true.'),
+  tagBridges: z.boolean().optional().describe('Whether netplan tags this VLAN on zone controllers; defaults to true.'),
 });
 export type CreateVlanRequest = z.infer<typeof CreateVlanRequestSchema>;
 
@@ -849,12 +843,9 @@ export const UpdateVlanRequestSchema = z.object({
     .max(VLAN_VID_MAX)
     .optional()
     .describe(`New 802.1Q VLAN ID (${VLAN_VID_MIN}–${VLAN_VID_MAX}); omit to leave unchanged.`),
-  description: z
-    .string()
-    .trim()
-    .nullable()
+  description: VlanDescriptionSchema.nullable()
     .optional()
-    .describe('New description, or null to clear it; omit to leave unchanged.'),
+    .describe(`New description, or null to clear it; omit to leave unchanged. ${PLAIN_TEXT_RULES}`),
   status: VlanStatusSchema.optional().describe('New lifecycle status; omit to leave unchanged.'),
   vrfId: z
     .string()
@@ -871,7 +862,7 @@ export const UpdateVlanRequestSchema = z.object({
     .describe('New VLAN group, or null to clear it; omit to leave unchanged.'),
   role: IpamRoleSchema.nullable().optional().describe('New role, or null to clear it; omit to leave unchanged.'),
   tagServers: z.boolean().optional().describe('New server tagging flag; omit to leave unchanged.'),
-  tagBridges: z.boolean().optional().describe('New bridge tagging flag; omit to leave unchanged.'),
+  tagBridges: z.boolean().optional().describe('New zone controller tagging flag; omit to leave unchanged.'),
 });
 export type UpdateVlanRequest = z.infer<typeof UpdateVlanRequestSchema>;
 
@@ -1015,12 +1006,12 @@ export const IpxeBuildTargetSchema = zodEnumFromPrisma(IpxeBuildTarget).describe
 );
 export type { IpxeBuildTarget };
 
-// Authoritative reserved/auto-managed code list; the bridge OPT_* constants
-// (apps/bridge/src/dhcp/dhcp-options.ts) consume these but export no matching set — edit here only.
+// Authoritative reserved/auto-managed code list; the zone controller OPT_* constants
+// (apps/zctrl/src/dhcp/dhcp-options.ts) consume these but export no matching set — edit here only.
 export const RESERVED_DHCP_OPTIONS: Readonly<Record<number, string>> = {
   1: 'subnet mask (auto-derived)',
   3: 'routers (set via gateway)',
-  6: 'DNS servers (auto-derived by the bridge)',
+  6: 'DNS servers (auto-derived by the zone controller)',
   28: 'broadcast (auto-derived)',
   43: 'vendor-specific info (PXE-managed)',
   50: 'requested IP (client option)',
@@ -1033,7 +1024,7 @@ export const RESERVED_DHCP_OPTIONS: Readonly<Record<number, string>> = {
   58: 'renewal time (derived from lease)',
   59: 'rebinding time (derived from lease)',
   60: 'vendor class identifier (PXE-managed)',
-  66: 'TFTP server (auto-derived by the bridge)',
+  66: 'TFTP server (auto-derived by the zone controller)',
   67: 'bootfile (set via boot target)',
 };
 
@@ -1076,7 +1067,7 @@ export const DhcpOptionSchema = z.object({
     .string()
     .min(1)
     // Not an exact wire bound — RFC1035_NAME (opt 119) can encode >255 bytes from <=255 chars; the
-    // bridge checks the ENCODED byte length and skips oversize options (dhcp-atom-mapper).
+    // The zone controller checks the ENCODED byte length and skips oversize options (dhcp-atom-mapper).
     .max(255)
     .describe(
       'Option value in the DHCP_OPTIONS grammar: IPv4 addresses, colon-separated hex bytes (aa:bb), ' +
@@ -1137,30 +1128,42 @@ export const PrefixDhcpConfigSchema = z.object({
     .boolean()
     .describe(
       'Declares that an external authoritative DHCP server owns this segment while dhcpMode is PROXY, ' +
-        "silencing the bridge's no-lease-authority warning. Ignored for AUTHORITATIVE/OFF.",
+        "silencing the zone controller's no-lease-authority warning. Ignored for AUTHORITATIVE/OFF.",
     ),
   dhcpRelayAgentIp: DhcpRelayAgentIpSchema.nullable().describe(
     'IPv4 address of the DHCP relay agent for this prefix. Null means that the prefix does not use a relay agent.',
   ),
+  gatewayIp: Ipv4Schema.nullable().describe(
+    "The prefix's default gateway (DHCP option 3 / routers), as an IPv4 address. On read it is the prefix's " +
+      'current gateway resolved from the Gateway table; on write a value sets or replaces it and null clears it. ' +
+      'Backed by the Gateway table, not a prefix column.',
+  ),
 });
 export type PrefixDhcpConfig = z.infer<typeof PrefixDhcpConfigSchema>;
 
-// Intentional identity alias: update is a full replace (not a partial patch), so the write shape
-// is identical to the read shape. Split them only if the update gains .partial() or new fields.
-export const UpdatePrefixDhcpConfigSchema = PrefixDhcpConfigSchema;
+// Full replace for the DHCP fields, except the gateway: omit gatewayIp to leave the prefix's gateway
+// unchanged, send null to clear it, or a value to set it. (The read shape always returns gatewayIp.)
+export const UpdatePrefixDhcpConfigSchema = PrefixDhcpConfigSchema.extend({
+  gatewayIp: Ipv4Schema.nullable()
+    .optional()
+    .describe(
+      'Set or replace the prefix gateway (DHCP option 3) in AUTHORITATIVE mode; null clears it; omit ' +
+        'to leave it unchanged. Ignored for non-AUTHORITATIVE modes.',
+    ),
+});
 export type UpdatePrefixDhcpConfig = z.infer<typeof UpdatePrefixDhcpConfigSchema>;
 
 export const DhcpLeaseSchema = z.object({
   ip: Ipv4Schema.describe('Leased IPv4 address (the per-lease Redis key suffix).'),
   mac: z
-    // Mirrors the bridge lease store's LEASE_MAC_RE (dhcp.config.ts) so a valid bridge-emitted
+    // Mirrors the zone controller lease store's LEASE_MAC_RE (dhcp.config.ts) so a valid zone-controller-emitted
     // lease never fails hub validation; enforces the lowercase colon-hex the description promises.
     .string()
     .regex(/^[0-9a-f]{2}(:[0-9a-f]{2}){0,15}$/, 'must be lowercase colon-hex (e.g. "aa:bb:cc:dd:ee:ff")')
     .describe('Client hardware address, lowercase colon-hex.'),
   hostname: z
-    // Mirror the bridge lease-record schema (lease-record.schema.ts): a single legal DNS label or
-    // null — never an empty string — so the hub can't surface a lease the bridge would reject.
+    // Mirror the zone controller lease-record schema (lease-record.schema.ts): a single legal DNS label or
+    // null — never an empty string — so the hub can't surface a lease the zone controller would reject.
     .string()
     .min(1)
     .max(63)
@@ -1176,7 +1179,7 @@ export type DhcpLease = z.infer<typeof DhcpLeaseSchema>;
 export const DhcpReservationSchema = z.object({
   mac: z
     // Lowercase colon-hex, exactly 6 octets — matches the atom builder's CANONICAL_MAC_RE ({5} repeats)
-    // and the bridge's reservation dedup, so a non-48-bit MAC is dropped before it reaches the wire.
+    // and the zone controller's reservation dedup, so a non-48-bit MAC is dropped before it reaches the wire.
     .string()
     .regex(CANONICAL_MAC_REGEX, 'must be a 6-octet lowercase colon-hex MAC (e.g. "aa:bb:cc:dd:ee:ff")')
     .describe('Interface hardware address the reservation is keyed on, lowercase colon-hex (6 octets).'),
@@ -1202,11 +1205,11 @@ export type DhcpReservation = z.infer<typeof DhcpReservationSchema>;
 export const MAX_DHCP_DNS_SERVERS = 63;
 
 // Read-only resolved serving addresses for a prefix (next-server + DNS), derived from the VRRP VIP or the
-// bridge NIC IPs in the prefix. Computed on demand from IPAM data (not persisted) for the zone-DHCP UI.
+// zone controller NIC IPs in the prefix. Computed on demand from IPAM data (not persisted) for the zone-DHCP UI.
 export const PrefixDhcpServingSchema = z.object({
   nextServer: Ipv4Schema.nullable().describe(
-    'Candidate IPv4 next-server (TFTP boot) derived from the VRRP VIP or the first bridge NIC in the prefix, or ' +
-      'null if none could be derived. Advisory only: the bridge advertises a next-server on the wire only when PXE ' +
+    'Candidate IPv4 next-server (TFTP boot) derived from the VRRP VIP or the first zone controller NIC in the ' +
+      'prefix, or null if none could be derived. Advisory only: the zone controller advertises a next-server on the wire only when PXE ' +
       'is configured (an iPXE build target or explicit next-server), so this address may be shown even when TFTP ' +
       'is not actually served.',
   ),
@@ -1214,14 +1217,14 @@ export const PrefixDhcpServingSchema = z.object({
     .array(Ipv4Schema)
     .max(MAX_DHCP_DNS_SERVERS)
     .describe(
-      'Candidate IPv4 DNS servers derived from IPAM (the VRRP VIP, or the local bridge plus HA peers in the ' +
-        'prefix), ordered deterministically by address. Advisory only: the bridge advertises itself as DNS only ' +
+      'Candidate IPv4 DNS servers derived from IPAM (the VRRP VIP, or the local zone controller plus HA peers in ' +
+        'the prefix), ordered deterministically by address. Advisory only: the zone controller advertises itself as DNS only ' +
         'when no explicit DNS servers are configured for the prefix, so the on-wire set may differ.',
     ),
 });
 export type PrefixDhcpServing = z.infer<typeof PrefixDhcpServingSchema>;
 
-// Both enums derive from the boot-code registry in @repo/utils, so a code the bridge does not
+// Both enums derive from the boot-code registry in @repo/utils, so a code the zone controller does not
 // register cannot reach the wire and no parity test is needed.
 export const BootReadinessSeveritySchema = z
   .enum(BOOT_SEVERITIES)
@@ -1231,7 +1234,9 @@ export type BootReadinessSeverity = z.infer<typeof BootReadinessSeveritySchema>;
 export const PrefixBootReadinessFindingSchema = z.object({
   code: z
     .enum(BOOT_CODE_LIST)
-    .describe('Boot diagnostic code (e.g. "PXE-102"), the same vocabulary the bridge readiness route reports.'),
+    .describe(
+      'Boot diagnostic code (e.g. "PXE-102"), the same vocabulary the zone controller readiness route reports.',
+    ),
   severity: BootReadinessSeveritySchema.describe('Severity this code carries in the boot-code registry.'),
   message: z
     .string()
@@ -1260,7 +1265,7 @@ export const PrefixBootReadinessSchema = z.object({
     .array(PrefixBootReadinessFindingSchema)
     .describe(
       'Every readiness check the hub can answer from its own data that this prefix and MAC fail, ordered by ' +
-        'code. Empty means nothing in hub data blocks a network boot — the bridge answers the rest.',
+        'code. Empty means nothing in hub data blocks a network boot — the zone controller answers the rest.',
     ),
 });
 export type PrefixBootReadiness = z.infer<typeof PrefixBootReadinessSchema>;

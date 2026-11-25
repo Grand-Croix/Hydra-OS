@@ -22,13 +22,13 @@ Brokkr is **hub-and-spoke**:
 - **Hub** (`apps/api`) — the customer-facing NestJS backend + React SPA. Owns the database,
   auth, billing, and the provisioning sagas. Enqueues work to zones over **BullMQ** (shared
   Redis).
-- **Spoke / bridge** (`apps/bridge`) — a NestJS (Fastify) gateway that runs in each zone,
+- **Spoke / zone controller** (`apps/zctrl`) — a NestJS (Fastify) gateway that runs in each zone,
   consumes `saga.run` jobs from the hub, and dispatches named operations to devices over
-  **gRPC**. A line-for-line TypeScript port of the legacy Python `bridge-api`.
+  **gRPC**. A line-for-line TypeScript port of the legacy Python service.
 - **Device agent** (`apps/live-agent`, package `live-agent`) — runs on each device, holds a
-  persistent gRPC session to its zone's bridges, and executes operations.
-- **Shared protocol** (`packages/bridge-agent-protocol`) — the Zod schemas for every
-  bridge↔agent operation; the single source of truth for request/response shapes.
+  persistent gRPC session to its zone's zone controllers, and executes operations.
+- **Shared protocol** (`packages/zctrl-agent-protocol`) — the Zod schemas for every
+  zone controller↔agent operation; the single source of truth for request/response shapes.
 
 Results flow hub-ward through a shared `results:inbox` queue. A device reaches `provisioned`
 only via the **phone-home callback** after its new OS boots — not from a successful saga.
@@ -44,7 +44,7 @@ flowchart LR
     end
 
     hub -->|enqueue saga.run| sagaQ
-    sagaQ -->|consume| spoke["Spoke / bridge<br/>apps/bridge"]
+    sagaQ -->|consume| spoke["Spoke / zone controller<br/>apps/zctrl"]
     spoke -->|"job.result / job.completed<br/>heartbeat / discovery"| inbox
     inbox -->|consume| hub
 
@@ -82,12 +82,10 @@ flowchart TB
 
     subgraph hubg["Hub apps/api"]
         api["hub-api :3000"]
-        adm["hub-admin :3001"]
         web["hub-web :5173"]
-        webadm["hub-web-admin :5174"]
     end
 
-    subgraph spokeg["Spoke apps/bridge"]
+    subgraph spokeg["Spoke apps/zctrl"]
         br["spoke :8000 · gRPC :9082"]
     end
 
@@ -114,7 +112,7 @@ The fleet is a set of **libvirt/qemu** guests, each with its own simulated BMC �
 deprovision lifecycle runs against virtual hardware. Two host-routable network planes:
 
 - **BMC plane** (default `192.168.105.0/24`) — loopback alias IPs where ipmi_sim + sushy bind.
-- **Data plane** (default `192.168.200.0/24`) — host-routable bridge; each VM's NIC gets a
+- **Data plane** (default `192.168.200.0/24`) — a host-routable Linux bridge; each VM's NIC gets a
   static IP. The spoke serves boot artifacts here.
 
 Each VM direct-loads a per-VM **iPXE** binary as its kernel; iPXE chains to the spoke's
@@ -157,7 +155,7 @@ flowchart TB
     ds --> hi["hub:init"]
     hi --> hm["hub:migrate"]
     hm --> sn["sql-seed:notify"]
-    sn --> hub["hub-api · hub-admin · hub-web · hub-web-admin"]
+    sn --> hub["hub-api · hub-web"]
     hub --> seed["sim:seed"]
     seed --> sp[spoke]
     sp --> fi["fleet:init"]

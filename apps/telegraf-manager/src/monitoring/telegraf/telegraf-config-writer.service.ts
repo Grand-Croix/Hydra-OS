@@ -29,7 +29,7 @@ export interface TelegrafConfigWriterConfig {
   readonly isReady?: () => boolean;
 }
 
-// The owned device set is fed by the bridge push (TargetRegistry); this manager only renders + writes.
+// The owned device set is fed by the zone controller push (TargetRegistry); this manager only renders + writes.
 export type OwnedDevicesFetcher = () => Promise<OwnedDevice[]>;
 
 @Injectable()

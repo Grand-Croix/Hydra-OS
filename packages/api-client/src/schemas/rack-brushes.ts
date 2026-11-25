@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { BooleanQueryParamSchema, INT4_MAX } from './common';
-import { DeviceCoreSchema, DeviceDescriptionUpdateSchema, DeviceListFiltersSchema } from './device-core';
+import { DeviceCoreSchema, DeviceCoreUpdateSchema, DeviceListFiltersSchema } from './device-core';
 import { PaginationQuerySchema, createPaginatedResponseSchema } from './pagination';
 
 export const RackBrushSchema = z.object({
@@ -19,9 +19,7 @@ export const RackBrushSchema = z.object({
 });
 export type RackBrush = z.infer<typeof RackBrushSchema>;
 
-export const UpdateRackBrushRequestSchema = z.object({
-  nickname: z.string().trim().min(1).nullable().optional().describe('Operator-supplied display nickname.'),
-  description: DeviceDescriptionUpdateSchema,
+export const UpdateRackBrushRequestSchema = DeviceCoreUpdateSchema.extend({
   brushMaterial: z
     .string()
     .trim()

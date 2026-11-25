@@ -1,5 +1,5 @@
 import type { Circuit } from '@repo/api-client';
-import { CircuitStatusBadge, CircuitTypeBadge } from '@repo/domain-ui/components/circuit-badges';
+import { CircuitStatusBadge } from '@repo/domain-ui/components/circuit-badges';
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { CIRCUIT_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { Button } from '@repo/ui/components/button';
@@ -11,7 +11,7 @@ import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
 import { ArrowDownUp, Pencil, Trash2 } from 'lucide-react';
-import { EntityChip } from '~/components/entity-chip';
+import { EntityFact } from '~/components/entity-chip';
 import { TagsEditor } from '~/components/tags-editor';
 import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
@@ -81,12 +81,13 @@ function CircuitLayout() {
   return (
     <div className="space-y-6">
       <PageHeader
+        variant="detail"
         title={<TypewriterText text={circuit.cid} />}
-        meta={
+        meta={<CircuitStatusBadge status={circuit.status} />}
+        facts={
           <>
-            <CircuitStatusBadge status={circuit.status} />
-            <CircuitTypeBadge name={circuit.circuitType.name} color={circuit.circuitType.color} />
-            <EntityChip kind="provider" id={circuit.provider.id} label={circuit.provider.name} />
+            <EntityFact label="Type" kind="circuitType" target={circuit.circuitType} />
+            <EntityFact label="Provider" kind="provider" target={circuit.provider} />
           </>
         }
         tags={<TagsEditor key={circuit.id} objectType="CIRCUIT" objectId={circuit.id} />}

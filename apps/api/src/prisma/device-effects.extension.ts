@@ -1,3 +1,4 @@
+import type { PluginEventBus } from '@hydrahost/plugin-sdk';
 import { DeviceStatus, Prisma, ServerLifecycleStatus, ServerPowerStatus, type PrismaClient } from '@repo/database';
 import { serverPowerStatusToLegacy } from '@repo/device-domain';
 import type { Queue } from 'bullmq';
@@ -6,8 +7,10 @@ import {
   STATUS_TRANSITION_JOB,
   type StatusTransitionJob,
 } from 'src/devices/device-status-effects/device-status-effects.types';
+import { currentPowerChangeSource } from 'src/devices/device-status-effects/power-change-source';
 import { currentTransitionCause } from 'src/devices/device-status-effects/transition-cause';
 import { detectStatusTransition } from 'src/devices/device-status-effects/transitions';
+import { readEventDevice } from 'src/events/event-device';
 import { DEVICE_METADATA_UPDATED } from 'src/events/events.types';
 import type { RedisPubSubService } from 'src/events/redis-pubsub.service';
 import type { LoggerService } from 'src/logger/logger.service';
@@ -35,6 +38,7 @@ interface AfterRow {
 interface ExtensionDeps {
   redisPubSub: Pick<RedisPubSubService, 'publish'>;
   statusEffectsQueue: Pick<Queue, 'add'>;
+  eventBus: Pick<PluginEventBus, 'emit'>;
   baseClient: PrismaClient;
   logger: Pick<LoggerService, 'warn' | 'error'>;
 }
@@ -107,6 +111,20 @@ async function fanOut(before: BeforeRow | undefined, after: AfterRow, deps: Exte
   }
 
   if (!before) return;
+
+  if (before.powerStatus !== after.powerStatus) {
+    try {
+      deps.eventBus.emit('device.power_changed', {
+        deviceId: after.id,
+        from: before.powerStatus,
+        to: after.powerStatus,
+        source: currentPowerChangeSource(),
+        device: await readEventDevice(after.id, deps.baseClient),
+      });
+    } catch (error) {
+      deps.logger.warn(`Failed to emit device.power_changed for device ${after.id}: ${getErrorMessage(error)}`);
+    }
+  }
 
   const transition = detectStatusTransition(before.lifecycleStatus, after.lifecycleStatus);
   if (!transition) return;

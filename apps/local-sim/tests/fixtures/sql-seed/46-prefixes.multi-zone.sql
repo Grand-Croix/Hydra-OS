@@ -25,19 +25,19 @@ ON CONFLICT (id) DO UPDATE SET
 INSERT INTO "Prefix" (
     id, prefix, status, role,
     "organizationId", "zoneId", "prefixRoleId",
-    "dhcpMode", "gatewayIpId",
+    "dhcpMode",
     "createdAt", "updatedAt"
 ) VALUES (
     '51dfb0b1-95b6-5009-ae09-6cc5cb65f3c9', '192.168.200.0/24'::cidr, 'ACTIVE'::"PrefixStatus", 'PRIMARY'::"IpamRole",
     (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111'), '00000000-0000-0000-0000-111111111111', (SELECT id FROM "IpamPrefixVlanRole" WHERE slug = 'primary'),
-    NULL, NULL,
+    NULL,
     NOW(), NOW()
 )
 ON CONFLICT (id) DO UPDATE SET
     prefix = EXCLUDED.prefix, status = EXCLUDED.status, role = EXCLUDED.role,
     "organizationId" = EXCLUDED."organizationId", "zoneId" = EXCLUDED."zoneId",
     "prefixRoleId" = EXCLUDED."prefixRoleId",
-    "dhcpMode" = EXCLUDED."dhcpMode", "gatewayIpId" = EXCLUDED."gatewayIpId",
+    "dhcpMode" = EXCLUDED."dhcpMode",
     "updatedAt" = NOW();
 -- Gateway on prefix 51dfb0b1-95b6-5009-ae09-6cc5cb65f3c9
 INSERT INTO "Gateway" (id, "routingPriority", "vrfId", "gatewayIpId", "prefixId", "createdAt", "updatedAt")
@@ -46,8 +46,7 @@ ON CONFLICT (id) DO UPDATE SET
     "gatewayIpId" = EXCLUDED."gatewayIpId", "prefixId" = EXCLUDED."prefixId",
     "routingPriority" = EXCLUDED."routingPriority", "updatedAt" = NOW();
 -- heal a gateway address the presence reconciler soft-deleted (no-op on a healthy fleet)
-UPDATE "IpAddress" SET "deletedAt" = NULL, "interfaceId" = NULL,
-    "assignedObjectType" = NULL, "assignedObjectId" = NULL, "updatedAt" = NOW()
+UPDATE "IpAddress" SET "deletedAt" = NULL, "interfaceId" = NULL, "updatedAt" = NOW()
 WHERE id = '5c1929f2-2ff2-5f08-9523-0f429d5d08b1' AND "deletedAt" IS NOT NULL
     AND NOT EXISTS (SELECT id FROM "IpAddress" twin
     WHERE twin."organizationId" = (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111')
@@ -64,19 +63,19 @@ WHERE g.id = '49cd4036-9b19-5700-afee-a92921301b45'
 INSERT INTO "Prefix" (
     id, prefix, status, role,
     "organizationId", "zoneId", "prefixRoleId",
-    "dhcpMode", "gatewayIpId",
+    "dhcpMode",
     "createdAt", "updatedAt"
 ) VALUES (
     '50c42ad4-7cb0-5926-9a47-b1ed7fd8afec', '192.168.105.0/24'::cidr, 'ACTIVE'::"PrefixStatus", 'MANAGEMENT'::"IpamRole",
     (SELECT "organizationId" FROM "Zone" WHERE id = '00000000-0000-0000-0000-111111111111'), '00000000-0000-0000-0000-111111111111', (SELECT id FROM "IpamPrefixVlanRole" WHERE slug = 'management'),
-    NULL, NULL,
+    NULL,
     NOW(), NOW()
 )
 ON CONFLICT (id) DO UPDATE SET
     prefix = EXCLUDED.prefix, status = EXCLUDED.status, role = EXCLUDED.role,
     "organizationId" = EXCLUDED."organizationId", "zoneId" = EXCLUDED."zoneId",
     "prefixRoleId" = EXCLUDED."prefixRoleId",
-    "dhcpMode" = EXCLUDED."dhcpMode", "gatewayIpId" = EXCLUDED."gatewayIpId",
+    "dhcpMode" = EXCLUDED."dhcpMode",
     "updatedAt" = NOW();
 -- Unattached gateway IP (no interface → not a reservation)
 INSERT INTO "IpAddress" (id, address, status, "organizationId", "updatedAt")

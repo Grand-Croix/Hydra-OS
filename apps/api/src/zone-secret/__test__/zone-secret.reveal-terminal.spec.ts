@@ -45,6 +45,7 @@ function build() {
     revealRedisFake(store) as never,
     {} as never,
     logger as never,
+    {} as never,
   );
   const stash = () =>
     store.set(

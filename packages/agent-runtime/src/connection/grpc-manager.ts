@@ -12,7 +12,7 @@ import {
   parseHostsFileContent,
   sleepWithAbort,
   TokenRenewer,
-  writeBridgeHostsBlock,
+  writeZctrlHostsBlock,
   zodWorkResponseToProto,
   type AgentConfig,
   type AgentServiceClient,
@@ -52,7 +52,7 @@ export function refreshHostsFile(
     try {
       const original = await readFile(hostsPath, 'utf8');
       const existing = parseHostsFileContent(original)?.entries ?? [];
-      await writeBridgeHostsBlock(hostsPath, original, mergeHostsEntries(existing, hostsEntries));
+      await writeZctrlHostsBlock(hostsPath, original, mergeHostsEntries(existing, hostsEntries));
     } catch (err) {
       logger.warn('failed to refresh /etc/hosts on topology update', {
         hosts_path: hostsPath,
@@ -73,8 +73,9 @@ export type LiveClientProvider = () => AgentServiceClient | null;
 export interface GrpcConnectionManagerOptions extends SessionRuntime {
   onSessionAccepted?: (liveClient: LiveClientProvider) => void;
   onHostsEntries?: (hostsEntries: ReadonlyArray<HostsEntry>) => void;
+  // An app-supplied callback; never serialized.
   /** Called after every topology reconcile so callers can update out-of-band confirm targets. */
-  onBridgeTopology?: (bridgeUrls: readonly string[]) => void;
+  onZctrlTopology?: (zctrlUrls: readonly string[]) => void;
 }
 
 export class GrpcConnectionManager {
@@ -198,7 +199,7 @@ export class GrpcConnectionManager {
     };
   }
 
-  private deriveBridgeUrl(address: string): string {
+  private deriveZctrlUrl(address: string): string {
     const override = this.config.bridges.find((b) => b.address === address)?.grpc_address;
     return deriveGrpcAddress(address, { insecure: this.config.insecure, override });
   }
@@ -227,14 +228,14 @@ export class GrpcConnectionManager {
         logger.info('removing gRPC session (topology)', { address: addr });
         task.abort.abort();
         this.sessions.delete(addr);
-        this.pool.removeBridge(addr);
-        this.telemetryPool.removeBridge(addr);
+        this.pool.removeZctrl(addr);
+        this.telemetryPool.removeZctrl(addr);
       }
     }
 
     for (const addr of desired) {
       if (this.permanentlyRejected.has(addr)) {
-        logger.debug('skipping permanently rejected bridge', { address: addr });
+        logger.debug('skipping permanently rejected zone controller', { address: addr });
         continue;
       }
       if (!this.sessions.has(addr)) {
@@ -243,12 +244,12 @@ export class GrpcConnectionManager {
       }
     }
 
-    this.options.onBridgeTopology?.([...desired]);
+    this.options.onZctrlTopology?.([...desired]);
   }
 
-  private startSessionLoop(bridgeAddr: string): void {
+  private startSessionLoop(zctrlAddr: string): void {
     const abort = new AbortController();
-    this.sessions.set(bridgeAddr, { abort });
+    this.sessions.set(zctrlAddr, { abort });
 
     const onGlobal = () => abort.abort();
     this.globalAbort.signal.addEventListener('abort', onGlobal, { once: true });
@@ -263,27 +264,27 @@ export class GrpcConnectionManager {
       while (!abort.signal.aborted && !this.stopped) {
         let registeredAtMs: number | null = null;
         try {
-          const client = this.pool.getClient(bridgeAddr);
+          const client = this.pool.getClient(zctrlAddr);
 
           const result = await runSession(
             client,
-            bridgeAddr,
+            zctrlAddr,
             this.config,
             this.reporter,
             {
-              onRegistered: (bridges) => {
+              onRegistered: (endpoints) => {
                 registeredAtMs = Date.now();
-                // Empty = bridge Redis sick; skip to avoid reconnect storm.
-                if (bridges.length > 0) {
-                  this.reconcile(bridges.map((b) => this.deriveBridgeUrl(b.address)));
+                // Empty = zone-controller Redis sick; skip to avoid reconnect storm.
+                if (endpoints.length > 0) {
+                  this.reconcile(endpoints.map((e) => this.deriveZctrlUrl(e.address)));
                 }
                 this.options.onSessionAccepted?.(() => this.liveClient());
-                void this.flushOutbox(bridgeAddr);
+                void this.flushOutbox(zctrlAddr);
               },
-              onTopologyUpdate: (bridges, hostsEntries) => {
+              onTopologyUpdate: (endpoints, hostsEntries) => {
                 this.options.onHostsEntries?.(hostsEntries);
-                if (bridges.length > 0) {
-                  this.reconcile(bridges.map((b) => this.deriveBridgeUrl(b.address)));
+                if (endpoints.length > 0) {
+                  this.reconcile(endpoints.map((e) => this.deriveZctrlUrl(e.address)));
                 }
               },
             },
@@ -300,32 +301,32 @@ export class GrpcConnectionManager {
 
           if (result.permanent) {
             logger.warn('gRPC session permanently rejected, evicting', {
-              address: bridgeAddr,
+              address: zctrlAddr,
             });
-            this.permanentlyRejected.add(bridgeAddr);
-            this.sessions.delete(bridgeAddr);
-            this.pool.removeBridge(bridgeAddr);
-            this.telemetryPool.removeBridge(bridgeAddr);
+            this.permanentlyRejected.add(zctrlAddr);
+            this.sessions.delete(zctrlAddr);
+            this.pool.removeZctrl(zctrlAddr);
+            this.telemetryPool.removeZctrl(zctrlAddr);
             break;
           }
 
           if (abort.signal.aborted || this.stopped) break;
 
-          // Reset backoff only after a sustained-healthy session — an accept-then-drop bridge would otherwise zero the attempt counter every cycle and reconnect-storm.
+          // Reset backoff only after a sustained-healthy session — an accept-then-drop zone controller would otherwise zero the attempt counter every cycle and reconnect-storm.
           if (registeredAtMs !== null && Date.now() - registeredAtMs >= this.config.agent.heartbeat_interval_ms) {
             backoff.reset();
           }
 
           const delay = backoff.next();
           logger.info('gRPC reconnecting after backoff', {
-            address: bridgeAddr,
+            address: zctrlAddr,
             delay_ms: delay,
           });
 
           await sleepWithAbort(delay, abort.signal);
         } catch (err) {
           logger.error('session loop iteration threw, retrying after max backoff', {
-            address: bridgeAddr,
+            address: zctrlAddr,
             err: getErrorMessage(err),
           });
           await sleepWithAbort(this.config.agent.reconnect_backoff_max_ms, abort.signal);
@@ -336,28 +337,28 @@ export class GrpcConnectionManager {
     };
 
     void loop().catch((err: unknown) => {
-      logger.error('session loop crashed; clearing bridge', {
-        address: bridgeAddr,
+      logger.error('session loop crashed; clearing zone controller', {
+        address: zctrlAddr,
         err: getErrorMessage(err),
       });
       abort.abort();
-      this.sessions.delete(bridgeAddr);
+      this.sessions.delete(zctrlAddr);
     });
   }
 
   // Results parked while the link was down (e.g. after a network apply) ride the fresh session.
-  private async flushOutbox(bridgeAddr: string): Promise<void> {
+  private async flushOutbox(zctrlAddr: string): Promise<void> {
     if (this.options.outbox === undefined) return;
     try {
       await this.options.outbox.flush((response) =>
-        this.reporter.reportResult(zodWorkResponseToProto(response), { preferredBridge: bridgeAddr }),
+        this.reporter.reportResult(zodWorkResponseToProto(response), { preferredZctrl: zctrlAddr }),
       );
     } catch (err) {
-      logger.warn('outbox flush failed', { address: bridgeAddr, err: getErrorMessage(err) });
+      logger.warn('outbox flush failed', { address: zctrlAddr, err: getErrorMessage(err) });
     }
   }
 
-  // Round-robin, not pinned to index 0 — pinning would exhaust the phone-home retry ladder against one stale bridge.
+  // Round-robin, not pinned to index 0 — pinning would exhaust the phone-home retry ladder against one stale zone controller.
   private liveClient(): AgentServiceClient | null {
     const sessionAddrs = [...this.sessions.keys()];
     const source = sessionAddrs.length > 0 ? sessionAddrs : this.pool.listAddresses();

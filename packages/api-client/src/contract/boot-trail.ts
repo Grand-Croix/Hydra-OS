@@ -16,7 +16,7 @@ export const bootTrailRoutes = c.router({
     responses: { ...authedRoleGatedErrorResponses, 200: DeviceBootTrailSchema, 404: ErrorResponseSchema },
     summary: 'Read the PXE and iPXE trail for a device',
     description:
-      'Returns the last proxy-DHCP decision and the last iPXE chain hit the zone bridge recorded for the device PXE MAC. Read-only; requires device:read and is scoped to the supplier organization.',
+      'Returns the last proxy-DHCP decision and the last iPXE chain hit the zone controller recorded for the device PXE MAC. Read-only; requires device:read and is scoped to the supplier organization.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   getDeviceBootReadiness: {
@@ -26,7 +26,7 @@ export const bootTrailRoutes = c.router({
     responses: { ...authedRoleGatedErrorResponses, 200: DeviceBootReadinessSchema, 404: ErrorResponseSchema },
     summary: 'Evaluate PXE boot readiness for a device',
     description:
-      'Composes the hub prefix DHCP checks and the bridge boot trail into one finding list for the device. Read-only; requires device:read and ipam:read.',
+      'Composes the hub prefix DHCP checks and the zone controller boot trail into one finding list for the device. Read-only; requires device:read and ipam:read.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 });

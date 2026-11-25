@@ -168,7 +168,7 @@ describe('normalizeAgentLogEntry — level to emitter mapping', () => {
   ];
 
   it.each([...KNOWN_LEVELS, ...KNOWN_LEVELS.map(([level, emitter]) => [level.toUpperCase(), emitter] as const)])(
-    'maps each agent level to its bridge emitter case-insensitively (%s)',
+    'maps each agent level to its zone controller emitter case-insensitively (%s)',
     (level, emitter) => {
       expect(emitterFor(level)).toBe(emitter);
     },

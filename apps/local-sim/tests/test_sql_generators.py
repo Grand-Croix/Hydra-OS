@@ -87,7 +87,7 @@ def test_zone_generator_emits_zone_and_bridge(fixture_fleet):
 
 
 def test_operator_api_key_generator_emits_hashed_key(monkeypatch):
-    monkeypatch.delenv("HUB_OPERATOR_API_KEY", raising=False)
+    monkeypatch.delenv("ADMIN_HYDRAOS_API_KEY", raising=False)
     cfg.get_settings.cache_clear()
     mod = _load("35-operator-api-key.py")
     sql = mod.generate()
@@ -98,7 +98,7 @@ def test_operator_api_key_generator_emits_hashed_key(monkeypatch):
 
 
 def test_operator_api_key_generator_honors_env_override(monkeypatch):
-    monkeypatch.setenv("HUB_OPERATOR_API_KEY", "brk_custom_key")
+    monkeypatch.setenv("ADMIN_HYDRAOS_API_KEY", "brk_custom_key")
     cfg.get_settings.cache_clear()
     mod = _load("35-operator-api-key.py")
     sql = mod.generate()
@@ -409,7 +409,7 @@ def test_devices_generator_defaults_all_flat(fixture_fleet):
     sql = _load("50-devices.py").generate()
     assert sql.count("net=Public") == 4
     assert "net=NAT" not in sql
-    assert sql.count('"networkType"') >= 1
+    assert sql.count('"egressType"') >= 1
     assert '"natInsideId"' not in sql
 
 
@@ -1524,7 +1524,7 @@ def test_baremetal_generator_rejects_private_network_type(tmp_path, monkeypatch)
         _load("52-baremetal-devices.py").generate()
     _pin_fleet(tmp_path, monkeypatch, _BAREMETAL_FLEET)
     sql = _load("52-baremetal-devices.py").generate()
-    assert "'Private'::\"DeviceNetworkType\"" not in sql
+    assert "'Private'::\"EgressType\"" not in sql
 
 
 def test_baremetal_generator_lowercases_macs_from_the_model(tmp_path, monkeypatch):
@@ -1549,8 +1549,8 @@ def test_baremetal_generator_network_type_mapping(tmp_path, monkeypatch):
     sql = _load("52-baremetal-devices.py").generate()
     assert "net=NAT" in sql
     assert "net=Public" in sql
-    assert "'NAT'::\"DeviceNetworkType\"" in sql
-    assert "'Public'::\"DeviceNetworkType\"" in sql
+    assert "'NAT'::\"EgressType\"" in sql
+    assert "'Public'::\"EgressType\"" in sql
 
 
 def test_baremetal_generator_noop_when_the_block_has_no_machines(tmp_path, monkeypatch):
@@ -1663,7 +1663,7 @@ def test_prefixes_generator_dhcp_off_leaves_primary_undhcp_and_seeds_a_gateway_p
         f"VALUES ('{primary_gateway_id}', 100, NULL, '{primary_gw_ip_id}', '{primary_prefix_id}', NOW(), NOW())"
     ) in sql
     assert sql.index(f"VALUES ('{primary_gw_ip_id}',") < sql.index(f"'{primary_prefix_id}', '192.168.200.0/24'::cidr")
-    assert sql.count("    NULL, NULL,\n    NOW(), NOW()") == 2
+    assert sql.count("    NULL,\n    NOW(), NOW()") == 2
     assert f"VALUES ('{gateway_id}', 100, NULL, '{fixture_ip_id}', '{prefix_id}', NOW(), NOW())" in sql
     assert f"'{fixture_ip_id}'," in sql and "'192.168.105.1/24'::inet" in sql
     assert '"dhcpMode" = EXCLUDED."dhcpMode"' in sql
@@ -1697,8 +1697,7 @@ _LIVE_TWIN_RE = (
     r' AND twin\."deletedAt" IS NULL\s+ORDER BY twin\."createdAt" LIMIT 1'
 )
 _GATEWAY_REVIVE_RE = re.compile(
-    r'UPDATE "IpAddress" SET "deletedAt" = NULL, "interfaceId" = NULL,\s+'
-    r'"assignedObjectType" = NULL, "assignedObjectId" = NULL, "updatedAt" = NOW\(\)\s+'
+    r'UPDATE "IpAddress" SET "deletedAt" = NULL, "interfaceId" = NULL, "updatedAt" = NOW\(\)\s+'
     r"WHERE id = '5c1929f2-2ff2-5f08-9523-0f429d5d08b1' AND \"deletedAt\" IS NOT NULL\s+"
     r"AND NOT EXISTS \(" + _LIVE_TWIN_RE + r"\);"
 )
@@ -1709,51 +1708,38 @@ _GATEWAY_REPOINT_RE = re.compile(
     r'AND EXISTS \(SELECT 1 FROM "IpAddress" dead WHERE dead\.id = g\."gatewayIpId" '
     r'AND dead\."deletedAt" IS NOT NULL\);'
 )
-_PREFIX_REPOINT_RE = re.compile(
-    r'UPDATE "Prefix" AS p SET "gatewayIpId" = twin\.id, "updatedAt" = NOW\(\)\s+'
-    r"FROM \(" + _LIVE_TWIN_RE + r"\) AS twin\s+"
-    r"WHERE p\.id = '51dfb0b1-95b6-5009-ae09-6cc5cb65f3c9'\s+"
-    r'AND EXISTS \(SELECT 1 FROM "IpAddress" dead WHERE dead\.id = p\."gatewayIpId" '
-    r'AND dead\."deletedAt" IS NOT NULL\);'
-)
 
 
-def _assert_primary_gateway_heals_after_the_gateway_row(sql: str, *, prefix_pointer: bool) -> None:
+def _assert_primary_gateway_heals_after_the_gateway_row(sql: str) -> None:
     revive = _GATEWAY_REVIVE_RE.search(sql)
     gateway = _GATEWAY_REPOINT_RE.search(sql)
-    prefix = _PREFIX_REPOINT_RE.search(sql)
     assert revive and gateway
-    assert bool(prefix) is prefix_pointer
-    repoints = [match for match in (gateway, prefix) if match]
     assert len(_GATEWAY_REVIVE_RE.findall(sql)) == 1
-    assert len(re.findall(_LIVE_TWIN_RE, sql)) == 1 + len(repoints)
-    assert sql.index(_PRIMARY_GATEWAY_ROW_INSERT) < revive.start() < gateway.start() <= repoints[-1].start()
-    assert repoints[-1].start() < sql.index("COMMIT;")
+    assert len(re.findall(_LIVE_TWIN_RE, sql)) == 2
+    assert sql.index(_PRIMARY_GATEWAY_ROW_INSERT) < revive.start() < gateway.start()
+    assert gateway.start() < sql.index("COMMIT;")
     assert sql.count('DELETE FROM "IpAddress"') == 1
     assert sql.count('DELETE FROM "Gateway"') == 1
     assert 'DELETE FROM "Prefix"' not in sql
-    for match in repoints:
-        assert "'5c1929f2-2ff2-5f08-9523-0f429d5d08b1'" not in match.group(0)
-        assert "'192.168.200.1/24'" not in match.group(0)
+    assert 'UPDATE "Prefix"' not in sql
+    assert "'5c1929f2-2ff2-5f08-9523-0f429d5d08b1'" not in gateway.group(0)
+    assert "'192.168.200.1/24'" not in gateway.group(0)
 
 
 def test_prefixes_generator_dhcp_off_repoints_only_the_gateway_row_at_the_live_twin(fixture_fleet):
     sql = _load("46-prefixes.py").generate()
-    _assert_primary_gateway_heals_after_the_gateway_row(sql, prefix_pointer=False)
-    assert 'UPDATE "Prefix"' not in sql
-    assert sql.count("    NULL, NULL,\n    NOW(), NOW()") == 2
+    _assert_primary_gateway_heals_after_the_gateway_row(sql)
+    assert sql.count("    NULL,\n    NOW(), NOW()") == 2
 
 
-def test_prefixes_generator_dhcp_on_repoints_the_gateway_row_and_the_prefix_at_the_live_twin(fixture_fleet_dhcp):
+def test_prefixes_generator_dhcp_on_repoints_the_gateway_row_at_the_live_twin(fixture_fleet_dhcp):
     sql = _load("46-prefixes.py").generate()
-    _assert_primary_gateway_heals_after_the_gateway_row(sql, prefix_pointer=True)
-    assert _PREFIX_REPOINT_RE.search(sql).start() < sql.index('INSERT INTO "IpRange"')
+    _assert_primary_gateway_heals_after_the_gateway_row(sql)
 
 
 def test_prefixes_generator_heals_only_the_primary_gateway(fixture_fleet_dhcp):
     sql = _load("46-prefixes.py").generate()
     assert sql.count('UPDATE "Gateway" AS g') == 1
-    assert sql.count('UPDATE "Prefix" AS p') == 1
     assert "'fb2f4b4b-131a-52c5-bf31-7c04fd138436' AND \"deletedAt\" IS NOT NULL" not in sql
     assert "host(twin.address) = '192.168.105.1'" not in sql
 
@@ -1766,7 +1752,7 @@ def test_prefixes_generator_dhcp_on_configures_primary_and_seeds_a_gateway_per_p
     assert sql.count("'192.168.200.1/24'::inet") == 1
     assert sql.count("'192.168.105.1/24'::inet") == 1
     assert sql.count('INSERT INTO "Gateway"') == 2
-    assert "'AUTHORITATIVE'::\"DhcpMode\", '5c1929f2-2ff2-5f08-9523-0f429d5d08b1'," in sql
+    assert "'AUTHORITATIVE'::\"DhcpMode\",\n    NOW(), NOW()" in sql
     assert 'INSERT INTO "IpRange"' in sql
     assert "'192.168.200.200'::inet" in sql and "'192.168.200.250'::inet" in sql
     assert '"macAddress"' not in sql
@@ -1942,11 +1928,10 @@ def test_ip_emitter_clears_the_nic_and_the_address_before_it_inserts():
     assert statements[1] == emit_ip_address_clear("192.168.200.10/24", org)
     assert statements[2] == (
         'INSERT INTO "IpAddress"\n'
-        '    (id, address, status, "organizationId", "interfaceId", "assignedObjectType",'
-        ' "assignedObjectId", "updatedAt")\n'
+        '    (id, address, status, "organizationId", "interfaceId", "updatedAt")\n'
         "SELECT gen_random_uuid(), '192.168.200.10/24'::inet, 'ACTIVE'::\"IpStatus\","
         f" {org},\n"
-        "    id, 'Interface'::\"AssignedObjectType\", id, NOW()\n"
+        "    id, NOW()\n"
         'FROM "Interface" WHERE "deviceId" = \'dev-1\' AND name = \'eth0\' AND "deletedAt" IS NULL;'
     )
 

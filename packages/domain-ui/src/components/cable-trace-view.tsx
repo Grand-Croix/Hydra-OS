@@ -6,10 +6,11 @@ import type {
   DcimCableTraceSegment,
 } from '@repo/api-client';
 import { Badge } from '@repo/ui/components/badge';
-import { CableTracePath, CableTraceSummary, type CableTraceEndView } from '@repo/ui/components/cable-trace';
+import { CableTracePath, type CableTraceEndView } from '@repo/ui/components/cable-trace';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@repo/ui/components/card';
 import { farEnd } from '@repo/ui/components/connection-card';
 import { DataTable } from '@repo/ui/components/data-table';
+import { HeaderFact } from '@repo/ui/components/header-fact';
 import { ChipButton } from '@repo/ui/components/link-chip';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
@@ -17,7 +18,7 @@ import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { cableLabel, cableLengthLabel, cableTypeLabel, pathLengthLabel } from '@repo/utils';
 import type { ColumnDef } from '@tanstack/react-table';
-import { Cable, GitFork, Route } from 'lucide-react';
+import { Cable, GitFork, Route, Ruler } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { CableStatusBadge } from './cable-badges';
 
@@ -27,6 +28,8 @@ export interface CableTraceViewProps {
   trace: DcimCableTrace;
   /** The app's device (or circuit) and port chips for one end of a segment. */
   endChips: (end: DcimCableTraceEnd) => CableTraceEndView;
+  /** The app's device (or circuit) and port fact boxes for the origin, shown in the header. */
+  originFacts: (end: DcimCableTraceEnd) => ReactNode;
   hopPortChip: (kind: 'frontPort' | 'rearPort', port: HopPort) => ReactNode;
   circuitChip: (circuit: CircuitSummary) => ReactNode;
   onOpenCable: (cableId: string) => void;
@@ -76,7 +79,14 @@ function CableCell({ cable, onOpen }: { cable: DcimCableTraceSegment['cable']; o
 }
 
 /** Cable trace page: header with origin and summary, the path, and the related paths through a patch-panel port. */
-export function CableTraceView({ trace, endChips, hopPortChip, circuitChip, onOpenCable }: CableTraceViewProps) {
+export function CableTraceView({
+  trace,
+  endChips,
+  originFacts,
+  hopPortChip,
+  circuitChip,
+  onOpenCable,
+}: CableTraceViewProps) {
   const { origin } = trace;
   useDocumentTitle(`Trace ${traceEndOwner(origin)} › ${origin.port.name}`);
   const hopView = (hop: DcimCableTraceHop) =>
@@ -99,15 +109,22 @@ export function CableTraceView({ trace, endChips, hopPortChip, circuitChip, onOp
   return (
     <div className="space-y-6">
       <PageHeader
+        variant="detail"
         title={<TypewriterText text="Cable trace" />}
         meta={
+          <Badge variant={trace.complete ? 'success' : 'warning'} size="sm">
+            {trace.complete ? 'Trace completed' : 'Incomplete'}
+          </Badge>
+        }
+        facts={
           <>
-            {farEnd(endChips(origin))}
-            <CableTraceSummary
-              complete={trace.complete}
-              segmentCount={trace.segments.length}
-              length={pathLengthLabel(trace.totalLengthM, trace.lengthDefinitive)}
-            />
+            {originFacts(origin)}
+            <HeaderFact label="Segments" icon={Cable}>
+              {trace.segments.length}
+            </HeaderFact>
+            <HeaderFact label="Total length" icon={Ruler}>
+              {pathLengthLabel(trace.totalLengthM, trace.lengthDefinitive)}
+            </HeaderFact>
           </>
         }
       />

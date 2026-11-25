@@ -1,14 +1,14 @@
 import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { IPAM_ROLE_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { withTabCounts } from '@repo/domain-ui/hooks/server-tabs';
-import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
+import { HeaderFact } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { isRecord } from '@repo/utils';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
-import { Pencil, Trash2 } from 'lucide-react';
+import { Code, Pencil, Trash2, Weight } from 'lucide-react';
 import { PermittedAction } from '~/components/permitted-action';
 import { tsr } from '~/lib/api';
 import { IpamDetailLayoutSkeleton } from '../../-detail-layout-skeleton';
@@ -48,12 +48,17 @@ function IpamRoleLayout() {
   return (
     <div className="space-y-6">
       <PageHeader
+        variant="detail"
         title={<TypewriterText text={role.name} />}
-        description={role.description ?? undefined}
-        meta={
+        description={role.description}
+        facts={
           <>
-            <Badge variant="outline">{role.slug}</Badge>
-            <span>Weight: {role.weight}</span>
+            <HeaderFact label="Slug" icon={Code}>
+              {role.slug}
+            </HeaderFact>
+            <HeaderFact label="Weight" icon={Weight}>
+              {role.weight}
+            </HeaderFact>
           </>
         }
         actions={

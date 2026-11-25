@@ -1,12 +1,14 @@
 # syntax=docker/dockerfile:1
 
+ARG VERSION=0.0.0-dev
+
 # Base image with pnpm
 FROM node:24.22-slim AS base
 ENV PNPM_HOME="/pnpm"
 # pnpm 11 installs global bins into $PNPM_HOME/bin and refuses `add -g` unless that exact
 # directory is on PATH; pnpm 8 used $PNPM_HOME itself. Both are listed so either resolves.
 ENV PATH="$PNPM_HOME/bin:$PNPM_HOME:$PATH"
-# Pin must match the workspace packageManager (package.json) and apps/bridge/Dockerfile.
+# Pin must match the workspace packageManager (package.json) and apps/zctrl/Dockerfile.
 RUN corepack enable && corepack install -g pnpm@11.21.0
 # pnpm 11 defaults verifyDepsBeforeRun to `install`, so `pnpm exec` / `pnpm run` fire an implicit
 # install mid-build that reaches the registry and prunes the layer below it. That layer is the
@@ -25,7 +27,7 @@ WORKDIR /app
 # Deliberate hard pin (not a workspace-version tracker): an unpinned global turbo
 # re-prunes with each upstream release, silently cold-rebuilding every layer below —
 # and 2.10.x emits broken pruned lockfiles for some workspace subsets (see
-# apps/bridge/Dockerfile). Bump this pin alongside the root turbo devDependency.
+# apps/zctrl/Dockerfile). Bump this pin alongside the root turbo devDependency.
 RUN pnpm add -g turbo@2.7.5
 COPY . .
 # Prune both api and web since api serves web's static files
@@ -66,6 +68,8 @@ ENV NODE_OPTIONS="--max-old-space-size=4096"
 # failure) the guard no-ops and the build runs uncached.
 ARG TURBO_API
 ARG TURBO_TEAM
+# the web build bakes in the brand, which the base preset can choose
+ARG HYDRAOS_BASE_PRESET=""
 RUN --mount=type=secret,id=turbo_token --mount=type=secret,id=turbo_sig --mount=type=secret,id=ci_ca_bundle \
     if [ -n "$TURBO_API" ] && [ -s /run/secrets/turbo_token ]; then \
       TURBO_TOKEN="$(cat /run/secrets/turbo_token)" && \
@@ -88,7 +92,7 @@ RUN node -e "const fs=require('fs'); const targets=['./packages/database/package
 RUN pnpm --config.trustLockfile=true --filter=api deploy --prod /api-deploy && \
     test -f /api-deploy/dist/main.js && \
     test -d /api-deploy/node_modules/@repo/database/generated && \
-    HYDRAOS_PLUGIN_ROOT=/app/plugins node -e "['@repo/lifecycle','@repo/telemetry','@repo/database','@repo/auth','@repo/sso','@repo/active-record','@repo/crypto','@repo/hub-bridge-protocol','@repo/utils','@repo/api-client','@repo/stack-core','@hydrahost/plugins-config'].forEach(m=>{const r=require.resolve(m,{paths:['/api-deploy']}); if(!r.endsWith('.js')) throw new Error(m+' resolves to non-JS: '+r);}); require(require.resolve('@hydrahost/plugins-config',{paths:['/api-deploy']})).loadPluginsConfig(undefined,{strict:true})"
+    HYDRAOS_PLUGIN_ROOT=/app/plugins node -e "['@repo/lifecycle','@repo/telemetry','@repo/database','@repo/auth','@repo/sso','@repo/active-record','@repo/crypto','@repo/hub-zctrl-protocol','@repo/utils','@repo/api-client','@repo/stack-core','@hydrahost/plugins-config'].forEach(m=>{const r=require.resolve(m,{paths:['/api-deploy']}); if(!r.endsWith('.js')) throw new Error(m+' resolves to non-JS: '+r);}); require(require.resolve('@hydrahost/plugins-config',{paths:['/api-deploy']})).loadPluginsConfig(undefined,{strict:true})"
 
 # only a root with a package.json reaches the runner, so an image built without one keeps the same /app tree.
 RUN mkdir -p /operator-root && if [ -f /app/plugins/package.json ]; then cp -a /app/plugins /operator-root/plugins; fi
@@ -136,6 +140,9 @@ COPY --from=installer --chown=nestjs:nodejs /app/packages/plugin-runtime/dist ./
 COPY --from=installer --chown=nestjs:nodejs /app/packages/plugin-runtime/package.json ./packages/plugin-runtime/package.json
 COPY --from=installer --chown=nestjs:nodejs /app/packages/plugins-config/dist ./packages/plugins-config/dist
 COPY --from=installer --chown=nestjs:nodejs /app/packages/plugins-config/package.json ./packages/plugins-config/package.json
+# Not a dependency of the api: plugin-hydra-connect resolves it through its own node_modules symlink.
+COPY --from=installer --chown=nestjs:nodejs /app/packages/hydra-connect-client/dist ./packages/hydra-connect-client/dist
+COPY --from=installer --chown=nestjs:nodejs /app/packages/hydra-connect-client/package.json ./packages/hydra-connect-client/package.json
 # Plugin packages — whole-dir copy (dist + package.json + node_modules) so the set adapts to the
 # tree rather than naming each plugin: the public BOSS image gets only the open-source plugins
 # present in the tree; the internal image additionally gets the managed plugins (analytics,
@@ -154,6 +161,7 @@ COPY --from=installer --chown=nestjs:nodejs /app/packages/utils/node_modules ./p
 COPY --from=installer --chown=nestjs:nodejs /app/packages/active-record/node_modules ./packages/active-record/node_modules
 COPY --from=installer --chown=nestjs:nodejs /app/packages/crypto/node_modules ./packages/crypto/node_modules
 COPY --from=installer --chown=nestjs:nodejs /app/packages/plugin-runtime/node_modules ./packages/plugin-runtime/node_modules
+COPY --from=installer --chown=nestjs:nodejs /app/packages/hydra-connect-client/node_modules ./packages/hydra-connect-client/node_modules
 # pnpm strict mode: workspace packages have their deps symlinked inside
 # their own node_modules, NOT hoisted to root /app/node_modules. Each
 # workspace package whose dist code does `import '@hydrahost/...'` needs
@@ -178,11 +186,16 @@ COPY --from=pruner --chown=nestjs:nodejs /app/LICENSE /app/NOTICE /app/THIRD-PAR
 WORKDIR /app/apps/api
 
 ENV NODE_ENV=production
-# The lowest hydraos config layer: the managed build names its preset, the open-source build none.
-ARG HYDRAOS_BASE_PRESET=""
+# The lowest hydraos config layer: the recommended preset grants the public plugins their declared
+# capabilities; the managed build names its own preset, which extends it.
+ARG HYDRAOS_BASE_PRESET="@hydrahost/preset-recommended"
 ENV HYDRAOS_BASE_PRESET=$HYDRAOS_BASE_PRESET
 # the operator root from the build context; an image built without one has no /app/plugins.
 ENV HYDRAOS_PLUGIN_ROOT=/app/plugins
+
+# Declared last so a version bump re-keys no layer above; read at boot by src/constants.ts.
+ARG VERSION
+ENV BROKKR_API_VERSION=${VERSION}
 
 # Public SPA config — injected at runtime by docker-entrypoint.sh into env-config.js.
 ENV STRIPE_PUBLISHABLE_KEY=""

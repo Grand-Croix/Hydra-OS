@@ -30,7 +30,6 @@ const PREFIX_COLUMNS = Prisma.sql`
   p."vrfId",
   p."parentId",
   p."vlanId",
-  p."gatewayIpId",
   p."vrrpVipId",
   p."prefixRoleId",
   p."bondParameters",
@@ -48,8 +47,6 @@ const IP_ADDRESS_COLUMNS = Prisma.sql`
   ip."dnsName",
   ip."organizationId",
   ip."vrfId",
-  ip."assignedObjectType",
-  ip."assignedObjectId",
   ip."interfaceId",
   ip."natInsideId",
   ip."createdAt",
@@ -430,12 +427,13 @@ export abstract class BaseIpamRepository {
     });
 
     const duplicateGateway = await executor.queryRaw<Array<{ id: string }>>`
-      SELECT p.id
-      FROM "Prefix" p
-      WHERE p.id <> ${prefixId}
+      SELECT g.id
+      FROM "Gateway" g
+      JOIN "Prefix" p ON p.id = g."prefixId"
+      WHERE g."prefixId" <> ${prefixId}
         AND p."organizationId" = ${this.contextService.organizationId}
         AND p."deletedAt" IS NULL
-        AND p."gatewayIpId" = ${gatewayIpId}
+        AND g."gatewayIpId" = ${gatewayIpId}
       LIMIT 1
     `;
     if (duplicateGateway.length > 0) {
@@ -498,10 +496,8 @@ export abstract class BaseIpamRepository {
       executor,
     });
 
-    const ipState = await executor.queryRaw<
-      Array<{ family: number; interfaceId: string | null; assignedObjectId: string | null }>
-    >`
-      SELECT family(ip.address) AS family, ip."interfaceId", ip."assignedObjectId"
+    const ipState = await executor.queryRaw<Array<{ family: number; interfaceId: string | null }>>`
+      SELECT family(ip.address) AS family, ip."interfaceId"
       FROM "IpAddress" ip
       WHERE ip.id = ${vrrpVipId}
         AND ip."organizationId" = ${this.contextService.organizationId}
@@ -512,7 +508,7 @@ export abstract class BaseIpamRepository {
     if (state && Number(state.family) !== 4) {
       throw new BadRequestException('VRRP VIP must be an IPv4 address');
     }
-    if (state && (state.interfaceId !== null || state.assignedObjectId !== null)) {
+    if (state && state.interfaceId !== null) {
       throw new ConflictException('VRRP VIP address is assigned to a device interface; choose an unassigned address');
     }
 
@@ -595,7 +591,6 @@ export abstract class BaseIpamRepository {
       vrfId: row.vrfId,
       parentId: row.parentId,
       vlanId: row.vlanId,
-      gatewayIpId: row.gatewayIpId,
       vrrpVipId: row.vrrpVipId,
       prefixRoleId: row.prefixRoleId,
       description: row.description,
@@ -617,8 +612,6 @@ export abstract class BaseIpamRepository {
       dnsName: row.dnsName,
       organizationId: row.organizationId,
       vrfId: row.vrfId,
-      assignedObjectType: row.assignedObjectType,
-      assignedObjectId: row.assignedObjectId,
       interfaceId: row.interfaceId,
       natInsideId: row.natInsideId,
       createdAt: row.createdAt,

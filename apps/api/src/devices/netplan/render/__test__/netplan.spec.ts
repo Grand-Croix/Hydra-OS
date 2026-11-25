@@ -114,15 +114,15 @@ const LACP = { mode: '802.3ad' };
 
 describe('planNetplan', () => {
   describe('interfaces without an address', () => {
-    it('lets a bridge DHCP enabled ones without blocking boot, and renders disabled ones not at all', () => {
+    it('lets a zone controller DHCP enabled ones without blocking boot, and renders disabled ones not at all', () => {
       const facts = {
         interfaces: [{ name: 'eno1', ips: ['10.0.0.5/24'] }, { name: 'eno2' }, { name: 'eno3', enabled: false }],
         prefixes: [{ cidr: '10.0.0.0/24', gateway: '10.0.0.1' }],
       };
-      const bridge = planNetplan(ctx({ ...facts, role: DeviceRole.Bridge }), 'deploy').ethernets;
+      const zctrl = planNetplan(ctx({ ...facts, role: DeviceRole.Bridge }), 'deploy').ethernets;
 
-      expect(bridge['eno2']).toEqual({ match: { macaddress: 'aa:bb:cc:00:00:01' }, dhcp4: true, optional: true });
-      expect(bridge).not.toHaveProperty('eno3');
+      expect(zctrl['eno2']).toEqual({ match: { macaddress: 'aa:bb:cc:00:00:01' }, dhcp4: true, optional: true });
+      expect(zctrl).not.toHaveProperty('eno3');
     });
 
     it('brings a server NIC up unaddressed outside VPC zones, waiting only on enabled, connected ones', () => {
@@ -167,7 +167,7 @@ describe('planNetplan', () => {
       expect(ethernets['eno3']).toEqual({ match: { macaddress: 'aa:bb:cc:00:00:02' }, dhcp4: false, optional: true });
     });
 
-    it('ranks bridge default routes by gateway priority and prefix role alone, so primary links win', () => {
+    it('ranks zone-controller default routes by gateway priority and prefix role alone, so primary links win', () => {
       const plan = planNetplan(
         ctx({
           role: DeviceRole.Bridge,
@@ -191,7 +191,7 @@ describe('planNetplan', () => {
       expect([metricOf('eno1'), metricOf('eno2'), metricOf('eno3')]).toEqual([100, 601, 42]);
     });
 
-    it('renders a bridge the same in every phase, since a bridge has one netplan', () => {
+    it('renders a zone controller the same in every phase, since a zone controller has one netplan', () => {
       const facts = {
         role: DeviceRole.Bridge,
         zone: ZoneNetworkType.VPC,
@@ -265,7 +265,7 @@ describe('planNetplan', () => {
       expect(plan.ethernets).toHaveProperty('all-interfaces');
     });
 
-    it('DHCPs each enabled bridge NIC by MAC without blocking boot, and leaves disabled ones out', () => {
+    it('DHCPs each enabled zone-controller NIC by MAC without blocking boot, and leaves disabled ones out', () => {
       const plan = planNetplan(
         ctx({
           role: DeviceRole.Bridge,
@@ -281,7 +281,7 @@ describe('planNetplan', () => {
       });
     });
 
-    it('falls back to the wildcard on a bridge with no enabled NIC', () => {
+    it('falls back to the wildcard on a zone controller with no enabled NIC', () => {
       const plan = planNetplan(
         ctx({ role: DeviceRole.Bridge, interfaces: [{ name: 'eno1', enabled: false }], prefixes: [] }),
         'deploy',
@@ -409,7 +409,7 @@ describe('planNetplan', () => {
       expect(plan.ethernets['eno1']!.nameservers).toEqual({ addresses: ['1.1.1.1', '8.8.8.8'] });
     });
 
-    it('adds l3-route sibling routes only on bridges', () => {
+    it('adds l3-route sibling routes only on zone controllers', () => {
       const facts = {
         interfaces: [{ name: 'eth0', ips: ['172.31.91.137/24'] }],
         prefixes: [{ cidr: '172.31.91.0/24', gateway: '172.31.91.1' }],
@@ -431,19 +431,19 @@ describe('planNetplan', () => {
         prefixes: [{ cidr: '10.10.10.0/24', vid: 10, gateway: '10.10.10.254', tagServers: false, tagBridges: true }],
       };
       const server = planNetplan(ctx(facts), 'deploy');
-      const bridge = planNetplan(ctx({ ...facts, role: DeviceRole.Bridge }), 'deploy');
+      const zctrl = planNetplan(ctx({ ...facts, role: DeviceRole.Bridge }), 'deploy');
 
       expect(server.ethernets['ens18']).toMatchObject({
         addresses: ['10.10.10.111/24'],
         routes: [expect.objectContaining({ to: '0.0.0.0/0', via: '10.10.10.254' })],
       });
       expect(server.vlans).toBeUndefined();
-      expect(bridge.vlans?.['ens18.10']).toMatchObject({ id: 10, link: 'ens18', addresses: ['10.10.10.111/24'] });
+      expect(zctrl.vlans?.['ens18.10']).toMatchObject({ id: 10, link: 'ens18', addresses: ['10.10.10.111/24'] });
     });
   });
 
   describe('default routes through more than one gateway', () => {
-    const twoVlanBridge = (zone?: ZoneNetworkType) =>
+    const twoVlanZctrl = (zone?: ZoneNetworkType) =>
       planNetplan(
         ctx({
           role: DeviceRole.Bridge,
@@ -463,7 +463,7 @@ describe('planNetplan', () => {
     // the lowest metric wins in main, so without a per-source table a reply from 10.100.28.2 leaves via 10.100.24.1
     // and the upstream drops it
     it('sends each address through its own gateway with a table per VLAN', () => {
-      const plan = twoVlanBridge();
+      const plan = twoVlanZctrl();
 
       expect(plan.vlans?.['eno2.201']).toMatchObject({
         routes: expect.arrayContaining([
@@ -481,7 +481,7 @@ describe('planNetplan', () => {
       });
     });
 
-    const twoNicBridge = () =>
+    const twoNicZctrl = () =>
       planNetplan(
         ctx({
           role: DeviceRole.Bridge,
@@ -499,7 +499,7 @@ describe('planNetplan', () => {
       );
 
     it('carries the endpoint routes through the same gateway into its table, since the rule outranks main', () => {
-      const plan = twoNicBridge();
+      const plan = twoNicZctrl();
 
       expect(plan.ethernets['eno2']!.routes).toEqual(
         expect.arrayContaining([
@@ -513,7 +513,7 @@ describe('planNetplan', () => {
     // a ruled address never consults main, so without these its traffic to the other NIC's subnet and routes leaves
     // through its own gateway instead of on-link
     it("reaches the other NIC's subnet and routes on-link from each table, declared on that NIC", () => {
-      const plan = twoNicBridge();
+      const plan = twoNicZctrl();
 
       expect(plan.ethernets['eno2']!.routes).toEqual(
         expect.arrayContaining([
@@ -545,7 +545,7 @@ describe('planNetplan', () => {
     });
 
     it('leaves VPC zones on their metric-tuned defaults', () => {
-      const plan = twoVlanBridge(ZoneNetworkType.VPC);
+      const plan = twoVlanZctrl(ZoneNetworkType.VPC);
 
       expect(Object.values(plan.vlans ?? {}).some((vlan) => vlan['routing-policy'])).toBe(false);
     });
@@ -778,7 +778,7 @@ describe('planNetplan', () => {
       expect(metric(ServerLifecycleStatus.DEPROVISIONING)).toBe(300);
     });
 
-    it('adds the 10.0.0.0/8 fallback route only to in-band interfaces of VPC servers, never bridges', () => {
+    it('adds the 10.0.0.0/8 fallback route only to in-band interfaces of VPC servers, never zone controllers', () => {
       const facts = {
         interfaces: [
           { name: 'eno1', ips: ['10.9.0.70/30'], tags: ['in-band-management'] },
@@ -801,7 +801,7 @@ describe('planNetplan', () => {
       ).not.toContainEqual(fallback('10.9.0.69'));
     });
 
-    it('routes 10.0.0.0/12 through the bridge network on bridge-primary interfaces, which VPC bridges need', () => {
+    it('routes 10.0.0.0/12 through the zone-controller network on bridge-primary interfaces, which VPC zone controllers need', () => {
       const plan = planNetplan(
         ctx({
           zone: ZoneNetworkType.VPC,

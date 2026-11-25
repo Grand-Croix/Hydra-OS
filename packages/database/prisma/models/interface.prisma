@@ -53,6 +53,11 @@ model Interface {
   maxSpeedGbps Int?
   pciDeviceId  String?
 
+  // NetBox module the port sits on (a NIC in a bay); null for onboard ports. Carried over from Thor by the ETL.
+  // classification: internal
+  deviceComponent   DeviceComponent? @relation(fields: [deviceComponentId], references: [id], onDelete: SetNull)
+  deviceComponentId String?
+
   // LLDP neighbor fields
   lldpNeighborName   String?
   lldpNeighborPort   String?
@@ -98,4 +103,5 @@ model Interface {
   @@index([deviceId])
   @@index([lagId])
   @@index([parentId])
+  @@index([deviceComponentId])
 }

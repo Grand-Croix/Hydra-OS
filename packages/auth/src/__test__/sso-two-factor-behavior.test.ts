@@ -17,6 +17,8 @@ const providerFixture = (): SsoProvider => ({
   organizationId: 'org-1',
   enabled: true,
   required: true,
+  exactDomain: false,
+  defaultRoleId: null,
   domainVerificationToken: 'token-1',
   domainVerifiedAt: new Date(),
   domainSupersededAt: null,

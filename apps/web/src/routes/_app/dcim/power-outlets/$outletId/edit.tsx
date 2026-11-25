@@ -71,9 +71,9 @@ function EditPowerOutletPage() {
       params: { id: outletId },
       body: {
         name: formData.name,
-        type: formData.type || undefined,
-        feedLegPhase: formData.feedLegPhase || undefined,
-        description: formData.description || undefined,
+        type: formData.type || null,
+        feedLegPhase: formData.feedLegPhase || null,
+        description: formData.description || null,
         powerPortId: formData.powerPortId || null,
       },
     });

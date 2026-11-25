@@ -193,6 +193,7 @@ export class OrganizationInvitationsService {
 
       await this.emailService.send.organizationInvite({
         email,
+        invitationId: invitation.id,
         inviterName: inviterName || 'A team member',
         organizationName: organization.name,
       });

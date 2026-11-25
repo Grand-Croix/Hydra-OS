@@ -63,9 +63,16 @@ import { configureUiBrand } from '@repo/ui/lib/brand';
 configureUiBrand({ name: 'Hydra Commerce', helpdeskUrl: 'https://help.example.com' });
 ```
 
-### `configureUiBrand(opts: { name?: string; helpdeskUrl?: string }): void`
+### `configureUiBrand(opts: Partial<UiBrand> & { helpdeskUrl?: string }): void`
 
-Sets the brand name (default `'Platform'`) and/or the helpdesk URL (default `''`).
+Sets any of the brand name (default `'Platform'`), the helpdesk URL (default `''`), the `Logo` and
+`LogoMark` SVG components (unset: the BROKKR wordmark and mark), and the `ascii` art list
+(`readonly string[]`; unset or empty: `ASCII_LOGOS`). Fields a call omits keep their value.
+
+### `getUiBrandLogo()` / `getUiBrandLogoMark()` / `getUiBrandAscii()`
+
+Return the configured logo, mark and ascii list, or `undefined` when unset.
+`resetUiBrandForTests()` restores every default (tests only).
 
 ### `getUiBrandName(): string` / `getHelpdeskUrl(): string`
 

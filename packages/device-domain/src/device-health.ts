@@ -11,7 +11,7 @@ export interface HealthChecks {
 
 export type DeviceReachability = 'ok' | 'auth-failed' | 'unreachable' | 'unconfigured' | 'unknown';
 
-/** null is ambiguous on the hub because the bridge swallows a per-probe error to null, hence the fifth value. */
+/** null is ambiguous on the hub because the zone controller swallows a per-probe error to null, hence the fifth value. */
 export function deriveReachability(checks: HealthChecks): DeviceReachability {
   const probes = [checks.bmcIcmpReachable, checks.bmcIpmiReachable, checks.bmcRedfishReachable];
   if (probes.every((p) => p === null)) return 'unconfigured';

@@ -33,7 +33,7 @@ describe('RackBrushRecord', () => {
     description: null,
     role: DeviceRole.RackBrush,
     status: DeviceStatus.ACTIVE,
-    networkType: null,
+    egressType: null,
     architecture: null,
     uefiBoot: null,
     secureBootEnabled: null,

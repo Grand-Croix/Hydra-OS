@@ -3,7 +3,7 @@ import { config as baseConfig } from '@repo/eslint-config/base';
 export default [
   ...baseConfig,
   {
-    // Specs extracted verbatim from apps/bridge (nest-js preset tolerates `any` in test
+    // Specs extracted verbatim from apps/zctrl (nest-js preset tolerates `any` in test
     // doubles). Scoped to the offenders only; new specs must not use `any`.
     files: [
       'src/gateway/__test__/agent.servicer.spec.ts',

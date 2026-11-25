@@ -1,12 +1,12 @@
 import { Module } from '@nestjs/common';
-import { DhcpConfigModule } from 'src/brokkr-bridge/dhcp/dhcp-config.module';
-import { DnsConfigModule } from 'src/brokkr-bridge/dns/dns-config.module';
-import { NetplanModule } from 'src/brokkr-bridge/netplan/netplan.module';
-import { VrrpReconcilerService } from 'src/brokkr-bridge/vrrp/vrrp-reconciler.service';
-import { VrrpModule } from 'src/brokkr-bridge/vrrp/vrrp.module';
 import { CascadeDeleteModule } from 'src/common/cascade-delete/cascade-delete.module';
 import { PrismaModule } from 'src/prisma';
 import { TagModule } from 'src/tags/tag.module';
+import { DhcpConfigModule } from 'src/zctrl/dhcp/dhcp-config.module';
+import { DnsConfigModule } from 'src/zctrl/dns/dns-config.module';
+import { NetplanModule } from 'src/zctrl/netplan/netplan.module';
+import { VrrpReconcilerService } from 'src/zctrl/vrrp/vrrp-reconciler.service';
+import { VrrpModule } from 'src/zctrl/vrrp/vrrp.module';
 import { IpamChangelogController } from './changelog/changelog.controller';
 import { IpamChangelogRepository } from './changelog/changelog.repository';
 import { IpamChangelogService } from './changelog/changelog.service';

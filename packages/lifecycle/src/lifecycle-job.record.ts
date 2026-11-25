@@ -19,8 +19,10 @@ export class LifecycleJobRecord extends createActiveRecord(LifecycleJobPersisten
     return this.set({ phase: LifecycleJobPhase.SCHEDULED, scheduledAt: at });
   }
 
+  /** Keeps the first dispatch time: a resume retry re-walks DISPATCHED for work the bridge already has. */
   dispatch(): this {
-    return this.transition(LifecycleJobPhase.DISPATCHED);
+    this.assertPhase(LifecycleJobPhase.DISPATCHED);
+    return this.set({ phase: LifecycleJobPhase.DISPATCHED, dispatchedAt: this.data.dispatchedAt ?? new Date() });
   }
 
   defer(deferredBy: string | null): this {
@@ -78,7 +80,11 @@ export class LifecycleJobRecord extends createActiveRecord(LifecycleJobPersisten
     assertTransition(from, to);
     const { count } = await ActiveRecordRegistry.client.lifecycleJob.updateMany({
       where: { id: jobId, phase: from },
-      data: { phase: to, ...(error !== undefined ? { error } : {}) },
+      data: {
+        phase: to,
+        ...(to === LifecycleJobPhase.DISPATCHED ? { dispatchedAt: new Date() } : {}),
+        ...(error !== undefined ? { error } : {}),
+      },
     });
     return count === 1;
   }

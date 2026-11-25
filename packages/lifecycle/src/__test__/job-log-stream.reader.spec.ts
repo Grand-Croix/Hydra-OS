@@ -11,7 +11,7 @@ function entryFields(over: Partial<Record<string, string>> = {}): string[] {
     log_level: 'info',
     message: 'step complete',
     app_name: 'brokkr-hub',
-    app_class_name: 'BridgeResultsConsumer',
+    app_class_name: 'ZctrlResultsConsumer',
     ...over,
   };
   return Object.entries(base).flat();
@@ -49,7 +49,7 @@ describe('JobLogStreamReader', () => {
         logLevel: 'info',
         message: 'step complete',
         appName: 'brokkr-hub',
-        appClassName: 'BridgeResultsConsumer',
+        appClassName: 'ZctrlResultsConsumer',
       },
     ]);
   });

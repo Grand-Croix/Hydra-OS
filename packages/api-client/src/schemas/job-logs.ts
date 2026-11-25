@@ -5,7 +5,7 @@ export const JobLogEntrySchema = z.object({
   timestamp: z.string().describe('ISO 8601 timestamp recorded when the line was emitted'),
   logLevel: z.string().describe('Log level of the entry (debug, info, warning, error)'),
   message: z.string().describe('Log line text'),
-  appName: z.string().describe('Emitting application (bridge-api or brokkr-hub)'),
+  appName: z.string().describe('Emitting application (the `bridge-api` value from a zone controller, or brokkr-hub)'),
   appClassName: z.string().describe('Emitting service or class name'),
 });
 
@@ -63,7 +63,7 @@ export const JobSolLogEntrySchema = z.object({
     .int()
     .nonnegative()
     .describe('Absolute offset of the line in the serial console list, usable as the next cursor'),
-  timestamp: z.string().describe('ISO 8601 timestamp recorded by the bridge when the line was captured'),
+  timestamp: z.string().describe('ISO 8601 timestamp recorded by the zone controller when the line was captured'),
   message: z.string().describe('Serial console line text'),
 });
 
@@ -90,7 +90,7 @@ export const JobSolLogsResponseSchema = z.object({
     .nonnegative()
     .nullable()
     .describe('List offset for the next page, or null when the page was not full'),
-  complete: z.boolean().describe('Whether the bridge has finished capturing the serial console for this job'),
+  complete: z.boolean().describe('Whether the zone controller has finished capturing the serial console for this job'),
 });
 
 export type JobSolLogsResponse = z.infer<typeof JobSolLogsResponseSchema>;

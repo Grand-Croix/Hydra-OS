@@ -2,9 +2,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ZodError } from 'zod';
 
 import type { ScenarioRun } from '../../../contract';
-import { closeDb } from '../../../db/db';
+import { closeDb, getDb } from '../../../db/db';
 import { emptyRunState, ScenarioRunStore } from '../scenario-run.store';
 
 const run = (id: string, extra: Partial<ScenarioRun> = {}): ScenarioRun => ({
@@ -75,6 +76,26 @@ describe('ScenarioRunStore', () => {
     store.insert(run('a', { status: 'failed', finishedAt: 2 }), emptyRunState());
     store.insert(run('b', { status: 'passed', finishedAt: 3, startedAt: 2 }), emptyRunState());
     expect(store.lastResults().get('lifecycle-quick@1.0.0')).toBe('passed');
+  });
+
+  it('reports a cancelled run as cancelled', () => {
+    const store = new ScenarioRunStore();
+    store.insert(run('a', { status: 'cancelled', finishedAt: 2 }), emptyRunState());
+    expect(store.lastResults().get('lifecycle-quick@1.0.0')).toBe('cancelled');
+  });
+
+  it('rejects a finished run whose stored status is not a run status', () => {
+    const store = new ScenarioRunStore();
+    store.insert(run('a', { status: 'passed', finishedAt: 2 }), emptyRunState());
+    getDb().prepare("UPDATE scenario_runs SET status = 'aborted' WHERE id = 'a'").run();
+    expect(() => store.lastResults()).toThrow(ZodError);
+    expect(() => store.lastResults()).toThrow(/Invalid enum value.*received 'aborted'/);
+  });
+
+  it.each<ScenarioRun['status']>(['running', 'stopped'])('reports a finished run whose stored status is %s as failed', (status) => {
+    const store = new ScenarioRunStore();
+    store.insert(run('a', { status, finishedAt: 2 }), emptyRunState());
+    expect(store.lastResults().get('lifecycle-quick@1.0.0')).toBe('failed');
   });
 
   it('keeps the last result of each version of a bundle apart', () => {

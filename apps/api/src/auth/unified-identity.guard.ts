@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Inject,
   Injectable,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -13,15 +14,17 @@ import { Reflector } from '@nestjs/core';
 import { AuthClient } from '@repo/auth';
 import { RbacResolverService } from '@repo/auth/rbac';
 import { Request } from 'express';
+import { OperatorAudienceService, sessionAudienceFacts, sessionFactsOf } from 'src/common/authz/operator-audience';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { LoggerService } from 'src/logger/logger.service';
+import { NO_PLUGIN_ROUTES, PLUGIN_ROUTE_TABLE, type PluginRouteLookup } from 'src/plugin-host/plugin-route-table';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { buildApiKeyIdentityContext } from './api-key-identity';
 import { AuthRepository } from './auth.repo';
 import { IS_SESSION_ONLY_KEY } from './decorators/session-only.decorator';
 import { AuthType, IdentityContext } from './identity-context';
-import { assertOrganizationNotDeleted, assertUserNotBanned } from './identity-guards';
+import { assertOrganizationNotDeleted, assertStrictSsoSession, assertUserNotBanned } from './identity-guards';
 
 @Injectable()
 export class UnifiedIdentityGuard implements CanActivate {
@@ -34,17 +37,24 @@ export class UnifiedIdentityGuard implements CanActivate {
     private readonly reflector: Reflector,
     private readonly contextService: ContextService,
     private readonly rbacResolver: RbacResolverService,
+    @Inject(OperatorAudienceService)
+    private readonly operatorAudience: Pick<
+      OperatorAudienceService,
+      'isOperatorAudience' | 'pinnedStaffOrganizationId'
+    >,
     private readonly configService: ConfigService,
     @Logger(UnifiedIdentityGuard.name) protected readonly logger: LoggerService,
+    @Optional() @Inject(PLUGIN_ROUTE_TABLE) private readonly pluginRoutes: PluginRouteLookup = NO_PLUGIN_ROUTES,
   ) {
     this.suppressExpectedSessionErrors = this.configService.get<string>('SUPPRESS_EXPECTED_AUTH_ERRORS') === 'true';
   }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
+    const audience = this.pluginRoutes.audienceOf(context.getHandler());
+    const isPublic =
+      audience === undefined
+        ? this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [context.getHandler(), context.getClass()])
+        : audience === 'public';
 
     if (isPublic) {
       return true;
@@ -66,6 +76,7 @@ export class UnifiedIdentityGuard implements CanActivate {
         this.logExpectedSessionError('Unable to find valid session');
         throw new UnauthorizedException();
       }
+      this.assertSessionHost(session);
       await this.rejectIfBanned(session.user.id);
       // Better Auth marks the name fields required, but the columns stayed nullable — coalesce here so
       // `SessionUser` is not asserting an invariant the database never enforced.
@@ -77,6 +88,7 @@ export class UnifiedIdentityGuard implements CanActivate {
       };
       req.user = sessionUser;
       this.contextService.sessionUser = sessionUser;
+      this.contextService.sessionOnlyFacts = sessionFactsOf(session.session);
       return true;
     }
 
@@ -118,35 +130,74 @@ export class UnifiedIdentityGuard implements CanActivate {
       this.logExpectedSessionError('Unable to find valid session');
       throw new UnauthorizedException();
     }
+    this.assertSessionHost(session);
 
     const activeOrganizationId = (session.session as { activeOrganizationId?: string }).activeOrganizationId;
     const userId = session.user.id;
 
-    if (!activeOrganizationId || !userId) {
-      this.logExpectedSessionError('Session is missing active organization ID or user ID');
+    if (!userId) {
+      this.logExpectedSessionError('Session is missing a user ID');
       throw new UnauthorizedException();
     }
 
-    const member = await this.repo.findOrganizationMember(userId, activeOrganizationId);
+    const member = await this.findSessionMember(userId, activeOrganizationId);
     if (!member) {
       this.logger.error('Unable to find a matching member record for provided user and organization ID');
       throw new UnauthorizedException();
     }
+    // the gate of the organization that the request acts as: the staff pin can move it off the active one
+    const strictSsoGate = await this.repo.findStrictSsoGate(member.organizationId);
 
     assertOrganizationNotDeleted(member.organization);
     assertUserNotBanned(member.user);
+    assertStrictSsoSession(strictSsoGate, { userId, ...sessionFactsOf(session.session) });
 
-    const permissions = await this.rbacResolver.resolveEffectivePermissions(member.assignedRoleId);
+    const operatorAudience = this.operatorAudience.isOperatorAudience(
+      sessionAudienceFacts(
+        member.organization,
+        userId,
+        sessionFactsOf(session.session),
+        this.contextService.onStaffHost,
+      ),
+    );
+    const permissions = await this.rbacResolver.resolveEffectivePermissions(member.assignedRoleId, {
+      operatorAudience,
+    });
 
     return {
       authType: AuthType.Session,
-      organizationId: activeOrganizationId,
+      organizationId: member.organizationId,
       organization: member.organization,
       role: member.role,
       assignedRoleId: member.assignedRoleId,
       permissions,
       session,
     };
+  }
+
+  // on the staff hostname a member of the staff organization acts as that organization: the role
+  // and the staff decision must not follow the active organization, which each hostname can switch
+  private async findSessionMember(
+    userId: string,
+    activeOrganizationId: string | undefined,
+  ): ReturnType<AuthRepository['findOrganizationMember']> {
+    const staffOrganizationId = this.operatorAudience.pinnedStaffOrganizationId(this.contextService.onStaffHost);
+    if (staffOrganizationId !== null && staffOrganizationId !== activeOrganizationId) {
+      const staffMember = await this.repo.findOrganizationMember(userId, staffOrganizationId);
+      if (staffMember) return staffMember;
+    }
+    if (!activeOrganizationId) {
+      this.logExpectedSessionError('Session is missing an active organization ID');
+      throw new UnauthorizedException();
+    }
+    return this.repo.findOrganizationMember(userId, activeOrganizationId);
+  }
+
+  // a session with no stamp predates the column, so it is a session of the customer hostname
+  private assertSessionHost(session: { session: { staffHost?: boolean | null } }): void {
+    if ((session.session.staffHost === true) === (this.contextService.onStaffHost === true)) return;
+    this.logExpectedSessionError('Session belongs to the other hostname');
+    throw new UnauthorizedException();
   }
 
   private async rejectIfBanned(userId: string): Promise<void> {
@@ -207,8 +258,10 @@ export class UnifiedIdentityGuard implements CanActivate {
         prisma: this.prisma,
         repo: this.repo,
         rbacResolver: this.rbacResolver,
+        operatorAudience: this.operatorAudience,
         logger: this.logger,
       },
+      { onStaffHost: this.contextService.onStaffHost },
     );
   }
 }

@@ -92,7 +92,7 @@ describe('grpc interceptor coverage', () => {
       Object.getOwnPropertyNames(proto).filter((name) => {
         if (name === 'constructor') return false;
         if (name.startsWith('_')) return false;
-        if (name === 'resolveBridgeId') return false;
+        if (name === 'resolveZctrlId') return false;
         const value = (proto as unknown as Record<string, unknown>)[name];
         return typeof value === 'function';
       }),

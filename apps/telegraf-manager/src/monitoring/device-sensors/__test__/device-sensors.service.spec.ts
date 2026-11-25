@@ -4,7 +4,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { CHASSIS_STATUS_MEASUREMENTS, KIND_CDU, KIND_SERVER } from '@repo/monitoring-common';
 
 import { EmptyDeviceVendorHints, defaultVendorHints } from '../../common/device-vendor-hints';
-import { IPMI_CHASSIS_MEASUREMENTS, IPMI_INVENTORY_MEASUREMENTS } from '../../common/ipmi-sensors';
+import {
+  IPMI_CHASSIS_MEASUREMENTS,
+  IPMI_GAP_FILL_MEASUREMENTS,
+  IPMI_INVENTORY_MEASUREMENTS,
+} from '../../common/ipmi-sensors';
 import { extractPoints } from '../../common/scrape-plan.service';
 import { DeviceSensorsService } from '../device-sensors.service';
 import type {
@@ -195,7 +199,7 @@ describe('DeviceSensorsService', () => {
 
     const { points: doc } = await svc.collect('dev1', KIND_SERVER, 'chassis_status');
 
-    expect(reader.read).toHaveBeenCalledWith('dev1', ['sensor', 'list']);
+    expect(reader.read).toHaveBeenCalledWith('dev1', ['sensor', 'list'], true);
     expect(doc.bmc_current_amps).toEqual([expect.objectContaining({ sensor: 'PS1 Current 1', value: 2.2 })]);
     expect(doc.bmc_temperature_celsius).toEqual([expect.objectContaining({ sensor: 'DIMM A1 Temp', value: 41 })]);
   });
@@ -235,10 +239,115 @@ describe('DeviceSensorsService', () => {
       [
         ...new Set([
           ...CHASSIS_STATUS_MEASUREMENTS,
-          ...[...IPMI_CHASSIS_MEASUREMENTS, ...IPMI_INVENTORY_MEASUREMENTS].map((m) => m.name),
+          ...[...IPMI_CHASSIS_MEASUREMENTS, ...IPMI_GAP_FILL_MEASUREMENTS, ...IPMI_INVENTORY_MEASUREMENTS].map(
+            (m) => m.name,
+          ),
         ]),
       ].sort(),
     );
+  });
+
+  describe('ipmi gap-fill of the readings redfish owns', () => {
+    const INLET = { component: 'bmc', metric_type: 'temperature', zone: 'inlet', sensor: 'Inlet Temp', value: 17 };
+    const reader: IpmiReader = {
+      read: vi.fn(async (_id: string, command: readonly string[]) =>
+        command[0] === 'sensor' ? 'Inlet Temp,17.000,degrees C,ok,na,5.000,na,na,42.000,na\n' : null,
+      ),
+    };
+    const service = (opts: { redfishOff?: boolean; redfishInlet?: boolean }) =>
+      new DeviceSensorsService(
+        hints,
+        makeProbe(),
+        makeScrapePlan({
+          grouped: { sensors: [probeSpec('/thermal')] },
+          pointsByUrl: opts.redfishInlet
+            ? { '/thermal': { bmc_inlet_temperature_celsius: [{ sensor: 'Inlet', value: 16 }] } }
+            : {},
+        }),
+        { ipmi: reader, sourceDisabled: (source) => opts.redfishOff === true && source === 'redfish' },
+      );
+    const inletFromChassisScrape = async (svc: DeviceSensorsService) =>
+      (await svc.collect('dev1', KIND_SERVER, 'chassis_status')).points.bmc_inlet_temperature_celsius;
+
+    it('fills at once in a zone with Redfish off, where ipmi is the only source', async () => {
+      expect(await inletFromChassisScrape(service({ redfishOff: true }))).toEqual([INLET]);
+    });
+
+    it('fills only after Redfish left the reading out of three sensors scrapes in a row, so one slow scrape does not rename the series', async () => {
+      const svc = service({});
+      expect(await inletFromChassisScrape(svc)).toEqual([]);
+
+      await svc.collect('dev1', KIND_SERVER, 'sensors');
+      await svc.collect('dev1', KIND_SERVER, 'sensors');
+      expect(await inletFromChassisScrape(svc)).toEqual([]);
+
+      await svc.collect('dev1', KIND_SERVER, 'sensors');
+      expect(await inletFromChassisScrape(svc)).toEqual([INLET]);
+    });
+
+    it('forgets the miss counts while Redfish is off, so the first scrape after it is switched back on does not fill alongside it', async () => {
+      let redfishOff = false;
+      const svc = new DeviceSensorsService(
+        hints,
+        makeProbe(),
+        makeScrapePlan({ grouped: { sensors: [probeSpec('/thermal')] } }),
+        { ipmi: reader, sourceDisabled: (source) => redfishOff && source === 'redfish' },
+      );
+      for (let i = 0; i < 3; i++) await svc.collect('dev1', KIND_SERVER, 'sensors');
+      expect(await inletFromChassisScrape(svc)).toEqual([INLET]);
+
+      redfishOff = true;
+      await svc.collect('dev1', KIND_SERVER, 'chassis_status');
+      redfishOff = false;
+
+      expect(await inletFromChassisScrape(svc)).toEqual([]);
+    });
+
+    it('logs once when the fill starts and once when it stops, across a zone switching Redfish off and back on', async () => {
+      const debug = vi.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+      let redfishOff = true;
+      const svc = new DeviceSensorsService(hints, makeProbe(), makeScrapePlan({}), {
+        ipmi: reader,
+        sourceDisabled: (source) => redfishOff && source === 'redfish',
+      });
+      const fillLogs = () =>
+        debug.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('ipmi fill'));
+
+      await svc.collect('dev1', KIND_SERVER, 'chassis_status');
+      await svc.collect('dev1', KIND_SERVER, 'chassis_status');
+      expect(fillLogs()).toHaveLength(1);
+      expect(fillLogs()[0]).toContain('engaged=[bmc_inlet_temperature_celsius');
+
+      redfishOff = false;
+      await svc.collect('dev1', KIND_SERVER, 'chassis_status');
+      expect(fillLogs()).toHaveLength(2);
+      expect(fillLogs()[1]).toContain('released=[bmc_inlet_temperature_celsius');
+      debug.mockRestore();
+    });
+
+    it('never fills a reading Redfish keeps supplying, and stops filling once Redfish supplies it again', async () => {
+      const supplied = service({ redfishInlet: true });
+      for (let i = 0; i < 5; i++) await supplied.collect('dev1', KIND_SERVER, 'sensors');
+      expect(await inletFromChassisScrape(supplied)).toEqual([]);
+
+      let redfishInlet = false;
+      const recovering = new DeviceSensorsService(
+        hints,
+        makeProbe(),
+        {
+          ...makeScrapePlan({ grouped: { sensors: [probeSpec('/thermal')] } }),
+          extractPoints: () =>
+            redfishInlet ? { bmc_inlet_temperature_celsius: [{ sensor: 'Inlet', value: 16 }] } : {},
+        },
+        { ipmi: reader },
+      );
+      for (let i = 0; i < 3; i++) await recovering.collect('dev1', KIND_SERVER, 'sensors');
+      expect(await inletFromChassisScrape(recovering)).toEqual([INLET]);
+
+      redfishInlet = true;
+      await recovering.collect('dev1', KIND_SERVER, 'sensors');
+      expect(await inletFromChassisScrape(recovering)).toEqual([]);
+    });
   });
 
   it('warns about an empty collection only when something was asked for', async () => {
@@ -272,7 +381,7 @@ describe('DeviceSensorsService', () => {
 
     expect(vendorHints.get).not.toHaveBeenCalled();
     expect(probe.get).not.toHaveBeenCalled();
-    expect(reader.read).toHaveBeenCalledWith('dev1', ['fru', 'print']);
+    expect(reader.read).toHaveBeenCalledWith('dev1', ['fru', 'print'], false);
   });
 
   it('takes fru identity from redfish and only the fields redfish lacks from fru print', async () => {

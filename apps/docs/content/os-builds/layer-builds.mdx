@@ -34,11 +34,11 @@ The per-entry build provenance, `source_version` and `built_by_pipeline_id`, is 
 
 Every layer is stored once under a content-addressed key: `os-layers/blobs/sha256:<sha>`, where `<sha>` is the sha256 of the tarball bytes. The key carries no filename or extension. A release manifest only points at blobs, so two releases that share a layer share one copy. A release is never more than the manifest, about 50 KB, plus whatever blobs are new.
 
-Any static HTTPS host that answers `GET` on those keys works, including object storage and plain web servers. Compression is inferred from the manifest `filename`: `.tar.zst` or `.zst` is zstd, and `.tar.gz`, `.tgz`, or `.gz` is gzip. Any other suffix fails the import. These are the only two compressions the Bridge accepts at deploy time.
+Any static HTTPS host that answers `GET` on those keys works, including object storage and plain web servers. Compression is inferred from the manifest `filename`: `.tar.zst` or `.zst` is zstd, and `.tar.gz`, `.tgz`, or `.gz` is gzip. Any other suffix fails the import. These are the only two compressions the zone controller accepts at deploy time.
 
 ## `OS_LAYER_URL`
 
-The Bridge resolves every layer download as `{OS_LAYER_URL}/sha256:<hash>`. Set `OS_LAYER_URL` to your blob prefix (for example `https://assets.example.com/os-layers/blobs`) in the Bridge environment. See the [configuration reference](/self-host/configuration-reference). The Bridge validates the value at startup. It must be an HTTP or HTTPS URL and must not contain shell-unsafe characters.
+The zone controller resolves every layer download as `{OS_LAYER_URL}/sha256:<hash>`. Set `OS_LAYER_URL` to your blob prefix (for example `https://assets.example.com/os-layers/blobs`) in the zone controller environment. See the [configuration reference](/self-host/configuration-reference). The zone controller validates the value at startup. It must be an HTTP or HTTPS URL and must not contain shell-unsafe characters.
 
 ## Import a release
 
@@ -77,7 +77,7 @@ The digest is carried through every step of the chain:
 
 1. The pipeline names each blob by the sha256 of its bytes.
 2. The manifest carries that sha256. The importer validates that it is 64 hex characters and stores it per artifact.
-3. The provision payload carries each layer's sha256 to the Bridge. The Bridge resolves the download URL from `OS_LAYER_URL` and sends both to the agent.
+3. The provision payload carries each layer's sha256 to the zone controller. The zone controller resolves the download URL from `OS_LAYER_URL` and sends both to the agent.
 4. The Brokkr Live Agent verifies the digest after fetching and before extracting. A mismatch aborts the deploy.
 
 The agent stages each download to a temporary file and deletes the file on a mismatch. A corrupted or tampered blob never reaches the provisioned filesystem.

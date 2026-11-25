@@ -9,8 +9,6 @@ const ROW: IpAddressReadRow = {
   dnsName: null,
   organizationId: 'org-1',
   vrfId: 'vrf-1',
-  assignedObjectType: 'Interface',
-  assignedObjectId: 'if-1',
   interfaceId: 'if-1',
   natInsideId: null,
   createdAt: new Date(0),

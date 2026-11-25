@@ -1,3 +1,4 @@
+import { isScannedConfigKey } from '@repo/utils';
 import { describe, expect, it } from 'vitest';
 import { deviceRedisKeys } from '../redis-keys';
 
@@ -39,5 +40,19 @@ describe('deviceRedisKeys', () => {
 
   it('builds the health snapshot key', () => {
     expect(deviceRedisKeys.deviceHealthSnapshot(ZONE, DEVICE)).toBe(`${ZONE}:device-health:${DEVICE}`);
+  });
+});
+
+describe('deviceRedisKeys against the scanned config key rule', () => {
+  it('builds a revoke marker that moves the zone config generation', () => {
+    const key = deviceRedisKeys.dhcpLeaseRevoke(ZONE, '10.0.1.5');
+    expect(key.startsWith(`${ZONE}:`)).toBe(true);
+    expect(isScannedConfigKey(key.slice(ZONE.length + 1))).toBe(true);
+  });
+
+  it('builds a lease key that does not', () => {
+    const key = deviceRedisKeys.dhcpLease(ZONE, '10.0.1.5');
+    expect(key.startsWith(`${ZONE}:`)).toBe(true);
+    expect(isScannedConfigKey(key.slice(ZONE.length + 1))).toBe(false);
   });
 });

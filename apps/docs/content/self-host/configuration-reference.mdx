@@ -1,6 +1,6 @@
 ---
 title: 'Configuration reference'
-description: 'Every configuration key for the hub and the Bridge: identity secrets, datastores, integrations, and white-label branding.'
+description: 'Every configuration key for the hub and the zone controller: identity secrets, datastores, integrations, and white-label branding.'
 section: self-host
 order: 4
 slug: self-host/configuration-reference
@@ -16,8 +16,8 @@ Each Compose unit's commented `.env` is printed in full on the [Docker Compose](
 
 | Key                   | Value                                    |
 | --------------------- | ---------------------------------------- |
-| `BROKKR_APP_IMAGE`    | `hydrahost/hydra-os-hub` (Docker Hub)    |
-| `BROKKR_BRIDGE_IMAGE` | `hydrahost/hydra-os-bridge` (Docker Hub) |
+| `HYDRAOS_HUB_IMAGE`   | `hydrahost/hydra-os-hub` (Docker Hub)    |
+| `HYDRAOS_ZCTRL_IMAGE` | `hydrahost/hydra-os-bridge` (Docker Hub) |
 
 Both images are public and multi-arch (amd64 and arm64). New versions are published on each tagged release. To run a source-built fork, point these keys at your own registry.
 
@@ -25,22 +25,24 @@ Both images are public and multi-arch (amd64 and arm64). New versions are publis
 
 Three secrets define your installation's cryptographic identity. Generate each secret once and back it up. Rotation is a breaking event:
 
-| Key                      | Runs on | Purpose                                                                            | Rotation invalidates    |
-| ------------------------ | ------- | ---------------------------------------------------------------------------------- | ----------------------- |
-| `BROKKR_HUB_PRIVATE_KEY` | hub     | X25519 private key (base64, 32 bytes) for zone enrollment and device-secret crypto | Every zone enrollment   |
-| `DEVICE_TOKEN_PEPPER`    | hub     | Pepper for hashing device tokens at rest                                           | Every device token      |
-| `BRIDGE_AT_REST_KEY`     | Bridge  | AES-256 at-rest encryption key for device secrets the Bridge caches                | The Bridge secret cache |
+| Key                       | Runs on         | Purpose                                                                            | Rotation invalidates  |
+| ------------------------- | --------------- | ---------------------------------------------------------------------------------- | --------------------- |
+| `HYDRAOS_HUB_PRIVATE_KEY` | hub             | X25519 private key (base64, 32 bytes) for zone enrollment and device-secret crypto | Every zone enrollment |
+| `DEVICE_TOKEN_PEPPER`     | hub             | Pepper for hashing device tokens at rest                                           | Every device token    |
+| `BRIDGE_AT_REST_KEY`      | zone controller | AES-256 at-rest encryption key for device secrets the zone controller caches       | The secret cache      |
 
 ```bash
-openssl rand -base64 32   # BROKKR_HUB_PRIVATE_KEY, BRIDGE_AT_REST_KEY
+openssl rand -base64 32   # HYDRAOS_HUB_PRIVATE_KEY, BRIDGE_AT_REST_KEY
 openssl rand -hex 32      # DEVICE_TOKEN_PEPPER
 ```
 
 Each key fails loud when missing or malformed:
 
-- `BROKKR_HUB_PRIVATE_KEY` unset: hub crypto stays dormant and every `POST /zones/<id>/enroll` returns 503, so no Bridge can enroll. Present but malformed: the hub throws at boot. Confirm the key loaded by checking the boot log for `Hub crypto loaded; hub_pub=<hex>`.
+- `HYDRAOS_HUB_PRIVATE_KEY` unset: hub crypto stays dormant and every `POST /zones/<id>/enroll` returns 503, so no zone controller can enroll. Present but malformed: the hub throws at boot. Confirm the key loaded by checking the boot log for `Hub crypto loaded; hub_pub=<hex>`.
 - `DEVICE_TOKEN_PEPPER` unset or blank: the hub fails closed. There is no fallback.
-- `BRIDGE_AT_REST_KEY`: the Bridge refuses to start on the shipped placeholder. Generate the key once per zone and set the identical value on every Bridge in that zone, because they share the secret cache.
+- `BRIDGE_AT_REST_KEY`: the zone controller refuses to start on the shipped placeholder. Generate the key once per zone and set the identical value on every zone controller in that zone, because they share the secret cache.
+
+The hub keeps a copy of each zone's keypair cache, still encrypted under `BRIDGE_AT_REST_KEY`, and puts it back in Redis if Redis loses it. See [Keypair backup](/zones/create-and-enroll#keypair-backup). The copy is only usable with the same `BRIDGE_AT_REST_KEY`, so back that key up too.
 
 See [Secrets and device tokens](/security/secrets-and-device-tokens) for how these keys are used.
 
@@ -48,23 +50,23 @@ See [Secrets and device tokens](/security/secrets-and-device-tokens) for how the
 
 Postgres and Redis are the only hard dependencies:
 
-| Key            | Purpose                                          |
-| -------------- | ------------------------------------------------ |
-| `DATABASE_URL` | Hub Postgres, the source of truth                |
-| `REDIS_URL`    | Cache and the hub-to-Bridge message bus (BullMQ) |
+| Key            | Purpose                                                   |
+| -------------- | --------------------------------------------------------- |
+| `DATABASE_URL` | Hub Postgres, the source of truth                         |
+| `REDIS_URL`    | Cache and the hub to zone controller message bus (BullMQ) |
 
-The self-hosted hub Compose unit assembles `DATABASE_URL` from `PG_USER`, `PG_DB`, and `PG_PASSWORD`, and points `REDIS_URL` at the bundled Redis. On the Bridge, `REDIS_URL` points at the hub's Redis and includes the zone's Redis ACL credential.
+The self-hosted hub Compose unit assembles `DATABASE_URL` from `PG_USER`, `PG_DB`, and `PG_PASSWORD`, and points `REDIS_URL` at the bundled Redis. On the zone controller, `REDIS_URL` points at the hub's Redis and includes the zone's Redis ACL credential.
 
 <Warning>Keep Redis on a private network or VPN. Never expose `:5432` or `:6379` at the edge.</Warning>
 
 ## Auth and first admin
 
-| Key                                            | Purpose                                                                                                                     |
-| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `BETTER_AUTH_SECRET`                           | Session signing secret; rotating it invalidates all sessions                                                                |
-| `BASE_URL`                                     | Public URL browsers hit, used for auth callbacks and CORS. Must match your TLS certificate                                  |
-| `PHONE_HOME_BASE_URL`                          | URL provisioned machines call home to. Set an address reachable from your provisioning networks rather than the public FQDN |
-| `BROKKR_ADMIN_EMAIL` / `BROKKR_ADMIN_PASSWORD` | Operator bootstrap. On boot, the hub idempotently ensures an operator org and admin Owner exist                             |
+| Key                                                    | Purpose                                                                                                                     |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `BETTER_AUTH_SECRET`                                   | Session signing secret; rotating it invalidates all sessions                                                                |
+| `BASE_URL`                                             | Public URL browsers hit, used for auth callbacks and CORS. Must match your TLS certificate                                  |
+| `PHONE_HOME_BASE_URL`                                  | URL provisioned machines call home to. Set an address reachable from your provisioning networks rather than the public FQDN |
+| `HYDRAOS_OPERATOR_EMAIL` / `HYDRAOS_OPERATOR_PASSWORD` | Operator bootstrap. On boot, the hub idempotently ensures an operator org and admin Owner exist                             |
 
 ### Sign-up and email
 
@@ -89,47 +91,102 @@ A transport that is configured still counts as unavailable while `IS_LOCAL=true`
   well-known defaults before first boot on any reachable deployment.
 </Warning>
 
-## Zone identity (Bridge)
+### SSO Bootstrap
+
+SSO Bootstrap lets a self-hosted hub configure the single sign-on provider of its operator organization from its environment. No person fills in the SSO card, and no DNS record is necessary, because the operator of the install sets the domain. The hub reads the variables on each start, after it prepares the operator organization.
+
+| Variable                              | Required          | Meaning                                                                        |
+| ------------------------------------- | ----------------- | ------------------------------------------------------------------------------ |
+| `HYDRAOS_BOOTSTRAP_SSO_ISSUER`        | turns the seed on | The OIDC issuer of your IdP. It must use HTTPS.                                |
+| `HYDRAOS_BOOTSTRAP_SSO_CLIENT_ID`     | with the issuer   | The client ID of the application at the IdP.                                   |
+| `HYDRAOS_BOOTSTRAP_SSO_CLIENT_SECRET` | with the issuer   | The client secret. The hub stores it encrypted.                                |
+| `HYDRAOS_BOOTSTRAP_SSO_DOMAIN`        | with the issuer   | The email domain of the operator organization.                                 |
+| `HYDRAOS_BOOTSTRAP_SSO_ROLES_CLAIM`   | no                | The ID-token claim for role sync, for example `groups`.                        |
+| `HYDRAOS_BOOTSTRAP_SSO_ROLE_MAPPINGS` | no                | A JSON object: claim value to role slug, for example `{"idp-admins":"admin"}`. |
+| `HYDRAOS_BOOTSTRAP_SSO_EXACT_DOMAIN`  | no                | `true` or `false`. With `true`, a subdomain of the domain does not match.      |
+| `HYDRAOS_BOOTSTRAP_SSO_DEFAULT_ROLE`  | no                | A role slug. A new member with no invitation and no mapped role gets it.       |
+
+The operator organization is the one that `HYDRAOS_OPERATOR_ORG_ID` names. That variable is also required when the issuer or the role mappings are set.
+
+Before the first start, register the application at your IdP with the callback URL `<BASE_URL>/api/v1/auth/sso/callback`. [Single sign-on](/organizations/single-sign-on#setting-up-sso-with-your-provider) has the steps for each IdP, and the role claim that each IdP can put on the ID token.
+
+If `HYDRAOS_BOOTSTRAP_SSO_ISSUER` and `HYDRAOS_BOOTSTRAP_SSO_ROLE_MAPPINGS` are unset or empty, the hub does nothing. If the issuer is set, the hub does this on each start:
+
+- **No provider.** It reads the OIDC discovery document of the issuer and creates the provider. It marks the domain verified and enables SSO sign-in. Require SSO stays off.
+- **Same values.** If the issuer, client ID, client secret, domain, and roles claim are equal to the stored values, it writes nothing.
+- **Different values.** It updates the provider. A new issuer or a new domain unlinks the linked SSO accounts, the same as an edit on the SSO card. Members link again at their next SSO sign-in.
+- **Options.** `HYDRAOS_BOOTSTRAP_SSO_EXACT_DOMAIN` sets the exact domain match of the provider, and `HYDRAOS_BOOTSTRAP_SSO_DEFAULT_ROLE` sets its default role. An unset variable keeps the stored value. An unknown slug or an owner-capable role fails the seed before a write. The hub reads the two variables only when the issuer is set.
+- **Role mappings.** For each entry, it maps the claim value to the role with that slug. It skips an entry if no role has the slug, or if the role is owner-capable. It removes no mapping.
+
+The hub never turns Require SSO on and never deletes a provider. If you remove the variables later, the provider stays. A provider that a person disabled on the SSO card stays disabled.
+
+A missing or malformed value, or an issuer that the hub cannot reach, does not stop the hub. The hub logs one error line, starts, and tries again at the next start. On success it logs one line with the result (`created`, `updated`, or `unchanged`), the issuer, the domain, and the mappings. The line has no secret.
+
+An example for Zitadel, with the flat `boss_roles` claim that the [Zitadel guide](/organizations/single-sign-on#setting-up-sso-with-your-provider) builds:
+
+```bash
+HYDRAOS_BOOTSTRAP_SSO_ISSUER=https://your-instance.zitadel.cloud
+HYDRAOS_BOOTSTRAP_SSO_CLIENT_ID=<client ID of the Web application>
+HYDRAOS_BOOTSTRAP_SSO_CLIENT_SECRET=<client secret of the Web application>
+HYDRAOS_BOOTSTRAP_SSO_DOMAIN=yourcompany.com
+HYDRAOS_BOOTSTRAP_SSO_ROLES_CLAIM=boss_roles
+HYDRAOS_BOOTSTRAP_SSO_ROLE_MAPPINGS={"admin":"admin"}
+```
+
+The variables configure only the operator organization. Every other organization sets its provider on the SSO card or through the API. To manage the operator organization from a tool such as Terraform, leave the issuer unset and use the API: see [Configure SSO through the API](/organizations/single-sign-on#configure-sso-through-the-api).
+
+### Role mappings without an issuer
+
+If a tool such as Terraform owns the provider, the hub can still write the role mappings from its environment. Set `HYDRAOS_BOOTSTRAP_SSO_ROLE_MAPPINGS` and `HYDRAOS_OPERATOR_ORG_ID`, and leave the issuer unset. The hub then reads no other `HYDRAOS_BOOTSTRAP_SSO_*` value, and it never creates or changes the provider.
+
+An install that cleared only the issuer and left the role mappings set is in this mode: the next start writes those mappings if the provider of the operator organization exists. Clear `HYDRAOS_BOOTSTRAP_SSO_ROLE_MAPPINGS` too to turn the seed off.
+
+- **The provider exists.** On each start, the hub writes each entry that is new or that points at another role. It skips an entry if no role has the slug, or if the role is owner-capable. It removes no mapping.
+- **The provider does not exist.** The hub writes nothing at its start and logs one warning. When your tool then creates the provider of the operator organization through the API, the hub writes the mappings in that request. No restart is necessary. If a mapping write fails, the create fails with a `500` and the hub keeps no provider: run the create again.
+
+Use this mode when the tool signs in with an API key. An API key can map a claim value only to a role that its own scope could assign, and no API key scope can hold every permission of the Admin role. The hub has no such limit for its own environment.
+
+## Zone identity (zone controller)
 
 | Key                         | Purpose                                                                                          |
 | --------------------------- | ------------------------------------------------------------------------------------------------ |
-| `BROKKR_ZONE_ID`            | The zone's UUID from the hub UI. Also the Bridge's Redis namespace                               |
+| `BROKKR_ZONE_ID`            | The zone's UUID from the hub UI. Also the zone controller's Redis namespace                      |
 | `BROKKR_REGISTRATION_TOKEN` | Registration token minted on the zone's overview page. Shown once, single-use, expires after 24h |
-| `BRIDGE_HOSTNAME`           | Unique name per Bridge, used for leader election and agent dial-back                             |
+| `BRIDGE_HOSTNAME`           | Unique name per zone controller, used for leader election and agent dial-back                    |
 | `BROKKR_HUB_URL`            | The hub API, used for the one enrollment call                                                    |
-| `BRIDGE_URL`                | Base URL the Bridge advertises to machines. Use its provisioning-NIC IP, never loopback          |
+| `BRIDGE_URL`                | Base URL the zone controller advertises to machines. Use its provisioning-NIC IP, never loopback |
 
-See [Create and enroll a zone](/zones/create-and-enroll). A second Bridge in the same zone needs the same `BRIDGE_AT_REST_KEY`, a unique `BRIDGE_HOSTNAME`, and its own token. Leader election runs on every Bridge automatically. See [High availability](/zones/high-availability).
+See [Create and enroll a zone](/zones/create-and-enroll). A second zone controller in the same zone needs the same `BRIDGE_AT_REST_KEY`, a unique `BRIDGE_HOSTNAME`, and its own token. Leader election runs on every zone controller automatically. See [High availability](/zones/high-availability).
 
 ## Mode toggles
 
-| Key                        | Effect                                                                                                                                                                                                                                 |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LOCAL_SIMULATION_ENABLED` | Sim/trial bypass. Always `false` in production; `NODE_ENV=production` refuses the bypass                                                                                                                                               |
-| `GRPC_INSECURE`            | `true` makes agents dial Bridge gRPC over plaintext. The shipped Compose file defaults it to `true`; the application default is `false`. Set `false` only once a TLS terminator fronts the gRPC port with a cert from your baked-in CA |
-| `BRIDGE_SYNC_ENABLED`      | Sync the discovery OS image set from an asset host (see below)                                                                                                                                                                         |
-| `LOG_LEVEL`                | Logging verbosity (`info`, `debug`, ...)                                                                                                                                                                                               |
+| Key                        | Effect                                                                                                                                                                                                                                          |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LOCAL_SIMULATION_ENABLED` | Sim/trial bypass. Always `false` in production; `NODE_ENV=production` refuses the bypass                                                                                                                                                        |
+| `GRPC_INSECURE`            | `true` makes agents dial zone controller gRPC over plaintext. The shipped Compose file defaults it to `true`; the application default is `false`. Set `false` only once a TLS terminator fronts the gRPC port with a cert from your baked-in CA |
+| `BRIDGE_SYNC_ENABLED`      | Sync the discovery OS image set from an asset host (see below)                                                                                                                                                                                  |
+| `LOG_LEVEL`                | Logging verbosity (`info`, `debug`, ...)                                                                                                                                                                                                        |
 
 ## OS asset sync
 
-The Bridge image bakes in the iPXE binaries, the initrd overlays, and the bridge-agent bundle. It does not bake in the discovery OS image set (`vmlinuz`, `initrd.img`, `brokkr-discovery.iso`) that discovery PXE boot serves. Only sync populates that set. With `BRIDGE_SYNC_ENABLED=false`, the Bridge logs an error at boot while the set is missing and discovery boots fail. Startup continues unless `BRIDGE_DISCOVERY_IMAGES_STRICT=true`. Set `BRIDGE_SYNC_ENABLED=true` to pull the set from an asset host. When sync is on, you must also set `DISCOVERY_BASE_URL`, because its built-in default is a non-resolving placeholder. `BROKKR_LIVE_VERSION` defaults to a real version (`1.0.4`); set it only to pin a different one:
+The zone controller image bakes in the iPXE binaries, the initrd overlays, and the agent bundle. It does not bake in the discovery OS image set (`vmlinuz`, `initrd.img`, `brokkr-discovery.iso`) that discovery PXE boot serves. Only sync populates that set. With `BRIDGE_SYNC_ENABLED=false`, the zone controller logs an error at boot while the set is missing and discovery boots fail. Startup continues unless `BRIDGE_DISCOVERY_IMAGES_STRICT=true`. Set `BRIDGE_SYNC_ENABLED=true` to pull the set from an asset host. When sync is on, you must also set `DISCOVERY_BASE_URL`, because its built-in default is a non-resolving placeholder. `BROKKR_LIVE_VERSION` defaults to a real version (`1.0.4`); set it only to pin a different one:
 
 ```bash
 DISCOVERY_BASE_URL=https://assets.example.com/brokkr-live
 BROKKR_LIVE_VERSION=1.0.4
 ```
 
-With sync enabled, a defined-but-empty `DISCOVERY_BASE_URL` builds a broken sync URL. Leave the variable unset so the sync at least fails on the placeholder. When sync is off, `DISCOVERY_BASE_URL` is inert. `BROKKR_LIVE_VERSION` is still read on every registration heartbeat and reported as `brokkr_live_version` in the Bridge's instance registry. In that case it is reporting-only metadata, and nothing is downloaded.
+With sync enabled, a defined-but-empty `DISCOVERY_BASE_URL` builds a broken sync URL. Leave the variable unset so the sync at least fails on the placeholder. When sync is off, `DISCOVERY_BASE_URL` is inert. `BROKKR_LIVE_VERSION` is still read on every registration heartbeat and reported as `brokkr_live_version` in the zone controller's instance registry. In that case it is reporting-only metadata, and nothing is downloaded.
 
-`OS_LAYER_URL` is independent of the sync toggle. The Bridge never downloads OS-customization [layers](/os-builds/layers). Provisioned machines fetch layer blobs from `<OS_LAYER_URL>/sha256:<hash>` at deploy time. Its default is another non-resolving placeholder, so set it whenever you deploy layer-based OS builds:
+`OS_LAYER_URL` is independent of the sync toggle. The zone controller never downloads OS-customization [layers](/os-builds/layers). Provisioned machines fetch layer blobs from `<OS_LAYER_URL>/sha256:<hash>` at deploy time. Its default is another non-resolving placeholder, so set it whenever you deploy layer-based OS builds:
 
 ```bash
 OS_LAYER_URL=https://assets.example.com/os-layers/blobs
 ```
 
 <Note>
-  The Bridge validates `OS_LAYER_URL` on every boot regardless of the sync toggle. A defined-but-empty value fails loud
-  and blocks startup.
+  The zone controller validates `OS_LAYER_URL` on every boot regardless of the sync toggle. A defined-but-empty value
+  fails loud and blocks startup.
 </Note>
 
 ## Integrations
@@ -147,15 +204,14 @@ HubSpot and Salesforce leads both provide the lead capture contract `hydraos/lea
 
 Of the integrations above, the open-source tree carries only Radar. The Mailgun, HubSpot, Salesforce and Google Maps plugins are withheld from it, so a hub built from the open-source tree, or run from the published image, never loads them and ignores their keys.
 
-The Pylon helpdesk plugin (`PYLON_API_TOKEN`, `PYLON_ACCOUNT_ID`, `BROKKR_ADMIN_ORG_ID`) and the ClickHouse analytics plugin (`CLICKHOUSE_*`) are proprietary. They ship only in internal managed builds and are absent from the open-source tree. The open-source tree does not depend on them, so the self-hosted hub never loads them and ignores their keys, whether you run the published image or build from source. The `VAULT_*` and `NETBOX_*` keys are inert; no hub code reads them. Keep the shipped placeholders as-is.
+The Pylon helpdesk plugin (`PYLON_API_TOKEN`, `PYLON_ACCOUNT_ID`, `HYDRAOS_OPERATOR_ORG_ID`) and the ClickHouse analytics plugin (`CLICKHOUSE_*`) are proprietary. They ship only in internal managed builds and are absent from the open-source tree. The open-source tree does not depend on them, so the self-hosted hub never loads them and ignores their keys, whether you run the published image or build from source. The `VAULT_*` and `NETBOX_*` keys are inert; no hub code reads them. Keep the shipped placeholders as-is.
 
 ## White-label branding
 
-Nine `VITE_*` variables brand the web UI. The web build reads them at build time (`import.meta.env`), so the published images ship the defaults. Exporting them at `docker build` time is not enough: the hub Dockerfile declares no `VITE_*` build args, and the build context excludes `.env` files. To rebrand, add `ARG` and `ENV` lines for these variables to `apps/api/Dockerfile` and build the hub image from source. Alternatively, set them in the shell and run the web build (`pnpm build`) outside Docker.
+The enabled brand plugin sets the web UI's product name, logo, ASCII art, browser tab title, web app manifest name and favicons. The default brand is Hydra OS. Eight `VITE_*` variables set the rest of the web UI branding. The web build reads them at build time (`import.meta.env`), so the published images ship the defaults. Exporting them at `docker build` time is not enough: the hub Dockerfile declares no `VITE_*` build args, and the build context excludes `.env` files. To rebrand, add `ARG` and `ENV` lines for these variables to `apps/api/Dockerfile` and build the hub image from source. Alternatively, set them in the shell and run the web build (`pnpm build`) outside Docker.
 
 | Variable             | Default                       |
 | -------------------- | ----------------------------- |
-| `VITE_BRAND_NAME`    | `BoSS`                        |
 | `VITE_COMPANY_NAME`  | falls back to the brand name  |
 | `VITE_SUPPORT_EMAIL` | `support@example.com`         |
 | `VITE_LEGAL_EMAIL`   | `legal@example.com`           |
@@ -166,6 +222,8 @@ Nine `VITE_*` variables brand the web UI. The web build reads them at build time
 | `VITE_HELPDESK_URL`  | empty                         |
 
 `VITE_COMPANY_URL` must be an `http://` or `https://` URL; anything else falls back to the default, and trailing slashes are stripped.
+
+`VITE_BRAND_NAME` no longer brands the web UI, and the web build warns when it is set. To change the product name, logo, ASCII art or favicons, write a brand plugin: a package whose `package.json` `hydraos` key declares `brand: { name, entry, icons? }`, where `entry` is the subpath of its `defineBrand` module and `icons` an optional favicon folder. Add it to the operator root and enable it as described in [Installing plugins](/extend/installing-plugins), then rebuild the hub image. At most one brand plugin may be enabled.
 
 ## GPU category catalog
 
@@ -183,13 +241,9 @@ Every variable each component reads at runtime, extracted from the source. `DATA
 | `AUTH_BYPASS_ALLOWED_ENVS`                 | `dev`                                                        | no       | Comma separated list of HH_ENV values where the auth bypass and local simulation flags are permitted to activate                                                                                                                                          |
 | `AUTH_BYPASS_ENABLED`                      | blank                                                        | no       | Set `true` to request the dev auth bypass (CSRF off, all origins trusted, relaxed password policy, rate limiter off, seeded test identities); boot refuses with an error if set while NODE_ENV is production or HH_ENV is not in AUTH_BYPASS_ALLOWED_ENVS |
 | `BASE_URL`                                 | blank (dev falls back to `http://localhost:5173`)            | yes      | Public URL of the hub, used as the CORS origin, a Better Auth trusted origin, the email link base, and the phone home fallback; boot throws when NODE_ENV is production and it is unset                                                                   |
-| `BETTER_AUTH_TRUSTED_ORIGINS`              | blank                                                        | no       | Comma separated extra origins trusted by Better Auth in addition to BASE_URL and the localhost defaults                                                                                                                                                   |
+| `BETTER_AUTH_TRUSTED_ORIGINS`              | blank                                                        | no       | Comma separated extra origins trusted by Better Auth in addition to BASE_URL and WEB_BASE_URL. The hub trusts http://localhost:5173 and http://localhost:3000 only when none of the three is set                                                          |
 | `BRAND_NAME`                               | `BoSS`                                                       | no       | Product brand name used in branding strings and as the default operator organization name                                                                                                                                                                 |
-| `BROKKR_ADMIN_EMAIL`                       | `admin@brokkr.local`                                         | no       | Email of the first boot instance operator admin user seeded at startup                                                                                                                                                                                    |
-| `BROKKR_ADMIN_ORG_ID`                      | `00000000-0000-0000-0000-000000000000`                       | no       | UUID of the instance operator organization seeded at boot                                                                                                                                                                                                 |
-| `BROKKR_ADMIN_ORG_NAME`                    | BRAND_NAME value                                             | no       | Display name of the seeded instance operator organization                                                                                                                                                                                                 |
-| `BROKKR_ADMIN_PASSWORD`                    | `brokkr`                                                     | no       | Password for the first boot operator admin credential; the default is a well known login, rotate it on any reachable deployment                                                                                                                           |
-| `BROKKR_HUB_PRIVATE_KEY`                   | blank                                                        | no       | Base64 encoded 32 byte X25519 private key that enables Bridge zone enrollment; unset leaves the enrollment endpoint dormant (503), a malformed value fails boot                                                                                           |
+| `HYDRAOS_HUB_PRIVATE_KEY`                  | blank                                                        | no       | Base64 encoded 32 byte X25519 private key that enables zone controller zone enrollment; unset leaves the enrollment endpoint dormant (503), a malformed value fails boot                                                                                  |
 | `COMPANY_NAME`                             | BRAND_NAME value                                             | no       | Company name used in branding strings                                                                                                                                                                                                                     |
 | `DEVICE_DATA_RECONCILE_ENABLED`            | `true`                                                       | no       | Set `false` to pause the device data reconcile cron on this replica                                                                                                                                                                                       |
 | `DEVICE_HEALTH_CHECK_ENABLED`              | `(unset)`                                                    | no       | Set `true` to enable the periodic device health check cron                                                                                                                                                                                                |
@@ -205,13 +259,33 @@ Every variable each component reads at runtime, extracted from the source. `DATA
 | `HEARTBEAT_MONITOR_ENABLED`                | `true`                                                       | no       | Set `false` to pause the zone heartbeat monitor and heartbeat retention crons                                                                                                                                                                             |
 | `HH_ENV`                                   | blank                                                        | no       | Hydra internal environment name; gates the auth bypass allowlist and managed only alerts; unset on self hosted installs                                                                                                                                   |
 | `HUB_PORT`                                 | `3000`                                                       | no       | HTTP listen port for the hub server                                                                                                                                                                                                                       |
-| `HYDRAOS_BASE_PRESET`                      | blank                                                        | no       | Package of the base preset, resolved like an operator file `extends` entry; the lowest config layer. The managed image sets it at build time; the open source image leaves it blank                                                                       |
+| `HYDRAOS_BASE_PRESET`                      | `@hydrahost/preset-recommended`                              | no       | Package of the base preset, resolved like an operator file `extends` entry; the lowest config layer. The recommended preset grants the public plugins their capabilities; the managed image names its own preset. An empty value gives no grants          |
+| `HYDRAOS_BOOTSTRAP_API_KEY`                | blank                                                        | no       | API key the hub stores at each start for a service user of the operator organization (`brk_` prefix, 40 or more characters; requires HYDRAOS_OPERATOR_ORG_ID)                                                                                             |
+| `HYDRAOS_BOOTSTRAP_API_KEY_PERMISSIONS`    | blank                                                        | no       | Automation key: comma separated permissions of the key; required with HYDRAOS_BOOTSTRAP_API_KEY                                                                                                                                                           |
+| `HYDRAOS_BOOTSTRAP_API_KEY_ROLE`           | blank                                                        | no       | Automation key: slug of the role of the service user; an owner-capable role is refused. Blank gives the service user the role `hub-automation`, which the hub keeps at exactly the listed permissions                                                     |
+| `HYDRAOS_BOOTSTRAP_SSO_CLIENT_ID`          | blank                                                        | no       | SSO Bootstrap: client ID of the application at the IdP; required with HYDRAOS_BOOTSTRAP_SSO_ISSUER                                                                                                                                                        |
+| `HYDRAOS_BOOTSTRAP_SSO_CLIENT_SECRET`      | blank                                                        | no       | SSO Bootstrap: client secret of the application at the IdP, stored encrypted; required with HYDRAOS_BOOTSTRAP_SSO_ISSUER                                                                                                                                  |
+| `HYDRAOS_BOOTSTRAP_SSO_DEFAULT_ROLE`       | blank                                                        | no       | SSO Bootstrap: slug of the default role of the provider; an owner-capable role is refused; read only with HYDRAOS_BOOTSTRAP_SSO_ISSUER                                                                                                                    |
+| `HYDRAOS_BOOTSTRAP_SSO_DOMAIN`             | blank                                                        | no       | SSO Bootstrap: email domain of the operator organization; required with HYDRAOS_BOOTSTRAP_SSO_ISSUER                                                                                                                                                      |
+| `HYDRAOS_BOOTSTRAP_SSO_EXACT_DOMAIN`       | blank                                                        | no       | SSO Bootstrap: `true` or `false`; with `true`, a subdomain of the domain does not match; read only with HYDRAOS_BOOTSTRAP_SSO_ISSUER                                                                                                                      |
+| `HYDRAOS_BOOTSTRAP_SSO_ISSUER`             | blank                                                        | no       | SSO Bootstrap: HTTPS OIDC issuer; when set, the hub configures the SSO provider of the operator organization at each start (requires HYDRAOS_OPERATOR_ORG_ID)                                                                                             |
+| `HYDRAOS_BOOTSTRAP_SSO_ROLES_CLAIM`        | blank                                                        | no       | SSO Bootstrap: name of the ID-token claim for role sync                                                                                                                                                                                                   |
+| `HYDRAOS_BOOTSTRAP_SSO_ROLE_MAPPINGS`      | blank                                                        | no       | SSO Bootstrap: JSON object from role-claim value to role slug; with no issuer, the hub writes only these mappings, for a provider that exists (requires HYDRAOS_OPERATOR_ORG_ID)                                                                          |
 | `HYDRAOS_CONFIG`                           | blank                                                        | no       | Path to the plugin operator file, resolved against the working directory; the file must exist. Unset, the hub reads `hydraos.config.*` from the working directory, then from the workspace root                                                           |
+| `HYDRAOS_OPERATOR_EMAIL`                   | `admin@brokkr.local`                                         | no       | Email of the first boot instance operator admin user seeded at startup                                                                                                                                                                                    |
+| `HYDRAOS_OPERATOR_ORG_ID`                  | `00000000-0000-0000-0000-000000000000`                       | no       | UUID of the instance operator organization seeded at boot                                                                                                                                                                                                 |
+| `HYDRAOS_OPERATOR_ORG_NAME`                | BRAND_NAME value                                             | no       | Display name of the seeded instance operator organization                                                                                                                                                                                                 |
+| `HYDRAOS_OPERATOR_PASSWORD`                | `brokkr`                                                     | no       | Password for the first boot operator admin credential; the default is a well known login, rotate it on any reachable deployment                                                                                                                           |
 | `HYDRAOS_PLUGIN_<ID>_ENABLED`              | blank                                                        | no       | `true` or `false`; overrides `enabled` for the plugin whose id, upper-cased with other characters as `_`, is `<ID>`: an installed plugin package or an operator file entry                                                                                |
 | `HYDRAOS_PLUGIN_<ID>_SETTINGS`             | blank                                                        | no       | JSON object merged over the `settings` of the plugin whose id maps to `<ID>`: an installed plugin package or an operator file entry                                                                                                                       |
-| `HYDRAOS_PLUGIN_MANAGED_EDITION_ENABLED`   | blank                                                        | no       | Set `false` to force the open source BOSS edition even when the managed edition package is installed, and to boot BOSS with a warning when that package fails to load; full BOSS also needs `HYDRAOS_BASE_PRESET=` (empty); local escape hatch            |
+| `HYDRAOS_PLUGIN_<ID>_GRANTS`               | blank                                                        | no       | Comma-separated capability items (`gate:<name>`, `csp:<source>`, `db:full`, `route:public:<route id>`) granted to the plugin whose id maps to `<ID>`; joins the union of the `grants` of every config layer. A declared item with no grant stops the boot |
+| `HYDRAOS_PLUGIN_SCHEMA_DB_POOL_MAX`        | `2`                                                          | no       | Connections per plugin schema in the `search_path`-pinned pool behind `PLUGIN_SCHEMA_DB`; one pool per plugin that declares a `schemaName`. A value that is not a positive integer falls back to the default                                              |
+| `HYDRAOS_PLUGIN_HYDRA_CONNECT_ENABLED`     | blank                                                        | no       | Set `false` to turn off the [Hydra Connect](/self-host/hydra-connect) plugin, which is on by default. Its schema stays in place; no events are sent                                                                                                       |
+| `HYDRAOS_PLUGIN_MANAGED_EDITION_ENABLED`   | blank                                                        | no       | Set `false` to force the open source BOSS edition even when the managed edition package is installed, and to boot BOSS with a warning when that package fails to load; full BOSS also needs the recommended base preset; local escape hatch               |
 | `HYDRAOS_PLUGIN_ROOT`                      | blank                                                        | no       | Directory of the operator root, which holds community plugins in its own `package.json`, resolved against the working directory. Unset, the hub uses `plugins/` at the workspace root. The images set `/app/plugins`. A missing directory is not an error |
 | `HYDRAOS_PLUGIN_WEBVM_TERMINAL_ENABLED`    | blank                                                        | no       | Set `false` to disable the WebVM browser terminal plugin, which is on by default                                                                                                                                                                          |
+| `HYDRA_CONNECT_ENABLED`                    | `true`                                                       | no       | Hydra Connect plugin: `false` turns usage reporting off (no registration, heartbeat or events)                                                                                                                                                            |
+| `HYDRA_CONNECT_URL`                        | `https://connect.hydrahost.com`                              | no       | Hydra Connect plugin: server URL.                                                                                                                                                                                                                         |
 | `INTERRUPTIBLE_EVICTION_REQUIRES_APPROVAL` | `true`                                                       | no       | Set `false` to let interruptible deployment evictions proceed without operator approval                                                                                                                                                                   |
 | `INVENTORY_COLLECTION_ENABLED`             | `true`                                                       | no       | Set `false` to pause the periodic inventory collection cron                                                                                                                                                                                               |
 | `IS_LOCAL`                                 | blank                                                        | no       | Set `true` to mark a local dev instance; email sends are skipped unless EMAIL_LOCAL_DELIVERY is true                                                                                                                                                      |
@@ -219,6 +293,9 @@ Every variable each component reads at runtime, extracted from the source. `DATA
 | `LIFECYCLE_STUCK_SWEEP_ENABLED`            | `true`                                                       | no       | Set `false` to pause the lifecycle stuck job sweep cron on this replica                                                                                                                                                                                   |
 | `LOCAL_SIMULATION_ENABLED`                 | blank                                                        | no       | Set `true` (in a permitted env) to enable local simulation mode; boot refuses if set in a non permitted env                                                                                                                                               |
 | `LOG_LEVEL`                                | `log`                                                        | no       | Minimum Nest log level; unknown values fall back to log with a warning                                                                                                                                                                                    |
+| `NETRIS_API_URL`                           | `http://127.0.0.1:9999`                                      | no       | Netris plugin, off by default; enable with `HYDRAOS_PLUGIN_NETRIS_ENABLED=true`. Netris controller base URL                                                                                                                                               |
+| `NETRIS_PASSWORD`                          | blank                                                        | no       | Netris plugin, off by default; enable with `HYDRAOS_PLUGIN_NETRIS_ENABLED=true`. Netris API password                                                                                                                                                      |
+| `NETRIS_USERNAME`                          | blank                                                        | no       | Netris plugin, off by default; enable with `HYDRAOS_PLUGIN_NETRIS_ENABLED=true`. Netris API username                                                                                                                                                      |
 | `NODE_ENV`                                 | blank                                                        | no       | `production` enables static SPA serving, makes BASE_URL mandatory, and hard blocks the auth bypass flags                                                                                                                                                  |
 | `NODE_TLS_REJECT_UNAUTHORIZED`             | blank                                                        | no       | Set `0` to skip TLS certificate verification on rediss connections                                                                                                                                                                                        |
 | `OS_LAYER_MANIFEST_URL`                    | `https://brokkr.assets.hydra.host/os-layers/releases/latest` | no       | Release index or manifest URL that the container entrypoint uses to seed the OS layer catalog at start; the entrypoint follows an index one hop to its manifest; empty disables the seed                                                                  |
@@ -240,9 +317,11 @@ Every variable each component reads at runtime, extracted from the source. `DATA
 | `SMTP_SECURE`                              | blank                                                        | no       | Set `true` for implicit TLS on the SMTP connection                                                                                                                                                                                                        |
 | `SMTP_USER`                                | blank                                                        | no       | SMTP auth username                                                                                                                                                                                                                                        |
 | `SSO_VERIFICATION_LABEL`                   | `_hydraos-sso`                                               | no       | DNS label under which the SSO domain verification TXT record is published (`<label>.<domain>`); set it when several installs share one email domain and each needs its own record name                                                                    |
+| `STAFF_BASE_URL`                           | blank                                                        | no       | URL of a second hostname of the hub for staff, such as `https://staff.example.com`. The hub keeps the sessions, cross-origin requests and content policy of that hostname apart. It needs `BASE_URL`, the same scheme and another hostname                |
 | `SUPPORT_EMAIL`                            | `support@example.com`                                        | no       | Support contact email used in branding strings                                                                                                                                                                                                            |
 | `SUPPRESS_EXPECTED_AUTH_ERRORS`            | blank                                                        | no       | Set `true` to silence expected session and auth error logging                                                                                                                                                                                             |
 | `TRUST_PROXY`                              | blank                                                        | no       | Express trust proxy setting: hop count (`1` = one proxy) or IP/CIDR list; `true` trusts every hop and is unsafe; an unparseable value fails boot                                                                                                          |
+| `ZONE_CRYPTO_BACKUP_RESTORE_ENABLED`       | `true`                                                       | no       | Set `false` to stop the hub writing its backup of a zone's keypair cache back to Redis when the cache is missing; the hub still takes backups. Set it on a hub booted from another environment's database snapshot                                        |
 
 ### Hub plugin keys
 
@@ -265,7 +344,7 @@ Read only when the named plugin is installed and enabled; absent plugins log "no
 | `MAILGUN_API_URL`                       | `https://api.mailgun.net`       | no       | Mailgun email plugin: API base URL override                                                                                                  |
 | `MAILGUN_DOMAIN`                        | blank                           | no       | Mailgun email plugin: sending domain                                                                                                         |
 | `MAILGUN_FROM_ADDRESS`                  | EMAIL_FROM value                | no       | Mailgun email plugin: from address                                                                                                           |
-| `PYLON_ACCOUNT_ID`                      | blank                           | no       | Pylon helpdesk plugin: account id; requires PYLON_API_TOKEN and BROKKR_ADMIN_ORG_ID                                                          |
+| `PYLON_ACCOUNT_ID`                      | blank                           | no       | Pylon helpdesk plugin: account id; requires PYLON_API_TOKEN and HYDRAOS_OPERATOR_ORG_ID                                                      |
 | `PYLON_API_TOKEN`                       | blank                           | no       | Pylon helpdesk plugin: API token                                                                                                             |
 | `PYLON_BROKKR_HOST_TEMPLATE`            | `brokkr.{env}.example.com`      | no       | Pylon helpdesk plugin: hostname template for links back to the hub in tickets                                                                |
 | `PYLON_OPS_CONTACT_EMAIL`               | `ops@example.com`               | no       | Pylon helpdesk plugin: ops contact email attached to tickets                                                                                 |
@@ -275,97 +354,101 @@ Read only when the named plugin is installed and enabled; absent plugins log "no
 | `SALESFORCE_MY_DOMAIN_URL`              | blank                           | no       | Salesforce leads plugin: My Domain URL                                                                                                       |
 | `SALESFORCE_API_VERSION`                | blank                           | no       | Salesforce leads plugin: API version override                                                                                                |
 
-### Bridge
+### Zone controller
 
-The Bridge also exposes advanced tuning for BullMQ queues, device locks, Redis cache TTLs, SNMP, Telegraf, and stranded plan sweeps; those keep safe defaults and are listed in the source under apps/bridge. The variables below are the operational surface.
+The zone controller also exposes advanced tuning for BullMQ queues, device locks, Redis cache TTLs, SNMP, Telegraf, and stranded plan sweeps; those keep safe defaults and are listed in the source under apps/zctrl. The variables below are the operational surface.
 
-| Variable                                 | Default                    | Required | What it controls                                                                                                                                     |
-| ---------------------------------------- | -------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `BRIDGE_AT_REST_KEY`                     | none                       | yes      | 32 byte base64 key encrypting BMC credentials, tokens, and secrets at rest in Redis; the Bridge refuses to start without it                          |
-| `BRIDGE_ORCHESTRATOR_ENABLED`            | none                       | yes      | Explicit `true`/`false` gate for the startup tasks (leader election, BullMQ, gRPC, TFTP, sync); unset throws, `false` runs a degraded HTTP only mode |
-| `BROKKR_ZONE_ID`                         | none                       | yes      | Zone UUID issued by Brokkr; scopes all Redis keys and queues; empty refuses to start when the orchestrator is enabled                                |
-| `AGENT_AUTH_BOOTSTRAP_ENABLED`           | `true`                     | no       | No token in discovery images, plus a one-use bootstrap token per GET (HEAD: cached size). Only `false` embeds the token. `0`/`off`/`no` keep this on |
-| `AGENT_AUTH_BOOTSTRAP_TTL_S`             | `900`                      | no       | TTL in seconds for single-use agent bootstrap tokens                                                                                                 |
-| `AGENT_AUTH_DEVICE_TTL_S`                | `86400`                    | no       | TTL in seconds for device agent auth tokens                                                                                                          |
-| `AGENT_AUTH_DISCOVERY_TTL_S`             | `86400`                    | no       | TTL in seconds for discovery agent auth tokens                                                                                                       |
-| `AGENT_AUTH_TOKEN_BYTES`                 | `32`                       | no       | Random byte length of generated agent auth tokens (minimum 16)                                                                                       |
-| `ANALYTICS_ENABLED`                      | `false`                    | no       | Enables analytics reporting                                                                                                                          |
-| `BRIDGE_ASSETS_DIR`                      | app assets dir             | no       | Overrides the directory containing bundled assets (iPXE builds, templates); `ASSETS_DIR` is the legacy fallback                                      |
-| `BRIDGE_CHAIN_REACHABILITY_STRICT`       | `false`                    | no       | When `true`, a failed PXE chain reachability check aborts startup instead of warning                                                                 |
-| `BRIDGE_DISCOVERY_IMAGES_STRICT`         | `false`                    | no       | When `true`, missing discovery images fail startup instead of warning                                                                                |
-| `BRIDGE_GRPC_DIALBACK_HOST`              | blank                      | no       | Host the on device agent dials back for gRPC, rendered into the initrd config                                                                        |
-| `BRIDGE_HOSTNAME`                        | OS hostname                | no       | Bridge instance identity for leader election and DNS self records                                                                                    |
-| `BRIDGE_IPXE_BUILDS_STRICT`              | `false`                    | no       | When `true`, missing iPXE build artifacts fail startup instead of warning                                                                            |
-| `BRIDGE_SSH_PRIVKEY_PATH`                | blank                      | no       | Fallback path (after `SSH_KEY_PATH`) to the Bridge SSH private key                                                                                   |
-| `BRIDGE_SYNC_ENABLED`                    | `true`                     | no       | Enables the background sync of discovery images from asset hosting                                                                                   |
-| `BRIDGE_TLS_TERMINATED`                  | `false`                    | no       | Declares TLS is terminated in front of the Bridge, relaxing the chain reachability check                                                             |
-| `BRIDGE_URL`                             | `https://brokkr.lan`       | no       | Public base URL of this Bridge embedded in iPXE scripts and initrd config                                                                            |
-| `BROKKR_ENV`                             | blank                      | no       | Environment name (resolution order `BROKKR_ENV`, `HH_ENV`, `ENVIRONMENT`) driving default asset URLs and TLS policy                                  |
-| `BROKKR_HUB_URL`                         | blank                      | no       | Brokkr base URL for zone enrollment; unset leaves the enrollment bootstrap dormant                                                                   |
-| `BROKKR_LIVE_INITIAL_DELAY_SECONDS`      | `90`                       | no       | Initial delay before polling for discovery OS readiness during lifecycle jobs                                                                        |
-| `BROKKR_LIVE_VERSION`                    | `1.0.4`                    | no       | Version of the discovery OS image the Bridge serves                                                                                                  |
-| `BROKKR_LIVE_WAIT_SECONDS`               | `1800`                     | no       | Maximum wait for the discovery OS to come up during lifecycle jobs                                                                                   |
-| `BROKKR_REGISTRATION_TOKEN`              | blank                      | no       | One time token used to enroll this zone with Brokkr                                                                                                  |
-| `DELL_BIOS_JOB_ABSOLUTE_TIMEOUT_SECONDS` | `5400`                     | no       | Absolute cap in seconds on polling a Dell iDRAC BIOS configuration job; must exceed the stall timeout                                                |
-| `DELL_BIOS_JOB_STALL_TIMEOUT_SECONDS`    | `1200`                     | no       | Seconds without new progress before a Dell iDRAC BIOS configuration job is declared stalled                                                          |
-| `DISCOVERY_ARCHITECTURES`                | `amd64,arm64`              | no       | Comma list of CPU architectures to sync discovery images for                                                                                         |
-| `DISCOVERY_BASE_URL`                     | env derived placeholder    | no       | Base URL for downloading discovery OS images; set it to your asset host                                                                              |
-| `ENVIRONMENT`                            | `prod`                     | no       | Deployment environment name; `dev` and `local` relax TLS and SSH host key policies                                                                   |
-| `GRPC_ENABLED`                           | `true`                     | no       | Enables the agent facing gRPC server                                                                                                                 |
-| `GRPC_EXTERNAL_PORT`                     | `443`                      | no       | Externally advertised gRPC port for agents                                                                                                           |
-| `GRPC_INSECURE`                          | `false`                    | no       | Tells rendered agents to dial gRPC without TLS                                                                                                       |
-| `GRPC_INTERNAL_HOST`                     | `127.0.0.1`                | no       | Bind host of the internal gRPC listener                                                                                                              |
-| `GRPC_INTERNAL_PORT`                     | `9082`                     | no       | Bind port of the internal gRPC listener                                                                                                              |
-| `HOST`                                   | `127.0.0.1`                | no       | HTTP listen host                                                                                                                                     |
-| `HTTPS_DOWNLOAD_TIMEOUT`                 | `3600`                     | no       | Overall timeout in seconds for artifact downloads                                                                                                    |
-| `HTTPS_RETRY_ATTEMPTS`                   | `3`                        | no       | Retry attempts for artifact downloads                                                                                                                |
-| `HTTPS_RETRY_DELAY`                      | `5`                        | no       | Delay in seconds between download retries                                                                                                            |
-| `HTTPS_STALL_TIMEOUT`                    | `120`                      | no       | Per read idle timeout so a mid stream stall cannot hang a download                                                                                   |
-| `HTTPS_VERIFY_SSL`                       | `true`                     | no       | TLS verification for artifact downloads; `false` is only permitted in local, dev, or simulation                                                      |
-| `IPMI_BMC_CIPHER_FAILURE_TTL`            | `600`                      | no       | Seconds a total cipher-detection failure is cached; the next call backs off instead of re-probing the BMC                                            |
-| `IPMI_COMMAND_TIMEOUT`                   | `30`                       | no       | Timeout in seconds for ipmitool commands                                                                                                             |
-| `IPMITOOL_BIN`                           | found on PATH              | no       | Explicit path to the ipmitool binary                                                                                                                 |
-| `JOB_TTL_SECONDS`                        | `7200`                     | no       | TTL for job records in Redis                                                                                                                         |
-| `LEADER_HEARTBEAT_TIMEOUT_SECONDS`       | `15`                       | no       | Heartbeat timeout for leader election                                                                                                                |
-| `LEADER_RENEW_INTERVAL_SECONDS`          | `10`                       | no       | Leader lease renew interval                                                                                                                          |
-| `LEADER_TTL_SECONDS`                     | `30`                       | no       | Leader lease TTL; must exceed renew interval plus heartbeat timeout                                                                                  |
-| `LIFECYCLE_WORKER_CONCURRENCY`           | `10`                       | no       | Concurrency of the lifecycle queue worker                                                                                                            |
-| `LOCAL_SIMULATION_ENABLED`               | `false`                    | no       | Enables local BMC simulation mode                                                                                                                    |
-| `LOG_FORMAT`                             | `json`                     | no       | Log output format, `json` or `console`                                                                                                               |
-| `LOG_LEVEL`                              | `info`                     | no       | Log level in app config and rendered agent config                                                                                                    |
-| `NETWORK_DEFAULT_SCAN_TIMEOUT`           | `60`                       | no       | Default network scan timeout in seconds                                                                                                              |
-| `NETWORK_IPMI_PORT`                      | `623`                      | no       | UDP port probed for IPMI during network scans                                                                                                        |
-| `NETWORK_MAX_CONCURRENT_SCANS`           | `10`                       | no       | Maximum concurrent network scans                                                                                                                     |
-| `NETWORK_NMAP_PRIVILEGED`                | `true`                     | no       | Runs nmap in privileged mode; defaults off in simulation                                                                                             |
-| `NETWORK_REDFISH_PORT`                   | `443`                      | no       | TCP port of a real BMC's Redfish endpoint; used by network scans, the Redfish client and the BMC health check                                        |
-| `PERSISTENT_STORAGE_PATH`                | `/brokkr`                  | no       | Root of persistent storage for discovery images and initrd builds                                                                                    |
-| `PORT`                                   | `8080`                     | no       | HTTP listen port                                                                                                                                     |
-| `REDFISH_TLS_VERIFY`                     | `false`                    | no       | Enables TLS certificate verification for BMC Redfish connections                                                                                     |
-| `REDIS_CA_CERT`                          | blank                      | no       | Path to a CA certificate file (PEM) trusted for TLS (rediss) Redis connections                                                                       |
-| `REDIS_URL`                              | `redis://localhost:6379/0` | no       | Redis connection URL toward Brokkr; `rediss:` enables TLS                                                                                            |
-| `SIM_BMC_CIDR`                           | none                       | no       | IPv4 CIDR of the simulated BMCs; with `LOCAL_SIMULATION_ENABLED`, addresses outside it keep the real HTTPS Redfish coordinates (unset simulates all) |
-| `SIM_REDFISH_PORT`                       | `8443`                     | no       | TCP port of a simulated BMC's Redfish endpoint, reached over plain HTTP when `LOCAL_SIMULATION_ENABLED` is on; network scans also ping it            |
-| `SNMP_ENABLED`                           | `false`                    | no       | Enables the SNMP module                                                                                                                              |
-| `SSH_KEY_PATH`                           | none                       | no       | Primary path to the Bridge SSH private key baked into discovery images                                                                               |
-| `SSH_PORT`                               | `22`                       | no       | Default port for outbound SSH to devices                                                                                                             |
-| `SSH_STRICT_HOST_KEY_CHECKING`           | `true`                     | no       | SSH host key verification; `false` is only permitted in local, dev, or simulation                                                                    |
-| `SSH_TIMEOUT`                            | `30`                       | no       | Default outbound SSH connect timeout in seconds                                                                                                      |
-| `SSH_USERNAME`                           | `root`                     | no       | Default username for outbound SSH to devices                                                                                                         |
-| `TELEGRAF_ENABLED`                       | `false`                    | no       | Enables the managed Telegraf monitoring runtime                                                                                                      |
-| `TFTP_ENABLED`                           | `true`                     | no       | Enables the built in TFTP server for PXE boot files                                                                                                  |
-| `WIPE_ABSOLUTE_TIMEOUT_SECONDS`          | `28800`                    | no       | Absolute cap in seconds on a disk wipe job                                                                                                           |
-| `WIPE_STALL_TIMEOUT_SECONDS`             | `600`                      | no       | No progress stall timeout for disk wipe jobs                                                                                                         |
-| `ZONE_CRYPTO_HTTP_TIMEOUT_SECONDS`       | `30`                       | no       | HTTP timeout for zone enrollment calls to Brokkr                                                                                                     |
+| Variable                                 | Default                    | Required | What it controls                                                                                                                                                     |
+| ---------------------------------------- | -------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BRIDGE_AT_REST_KEY`                     | none                       | yes      | 32 byte base64 key encrypting BMC credentials, tokens, and secrets at rest in Redis; the zone controller refuses to start without it                                 |
+| `BRIDGE_ORCHESTRATOR_ENABLED`            | none                       | yes      | Explicit `true`/`false` gate for the startup tasks (leader election, BullMQ, gRPC, TFTP, sync); unset throws, `false` runs a degraded HTTP only mode                 |
+| `BROKKR_ZONE_ID`                         | none                       | yes      | Zone UUID issued by Brokkr; scopes all Redis keys and queues; empty refuses to start when the orchestrator is enabled                                                |
+| `AGENT_AUTH_BOOTSTRAP_ENABLED`           | `true`                     | no       | No token in discovery images, plus a one-use bootstrap token per GET (HEAD: cached size). Only `false` embeds the token. `0`/`off`/`no` keep this on                 |
+| `AGENT_AUTH_BOOTSTRAP_TTL_S`             | `900`                      | no       | TTL in seconds for single-use agent bootstrap tokens                                                                                                                 |
+| `AGENT_AUTH_DEVICE_TTL_S`                | `86400`                    | no       | TTL in seconds for device agent auth tokens                                                                                                                          |
+| `AGENT_AUTH_DISCOVERY_TTL_S`             | `86400`                    | no       | TTL in seconds for discovery agent auth tokens                                                                                                                       |
+| `AGENT_AUTH_TOKEN_BYTES`                 | `32`                       | no       | Random byte length of generated agent auth tokens (minimum 16)                                                                                                       |
+| `ANALYTICS_ENABLED`                      | `false`                    | no       | Enables analytics reporting                                                                                                                                          |
+| `BRIDGE_ASSETS_DIR`                      | app assets dir             | no       | Overrides the directory containing bundled assets (iPXE builds, templates); `ASSETS_DIR` is the legacy fallback                                                      |
+| `BRIDGE_CHAIN_REACHABILITY_STRICT`       | `false`                    | no       | When `true`, a failed PXE chain reachability check aborts startup instead of warning                                                                                 |
+| `BRIDGE_CREDENTIALS_TOKEN`               | none                       | no       | Shared secret telegraf-manager presents on the zone controller's loopback credential routes; with none set the zone controller refuses every caller                  |
+| `BRIDGE_DISCOVERY_IMAGES_STRICT`         | `false`                    | no       | When `true`, missing discovery images fail startup instead of warning                                                                                                |
+| `BRIDGE_GRPC_DIALBACK_HOST`              | blank                      | no       | Host the on device agent dials back for gRPC, rendered into the initrd config                                                                                        |
+| `BRIDGE_HOSTNAME`                        | OS hostname                | no       | Zone controller instance identity for leader election and DNS self records                                                                                           |
+| `BRIDGE_IPXE_BUILDS_STRICT`              | `false`                    | no       | When `true`, missing iPXE build artifacts fail startup instead of warning                                                                                            |
+| `BRIDGE_SSH_PRIVKEY_PATH`                | blank                      | no       | Fallback path (after `SSH_KEY_PATH`) to the zone controller SSH private key                                                                                          |
+| `BRIDGE_SYNC_ENABLED`                    | `true`                     | no       | Enables the background sync of discovery images from asset hosting                                                                                                   |
+| `BRIDGE_TLS_TERMINATED`                  | `false`                    | no       | Declares TLS is terminated in front of the zone controller, relaxing the chain reachability check                                                                    |
+| `BRIDGE_URL`                             | `https://brokkr.lan`       | no       | Public base URL of this zone controller embedded in iPXE scripts and initrd config                                                                                   |
+| `BROKKR_ENV`                             | blank                      | no       | Environment name (resolution order `BROKKR_ENV`, `HH_ENV`, `ENVIRONMENT`) driving default asset URLs and TLS policy                                                  |
+| `BROKKR_HUB_URL`                         | blank                      | no       | Brokkr base URL for zone enrollment. When set, the zone controller processes no jobs until its zone keypair is loaded; unset leaves the enrollment bootstrap dormant |
+| `BROKKR_LIVE_INITIAL_DELAY_SECONDS`      | `90`                       | no       | Initial delay before polling for discovery OS readiness during lifecycle jobs                                                                                        |
+| `BROKKR_LIVE_VERSION`                    | `1.0.4`                    | no       | Version of the discovery OS image the zone controller serves                                                                                                         |
+| `BROKKR_LIVE_WAIT_SECONDS`               | `1800`                     | no       | Maximum wait for the discovery OS to come up during lifecycle jobs                                                                                                   |
+| `BROKKR_REGISTRATION_TOKEN`              | blank                      | no       | One time token used to enroll this zone with Brokkr                                                                                                                  |
+| `CONFIG_SAFETY_SCAN_SECONDS`             | `60`                       | no       | Seconds after which the zone controller runs a full DHCP, DNS and VRRP config scan even when the hub's generation counter did not change (integer, minimum 1)        |
+| `DELL_BIOS_JOB_ABSOLUTE_TIMEOUT_SECONDS` | `5400`                     | no       | Absolute cap in seconds on polling a Dell iDRAC BIOS configuration job; must exceed the stall timeout                                                                |
+| `DELL_BIOS_JOB_STALL_TIMEOUT_SECONDS`    | `1200`                     | no       | Seconds without new progress before a Dell iDRAC BIOS configuration job is declared stalled                                                                          |
+| `DISCOVERY_ARCHITECTURES`                | `amd64,arm64`              | no       | Comma list of CPU architectures to sync discovery images for                                                                                                         |
+| `DISCOVERY_BASE_URL`                     | env derived placeholder    | no       | Base URL for downloading discovery OS images; set it to your asset host                                                                                              |
+| `ENVIRONMENT`                            | `prod`                     | no       | Deployment environment name; `dev` and `local` relax TLS and SSH host key policies                                                                                   |
+| `GRPC_ENABLED`                           | `true`                     | no       | Enables the agent facing gRPC server                                                                                                                                 |
+| `GRPC_EXTERNAL_PORT`                     | `443`                      | no       | Externally advertised gRPC port for agents                                                                                                                           |
+| `GRPC_INSECURE`                          | `false`                    | no       | Tells rendered agents to dial gRPC without TLS                                                                                                                       |
+| `GRPC_INTERNAL_HOST`                     | `127.0.0.1`                | no       | Bind host of the internal gRPC listener                                                                                                                              |
+| `GRPC_INTERNAL_PORT`                     | `9082`                     | no       | Bind port of the internal gRPC listener                                                                                                                              |
+| `HOST`                                   | `127.0.0.1`                | no       | HTTP listen host                                                                                                                                                     |
+| `HTTPS_DOWNLOAD_TIMEOUT`                 | `3600`                     | no       | Overall timeout in seconds for artifact downloads                                                                                                                    |
+| `HTTPS_RETRY_ATTEMPTS`                   | `3`                        | no       | Retry attempts for artifact downloads                                                                                                                                |
+| `HTTPS_RETRY_DELAY`                      | `5`                        | no       | Delay in seconds between download retries                                                                                                                            |
+| `HTTPS_STALL_TIMEOUT`                    | `120`                      | no       | Per read idle timeout so a mid stream stall cannot hang a download                                                                                                   |
+| `HTTPS_VERIFY_SSL`                       | `true`                     | no       | TLS verification for artifact downloads; `false` is only permitted in local, dev, or simulation                                                                      |
+| `IPMI_BMC_CIPHER_FAILURE_TTL`            | `600`                      | no       | Seconds a total cipher-detection failure is cached; the next call backs off instead of re-probing the BMC                                                            |
+| `IPMI_COMMAND_TIMEOUT`                   | `30`                       | no       | Timeout in seconds for ipmitool commands                                                                                                                             |
+| `IPMITOOL_BIN`                           | found on PATH              | no       | Explicit path to the ipmitool binary                                                                                                                                 |
+| `JOB_TTL_SECONDS`                        | `7200`                     | no       | TTL for job records in Redis                                                                                                                                         |
+| `LEADER_HEARTBEAT_TIMEOUT_SECONDS`       | `15`                       | no       | Heartbeat timeout for leader election                                                                                                                                |
+| `LEADER_RENEW_INTERVAL_SECONDS`          | `10`                       | no       | Leader lease renew interval                                                                                                                                          |
+| `LEADER_TTL_SECONDS`                     | `30`                       | no       | Leader lease TTL; must exceed renew interval plus heartbeat timeout                                                                                                  |
+| `LIFECYCLE_WORKER_CONCURRENCY`           | `10`                       | no       | Concurrency of the lifecycle queue worker                                                                                                                            |
+| `LOCAL_SIMULATION_ENABLED`               | `false`                    | no       | Enables local BMC simulation mode                                                                                                                                    |
+| `LOG_FORMAT`                             | `json`                     | no       | Log output format, `json` or `console`                                                                                                                               |
+| `LOG_LEVEL`                              | `info`                     | no       | Log level in app config and rendered agent config                                                                                                                    |
+| `NETWORK_DEFAULT_SCAN_TIMEOUT`           | `60`                       | no       | Default network scan timeout in seconds                                                                                                                              |
+| `NETWORK_IPMI_PORT`                      | `623`                      | no       | UDP port probed for IPMI during network scans                                                                                                                        |
+| `NETWORK_MAX_CONCURRENT_SCANS`           | `10`                       | no       | Maximum concurrent network scans                                                                                                                                     |
+| `NETWORK_NMAP_PRIVILEGED`                | `true`                     | no       | Runs nmap in privileged mode; defaults off in simulation                                                                                                             |
+| `NETWORK_REDFISH_PORT`                   | `443`                      | no       | TCP port of a real BMC's Redfish endpoint; used by network scans, the Redfish client and the BMC health check                                                        |
+| `PERSISTENT_STORAGE_PATH`                | `/brokkr`                  | no       | Root of persistent storage for discovery images and initrd builds                                                                                                    |
+| `PORT`                                   | `8080`                     | no       | HTTP listen port                                                                                                                                                     |
+| `REDFISH_TLS_VERIFY`                     | `false`                    | no       | Enables TLS certificate verification for BMC Redfish connections                                                                                                     |
+| `REDIS_ALLOW_PLAINTEXT`                  | `false`                    | no       | Lets a plaintext `redis:` URL reach a host other than loopback; without it the zone controller refuses to start. It does not override the `REDIS_CA_CERT` check      |
+| `REDIS_CA_CERT`                          | blank                      | no       | Path to a CA certificate file (PEM) for `rediss:` connections. With a `redis:` URL the zone controller refuses to start, even with `REDIS_ALLOW_PLAINTEXT`           |
+| `REDIS_URL`                              | `redis://localhost:6379/0` | no       | Redis connection URL toward Brokkr; `rediss:` enables TLS, and `redis:` to a host other than loopback needs `REDIS_ALLOW_PLAINTEXT`                                  |
+| `SIM_BMC_CIDR`                           | none                       | no       | IPv4 CIDR of the simulated BMCs; with `LOCAL_SIMULATION_ENABLED`, addresses outside it keep the real HTTPS Redfish coordinates (unset simulates all)                 |
+| `SIM_REDFISH_PORT`                       | `8443`                     | no       | TCP port of a simulated BMC's Redfish endpoint, reached over plain HTTP when `LOCAL_SIMULATION_ENABLED` is on; network scans also ping it                            |
+| `SNMP_ENABLED`                           | `false`                    | no       | Enables the SNMP module                                                                                                                                              |
+| `SSH_KEY_PATH`                           | none                       | no       | Primary path to the zone controller SSH private key baked into discovery images                                                                                      |
+| `SSH_PORT`                               | `22`                       | no       | Default port for outbound SSH to devices                                                                                                                             |
+| `SSH_STRICT_HOST_KEY_CHECKING`           | `true`                     | no       | SSH host key verification; `false` is only permitted in local, dev, or simulation                                                                                    |
+| `SSH_TIMEOUT`                            | `30`                       | no       | Default outbound SSH connect timeout in seconds                                                                                                                      |
+| `SSH_USERNAME`                           | `root`                     | no       | Default username for outbound SSH to devices                                                                                                                         |
+| `TELEGRAF_ENABLED`                       | `false`                    | no       | Enables the managed Telegraf monitoring runtime                                                                                                                      |
+| `TELEGRAF_MANAGER_URL`                   | none                       | no       | Base URL of the co-located telegraf-manager the zone controller pushes its owned devices to; unset disables the push                                                 |
+| `TFTP_ENABLED`                           | `true`                     | no       | Enables the built in TFTP server for PXE boot files                                                                                                                  |
+| `WIPE_ABSOLUTE_TIMEOUT_SECONDS`          | `28800`                    | no       | Absolute cap in seconds on a disk wipe job                                                                                                                           |
+| `WIPE_STALL_TIMEOUT_SECONDS`             | `600`                      | no       | No progress stall timeout for disk wipe jobs                                                                                                                         |
+| `ZONE_CRYPTO_HTTP_TIMEOUT_SECONDS`       | `30`                       | no       | HTTP timeout for zone enrollment calls to Brokkr                                                                                                                     |
 
 ### Brokkr Live Agent
 
-The agent takes its identity and endpoints from the agent.yaml baked into its initrd by the Bridge; no variable is required for it to start.
+The agent takes its identity and endpoints from the agent.yaml baked into its initrd by the zone controller; no variable is required for it to start.
 
 | Variable                            | Default              | Required | What it controls                                                                            |
 | ----------------------------------- | -------------------- | -------- | ------------------------------------------------------------------------------------------- |
 | `AGENT_LOG_LEVEL`                   | agent.yaml value     | no       | Minimum log level for the agent logger; a valid value overrides agent.yaml                  |
 | `BRIDGE_PLUGIN_HELLO_WORLD_ENABLED` | `false`              | no       | Set `true` to enable the hello world example plugin device operations                       |
-| `BROKKR_HOSTS_FILE`                 | `/etc/hosts`         | no       | Hosts file the agent rewrites with Bridge name to IP entries on topology updates            |
+| `BROKKR_HOSTS_FILE`                 | `/etc/hosts`         | no       | Hosts file the agent rewrites with zone controller name to IP entries on topology updates   |
 | `DEVICE_ID`                         | lockscreen.env value | no       | Device identifier printed on the lockscreen banner; display only                            |
 | `JOB_ID`                            | lockscreen.env value | no       | Provisioning job identifier printed on the lockscreen banner                                |
 | `LOCAL_SIMULATION_ENABLED`          | `false`              | no       | When `true`, the public IP collector reports a placeholder instead of querying the internet |

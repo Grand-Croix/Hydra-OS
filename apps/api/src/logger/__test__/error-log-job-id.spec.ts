@@ -3,7 +3,7 @@ import { join, relative } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-const BRIDGE_ROOT = join(__dirname, '..', '..', 'brokkr-bridge');
+const ZCTRL_ROOT = join(__dirname, '..', '..', 'zctrl');
 
 function listTsFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -38,7 +38,7 @@ function idShapedTraceArgs(source: string): number[] {
   return lines;
 }
 
-describe('logger.error call sites under brokkr-bridge', () => {
+describe('logger.error call sites under zctrl', () => {
   it('flags a bare value passed as the trace argument, whatever it is named', () => {
     const singleLine = 'this.logger.error(`job ${jobId} failed`, jobId);';
     const otherName = 'this.logger.error(`job failed`, correlationRef);';
@@ -71,8 +71,8 @@ describe('logger.error call sites under brokkr-bridge', () => {
   });
 
   it('never passes the job id where the trace goes', () => {
-    const offenders = listTsFiles(BRIDGE_ROOT).flatMap((file) =>
-      idShapedTraceArgs(readFileSync(file, 'utf8')).map((line) => `${relative(BRIDGE_ROOT, file)}:${line}`),
+    const offenders = listTsFiles(ZCTRL_ROOT).flatMap((file) =>
+      idShapedTraceArgs(readFileSync(file, 'utf8')).map((line) => `${relative(ZCTRL_ROOT, file)}:${line}`),
     );
     expect(offenders).toEqual([]);
   });

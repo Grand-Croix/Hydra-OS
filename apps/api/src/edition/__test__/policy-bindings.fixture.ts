@@ -5,6 +5,9 @@ import {
   type InstanceOperatorPolicy,
   type OrgTypePolicy,
   provideContract,
+  type ProvidedContract,
+  type StaffCandidate,
+  type StaffPolicy,
   type SupplyTenancyPolicy,
   type TenantType,
   type ZoneTelemetryPolicy,
@@ -29,6 +32,7 @@ export const POLICY_CONTRACTS: readonly CoreContractId[] = [
   'hydraos/org-type-policy/v1',
   'hydraos/supply-tenancy-policy/v1',
   'hydraos/zone-telemetry-policy/v1',
+  'hydraos/staff-policy/v1',
 ];
 
 const FALLBACKS: Readonly<Record<string, string>> = {
@@ -36,14 +40,18 @@ const FALLBACKS: Readonly<Record<string, string>> = {
   'hydraos/org-type-policy/v1': 'core-demand-customer',
   'hydraos/supply-tenancy-policy/v1': 'core-single-supply',
   'hydraos/zone-telemetry-policy/v1': 'core-hub-telemetry',
+  'hydraos/staff-policy/v1': 'core-no-staff',
 };
 
 export const STAND_IN_ID = 'stand-in-policies';
 
-export function policyTable(provider: string | null): ContractBindingTable {
+export function policyTable(
+  provider: string | null,
+  provides: readonly ProvidedContract[] = POLICY_CONTRACTS,
+): ContractBindingTable {
   const rows = POLICY_CONTRACTS.map(
     (contract): ContractBindingRow =>
-      provider === null
+      provider === null || !provides.includes(contract)
         ? {
             contract,
             cardinality: 'one',
@@ -94,16 +102,28 @@ export class AdminZoneTelemetryPolicy implements ZoneTelemetryPolicy {
   }
 }
 
+export class StandInStaffPolicy implements StaffPolicy {
+  staffOrganizationId(): string {
+    return 'staff-org';
+  }
+
+  isStaff(candidate: StaffCandidate): boolean {
+    return candidate.userId === 'staff-user';
+  }
+}
+
 @Module({
   providers: [
     DenyingOperatorPolicy,
     SupplyOrgTypePolicy,
     UnlimitedSupplyTenancyPolicy,
     AdminZoneTelemetryPolicy,
+    StandInStaffPolicy,
     provideContract('hydraos/operator-policy/v1', DenyingOperatorPolicy),
     provideContract('hydraos/org-type-policy/v1', SupplyOrgTypePolicy),
     provideContract('hydraos/supply-tenancy-policy/v1', UnlimitedSupplyTenancyPolicy),
     provideContract('hydraos/zone-telemetry-policy/v1', AdminZoneTelemetryPolicy),
+    provideContract('hydraos/staff-policy/v1', StandInStaffPolicy),
     pluginContractWiring(STAND_IN_ID, { provides: POLICY_CONTRACTS }, policyTable(STAND_IN_ID), CORE_DEFINITIONS).collector,
   ],
 })
@@ -111,6 +131,7 @@ export class StandInPolicyModule {}
 
 export async function composeEdition(options: {
   provider: string | null;
+  provides?: readonly ProvidedContract[];
   modules?: ModuleMetadata['imports'];
   providers?: Provider[];
 }): Promise<TestingModule> {
@@ -119,6 +140,6 @@ export async function composeEdition(options: {
     providers: options.providers ?? [],
   })
     .overrideProvider(HOST_CONTRACT_REGISTRY)
-    .useValue(new HostContractRegistry(policyTable(options.provider), CORE_DEFINITIONS))
+    .useValue(new HostContractRegistry(policyTable(options.provider, options.provides), CORE_DEFINITIONS))
     .compile();
 }

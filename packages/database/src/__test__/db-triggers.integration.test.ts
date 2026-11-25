@@ -1,8 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { changelogAuditQuery, type ChangelogAuditActor } from '../changelog-audit.js';
 import { createPrismaClient, type PrismaClient } from '../index.js';
-import { PG_CHECK_VIOLATION } from './test-utils.js';
+import { PG_CHECK_VIOLATION, rolledBack, type Tx } from './test-utils.js';
 
 const connectionString = process.env.DATABASE_URL;
+
+async function setAuditActor(tx: Tx, actor: ChangelogAuditActor): Promise<void> {
+  const query = changelogAuditQuery(actor);
+  await tx.$executeRawUnsafe(query.sql, ...query.args);
+}
 
 describe.skipIf(!connectionString)('DB-enforced Device invariants', () => {
   let prisma: PrismaClient;
@@ -55,6 +61,70 @@ describe.skipIf(!connectionString)('DB-enforced Device invariants', () => {
 
       const rows = await prisma.changelog.findMany({ where: { pk: device.id } });
       expect(rows).toHaveLength(0);
+    });
+
+    it('records the request actor and organization when the settings are set', async () => {
+      await rolledBack(prisma, async (tx) => {
+        await setAuditActor(tx, { actorId: 'user-1', actorType: 'UI', organizationId: 'guc-org' });
+        const device = await tx.device.create({ data: { name: 'audit-actor' } });
+        const entry = await tx.changelog.findFirstOrThrow({ where: { pk: device.id, tableName: 'Device' } });
+        expect(entry.actorId).toBe('user-1');
+        expect(entry.actorType).toBe('UI');
+        expect(entry.organizationId).toBe('guc-org');
+      });
+    });
+
+    it('records the database role when no actor settings are set', async () => {
+      await rolledBack(prisma, async (tx) => {
+        const device = await tx.device.create({ data: { name: 'audit-session' } });
+        const entry = await tx.changelog.findFirstOrThrow({ where: { pk: device.id, tableName: 'Device' } });
+        const sessions = await tx.$queryRaw<Array<{ session_user: string }>>`SELECT session_user`;
+        expect(entry.actorId).toBe(sessions[0]?.session_user);
+        expect(entry.actorType).toBe('DATABASE');
+        expect(entry.organizationId).toBeNull();
+      });
+    });
+
+    it('records the database role when the actor type is not a RequestSource label', async () => {
+      await rolledBack(prisma, async (tx) => {
+        await tx.$executeRaw`
+          SELECT set_config('brokkr.actor_type', 'NOT-A-SOURCE', true), set_config('brokkr.actor_id', 'user-1', true)
+        `;
+        const device = await tx.device.create({ data: { name: 'audit-invalid-actor-type' } });
+        const entry = await tx.changelog.findFirstOrThrow({ where: { pk: device.id, tableName: 'Device' } });
+        const sessions = await tx.$queryRaw<Array<{ session_user: string }>>`SELECT session_user`;
+        expect(entry.actorId).toBe(sessions[0]?.session_user);
+        expect(entry.actorType).toBe('DATABASE');
+      });
+    });
+
+    it('prefers the row organization over the transaction setting', async () => {
+      await rolledBack(prisma, async (tx) => {
+        await tx.$executeRaw`
+          CREATE TEMP TABLE changelog_actor_org (
+            id uuid PRIMARY KEY,
+            name text,
+            "organizationId" text
+          )
+        `;
+        await tx.$executeRaw`
+          CREATE TRIGGER changelog_trigger
+          AFTER INSERT OR UPDATE OR DELETE ON changelog_actor_org
+          FOR EACH ROW EXECUTE FUNCTION changelog_trigger_func()
+        `;
+        await setAuditActor(tx, { actorId: 'user-1', actorType: 'UI', organizationId: 'guc-org' });
+        const inserted = await tx.$queryRaw<Array<{ id: string }>>`
+          INSERT INTO changelog_actor_org (id, name, "organizationId")
+          VALUES (gen_random_uuid(), 'row', 'row-org')
+          RETURNING id::text AS id
+        `;
+        const id = inserted[0]?.id;
+        if (typeof id !== 'string') throw new Error('insert returned no id');
+        const entry = await tx.changelog.findFirstOrThrow({ where: { pk: id, tableName: 'changelog_actor_org' } });
+        expect(entry.actorId).toBe('user-1');
+        expect(entry.actorType).toBe('UI');
+        expect(entry.organizationId).toBe('row-org');
+      });
     });
   });
 

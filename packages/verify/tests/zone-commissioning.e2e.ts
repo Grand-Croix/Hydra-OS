@@ -1,10 +1,10 @@
-// Proves: a supplier commissions new servers into a zone — scan its management subnets through the bridge, enter BMC credentials, and watch each device reach Done or Failed.
-// Setup: stubbed until CI runs the local sim — needs nodes seeded as commissioning (51-commissioning-devices.py) and a running zone bridge.
+// Proves: a supplier commissions new servers into a zone — scan its management subnets through the zone controller, enter BMC credentials, and watch each device reach Done or Failed.
+// Setup: stubbed until CI runs the local sim — needs nodes seeded as commissioning (51-commissioning-devices.py) and a running zone controller.
 import { test } from '@e2e-dev/web';
 
 test.describe(
   'commissioning servers into a zone',
-  { skip: 'needs the local sim (seeded commissioning nodes and a zone bridge) running in CI' },
+  { skip: 'needs the local sim (seeded commissioning nodes and a zone controller) running in CI' },
   () => {
     test("Commission Servers opens the wizard with the zone's management subnets, and a member never sees it", async () => {});
 

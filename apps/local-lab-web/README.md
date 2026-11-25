@@ -2,7 +2,7 @@
 
 The Vite + React SPA for the **local-dev control center** — the cockpit that drives the local devenv stack and the simulated fleet (`apps/local-sim`): power/console the VMs, run the lifecycle tests, review results, inspect status, and trigger stack ops. It talks to the control-center API (`apps/local-lab`, the `lab` process) over a typed ts-rest client. Like the rest of `apps/local-*`, it is **local dev tooling, not shipped product** — it comes up alongside the stack under `task up` (the `lab-web` devenv process), not separately.
 
-> This is the UI. For the API it calls see `../local-lab/README.md`; for the engine see `../local-sim/README.md`. For the full bring-up see the repo-root `README.md` / `CLAUDE.md`.
+> This is the UI. For the API it calls see `../local-lab/README.md`; for the engine see `../local-sim/README.md`. For the full bring-up see the repo-root `README.md`.
 
 ## Running it
 

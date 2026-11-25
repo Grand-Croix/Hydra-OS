@@ -1,7 +1,7 @@
 import { Check } from 'lucide-react';
 
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from './card';
-import { THEME_COLORS, THEME_MODES, THEME_STYLES, useTheme } from './theme-provider';
+import { colorLabel, THEME_COLORS, THEME_MODES, THEME_STYLES, useTheme } from './theme-provider';
 import { ThemeScope } from './theme-scope';
 import { cn } from './utils';
 
@@ -123,7 +123,7 @@ export function ThemeSettingsPanel() {
                   {active && <Check className="text-accent absolute top-2 right-2 h-3.5 w-3.5" />}
                   <div className="h-10 w-10" style={{ backgroundColor: swatch, boxShadow: `0 0 16px ${swatch}60` }} />
                   <span className="font-mono text-sm font-medium" style={{ color: active ? swatch : undefined }}>
-                    {option.label}
+                    {colorLabel(option, resolvedMode)}
                   </span>
                 </button>
               );

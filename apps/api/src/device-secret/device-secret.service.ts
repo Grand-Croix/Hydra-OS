@@ -39,7 +39,7 @@ export interface DeviceSecretVersionMeta {
 
 export class SecretStorageUnavailableError extends Error {}
 
-// Seals on write and can never open (only the zone's bridge can). Append-only versions; current = MAX(version) not invalidated.
+// Seals on write and can never open (only the zone's zone controller can). Append-only versions; current = MAX(version) not invalidated.
 @Injectable()
 export class DeviceSecretService {
   constructor(
@@ -53,7 +53,7 @@ export class DeviceSecretService {
   private requireHubPrivateKey(): Buffer {
     const hubPriv = this.zoneCryptoConfig.privateKey;
     if (hubPriv === null) {
-      throw new SecretStorageUnavailableError('hub crypto dormant (BROKKR_HUB_PRIVATE_KEY not set)');
+      throw new SecretStorageUnavailableError('hub crypto dormant (HYDRAOS_HUB_PRIVATE_KEY not set)');
     }
     return hubPriv;
   }
@@ -278,9 +278,8 @@ export class DeviceSecretService {
     }
     const stale = live.filter((row) => genByZone.get(row.zoneId) !== row.keyGen);
     if (stale.length > 0) {
-      // Atomic: never leave a row invalidated without its INVALIDATED audit event (a crash between
-      // the update and the audit loop would otherwise drop the trail). Audit only rows this call flipped:
-      // a concurrent list reads the same stale snapshot and must not audit them twice.
+      // Atomic so a crash never leaves a row invalidated without its INVALIDATED audit. Audit only rows this call
+      // flipped: a concurrent list reads the same stale snapshot and must not audit them twice.
       const flipped = await this.prisma.$transaction(async (tx) => {
         const updated = await tx.deviceSecret.updateManyAndReturn({
           where: { id: { in: stale.map((row) => row.id) }, invalidatedAt: null },

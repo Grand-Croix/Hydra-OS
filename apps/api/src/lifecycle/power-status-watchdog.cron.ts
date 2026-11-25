@@ -3,6 +3,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { TRANSITIONAL_SERVER_POWER_STATUSES } from '@repo/device-domain';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
+import { withPowerChangeSource } from 'src/devices/device-status-effects/power-change-source';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 
@@ -36,13 +37,15 @@ export class PowerStatusWatchdogCron {
 
   private async clearStaleStatuses(): Promise<void> {
     const cutoff = new Date(Date.now() - STALE_AFTER_MS);
-    await this.prisma.server.updateMany({
-      where: {
-        powerStatus: { in: [...TRANSITIONAL_SERVER_POWER_STATUSES] },
-        updatedAt: { lt: cutoff },
-        device: { deletedAt: null },
-      },
-      data: { powerStatus: null },
-    });
+    await withPowerChangeSource('watchdog', () =>
+      this.prisma.server.updateMany({
+        where: {
+          powerStatus: { in: [...TRANSITIONAL_SERVER_POWER_STATUSES] },
+          updatedAt: { lt: cutoff },
+          device: { deletedAt: null },
+        },
+        data: { powerStatus: null },
+      }),
+    );
   }
 }

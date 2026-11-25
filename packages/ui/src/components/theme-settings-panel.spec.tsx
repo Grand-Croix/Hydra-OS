@@ -61,4 +61,14 @@ describe('ThemeSettingsPanel', () => {
     expect(pressed('Color')).toEqual([2]);
     expect(html.getAttribute('data-color')).toBe(THEME_COLORS[2].value);
   });
+
+  it('offers solarized last, named per mode', () => {
+    const last = THEME_COLORS.length - 1;
+    const lastLabel = () => group('Color').querySelectorAll('button')[last].textContent;
+    expect(lastLabel()).toBe('Solarized Black');
+    click('Mode', 0);
+    expect(lastLabel()).toBe('Solarized');
+    click('Color', last);
+    expect(html.getAttribute('data-color')).toBe('solarized');
+  });
 });

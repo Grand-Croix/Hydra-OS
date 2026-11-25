@@ -74,3 +74,11 @@ export function isRoutableUnicastIpv4(ip: string): boolean {
   if (value >>> 28 === 0xe) return false;
   return value !== 0xffffffff;
 }
+
+export function netmaskToPrefix(netmask: string): number | null {
+  const value = ipv4ToInt(netmask);
+  if (value === null) return null;
+  const inverted = ~value >>> 0;
+  if (((inverted + 1) & inverted) !== 0) return null;
+  return Math.clz32(inverted);
+}

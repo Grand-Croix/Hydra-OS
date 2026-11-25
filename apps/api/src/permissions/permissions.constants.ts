@@ -1,12 +1,17 @@
-import { mergePluginPermissions } from '@hydrahost/plugin-sdk';
+import { collectPluginRoleGrants, mergePluginPermissions, type PluginPermissionSource } from '@hydrahost/plugin-sdk';
 import pluginsConfig from '@hydrahost/plugins-config';
-import { MAIN_APP_PERMISSIONS as CORE_APP_PERMISSIONS, type PermissionDefinition } from '@repo/auth/rbac';
+import {
+  MAIN_APP_PERMISSIONS as CORE_APP_PERMISSIONS,
+  type PermissionDefinition,
+  tenantScopeCatalog,
+} from '@repo/auth/rbac';
 
 export interface SystemRoleDefinition {
   slug: string;
   name: string;
   description: string;
   permissions: string[];
+  pluginGrantable: boolean;
 }
 
 function permissionKey(resource: string, action: string): string {
@@ -15,66 +20,155 @@ function permissionKey(resource: string, action: string): string {
 
 export const MAIN_APP_PERMISSIONS: PermissionDefinition[] = mergePluginPermissions(CORE_APP_PERMISSIONS, pluginsConfig);
 
-const allKeys = MAIN_APP_PERMISSIONS.map((p) => permissionKey(p.resource, p.action));
-const allKeySet = new Set(allKeys);
+export function buildSystemRoles(plugins: readonly PluginPermissionSource[]): SystemRoleDefinition[] {
+  const allKeys = tenantScopeCatalog(mergePluginPermissions(CORE_APP_PERMISSIONS, plugins)).map((p) =>
+    permissionKey(p.resource, p.action),
+  );
+  const allKeySet = new Set(allKeys);
+  const grants = collectPluginRoleGrants(plugins);
 
-function known(...keys: string[]): string[] {
-  for (const key of keys) {
-    if (!allKeySet.has(key)) {
-      throw new Error(`Unknown permission key "${key}" — not defined in MAIN_APP_PERMISSIONS`);
+  function known(...keys: string[]): string[] {
+    for (const key of keys) {
+      if (!allKeySet.has(key)) {
+        throw new Error(
+          `System role permission "${key}" is not in the tenant-scope catalog (undefined or operator-scope)`,
+        );
+      }
+    }
+    return keys;
+  }
+
+  const allWithAction = (action: string): string[] => allKeys.filter((k) => k.endsWith(`:${action}`));
+  const unique = (keys: string[]): string[] => [...new Set(keys)];
+  const pluginGrants = (slug: string): string[] => [...(grants.get(slug) ?? [])];
+
+  const ownerOnly = known('organization:delete', 'organization:manage-owners', 'organization:manage-identity-provider');
+
+  const memberKeys = known(
+    // Pre-RBAC parity: removing a key here is a Member-facing regression — do not trim without an explicit product decision.
+    'api-key:create',
+    'deployment:create',
+    'deployment:update',
+    'deployment:delete',
+    'deployment-project:create',
+    'deployment-project:update',
+    'deployment-project:delete',
+    'lifecycle-request:create',
+    'ssh-key:create',
+    'ssh-key:delete',
+    'inventory:create',
+    'device:power-control',
+    'ipam:create',
+    'dcim:create',
+    'network:create',
+    'tag:create',
+    'zone:create',
+    'reservation-invite:create',
+    'reservation-invite:update',
+    'reservation-invite:delete',
+  );
+
+  const readerKeys = known(
+    'organization:read',
+    'member:read',
+    'device:read',
+    'deployment:read',
+    'deployment-project:read',
+    'lifecycle-request:read',
+    'zone:read',
+    'inventory:read',
+    'ssh-key:read',
+    'dcim:read',
+    'ipam:read',
+    'network:read',
+    'cloud-init-template:read',
+    'device-model:read',
+    'manufacturer:read',
+    'tag:read',
+    'reservation-invite:read',
+    'job:read',
+  );
+
+  const operatorKeys = known(
+    'device:update',
+    'device:health-check',
+    'device-secret:access',
+    'device-token:access',
+    'job-log:access',
+    'event-log:access',
+    'zone:register',
+    'zone:update',
+    'dcim:update',
+    'ipam:update',
+    'network:update',
+    'tag:update',
+  );
+
+  const billingKeys = known('organization:read', 'member:read', 'deployment:read', 'deployment-project:read');
+
+  const roles: SystemRoleDefinition[] = [
+    {
+      slug: 'owner',
+      name: 'Owner',
+      description: 'Full control over the organization',
+      permissions: allKeys,
+      pluginGrantable: false,
+    },
+    {
+      slug: 'admin',
+      name: 'Admin',
+      description: 'Full administrative control except deleting the organization',
+      permissions: allKeys.filter((k) => !ownerOnly.includes(k)),
+      pluginGrantable: false,
+    },
+    {
+      slug: 'operator',
+      name: 'Operator',
+      description: 'Run the platform: reveal credentials, manage zones and networking, dispatch jobs, and provision',
+      permissions: unique([
+        ...allWithAction('read'),
+        ...memberKeys,
+        ...operatorKeys,
+        ...pluginGrants('member'),
+        ...pluginGrants('operator'),
+      ]),
+      pluginGrantable: true,
+    },
+    {
+      slug: 'member',
+      name: 'Member',
+      description: 'Operational access: provision, deploy, and manage infrastructure records',
+      permissions: unique([...allWithAction('read'), ...memberKeys, ...pluginGrants('member')]),
+      pluginGrantable: true,
+    },
+    {
+      slug: 'reader',
+      name: 'Reader',
+      description: 'Read-only access to infrastructure, deployments, and records',
+      permissions: unique([...readerKeys, ...pluginGrants('reader')]),
+      pluginGrantable: true,
+    },
+    ...(pluginGrants('billing').length === 0
+      ? []
+      : [
+          {
+            slug: 'billing',
+            name: 'Billing',
+            description: 'Manage the billing account and view deployments and members',
+            permissions: unique([...billingKeys, ...pluginGrants('billing')]),
+            pluginGrantable: true,
+          },
+        ]),
+  ];
+
+  const grantable = new Set(roles.filter((role) => role.pluginGrantable).map((role) => role.slug));
+  for (const [slug, keys] of grants) {
+    if (keys.length > 0 && !grantable.has(slug)) {
+      throw new Error(`A plugin grants permissions to role "${slug}", which is not a grantable system role`);
     }
   }
-  return keys;
+
+  return roles;
 }
 
-function allWithAction(action: string): string[] {
-  return allKeys.filter((k) => k.endsWith(`:${action}`));
-}
-
-const OWNER_ONLY = new Set(known('organization:delete', 'organization:manage-owners'));
-
-export const MAIN_APP_SYSTEM_ROLES: SystemRoleDefinition[] = [
-  {
-    slug: 'owner',
-    name: 'Owner',
-    description: 'Full control over the organization',
-    permissions: allKeys,
-  },
-  {
-    slug: 'admin',
-    name: 'Admin',
-    description: 'Full administrative control except deleting the organization',
-    permissions: allKeys.filter((k) => !OWNER_ONLY.has(k)),
-  },
-  {
-    slug: 'member',
-    name: 'Member',
-    description: 'Operational access: provision, deploy, and manage infrastructure records',
-    permissions: [
-      ...allWithAction('read'),
-      // Pre-RBAC parity: removing a key here is a Member-facing regression — do not trim without an explicit product decision.
-      ...known(
-        'api-key:create',
-        'deployment:create',
-        'deployment:update',
-        'deployment:delete',
-        'deployment-project:create',
-        'deployment-project:update',
-        'deployment-project:delete',
-        'lifecycle-request:create',
-        'ssh-key:create',
-        'ssh-key:delete',
-        'inventory:create',
-        'device:power-control',
-        'ipam:create',
-        'dcim:create',
-        'network:create',
-        'tag:create',
-        'zone:create',
-        'reservation-invite:create',
-        'reservation-invite:update',
-        'reservation-invite:delete',
-      ),
-    ],
-  },
-];
+export const MAIN_APP_SYSTEM_ROLES: SystemRoleDefinition[] = buildSystemRoles(pluginsConfig);

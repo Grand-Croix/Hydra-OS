@@ -1,6 +1,6 @@
 ---
 title: 'Upgrades and backups'
-description: How to upgrade the hub and Bridges, how CI verifies the migration path, and what to back up and restore.
+description: How to upgrade the hub and the zone controllers, how CI verifies the migration path, and what to back up and restore.
 section: self-host
 order: 5
 slug: self-host/upgrades-and-backups
@@ -18,13 +18,13 @@ A migration that fails stops the app from booting, and the container restarts un
 
 ```bash
 cd <your-hub-unit-directory>
-# edit .env: BROKKR_APP_IMAGE=hydrahost/hydra-os-hub:<new-tag>
+# edit .env: HYDRAOS_HUB_IMAGE=hydrahost/hydra-os-hub:<new-tag>
 docker compose pull
 docker compose up -d
 docker compose logs brokkr-hub | head   # migration output precedes app boot
 ```
 
-Upgrade a Bridge the same way in each zone: set `BROKKR_BRIDGE_IMAGE` in the Bridge's `.env`, then run `docker compose pull && docker compose up -d`. Bridges have no migration step. They receive their configuration from Brokkr over Redis.
+Upgrade a zone controller the same way in each zone: set `HYDRAOS_ZCTRL_IMAGE` in its `.env`, then run `docker compose pull && docker compose up -d`. Zone controllers have no migration step. They receive their configuration from Brokkr over Redis.
 
 ## How the migration path is verified
 
@@ -39,16 +39,16 @@ Your instance's hub container runs the identical `migrate deploy` that CI verifi
 
 ## What to back up
 
-| What           | Where                              | Why it is irreplaceable                                                                             |
-| -------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Postgres data  | `pgdata` volume on the hub machine | The system of record: devices, zones, deployments, IPAM, organizations, zone enrollments            |
-| Hub secrets    | the hub unit's `.env`              | `DEVICE_TOKEN_PEPPER`, `BETTER_AUTH_SECRET`, and `BROKKR_HUB_PRIVATE_KEY` are unrecoverable if lost |
-| Bridge secrets | each zone's `.env` + `keys/`       | `BRIDGE_AT_REST_KEY` (one per zone, never rotated) and the SSH keypair baked into discovery images  |
+| What                    | Where                              | Why it is irreplaceable                                                                              |
+| ----------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Postgres data           | `pgdata` volume on the hub machine | The system of record: devices, zones, deployments, IPAM, organizations, zone enrollments             |
+| Hub secrets             | the hub unit's `.env`              | `DEVICE_TOKEN_PEPPER`, `BETTER_AUTH_SECRET`, and `HYDRAOS_HUB_PRIVATE_KEY` are unrecoverable if lost |
+| Zone controller secrets | each zone's `.env` + `keys/`       | `BRIDGE_AT_REST_KEY` (one per zone, never rotated) and the SSH keypair baked into discovery images   |
 
 <Warning>
   Back up the database and the hub `.env` together. They are one unit. A restored database needs its original secrets:
   rotating `DEVICE_TOKEN_PEPPER` invalidates every device token, rotating `BETTER_AUTH_SECRET` invalidates every
-  session, and rotating `BROKKR_HUB_PRIVATE_KEY` invalidates every zone enrollment. See [Secrets and device
+  session, and rotating `HYDRAOS_HUB_PRIVATE_KEY` invalidates every zone enrollment. See [Secrets and device
   tokens](/security/secrets-and-device-tokens).
 </Warning>
 
@@ -64,7 +64,7 @@ TLS certificates in `certs/` can be reissued, so they are not part of the backup
 
 ## What Redis rebuilds
 
-Redis is the message bus between the hub and the spokes and a configuration cache. It is not a system of record. Brokkr writes per-prefix and per-device configuration atoms into Redis and continuously re-derives them from Postgres. Reconciler crons converge the VRRP and DHCP atoms every cycle, and a Bridge that finds a device atom missing requests a re-render from Brokkr. If you wipe Redis, the reconcile loops repopulate it.
+Redis is the message bus between the hub and the spokes and a configuration cache. It is not a system of record. Brokkr writes per-prefix and per-device configuration atoms into Redis and continuously re-derives them from Postgres. Reconciler crons converge the VRRP and DHCP atoms every cycle, and a zone controller that finds a device atom missing requests a re-render from Brokkr. If you wipe Redis, the reconcile loops repopulate it.
 
 Losing Redis does cost in-flight work: queued saga jobs (provisions, power operations) disappear and must be re-issued. The stack persists Redis with an append-only file on the `redis-data` volume, so ordinary restarts drop nothing. Redis still does not belong in your recovery point.
 
@@ -73,10 +73,11 @@ Losing Redis does cost in-flight work: queued saga jobs (provisions, power opera
 Restore the `pgdata` volume (or load your SQL dump) and the matching `.env` onto the new machine, then run `docker compose up -d`. The hub app brings the schema to the version the image expects at start.
 
 <Warning>
-  The sealed-secret subsystem sets two restore rules. First, restore the original `BROKKR_HUB_PRIVATE_KEY`: the hub's
-  X25519 key backs every zone enrollment, and if the hub boots with a new key, no existing Bridge can complete encrypted
-  exchanges with it until every zone re-enrolls. Second, never regenerate `BRIDGE_AT_REST_KEY`: it encrypts the device
-  secrets that a zone's Bridges cache, every Bridge in the zone shares it, and rotating it orphans the stored secrets.
+  The sealed-secret subsystem sets two restore rules. First, restore the original `HYDRAOS_HUB_PRIVATE_KEY`: the hub's
+  X25519 key backs every zone enrollment, and if the hub boots with a new key, no existing zone controller can complete
+  encrypted exchanges with it until every zone re-enrolls. Second, never regenerate `BRIDGE_AT_REST_KEY`: it encrypts
+  the device secrets that a zone's zone controllers cache, every zone controller in the zone shares it, and rotating it
+  orphans the stored secrets.
 </Warning>
 
-Zone registration tokens are outside the backup set by design. They are single-use, stored only as hashes, and expire after 24 hours if unused. When you rebuild a Bridge, mint a fresh token in the hub UI and enroll again. See [Create and enroll a zone](/zones/create-and-enroll). Re-enrollment replaces the zone's enrollment record and increments its key generation. Brokkr stamps every sealed device secret with the generation that sealed it, so secrets sealed under a previous key are detected as stale instead of silently trusted.
+Zone registration tokens are outside the backup set by design. They are single-use, stored only as hashes, and expire after 24 hours if unused. When you rebuild a zone controller, mint a fresh token in the hub UI and enroll again. See [Create and enroll a zone](/zones/create-and-enroll). Re-enrollment replaces the zone's enrollment record and increments its key generation. Brokkr stamps every sealed device secret with the generation that sealed it, so secrets sealed under a previous key are detected as stale instead of silently trusted.

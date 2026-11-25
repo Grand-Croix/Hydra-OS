@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
-  "description": "Shared agent runtime: bridge sessions, operation registry and dispatch, result/log/trace shipping, exec helpers. Agents compose it with their own operation catalog.",
+  "description": "Shared agent runtime: zone-controller sessions, operation registry and dispatch, result/log/trace shipping, exec helpers. Agents compose it with their own operation catalog.",
   "exports": {
     ".": {
       "types": "./src/index.ts",
@@ -30,8 +30,8 @@
     "@opentelemetry/resources": "2.9.0",
     "@opentelemetry/sdk-trace-base": "2.9.0",
     "@repo/agent-channel-client": "workspace:*",
-    "@repo/bridge-agent-protocol": "workspace:*",
     "@repo/utils": "workspace:*",
+    "@repo/zctrl-agent-protocol": "workspace:*",
     "zod": "^3.23.8"
   },
   "devDependencies": {

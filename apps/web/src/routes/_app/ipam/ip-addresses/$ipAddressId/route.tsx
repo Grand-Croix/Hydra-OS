@@ -7,9 +7,9 @@ import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { isRecord } from '@repo/utils';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
 import { Pencil, Trash2 } from 'lucide-react';
+import { EntityFact } from '~/components/entity-chip';
 import { useIpAddress } from '~/components/ip-addresses/use-ip-address';
 import { PermittedAction } from '~/components/permitted-action';
-import { SummaryChip } from '~/components/summary-chips';
 import { TagsEditor } from '~/components/tags-editor';
 import { IpamStatusBadge } from '~/components/vlans/vlan-cells';
 import { tsr } from '~/lib/api';
@@ -42,12 +42,13 @@ function IpAddressLayout() {
       {!isPending && !ipAddress && <p className="text-text-muted py-8 text-center">IP address not found.</p>}
       {ipAddress && (
         <PageHeader
+          variant="detail"
           title={<TypewriterText text={ipAddress.address} />}
-          meta={
+          meta={<IpamStatusBadge status={ipAddress.status} />}
+          facts={
             <>
-              <IpamStatusBadge status={ipAddress.status} />
-              <SummaryChip kind="vrf" summary={ipAddress.vrf} empty={null} />
-              <SummaryChip kind="zone" summary={ipAddress.interface?.device.zone ?? null} empty={null} />
+              <EntityFact label="VRF" kind="vrf" target={ipAddress.vrf} />
+              <EntityFact label="Zone" kind="zone" target={ipAddress.interface?.device.zone ?? null} />
             </>
           }
           tags={<TagsEditor key={ipAddressId} objectType="IP_ADDRESS" objectId={ipAddressId} />}

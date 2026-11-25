@@ -1,11 +1,16 @@
 import { ForbiddenException } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
+import type { RoleSnapshot } from '@repo/auth/rbac';
 import type { Prisma } from '@repo/database';
 import { AuthType, type IdentityContext } from 'src/auth/identity-context';
 import { DesignationOperatorPolicy } from 'src/common/authz/operator-policy';
 import { ContextService, type PermissionIntent } from 'src/common/context/context.service';
+import { AUDIT_ACTION_KEY, type AuditActionOptions } from 'src/event-log/audit-action.decorator';
 import type { EventLogWrite } from 'src/event-log/event-log.types';
 import { describe, expect, it, vi } from 'vitest';
+import { OrganizationRolesController } from '../organization-roles.controller';
 import { OrganizationRolesService } from '../organization-roles.service';
+import { roleUpdateActionKey } from '../role-update-event';
 
 const ORG = 'org-1';
 const CREATED_ROLE_ID = '3f0f1d6e-0000-4000-8000-00000000r0le'.replace('r0le', '0001');
@@ -20,6 +25,9 @@ const TX = {
 } as unknown as Prisma.TransactionClient;
 
 type Emit = (tx: Prisma.TransactionClient) => Promise<void>;
+type RoleUpdateEmit = (tx: Prisma.TransactionClient, before: RoleSnapshot) => Promise<void>;
+
+const BEFORE: RoleSnapshot = { name: 'Previous Role', description: 'Previous description' };
 
 function ownerIdentity(): IdentityContext {
   return {
@@ -52,7 +60,10 @@ function build() {
     isOwnerCapable: vi.fn().mockReturnValue(true),
     createCustomRole: vi.fn((_o, _d, _p, emit?: Emit) => runEmit(emit)),
     cloneSystemRole: vi.fn((_o, _s, _n, _sl, _p, emit?: Emit) => runEmit(emit)),
-    updateRolePermissions: vi.fn((_r, _p, _o, _ap, emit?: Emit) => runEmit(emit)),
+    updateRolePermissionsAndMetadata: vi.fn(async (_r, _o, _d, _ap, emit?: RoleUpdateEmit) => {
+      await emit?.(TX, BEFORE);
+      return { id: 'result' };
+    }),
     archiveCustomRole: vi.fn((_r, _o, _p, emit?: Emit) => runEmit(emit)),
     assignRoleToMember: vi.fn((_o, _m, _r, _a, emit?: Emit) => runEmit(emit)),
     grantOwnerAccess: vi.fn((_o, _m, _r, _p, emit?: Emit) => runEmit(emit)),
@@ -104,11 +115,88 @@ describe('OrganizationRolesService event capture', () => {
   it('labels a role permission change as role.permissions-changed, not member.role-changed', async () => {
     const { service, writes, run } = build();
 
-    await run(() => service.updatePermissions('r-1', ['device:read']));
+    await run(() => service.update('r-1', { permissions: ['device:read'] }));
 
     expect(writes).toHaveLength(1);
     expect(writes[0].actionKey).toBe('role.permissions-changed');
     expect(writes[0].resource).toBe('role');
+  });
+
+  it('labels a rename as role.updated with the old and new name and no granted keys', async () => {
+    const { service, writes, run } = build();
+
+    await run(() => service.update('r-1', { name: 'Existing Role' }));
+
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({
+      resource: 'role',
+      action: 'updated',
+      actionKey: 'role.updated',
+      targetId: 'r-1',
+      targetLabel: 'Existing Role',
+      metadata: { renamedFrom: 'Previous Role', renamedTo: 'Existing Role' },
+    });
+    expect(writes[0].metadata).not.toHaveProperty('grantedKeys');
+  });
+
+  it.each([
+    ['a new description', 'New description'],
+    ['a cleared description', null],
+  ])('labels %s as role.updated with descriptionChanged', async (_case, description) => {
+    const { service, writes, run } = build();
+
+    await run(() => service.update('r-1', { description }));
+
+    expect(writes[0].actionKey).toBe('role.updated');
+    expect(writes[0].metadata).toEqual({ descriptionChanged: true });
+  });
+
+  it('records no rename or description change when the values match the role as it stood', async () => {
+    const { service, writes, run } = build();
+
+    await run(() => service.update('r-1', { name: BEFORE.name, description: BEFORE.description }));
+
+    expect(writes[0].actionKey).toBe('role.updated');
+    expect(writes[0].metadata).toEqual({});
+  });
+
+  it('labels a combined rename and permission change as role.permissions-changed carrying both', async () => {
+    const { service, writes, run } = build();
+
+    await run(() => service.update('r-1', { name: 'Existing Role', permissions: ['device:write', 'device:read'] }));
+
+    expect(writes[0]).toMatchObject({
+      action: 'permissions-changed',
+      actionKey: 'role.permissions-changed',
+      metadata: {
+        grantedKeys: ['device:read', 'device:write'],
+        renamedFrom: 'Previous Role',
+        renamedTo: 'Existing Role',
+      },
+    });
+  });
+
+  it('labels the update route tier-2 row from the request body', () => {
+    const options = new Reflector().get<AuditActionOptions>(
+      AUDIT_ACTION_KEY,
+      OrganizationRolesController.prototype.updateRolePermissions,
+    );
+
+    expect(options).toMatchObject({ resource: 'role', action: 'update' });
+    expect(options.actionKey).toBe(roleUpdateActionKey);
+  });
+
+  it.each([
+    [{ body: { permissions: ['device:read'] } }, 'role.permissions-changed'],
+    [{ body: { permissions: [] } }, 'role.permissions-changed'],
+    [{ body: { name: 'Renamed', permissions: ['device:read'] } }, 'role.permissions-changed'],
+    [{ body: { name: 'Renamed' } }, 'role.updated'],
+    [{ body: { description: null } }, 'role.updated'],
+    [{ body: {} }, 'role.updated'],
+    [{}, 'role.updated'],
+    [{ body: 'not an object' }, 'role.updated'],
+  ])('derives the attempted action key from %j', (request, expected) => {
+    expect(roleUpdateActionKey(request)).toBe(expected);
   });
 
   it('labels a member role assignment as member.role-changed', async () => {
@@ -199,7 +287,7 @@ describe('OrganizationRolesService event capture', () => {
   it('marks every governance event as atomic evidence', async () => {
     const { service, writes, run } = build();
 
-    await run(() => service.updatePermissions('r-1', ['device:read']));
+    await run(() => service.update('r-1', { permissions: ['device:read'] }));
     await run(() => service.grantOwnerAccess('m-1', 'r-owner'));
 
     for (const write of writes) {
@@ -226,7 +314,7 @@ describe('OrganizationRolesService event capture', () => {
   it('labels permission changes and archival with the role name', async () => {
     const { service, writes, run } = build();
 
-    await run(() => service.updatePermissions('r-1', ['device:read']));
+    await run(() => service.update('r-1', { permissions: ['device:read'] }));
     await run(() => service.archiveCustom('r-1'));
 
     expect(writes.map((write) => write.targetLabel)).toEqual(['Existing Role', 'Existing Role']);
@@ -244,17 +332,17 @@ describe('OrganizationRolesService event capture', () => {
     const { service, contextService, run } = build();
     const finalize = vi.spyOn(contextService, 'finalizeIntents');
 
-    await run(() => service.updatePermissions('r-1', ['device:read']));
+    await run(() => service.update('r-1', { permissions: ['device:read'] }));
 
     expect(finalize).toHaveBeenCalledOnce();
   });
 
   it('leaves the intent unfinalized when the mutation fails', async () => {
     const { service, contextService, rbacService, run } = build();
-    rbacService.updateRolePermissions.mockRejectedValueOnce(new Error('db down'));
+    rbacService.updateRolePermissionsAndMetadata.mockRejectedValueOnce(new Error('db down'));
     const finalize = vi.spyOn(contextService, 'finalizeIntents');
 
-    await run(() => service.updatePermissions('r-1', ['device:read']).catch(() => undefined));
+    await run(() => service.update('r-1', { permissions: ['device:read'] }).catch(() => undefined));
 
     expect(finalize).not.toHaveBeenCalled();
   });

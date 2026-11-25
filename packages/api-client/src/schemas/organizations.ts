@@ -52,11 +52,20 @@ function isJsonObject(value: string): boolean {
   }
 }
 
+export const OrganizationCountrySchema = z
+  .string()
+  .trim()
+  .max(100)
+  .describe('Country where the organization is based, at most 100 characters once surrounding whitespace is trimmed');
+
 export const OrganizationMetadataSchema = z
   .string()
+  .trim()
   .max(4096, 'Metadata must be at most 4096 characters')
   .refine(isJsonObject, 'Metadata must be a JSON-encoded object')
-  .describe('JSON-encoded object of organization metadata, at most 4096 characters');
+  .describe(
+    'JSON-encoded object of organization metadata, at most 4096 characters once surrounding whitespace is trimmed',
+  );
 
 export const CreateOrganizationRequestSchema = z.object({
   name: OrganizationNameSchema.describe('Name for the new organization (1–100 characters, trimmed)'),
@@ -75,9 +84,16 @@ export type AllowedOrganizationTypesResponse = z.infer<typeof AllowedOrganizatio
 
 export const UpdateOrganizationRequestSchema = z.object({
   name: OrganizationNameSchema.optional().describe('Updated organization name (1–100 characters, trimmed)'),
-  logo: z.string().nullable().optional().describe('Updated URL to the organization logo image'),
+  logo: z
+    .string()
+    .trim()
+    .nullable()
+    .optional()
+    .describe('Updated URL to the organization logo image, with surrounding whitespace removed'),
   email: EmailSchema.nullable().optional().describe('Updated contact email for the organization'),
-  country: z.string().max(100).nullable().optional().describe('Updated country for the organization'),
+  country: OrganizationCountrySchema.nullable()
+    .optional()
+    .describe('Updated country for the organization, at most 100 characters once surrounding whitespace is trimmed'),
   metadata: OrganizationMetadataSchema.nullable()
     .optional()
     .describe('Updated JSON-encoded metadata object, null to clear'),

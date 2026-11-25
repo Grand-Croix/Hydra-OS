@@ -20,7 +20,7 @@ export enum FormNames {
   CHANGE_PRICE_GROUP_FORM = 'changePriceGroup',
   CREATE_SUBSCRIPTION_FORM = 'createSubscription',
   CHANGE_SUBSCRIPTION_FORM = 'changeSubscription',
-  DEPLOY_BRIDGES_FORM = 'deployBridges',
+  DEPLOY_ZCTRLS_FORM = 'deployBridges',
   DIAGNOSTICS_JOB_LOGS_FORM = 'diagnosticsJobLogs',
   DIAGNOSTICS_RETRY_JOB_FORM = 'diagnosticsRetryJob',
   DIRECT_PROVISION_CONFIGURE_DEVICE_FORM = 'directProvisionConfigureDevice',

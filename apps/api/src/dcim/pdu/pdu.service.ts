@@ -5,6 +5,7 @@ import { Prisma } from '@repo/database';
 import { loadDeviceCoreExtras, loadPduPowerUtilization } from '@repo/device-domain';
 import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { TagAssignmentRepository } from '@repo/tags';
+import { DeviceCoreUpdateEffects } from 'src/device-telemetry/device-core-update-effects.service';
 import { PduPresenter } from './pdu.presenter';
 import { PduRecord } from './pdu.record';
 
@@ -13,6 +14,7 @@ export class PduService {
   constructor(
     private readonly tagAssignments: TagAssignmentRepository,
     private readonly deviceTelemetrySync: DeviceTelemetrySync,
+    private readonly deviceCoreEffects: DeviceCoreUpdateEffects,
   ) {}
 
   async list(query: PdusQuery): Promise<PduListResponse> {
@@ -26,7 +28,9 @@ export class PduService {
   }
 
   async update(deviceId: string, body: UpdatePduRequest): Promise<Pdu> {
-    return this.present(PduRecord.updateByDeviceId(deviceId, body), deviceId);
+    const { record, change } = await PduRecord.updateByDeviceId(deviceId, body);
+    this.deviceCoreEffects.applied(change);
+    return this.present(record, deviceId);
   }
 
   async decommission(deviceId: string): Promise<void> {
@@ -47,7 +51,7 @@ export class PduService {
     return loadDeviceCoreExtras(ActiveRecordRegistry.client, this.tagAssignments, deviceIds);
   }
 
-  private async present(pending: Promise<PduRecord>, deviceId: string): Promise<Pdu> {
+  private async present(pending: PduRecord | Promise<PduRecord>, deviceId: string): Promise<Pdu> {
     const [record, extras] = await Promise.all([pending, this.extras([deviceId])]);
     return PduPresenter.toResponse(record.data, extras(deviceId));
   }

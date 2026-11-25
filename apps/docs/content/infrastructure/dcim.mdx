@@ -98,7 +98,7 @@ Tags classify what infrastructure does. A tag has a name, slug, color, and descr
 
 ## GPU validation and listing health
 
-Operators run GPU validation on servers in inventory, and failures surface as unhealthy on inventory and listings. Brokkr (the hub) dispatches a `gpu_validation` job to the zone's Bridge. The Bridge prepares a scratch disk, runs the pinned gpuval suite on the device, and reports one report back.
+Operators run GPU validation on servers in inventory, and failures surface as unhealthy on inventory and listings. Brokkr (the hub) dispatches a `gpu_validation` job to the zone's zone controller. The zone controller prepares a scratch disk, runs the pinned gpuval suite on the device, and reports one report back.
 
 - A server must be in inventory, and its disks must have been wiped since its last deployment.
 - Devices without NVIDIA GPUs, or that run in Confidential Compute mode, are skipped.

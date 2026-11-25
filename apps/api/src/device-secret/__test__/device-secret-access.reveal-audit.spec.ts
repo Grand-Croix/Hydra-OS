@@ -69,7 +69,7 @@ function makeHarness(opts: { privateKey?: Buffer | null } = {}) {
   };
   const redisStore = new Map<string, string>();
   const redis = revealRedisFake(redisStore);
-  const bridgeQueue = { enqueueSagaJob: vi.fn().mockResolvedValue(undefined) };
+  const zctrlQueue = { enqueueSagaJob: vi.fn().mockResolvedValue(undefined) };
   const hubPriv = Buffer.from('0123456789abcdef0123456789abcdef', 'utf8');
   const zoneCryptoConfig = { privateKey: 'privateKey' in opts ? opts.privateKey : hubPriv };
   const auditRecord = vi.fn().mockResolvedValue(undefined);
@@ -82,7 +82,7 @@ function makeHarness(opts: { privateKey?: Buffer | null } = {}) {
     contextService as never,
     prisma as never,
     redis as never,
-    bridgeQueue as never,
+    zctrlQueue as never,
     zoneCryptoConfig as never,
     audit as never,
     atomPublisher as never,
@@ -94,7 +94,7 @@ function makeHarness(opts: { privateKey?: Buffer | null } = {}) {
   return {
     service,
     auditRecord,
-    bridgeQueue,
+    zctrlQueue,
     redisStore,
     redis,
     hubPriv,
@@ -111,7 +111,7 @@ describe('DeviceSecretAccessService reveal auditing', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('emits REVEAL_REQUESTED with a USER actor and the minted requestId before enqueuing', async () => {
-    const { service, auditRecord, bridgeQueue } = makeHarness();
+    const { service, auditRecord, zctrlQueue } = makeHarness();
     const { requestId } = await service.requestReveal('dev-1', DeviceSecretPurpose.BMC, 7);
 
     expect(auditRecord).toHaveBeenCalledOnce();
@@ -126,7 +126,7 @@ describe('DeviceSecretAccessService reveal auditing', () => {
       actor: { type: DeviceSecretActorType.USER, id: 'user-1' },
     });
     expect(auditRecord.mock.invocationCallOrder[0]).toBeLessThan(
-      bridgeQueue.enqueueSagaJob.mock.invocationCallOrder[0],
+      zctrlQueue.enqueueSagaJob.mock.invocationCallOrder[0],
     );
   });
 
@@ -210,26 +210,26 @@ describe('DeviceSecretAccessService reveal auditing', () => {
   });
 
   it('rejects a reveal request when hub crypto is dormant, before auditing or enqueuing', async () => {
-    const { service, auditRecord, bridgeQueue } = makeHarness({ privateKey: null });
+    const { service, auditRecord, zctrlQueue } = makeHarness({ privateKey: null });
     await expect(service.requestReveal('dev-1', DeviceSecretPurpose.BMC, 7)).rejects.toThrow('Hub crypto is dormant');
     expect(auditRecord).not.toHaveBeenCalled();
-    expect(bridgeQueue.enqueueSagaJob).not.toHaveBeenCalled();
+    expect(zctrlQueue.enqueueSagaJob).not.toHaveBeenCalled();
   });
 
   it('rejects with NotFound when the requested secret version is missing, without auditing or enqueuing', async () => {
-    const { service, auditRecord, bridgeQueue, deviceSecretService } = makeHarness();
+    const { service, auditRecord, zctrlQueue, deviceSecretService } = makeHarness();
     deviceSecretService.getRevealableVersion.mockResolvedValueOnce('missing');
     await expect(service.requestReveal('dev-1', DeviceSecretPurpose.BMC, 7)).rejects.toThrow(NotFoundException);
     expect(auditRecord).not.toHaveBeenCalled();
-    expect(bridgeQueue.enqueueSagaJob).not.toHaveBeenCalled();
+    expect(zctrlQueue.enqueueSagaJob).not.toHaveBeenCalled();
   });
 
   it('rejects with Conflict when the requested secret is invalidated, without auditing or enqueuing', async () => {
-    const { service, auditRecord, bridgeQueue, deviceSecretService } = makeHarness();
+    const { service, auditRecord, zctrlQueue, deviceSecretService } = makeHarness();
     deviceSecretService.getRevealableVersion.mockResolvedValueOnce('invalidated');
     await expect(service.requestReveal('dev-1', DeviceSecretPurpose.BMC, 7)).rejects.toThrow(ConflictException);
     expect(auditRecord).not.toHaveBeenCalled();
-    expect(bridgeQueue.enqueueSagaJob).not.toHaveBeenCalled();
+    expect(zctrlQueue.enqueueSagaJob).not.toHaveBeenCalled();
   });
 });
 

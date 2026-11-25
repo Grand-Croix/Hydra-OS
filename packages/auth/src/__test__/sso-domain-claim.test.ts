@@ -102,6 +102,16 @@ describe('a provider that has proven its domain', () => {
     expect(ssoAccounts(result.tables)).toHaveLength(1);
   });
 
+  it('does not link a subdomain email when the provider is exact', async () => {
+    const email = 'victim@eu.acme.test';
+    const result = await attemptSsoSignIn(assertedClaims(email), {
+      seed: { ...victimSeed({ email }), ssoProvider: [providerRow({ exactDomain: true })] },
+    });
+
+    expect(ssoAccounts(result.tables)).toHaveLength(0);
+    expect(refused(result)).toBe(true);
+  });
+
   it('does not link an invited existing user whose email is outside the verified domain', async () => {
     const email = 'victim@elsewhere.test';
     const result = await attemptSsoSignIn(assertedClaims(email), {

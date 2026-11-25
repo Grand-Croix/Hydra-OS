@@ -9,16 +9,18 @@ export type ApiKeyPermissionScope =
 
 // Mutating api-key actions are a standing escalation path if a scoped key leaks, so they are never
 // delegable; `api-key:read` carries no such risk and stays delegable.
-const NON_DELEGABLE_API_KEY_ACTIONS = new Set([
+export const NON_DELEGABLE_API_KEY_ACTIONS: ReadonlySet<string> = new Set([
   'api-key:create',
   'api-key:update',
   'api-key:delete',
-  'admin.deployment-keys:create',
+  'service-user:manage',
 ]);
 
-export function isGrantableApiKeyPermission(permission: string): boolean {
+// a private catalog passes its own non-delegable keys here, so they never enter this public package.
+export function isGrantableApiKeyPermission(permission: string, extraNonDelegable?: ReadonlySet<string>): boolean {
   return (
     !NON_DELEGABLE_API_KEY_ACTIONS.has(permission) &&
+    !extraNonDelegable?.has(permission) &&
     !permission.endsWith(':manage-owners') &&
     !permission.endsWith('-api-keys')
   );
@@ -36,6 +38,11 @@ export function permissionKeysToRecord(keys: string[]): Record<string, string[]>
     (record[resource] ??= []).push(action);
   }
   return record;
+}
+
+export function apiKeyScopePermissions(scope: ApiKeyPermissionScope): string[] | null {
+  if (scope.kind === 'explicit') return scope.permissions;
+  return scope.kind === 'inherit' ? null : [];
 }
 
 export function parseApiKeyPermissionScope(raw: unknown): ApiKeyPermissionScope {

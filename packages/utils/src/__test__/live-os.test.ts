@@ -4,7 +4,7 @@ import { DEFAULT_LIVE_OS, isLiveOsSlug, LIVE_OS, LIVE_OS_SLUGS, resolveLiveOs } 
 const none = { server: null, commission: null, zone: null, platform: null };
 
 describe('LIVE_OS', () => {
-  it('maps every live OS slug to a bridge flavor', () => {
+  it('maps every live OS slug to a zctrl flavor', () => {
     expect(LIVE_OS_SLUGS.map((slug) => LIVE_OS[slug].flavor)).toEqual(['full', 'light']);
   });
 

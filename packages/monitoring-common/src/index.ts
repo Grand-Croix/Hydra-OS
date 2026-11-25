@@ -1,4 +1,3 @@
-export * from './bridge-credentials';
 export * from './chassis-status';
 export * from './device-monitoring-state';
 export * from './host-concurrency-governor';
@@ -7,6 +6,8 @@ export * from './monitoring-tier';
 export * from './redfish-tls';
 export * from './snmp-credentials';
 export * from './telegraf-addendum';
+export * from './telegraf-targets';
 export * from './value-map';
+export * from './zctrl-credentials';
 export * from './zone-monitoring-settings';
 export * from './zone-telegraf-config';

@@ -6,6 +6,7 @@ import {
   MarkAllNotificationsReadQuerySchema,
   MarkAllNotificationsReadResponseSchema,
   NotificationIdParamsSchema,
+  NotificationPreferencesSchema,
   NotificationSchema,
   NotificationUnreadCountQuerySchema,
   NotificationUnreadCountSchema,
@@ -72,6 +73,33 @@ export const notificationsRoutes = c.router({
     summary: 'Mark all notifications as read',
     description:
       'Marks all matching unread notifications as read for the authenticated session user, using the same optional organization filter as the list endpoint. Session auth only.',
+    metadata: { visibility: 'public' } satisfies RouteMetadata,
+  },
+
+  getNotificationPreferences: {
+    method: 'GET',
+    path: '/notifications/preferences',
+    responses: {
+      ...authedRoleGatedErrorResponses,
+      200: NotificationPreferencesSchema,
+    },
+    summary: 'Get notification delivery preferences',
+    description:
+      'Returns whether the authenticated session user receives in-app notifications and notification emails. A user who has never saved a preference receives both. Session auth only.',
+    metadata: { visibility: 'public' } satisfies RouteMetadata,
+  },
+
+  updateNotificationPreferences: {
+    method: 'PATCH',
+    path: '/notifications/preferences',
+    body: NotificationPreferencesSchema,
+    responses: {
+      ...authedRoleGatedErrorResponses,
+      200: NotificationPreferencesSchema,
+    },
+    summary: 'Update notification delivery preferences',
+    description:
+      'Sets whether the authenticated session user receives in-app notifications and notification emails. Applies to notifications sent after the change. Session auth only.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 });

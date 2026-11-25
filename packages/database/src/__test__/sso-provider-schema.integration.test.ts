@@ -40,6 +40,92 @@ describe.skipIf(!connectionString)('SsoProvider schema', () => {
     expect(row.samlConfig).toBeNull();
   });
 
+  it('defaults exactDomain to false and defaultRoleId to null on create', async () => {
+    const row = await prisma.ssoProvider.create({
+      data: {
+        issuer: 'https://idp.example.test',
+        domain: `e.${suffix}.test`,
+        providerId: `prov-e-${suffix}`,
+        organizationId,
+      },
+    });
+
+    expect(row.exactDomain).toBe(false);
+    expect(row.defaultRoleId).toBeNull();
+  });
+
+  it('nulls defaultRoleId when the role row is deleted', async () => {
+    const role = await prisma.organizationMemberRole.create({
+      data: { name: `role-${suffix}`, slug: `role-${suffix}`, organizationId },
+    });
+    const row = await prisma.ssoProvider.create({
+      data: {
+        issuer: 'https://idp.example.test',
+        domain: `f.${suffix}.test`,
+        providerId: `prov-f-${suffix}`,
+        organizationId,
+        exactDomain: true,
+        defaultRoleId: role.id,
+      },
+    });
+    expect(row.defaultRoleId).toBe(role.id);
+
+    await prisma.organizationMemberRole.delete({ where: { id: role.id } });
+
+    const after = await prisma.ssoProvider.findUnique({ where: { id: row.id } });
+    expect(after?.defaultRoleId).toBeNull();
+    expect(after?.exactDomain).toBe(true);
+  });
+
+  it('defaults strict and demoteOnMissingClaim to false and breakGlassUserId to null on create', async () => {
+    const row = await prisma.ssoProvider.create({
+      data: {
+        issuer: 'https://idp.example.test',
+        domain: `g.${suffix}.test`,
+        providerId: `prov-g-${suffix}`,
+        organizationId,
+      },
+    });
+
+    expect(row.strict).toBe(false);
+    expect(row.demoteOnMissingClaim).toBe(false);
+    expect(row.breakGlassUserId).toBeNull();
+  });
+
+  it('gives a provider that is deleted and created again a sessionsValidFrom of its own creation', async () => {
+    const data = {
+      issuer: 'https://idp.example.test',
+      domain: `v.${suffix}.test`,
+      providerId: `prov-v-${suffix}`,
+      organizationId,
+    };
+    const first = await prisma.ssoProvider.create({ data });
+    await prisma.ssoProvider.delete({ where: { id: first.id } });
+    const recreated = await prisma.ssoProvider.create({ data });
+
+    expect(first.sessionsValidFrom).toEqual(first.createdAt);
+    expect(recreated.sessionsValidFrom).toEqual(recreated.createdAt);
+    expect(recreated.sessionsValidFrom.getTime()).toBeGreaterThanOrEqual(first.sessionsValidFrom.getTime());
+  });
+
+  it('keeps breakGlassUserId when the user row is deleted', async () => {
+    const user = await prisma.user.create({ data: { email: `break-glass@${suffix}.test` } });
+    const row = await prisma.ssoProvider.create({
+      data: {
+        issuer: 'https://idp.example.test',
+        domain: `h.${suffix}.test`,
+        providerId: `prov-h-${suffix}`,
+        organizationId,
+        breakGlassUserId: user.id,
+      },
+    });
+
+    await prisma.user.delete({ where: { id: user.id } });
+
+    const after = await prisma.ssoProvider.findUnique({ where: { id: row.id } });
+    expect(after?.breakGlassUserId).toBe(user.id);
+  });
+
   it('lets unverified claims share a domain', async () => {
     const other = await prisma.ssoProvider.create({
       data: {

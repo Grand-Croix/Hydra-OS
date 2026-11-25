@@ -118,7 +118,7 @@ describe('deriveVpcLifecycle', () => {
         expect(CELLS.some((c) => c.status === status && c.phase === phase)).toBe(true);
       }
     }
-    // …plus the no-Server-row case (bridges and unprovisioned devices).
+    // …plus the no-Server-row case (zone controllers and unprovisioned devices).
     expect(CELLS.filter((c) => c.status === null)).toHaveLength(PHASES.length);
   });
 });

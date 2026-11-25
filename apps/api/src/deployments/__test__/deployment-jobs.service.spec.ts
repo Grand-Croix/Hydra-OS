@@ -27,6 +27,7 @@ const jobRow = (overrides: Partial<LifecycleJob> = {}): LifecycleJob => ({
   source: RequestSource.UI,
   performedBy: 'user-1',
   scheduledAt: null,
+  dispatchedAt: null,
   phoneHomeDeadline: null,
   linkedJobId: null,
   deferredBy: null,

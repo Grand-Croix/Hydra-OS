@@ -23,10 +23,15 @@ import { pickDataInterface, unwrapErrorMessage } from '@repo/utils';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from '@tanstack/react-router';
 import { Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 import { TagChips } from '@repo/domain-ui/components/tag-chips';
+import {
+  INTERFACE_LINK_TYPE_OPTIONS,
+  INTERFACE_MODE_OPTIONS,
+  interfaceLinkOptions,
+} from '@repo/domain-ui/form/interface-form';
 import { useUrlPanel } from '@repo/domain-ui/hooks/use-url-panel';
 import { CableCell, FarEndCell } from '~/components/connection-card';
 import { EmptyCell } from '~/components/empty-cell';
@@ -42,38 +47,113 @@ import {
   type NewRow,
   NONE,
   blankNewRow,
+  buildCreateBody,
   buildPatch,
   formatSpeed,
-  parseIntOrNull,
+  interfacesQueryKey,
   toDraft,
   validateEdits,
 } from './device-interfaces.utils';
 
 type InterfaceIp = DcimInterface['ipAddresses'][number];
 
-const TYPE_OPTIONS = [
-  { label: '—', value: NONE },
-  ...DcimInterfaceTypeSchema.options.map((value) => ({ label: value, value })),
-];
+type Option = { label: string; value: string };
+const withNone = (options: Option[]): Option[] => [{ label: '—', value: NONE }, ...options];
+
+const TYPE_OPTIONS = withNone(DcimInterfaceTypeSchema.options.map((value) => ({ label: value, value })));
+const LINK_TYPE_OPTIONS = withNone(INTERFACE_LINK_TYPE_OPTIONS);
+const MODE_OPTIONS = withNone(INTERFACE_MODE_OPTIONS);
 
 const CONNECTION_COLUMNS = ['Cable', 'Far end', 'Tags'];
-const ETHERNET_RELATION_COLUMNS = ['LAG', 'Parent', 'Mode', ...CONNECTION_COLUMNS];
+// Both row renderers below emit their cells in this header order.
+const COLUMNS: Record<'ethernet' | 'infiniband', string[]> = {
+  ethernet: [
+    'Name',
+    'Type',
+    'MAC',
+    'Speed',
+    'MTU',
+    'IPs',
+    'Status',
+    'Connected',
+    'Mgmt',
+    'LLDP Neighbor',
+    'Link Type',
+    'LAG',
+    'Parent',
+    'Mode',
+    ...CONNECTION_COLUMNS,
+  ],
+  infiniband: [
+    'Port',
+    'Link Type',
+    'Max Speed',
+    'GUID',
+    'MTU',
+    'IPs',
+    'State',
+    'Status',
+    'Connected',
+    'Mgmt',
+    ...CONNECTION_COLUMNS,
+  ],
+};
 
-/** Read-only relation cells after the editable ones; the bulk editor never changes them. */
-function RelationCells({ iface, isEthernet }: { iface: DcimInterface; isEthernet: boolean }) {
+interface LinkChoices {
+  lag: Option[];
+  parent: Option[];
+}
+
+function linkChoices(siblings: DcimInterface[], self: Parameters<typeof interfaceLinkOptions>[1]): LinkChoices {
+  const { lagOptions, parentOptions } = interfaceLinkOptions(siblings, self);
+  return { lag: withNone(lagOptions), parent: withNone(parentOptions) };
+}
+
+function LinkViewCells({ iface }: { iface: DcimInterface }) {
   return (
     <>
-      {isEthernet && (
-        <>
-          <td className="py-2 pr-4">
-            <SummaryChip kind="interface" summary={iface.lag} />
-          </td>
-          <td className="py-2 pr-4">
-            <SummaryChip kind="interface" summary={iface.parent} />
-          </td>
-          <td className="py-2 pr-4 text-xs">{iface.mode ?? <EmptyCell />}</td>
-        </>
-      )}
+      <td className="py-2 pr-4 text-xs">{iface.linkType ?? <EmptyCell />}</td>
+      <td className="py-2 pr-4">
+        <SummaryChip kind="interface" summary={iface.lag} />
+      </td>
+      <td className="py-2 pr-4">
+        <SummaryChip kind="interface" summary={iface.parent} />
+      </td>
+      <td className="py-2 pr-4 text-xs">{iface.mode ?? <EmptyCell />}</td>
+    </>
+  );
+}
+
+function LinkEditCells({
+  draft,
+  onChange,
+  choices,
+}: {
+  draft: Draft;
+  onChange: (patch: Partial<Draft>) => void;
+  choices: LinkChoices;
+}) {
+  return (
+    <>
+      <td className="py-2 pr-4">
+        <CellSelect value={draft.linkType} onChange={(v) => onChange({ linkType: v })} options={LINK_TYPE_OPTIONS} />
+      </td>
+      <td className="py-2 pr-4">
+        <CellSelect value={draft.lagId} onChange={(v) => onChange({ lagId: v })} options={choices.lag} />
+      </td>
+      <td className="py-2 pr-4">
+        <CellSelect value={draft.parentId} onChange={(v) => onChange({ parentId: v })} options={choices.parent} />
+      </td>
+      <td className="py-2 pr-4">
+        <CellSelect value={draft.mode} onChange={(v) => onChange({ mode: v })} options={MODE_OPTIONS} />
+      </td>
+    </>
+  );
+}
+
+function ConnectionCells({ iface }: { iface: DcimInterface }) {
+  return (
+    <>
       <td className="py-2 pr-4">
         <CableCell connection={iface} />
       </td>
@@ -85,10 +165,6 @@ function RelationCells({ iface, isEthernet }: { iface: DcimInterface; isEthernet
       </td>
     </>
   );
-}
-
-function interfacesQueryKey(deviceId: string) {
-  return ['device-interfaces', deviceId];
 }
 
 interface DeviceInterfacesProps {
@@ -196,6 +272,12 @@ function InterfaceTable({
   const [newRows, setNewRows] = useState<NewRow[]>([]);
   const [bulkError, setBulkError] = useState<string | null>(null);
 
+  const choicesById = useMemo(
+    () => new Map(allInterfaces.map((i) => [i.id, linkChoices(allInterfaces, i)])),
+    [allInterfaces],
+  );
+  const newRowChoices = useMemo(() => linkChoices(allInterfaces, { id: '' }), [allInterfaces]);
+
   const bulkMutation = tsr.bulkUpdateDeviceInterfaces.useMutation();
   const isBusy = bulkMutation.isPending;
 
@@ -238,17 +320,7 @@ function InterfaceTable({
       .map((i) => ({ id: i.id, body: buildPatch(i, drafts[i.id]!) }))
       .filter((c) => Object.keys(c.body).length > 0)
       .map((c) => ({ id: c.id, ...c.body }));
-    const creates = newRows
-      .filter((r) => r.name.trim() !== '')
-      .map((r) => ({
-        name: r.name.trim(),
-        type: r.type === NONE ? undefined : DcimInterfaceTypeSchema.parse(r.type),
-        macAddress: r.macAddress.trim() || undefined,
-        speed: parseIntOrNull(r.speed) ?? undefined,
-        mtu: parseIntOrNull(r.mtu) ?? undefined,
-        enabled: r.enabled,
-        markConnected: r.markConnected,
-      }));
+    const creates = newRows.filter((r) => r.name.trim() !== '').map(buildCreateBody);
     const deletes = [...markedDelete];
     if (updates.length === 0 && creates.length === 0 && deletes.length === 0) {
       cancel();
@@ -281,7 +353,7 @@ function InterfaceTable({
     ? (description ?? `${interfaces.length} interface${interfaces.length !== 1 ? 's' : ''}`)
     : `${interfaces.length} port${interfaces.length !== 1 ? 's' : ''} — ${interfaces.filter((i) => i.enabled).length} active`;
 
-  const columnCount = isEthernet ? 9 + ETHERNET_RELATION_COLUMNS.length : 9 + CONNECTION_COLUMNS.length;
+  const columnCount = COLUMNS[variant].length;
 
   return (
     <Card>
@@ -322,41 +394,11 @@ function InterfaceTable({
           <table className="w-full text-sm">
             <thead>
               <tr className="border-border-dim border-b text-left">
-                {isEthernet ? (
-                  <>
-                    <th className="pr-4 pb-2 font-medium">Name</th>
-                    <th className="pr-4 pb-2 font-medium">Type</th>
-                    <th className="pr-4 pb-2 font-medium">MAC</th>
-                    <th className="pr-4 pb-2 font-medium">Speed</th>
-                    <th className="pr-4 pb-2 font-medium">MTU</th>
-                    <th className="pr-4 pb-2 font-medium">IPs</th>
-                    <th className="pr-4 pb-2 font-medium">Status</th>
-                    <th className="pr-4 pb-2 font-medium">Connected</th>
-                    <th className="pr-4 pb-2 font-medium">LLDP Neighbor</th>
-                    {ETHERNET_RELATION_COLUMNS.map((label) => (
-                      <th key={label} className="pr-4 pb-2 font-medium">
-                        {label}
-                      </th>
-                    ))}
-                  </>
-                ) : (
-                  <>
-                    <th className="pr-4 pb-2 font-medium">Port</th>
-                    <th className="pr-4 pb-2 font-medium">Link Type</th>
-                    <th className="pr-4 pb-2 font-medium">Max Speed</th>
-                    <th className="pr-4 pb-2 font-medium">GUID</th>
-                    <th className="pr-4 pb-2 font-medium">MTU</th>
-                    <th className="pr-4 pb-2 font-medium">IPs</th>
-                    <th className="pr-4 pb-2 font-medium">State</th>
-                    <th className="pr-4 pb-2 font-medium">Status</th>
-                    <th className="pr-4 pb-2 font-medium">Connected</th>
-                    {CONNECTION_COLUMNS.map((label) => (
-                      <th key={label} className="pr-4 pb-2 font-medium">
-                        {label}
-                      </th>
-                    ))}
-                  </>
-                )}
+                {COLUMNS[variant].map((label) => (
+                  <th key={label} className="pr-4 pb-2 font-medium">
+                    {label}
+                  </th>
+                ))}
                 {editing && <th className="pb-2" />}
               </tr>
             </thead>
@@ -390,11 +432,6 @@ function InterfaceTable({
                       ) : (
                         <span className="inline-flex items-center font-mono text-xs">
                           {iface.name}
-                          {iface.mgmtOnly && (
-                            <Badge variant="outline" className="ml-2 text-xs">
-                              MGMT
-                            </Badge>
-                          )}
                           {iface.id === pxeInterfaceId && (
                             <Badge variant="outline" className="ml-2 text-xs" title={pxeReason}>
                               PXE
@@ -420,9 +457,17 @@ function InterfaceTable({
 
                     {!isEthernet && (
                       <td className="py-2 pr-4">
-                        <Badge variant={iface.linkType === 'INFINIBAND' ? 'default' : 'secondary'}>
-                          {iface.linkType || iface.type || '--'}
-                        </Badge>
+                        {editing ? (
+                          <CellSelect
+                            value={d.linkType}
+                            onChange={(v) => setField(iface.id, { linkType: v })}
+                            options={LINK_TYPE_OPTIONS}
+                          />
+                        ) : (
+                          <Badge variant={iface.linkType === 'INFINIBAND' ? 'default' : 'secondary'}>
+                            {iface.linkType || iface.type || '--'}
+                          </Badge>
+                        )}
                       </td>
                     )}
                     {!isEthernet && (
@@ -508,6 +553,18 @@ function InterfaceTable({
                       )}
                     </td>
 
+                    <td className="py-2 pr-4">
+                      {editing ? (
+                        <Switch checked={d.mgmtOnly} onCheckedChange={(c) => setField(iface.id, { mgmtOnly: c })} />
+                      ) : iface.mgmtOnly ? (
+                        <Badge variant="outline" className="text-xs">
+                          yes
+                        </Badge>
+                      ) : (
+                        <EmptyCell />
+                      )}
+                    </td>
+
                     {isEthernet && (
                       <td className="py-2 pr-4">
                         {iface.lldpNeighborName ? (
@@ -523,7 +580,17 @@ function InterfaceTable({
                       </td>
                     )}
 
-                    <RelationCells iface={iface} isEthernet={isEthernet} />
+                    {isEthernet &&
+                      (editing ? (
+                        <LinkEditCells
+                          draft={d}
+                          onChange={(patch) => setField(iface.id, patch)}
+                          choices={choicesById.get(iface.id) ?? newRowChoices}
+                        />
+                      ) : (
+                        <LinkViewCells iface={iface} />
+                      ))}
+                    <ConnectionCells iface={iface} />
 
                     {editing && (
                       <td className="py-2">
@@ -557,17 +624,21 @@ function InterfaceTable({
                         />
                       </td>
 
-                      {isEthernet ? (
-                        <td className="py-2 pr-4">
+                      <td className="py-2 pr-4">
+                        {isEthernet ? (
                           <CellSelect
                             value={r.type}
                             onChange={(v) => setNewField(r.tempId, { type: v })}
                             options={TYPE_OPTIONS}
                           />
-                        </td>
-                      ) : (
-                        <td className="py-2 pr-4">{dash}</td>
-                      )}
+                        ) : (
+                          <CellSelect
+                            value={r.linkType}
+                            onChange={(v) => setNewField(r.tempId, { linkType: v })}
+                            options={LINK_TYPE_OPTIONS}
+                          />
+                        )}
+                      </td>
 
                       {!isEthernet && <td className="py-2 pr-4">{dash}</td>}
                       {!isEthernet && <td className="py-2 pr-4">{dash}</td>}
@@ -621,9 +692,21 @@ function InterfaceTable({
                         />
                       </td>
 
+                      <td className="py-2 pr-4">
+                        <Switch checked={r.mgmtOnly} onCheckedChange={(c) => setNewField(r.tempId, { mgmtOnly: c })} />
+                      </td>
+
                       {isEthernet && <td className="py-2 pr-4">{dash}</td>}
 
-                      {(isEthernet ? ETHERNET_RELATION_COLUMNS : CONNECTION_COLUMNS).map((label) => (
+                      {isEthernet && (
+                        <LinkEditCells
+                          draft={r}
+                          onChange={(patch) => setNewField(r.tempId, patch)}
+                          choices={newRowChoices}
+                        />
+                      )}
+
+                      {CONNECTION_COLUMNS.map((label) => (
                         <td key={label} className="py-2 pr-4">
                           {dash}
                         </td>
@@ -691,7 +774,7 @@ function CellInput({
       aria-invalid={error ? true : undefined}
       title={error}
       onChange={(e) => onChange(e.target.value)}
-      className={mono ? 'h-8 font-mono text-xs' : 'h-8 text-xs'}
+      className={cn('h-8 text-xs', mono ? 'min-w-36 font-mono' : 'min-w-20')}
     />
   );
 }
@@ -706,8 +789,8 @@ function CellSelect({
   options: { label: string; value: string }[];
 }) {
   return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger className="h-8 text-xs">
+    <Select value={value} onValueChange={onChange} items={options}>
+      <SelectTrigger className="h-8 min-w-28 text-xs">
         <SelectValue />
       </SelectTrigger>
       <SelectContent className="w-max">

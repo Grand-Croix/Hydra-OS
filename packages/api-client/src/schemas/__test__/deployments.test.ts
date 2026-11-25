@@ -188,7 +188,7 @@ describe('deployment action response schemas', () => {
     expect(deploymentsRoutes.deprovisionDeployment.responses[200]).toBe(DeploymentActionResponseSchema);
   });
 
-  it('every lifecycle-job-producing route declares 409 for a request refused while a bridge saga still holds the device', () => {
+  it('every lifecycle-job-producing route declares 409 for a request refused while a zctrl saga still holds the device', () => {
     for (const route of [
       deploymentsRoutes.reprovisionDeployment,
       deploymentsRoutes.rebootDeployment,

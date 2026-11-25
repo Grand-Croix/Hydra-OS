@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Client } from '@connectrpc/connect';
 
 import type { AgentService } from '../../gen/brokkr/agent/v1/agent_pb';
-import { type BufferedEntry, setLevel, setLogSink } from '../../logger';
+import { setLevel, setLogSink, type BufferedEntry } from '../../logger';
 import { CredentialHolder, type AgentCredential } from '../credential';
 import { hashDeviceId } from '../hash';
 import type { TransportPool } from '../pool';
@@ -18,7 +18,7 @@ function makeFakePool(
   const calls: string[] = [];
   const pool: TransportPool = {
     listAddresses: () => [...addresses],
-    removeBridge: () => {},
+    removeZctrl: () => {},
     getClient: (address: string) =>
       ({
         renewToken: () => {
@@ -54,7 +54,7 @@ describe('TokenRenewer', () => {
     vi.restoreAllMocks();
   });
 
-  it('returns early on success at the first selected bridge (no failover)', async () => {
+  it('returns early on success at the first selected zone controller (no failover)', async () => {
     const addresses = ['bridge-a:443', 'bridge-b:443', 'bridge-c:443'].sort();
     const deviceId = 'device-success';
     const expectedStart = addresses[hashDeviceId(deviceId) % addresses.length]!;
@@ -67,7 +67,7 @@ describe('TokenRenewer', () => {
     expect(captured.some((e) => e.log_level === 'debug' && e.message.includes('token renewed'))).toBe(true);
   });
 
-  it('falls through to the next bridge on failure, honoring (startIdx + i) % length wraparound', async () => {
+  it('falls through to the next zone controller on failure, honoring (startIdx + i) % length wraparound', async () => {
     const addresses = ['bridge-a:443', 'bridge-b:443', 'bridge-c:443'].sort();
     let deviceId = '';
     for (let n = 0; n < 10000; n++) {
@@ -85,7 +85,7 @@ describe('TokenRenewer', () => {
     const wrappedAddr = addresses[(startIdx + 1) % addresses.length]!;
 
     const { pool, calls } = makeFakePool(addresses, async (address) => {
-      if (address === firstAddr) throw new Error('first bridge down');
+      if (address === firstAddr) throw new Error('first zone controller down');
       return { newExpiresInS: 3600 };
     });
 
@@ -94,22 +94,29 @@ describe('TokenRenewer', () => {
 
     expect(calls).toEqual([firstAddr, wrappedAddr]);
     expect(
-      captured.some((e) => e.log_level === 'warn' && e.message.includes('token renew failed on bridge, trying next')),
+      captured.some(
+        (e) => e.log_level === 'warn' && e.message.includes('token renew failed on zone controller, trying next'),
+      ),
     ).toBe(true);
   });
 
-  it('logs the aggregate warn when every bridge fails', async () => {
+  it('logs the aggregate warn when every zone controller fails', async () => {
     const addresses = ['bridge-a:443', 'bridge-b:443'].sort();
     const { pool, calls } = makeFakePool(addresses, async () => {
-      throw new Error('bridge down');
+      throw new Error('zone controller down');
     });
 
-    const renewer = new TokenRenewer({ deviceId: 'all-fail-device', pool, intervalMs: 1000, credentials: new CredentialHolder('t') });
+    const renewer = new TokenRenewer({
+      deviceId: 'all-fail-device',
+      pool,
+      intervalMs: 1000,
+      credentials: new CredentialHolder('t'),
+    });
     await renewOnce(renewer);
 
     expect(calls).toHaveLength(addresses.length);
     const aggregate = captured.find(
-      (e) => e.log_level === 'warn' && e.message.includes('token renew failed on every bridge'),
+      (e) => e.log_level === 'warn' && e.message.includes('token renew failed on every zone controller'),
     );
     expect(aggregate).toBeDefined();
     expect(aggregate!.message).toContain(`attempted=${addresses.length}`);
@@ -118,7 +125,12 @@ describe('TokenRenewer', () => {
   it('is a no-op (debug) when the pool has no live sessions', async () => {
     const { pool, calls } = makeFakePool([], async () => ({ newExpiresInS: 3600 }));
 
-    const renewer = new TokenRenewer({ deviceId: 'empty-device', pool, intervalMs: 1000, credentials: new CredentialHolder('t') });
+    const renewer = new TokenRenewer({
+      deviceId: 'empty-device',
+      pool,
+      intervalMs: 1000,
+      credentials: new CredentialHolder('t'),
+    });
     await renewOnce(renewer);
 
     expect(calls).toEqual([]);
@@ -131,7 +143,12 @@ describe('TokenRenewer', () => {
 
   it('stop() prevents any further scheduled ticks', async () => {
     const { pool, calls } = makeFakePool(['bridge-a:443'], async () => ({ newExpiresInS: 3600 }));
-    const renewer = new TokenRenewer({ deviceId: 'stop-device', pool, intervalMs: 1000, credentials: new CredentialHolder('t') });
+    const renewer = new TokenRenewer({
+      deviceId: 'stop-device',
+      pool,
+      intervalMs: 1000,
+      credentials: new CredentialHolder('t'),
+    });
 
     renewer.start();
     renewer.stop();
@@ -143,7 +160,12 @@ describe('TokenRenewer', () => {
   it('reschedules even when renewOnce throws', async () => {
     let ticks = 0;
     const { pool } = makeFakePool(['bridge-a:443'], async () => ({ newExpiresInS: 3600 }));
-    const renewer = new TokenRenewer({ deviceId: 'throw-device', pool, intervalMs: 1000, credentials: new CredentialHolder('t') });
+    const renewer = new TokenRenewer({
+      deviceId: 'throw-device',
+      pool,
+      intervalMs: 1000,
+      credentials: new CredentialHolder('t'),
+    });
 
     vi.spyOn(renewer as unknown as { renewOnce(): Promise<void> }, 'renewOnce').mockImplementation(async () => {
       ticks++;

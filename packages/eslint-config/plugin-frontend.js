@@ -15,6 +15,10 @@ export const pluginFrontendImports = {
             name: '@repo/database',
             message: 'The Prisma client is server-only. Import @repo/database/enums for enums.',
           },
+          {
+            name: '@repo/active-record',
+            message: '@repo/active-record is server-only. Call the backend of the plugin from browser code.',
+          },
         ],
         patterns: [
           {
@@ -24,6 +28,10 @@ export const pluginFrontendImports = {
           {
             group: ['@repo/database/*', '!@repo/database/enums'],
             message: 'Only @repo/database/enums is safe in the browser. The other database subpaths are server-only.',
+          },
+          {
+            group: ['@/*', '~/*'],
+            message: 'Plugin code has no host alias. Import a package or use a relative path.',
           },
         ],
       },

@@ -1,4 +1,6 @@
-import type { ComponentType, ReactNode } from 'react';
+import type { ComponentType } from 'react';
+
+import type { PluginRouteTable } from './plugin-route';
 
 /** Named extension points in the host UI. Stable surface: slots are never removed or renamed in a minor SDK release. */
 export type ExtensionSlot =
@@ -11,7 +13,10 @@ export type ExtensionSlot =
   | 'app-banner'
   | 'deployment-header-actions'
   | 'deployment-overview-cards'
-  | 'organization-settings-extras';
+  | 'organization-settings-extras'
+  | 'app-header-actions'
+  | 'entity-detail-tabs'
+  | 'app-search';
 
 export interface PluginRouteProps {
   pluginId: string;
@@ -44,36 +49,6 @@ export interface PluginPublicRoute {
 /** @experimental */
 export type PluginRawSearch = Readonly<Record<string, unknown>>;
 
-/** @experimental */
-export interface PluginDeclaredRouteProps<S> {
-  pluginId: string;
-  /** `$name` segment values of the matched path. */
-  params: Readonly<Record<string, string>>;
-  /** `validateSearch` output, or the raw search when the route has no `validateSearch`. */
-  search: S;
-  userEmail?: string;
-  organizationId?: string;
-}
-
-/** `path` is relative to `/plugins/<id>`: `''` for the plugin root, and `$name` for one segment. A search type that
- * names a key needs `validateSearch`, or the component receives the raw search. @experimental */
-export type PluginRouteDef<S = PluginRawSearch> = {
-  path: string;
-  // method syntax keeps the parameter bivariant, so one table holds routes with different search types
-  component(props: PluginDeclaredRouteProps<S>): ReactNode;
-  requiredPermission?: PluginRequiredPermission;
-} & (PluginRawSearch extends Required<S> // Required: an index signature satisfies an optional key like `tab?: string`
-  ? { validateSearch?(search: PluginRawSearch): S }
-  : { validateSearch(search: PluginRawSearch): S });
-
-/** @experimental */
-export type PluginRouteTable = readonly PluginRouteDef<unknown>[];
-
-/** @experimental */
-export function defineRoutes(routes: PluginRouteTable): PluginRouteTable {
-  return routes;
-}
-
 export interface PublicNavbarContribution {
   label: string;
   to: string;
@@ -90,6 +65,8 @@ export interface PluginRequiredPermission {
   action: string;
 }
 
+export type NavView = 'tenant' | 'operator';
+
 export interface SidebarNavContribution {
   label: string;
   to: string;
@@ -104,6 +81,8 @@ export interface SidebarNavContribution {
   requiredPermission?: PluginRequiredPermission;
   /** List pages this item groups; the item stays active on each, and each page renders them as tabs. */
   tabs?: SidebarNavTab[];
+  /** The nav view that lists this item. Default 'tenant'. */
+  view?: NavView;
 }
 
 export interface SidebarNavTab {
@@ -218,6 +197,55 @@ export interface OrganizationSettingsExtrasContribution {
   component: ComponentType<OrganizationSettingsExtrasSlotProps>;
 }
 
+/** Rendered in the app header actions group, before the notifications bell. */
+export interface AppHeaderActionsSlotProps {
+  /** The nav view the shell shows. */
+  view: NavView;
+  /** Active organization id. Key per-organization queries on it: the host's query cache survives organization switches. */
+  organizationId: string;
+}
+
+export interface AppHeaderActionsContribution {
+  component: ComponentType<AppHeaderActionsSlotProps>;
+}
+
+export type DetailTabEntity = 'device' | 'zone';
+
+/** Rendered as one tab of the server page (`device`) or the zone page (`zone`). */
+export interface EntityDetailTabSlotProps {
+  entity: DetailTabEntity;
+  /** Id of the device or zone that the page shows. */
+  entityId: string;
+  /** Active organization id. Key per-organization queries on it: the host's query cache survives organization switches. */
+  organizationId: string;
+}
+
+/** The tab opens at `<page>/plugin/<pluginId>/<segment>`, after the host tabs, in registry order. A tab whose
+ * `requiredPermission` the member does not hold is not listed. */
+export interface EntityDetailTabsContribution {
+  entity: DetailTabEntity;
+  /** One URL segment: lower-case letters, digits and hyphens. */
+  segment: string;
+  label: string;
+  component: ComponentType<EntityDetailTabSlotProps>;
+  requiredPermission?: PluginRequiredPermission;
+}
+
+export interface AppSearchResult {
+  label: string;
+  /** The heading that the result sits under. Results of the same name merge into one group. */
+  group: string;
+  /** An internal path that starts with a single `/`. The host drops a result with any other link. */
+  to: string;
+  description?: string;
+}
+
+/** `load` runs when the query has two characters or more, and the host aborts `signal` when the query changes.
+ * The header search shows the results in groups after the pages. */
+export interface AppSearchContribution {
+  load(query: string, options: { signal: AbortSignal }): Promise<readonly AppSearchResult[]>;
+}
+
 export interface SlotContributionMap {
   'dashboard-widget': DashboardWidgetContribution;
   'sidebar-nav': SidebarNavContribution;
@@ -229,6 +257,9 @@ export interface SlotContributionMap {
   'deployment-header-actions': DeploymentHeaderActionsContribution;
   'deployment-overview-cards': DeploymentOverviewCardsContribution;
   'organization-settings-extras': OrganizationSettingsExtrasContribution;
+  'app-header-actions': AppHeaderActionsContribution;
+  'entity-detail-tabs': EntityDetailTabsContribution;
+  'app-search': AppSearchContribution;
 }
 
 // the component props stay inline: a named helper would be an untagged declaration in the stable api shape
@@ -252,8 +283,8 @@ type PluginFrontendSlots = {
   regions?: {
     [K in keyof SlotContributionMap]?: ComponentType<SlotRegionProps<K>>;
   };
-  /** `routes` match in order under `/plugins/<id>/` before the host falls back to `rootRoute`. The host reads them
-   * only from a module that has a `rootRoute`, and logs and ignores them beside `publicRoutes`. @experimental */
+  /** Nested routes below `/plugins/<id>`. The host mounts them as router routes and reads them only from a module
+   * that has a `rootRoute`. Beside `publicRoutes` it logs and ignores them. @experimental */
   routes?: PluginRouteTable;
 };
 
@@ -295,6 +326,7 @@ export type SlotKind = keyof {
   action: ActionSlotContribution<unknown>;
   provider: ProviderSlotContribution<unknown>;
   banner: BannerSlotContribution<unknown>;
+  source: SourceSlotContribution<unknown, unknown>;
 };
 
 /** `nav.item`: data, not a component. The host renders the link and sorts by `rank`, lowest first.
@@ -333,6 +365,12 @@ export interface ProviderSlotContribution<P> {
 /** @experimental */
 export interface BannerSlotContribution<P> {
   component: ComponentType<P>;
+}
+
+/** `source`: a function, not a component. The host calls each contribution and renders what it returns.
+ * @experimental */
+export interface SourceSlotContribution<Q, R> {
+  load(query: Q, options: { signal: AbortSignal }): Promise<readonly R[]>;
 }
 
 /** @experimental */

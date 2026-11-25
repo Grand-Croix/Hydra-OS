@@ -2,14 +2,14 @@ import { Test } from '@nestjs/testing';
 import { ServerPowerStatus } from '@repo/database';
 import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
-import { BridgePowerControlService } from 'src/brokkr-bridge/lifecycle/power-control.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { ZctrlPowerControlService } from 'src/zctrl/lifecycle/power-control.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PowerControlOperation } from '../operations/power-control.operation';
 import { RebootOperation } from '../operations/reboot.operation';
 
 describe('lifecycle dispatch operations', () => {
-  const bridge = {
+  const zctrl = {
     rebootDevice: vi.fn().mockResolvedValue(undefined),
     powerOnDevice: vi.fn().mockResolvedValue(undefined),
     powerOffDevice: vi.fn().mockResolvedValue(undefined),
@@ -29,7 +29,7 @@ describe('lifecycle dispatch operations', () => {
         },
         RebootOperation,
         PowerControlOperation,
-        { provide: BridgePowerControlService, useValue: bridge },
+        { provide: ZctrlPowerControlService, useValue: zctrl },
         { provide: PrismaClient, useValue: prisma },
       ],
     }).compile();
@@ -51,7 +51,7 @@ describe('lifecycle dispatch operations', () => {
         },
       },
     });
-    expect(bridge.rebootDevice).toHaveBeenCalledWith('device-1', 'job-1');
+    expect(zctrl.rebootDevice).toHaveBeenCalledWith('device-1', 'job-1');
   });
 
   it('power on: sets Server.powerStatus PoweringOn and enqueues power_on', async () => {
@@ -68,8 +68,8 @@ describe('lifecycle dispatch operations', () => {
         },
       },
     });
-    expect(bridge.powerOnDevice).toHaveBeenCalledWith('device-1', 'job-1');
-    expect(bridge.powerOffDevice).not.toHaveBeenCalled();
+    expect(zctrl.powerOnDevice).toHaveBeenCalledWith('device-1', 'job-1');
+    expect(zctrl.powerOffDevice).not.toHaveBeenCalled();
   });
 
   it('power off: sets Server.powerStatus PoweringOff and enqueues power_off', async () => {
@@ -86,7 +86,7 @@ describe('lifecycle dispatch operations', () => {
         },
       },
     });
-    expect(bridge.powerOffDevice).toHaveBeenCalledWith('device-1', 'job-1');
-    expect(bridge.powerOnDevice).not.toHaveBeenCalled();
+    expect(zctrl.powerOffDevice).toHaveBeenCalledWith('device-1', 'job-1');
+    expect(zctrl.powerOnDevice).not.toHaveBeenCalled();
   });
 });

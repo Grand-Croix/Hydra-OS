@@ -1,12 +1,11 @@
 import { Transition } from '@headlessui/react';
 import { useSession } from '@repo/auth/client';
 import { Button } from '@repo/ui/components/button';
-import { Logo } from '@repo/ui/logo';
 import { cn } from '@repo/ui/utils';
 import { createFileRoute, Link, Outlet, useLocation } from '@tanstack/react-router';
 import { Menu, X } from 'lucide-react';
 import { Fragment, useEffect, useState } from 'react';
-import { COMPANY_URL } from '~/lib/branding';
+import { BRAND, COMPANY_URL } from '~/lib/branding';
 import { getDocsUrl } from '~/lib/runtime-config';
 import { PluginSlot } from '~/plugin-host';
 
@@ -53,7 +52,7 @@ function NavbarLayout() {
       >
         <div className="flex items-center gap-4 md:gap-6">
           <Link to="/inventory" className="group transition-transform hover:scale-105">
-            <Logo className="-mt-2 h-8 w-auto" />
+            <BRAND.Logo className="-mt-2 h-8 w-auto" />
           </Link>
 
           <div className="hidden items-center gap-4 md:flex">
@@ -124,7 +123,7 @@ function NavbarLayout() {
           >
             <div className="bg-background border-border fixed top-0 right-0 h-full w-full max-w-xs border-l shadow-xl">
               <div className="border-border flex items-center justify-between border-b p-4">
-                <Logo className="h-8 w-auto" />
+                <BRAND.Logo className="h-8 w-auto" />
                 <Button variant="ghost" size="icon" onClick={() => setMobileMenuOpen(false)}>
                   <X className="h-5 w-5" />
                   <span className="sr-only">Close menu</span>

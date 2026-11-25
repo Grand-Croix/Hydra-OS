@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@repo/database';
+import type { Prisma, PrismaClient } from '@repo/database';
 import { APIError } from 'better-auth/api';
 import { z } from 'zod';
 
@@ -22,6 +22,22 @@ const parseResetToken = (input: unknown): string | undefined => {
   return parsed.success ? parsed.data.token : undefined;
 };
 
+/** The provider state in which the password gate and the session gate apply. */
+const enforcedSsoProviderWhere = {
+  enabled: true,
+  domainVerifiedAt: { not: null },
+} satisfies Prisma.SsoProviderWhereInput;
+
+/** The providers that gate a session. `required` is no condition here, so a strict row without it still refuses. */
+export const strictSsoProviderWhere = {
+  ...enforcedSsoProviderWhere,
+  strict: true,
+} satisfies Prisma.SsoProviderWhereInput;
+
+/** The one exemption of strict mode: the named account, by id. A provider that names nobody exempts nobody. */
+export const isBreakGlassAccount = (provider: { breakGlassUserId: string | null }, userId: string): boolean =>
+  provider.breakGlassUserId !== null && provider.breakGlassUserId === userId;
+
 export const rejectSsoRequiredPasswordAuth = async (
   prismaClient: PrismaClient,
   body: unknown,
@@ -34,12 +50,11 @@ export const rejectSsoRequiredPasswordAuth = async (
   if (!emailDomain) return;
 
   const providers = await prismaClient.ssoProvider.findMany({
-    where: { required: true, enabled: true, organizationId: { not: null }, domainVerifiedAt: { not: null } },
+    where: { ...enforcedSsoProviderWhere, required: true, organizationId: { not: null } },
   });
+  const matching = providers.filter((candidate) => domainMatches(emailDomain, candidate));
   const organizationIds = new Set(
-    providers.flatMap((candidate) =>
-      candidate.organizationId && domainMatches(emailDomain, candidate.domain) ? [candidate.organizationId] : [],
-    ),
+    matching.flatMap((candidate) => (candidate.organizationId ? [candidate.organizationId] : [])),
   );
   if (organizationIds.size === 0) return;
 
@@ -49,6 +64,7 @@ export const rejectSsoRequiredPasswordAuth = async (
   const members = await prismaClient.member.findMany({
     where: { userId: user.id, organizationId: { in: [...organizationIds] }, deletedAt: null },
     select: {
+      organizationId: true,
       assignedRole: {
         select: {
           rolePermissions: { select: { permission: { select: { resource: true, action: true } } } },
@@ -57,7 +73,18 @@ export const rejectSsoRequiredPasswordAuth = async (
     },
   });
   if (members.length === 0) return;
-  if (members.some((member) => isOwnerCapableRole(member.assignedRole))) return;
+
+  const exemptByStrictOrganization = new Map<string, boolean>();
+  for (const provider of matching) {
+    if (!provider.strict || !provider.organizationId) continue;
+    const exempt = exemptByStrictOrganization.get(provider.organizationId) ?? false;
+    exemptByStrictOrganization.set(provider.organizationId, exempt || isBreakGlassAccount(provider, user.id));
+  }
+  const isExempt = (member: (typeof members)[number]): boolean =>
+    exemptByStrictOrganization.get(member.organizationId) ?? isOwnerCapableRole(member.assignedRole);
+  // a strict membership that does not exempt the user blocks, also when another membership exempts
+  const blockedByStrict = members.some((member) => exemptByStrictOrganization.get(member.organizationId) === false);
+  if (!blockedByStrict && members.some(isExempt)) return;
 
   throw new APIError('FORBIDDEN', { message: 'Your organization requires SSO sign-in. Use Sign in with SSO.' });
 };

@@ -56,10 +56,11 @@ export const organizationSsoRoutes = c.router({
       ...authedRoleGatedErrorResponses,
       200: OrganizationSsoProviderSchema,
       400: ErrorResponseSchema,
+      409: ErrorResponseSchema,
     },
     summary: 'Create or update the SSO provider for the active organization',
     description:
-      'Configures the OIDC SSO provider for the active organization. Returns 400 for consumer email domains, a missing client secret on first configuration, or enabling or requiring SSO before the domain is verified. Changing the domain resets verification and disables SSO. Returns 403 when a non-owner-capable actor changes the issuer, client credentials, domain, or roles claim while a role mapping grants an owner-capable role. Requires organization:configure-sso.',
+      'Configures the OIDC SSO provider for the active organization. Returns 400 for consumer email domains, a missing client secret on first configuration, or enabling or requiring SSO before the domain is verified. Changing the domain resets verification and disables SSO. Requires organization:configure-sso. Creating the provider, sending a client secret, changing the issuer, domain, domain match mode, client ID, roles claim, or default role, or turning sign-in on for a provider that is off also requires organization:manage-identity-provider (403 otherwise). A changed configuration or domain match mode also needs an owner-capable actor while a role mapping grants an owner-capable role. Returns 400 when defaultRoleId names no role of the organization, and 403 when the caller does not hold every permission of that role or the role is owner-capable. Returns 403 when a caller who cannot assign the stored default role changes the issuer, client credentials, domain, domain match mode, or roles claim. Returns 409 when another request saved or deleted the provider while this one was in progress, so that no write lands on values that this request did not check; read the provider again and repeat the save. Returns 400 for strict mode without required or without a usable break-glass account, and for demotion without a roles claim name and a default role. Returns 403 when a caller who is not an owner changes strict mode, the break-glass account, or the identity provider of a strict provider. A request that omits the client secret and only turns sign-in off or changes required needs organization:configure-sso alone.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 
@@ -76,7 +77,7 @@ export const organizationSsoRoutes = c.router({
     },
     summary: 'Verify the SSO domain by its DNS TXT record',
     description:
-      'Looks up the _hydraos-sso TXT record for the provider domain and marks the domain verified when it carries the expected value; answers pending with the record to publish when it is absent and failed when DNS cannot be queried. Rate limited per organization; requires organization:configure-sso.',
+      'Looks up the _hydraos-sso TXT record for the provider domain and marks the domain verified when it carries the expected value; answers pending with the record to publish when it is absent and failed when DNS cannot be queried. Rate limited per organization; requires organization:configure-sso and organization:manage-identity-provider.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 
@@ -90,10 +91,11 @@ export const organizationSsoRoutes = c.router({
         success: z.literal(true).describe('Always true when the SSO provider was deleted'),
       }),
       404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
     },
     summary: 'Delete the SSO provider for the active organization',
     description:
-      'Removes the OIDC SSO provider configured for the active organization; members revert to password sign-in. Returns 404 when no provider is configured. Requires organization:configure-sso.',
+      'Removes the OIDC SSO provider configured for the active organization; members revert to password sign-in. Returns 404 when no provider is configured. Returns 403 when a caller who is not an owner removes a strict provider. Returns 409 when a save changed the provider while the removal was in progress. Requires organization:configure-sso and organization:manage-identity-provider.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 
@@ -123,7 +125,7 @@ export const organizationSsoRoutes = c.router({
     },
     summary: 'Create or update an SSO role-claim mapping entry',
     description:
-      'Creates or replaces the mapping from one external IdP role-claim value to one internal organization role, keyed by the external value. Mapping to an owner-capable role requires an owner-capable actor (403 otherwise), and 404s when no SSO provider is configured for the organization. Requires organization:configure-sso.',
+      'Creates or replaces the mapping from one external IdP role-claim value to one internal organization role, keyed by the external value. The actor must hold every permission of the target role, and an owner-capable role requires an owner-capable actor (403 otherwise). 404s when no SSO provider is configured for the organization. Requires organization:configure-sso.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
 

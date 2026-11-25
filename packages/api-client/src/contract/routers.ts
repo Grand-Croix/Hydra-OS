@@ -41,9 +41,16 @@ export const routerRoutes = c.router({
     path: '/routers/:deviceId',
     pathParams: DeviceIdParamSchema,
     body: UpdateRouterRequestSchema,
-    responses: { ...authedErrorResponses, 200: RouterSchema, 400: ErrorResponseSchema, 404: ErrorResponseSchema },
+    responses: {
+      ...authedErrorResponses,
+      200: RouterSchema,
+      400: ErrorResponseSchema,
+      404: ErrorResponseSchema,
+      409: ErrorResponseSchema,
+    },
     summary: 'Update router',
-    description: 'Updates the editable fields of a router-role device by its Device UUID.',
+    description:
+      'Updates the editable fields of a router-role device by its Device UUID. Accepts the shared device fields (name, serials, asset tag, status, model, zone) alongside the role fields; a serial or asset tag already on another live device returns 409.',
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
   },
   decommissionRouter: {

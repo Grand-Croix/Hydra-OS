@@ -17,9 +17,12 @@ const logger = makeLogger('result-reporter');
 type AgentServiceClient = Client<typeof AgentService>;
 
 export interface ReportOptions {
-  preferredBridge?: string;
+  // Option key filled by callers in this package; it is a callback argument, never serialized.
+  preferredZctrl?: string;
   retryInitialMs?: number;
   retryMaxMs?: number;
+  /** Abandons the report once aborted: cancels the in-flight attempt and every pending retry. */
+  signal?: AbortSignal;
 }
 
 export interface ResultReporter {
@@ -34,7 +37,7 @@ export interface ResultReporterOptions {
 }
 
 export { DEFAULT_RPC_DEADLINE_MS } from '@repo/agent-channel-client';
-const MAX_RETRIES_PER_BRIDGE = 8;
+const MAX_RETRIES_PER_ZCTRL = 8;
 const RETRY_INITIAL_MS = 200;
 const RETRY_MAX_MS = 5000;
 
@@ -53,21 +56,23 @@ async function attemptWithRetry(
   fn: () => Promise<void>,
   onRetry: (err: unknown, delayMs: number, attempt: number) => void,
   backoffCfg: { initial_ms: number; max_ms: number } = { initial_ms: RETRY_INITIAL_MS, max_ms: RETRY_MAX_MS },
+  signal?: AbortSignal,
 ): Promise<void> {
   const backoff = new Backoff(backoffCfg);
   let attempt = 0;
   while (true) {
+    signal?.throwIfAborted();
     try {
       await fn();
       return;
     } catch (error) {
-      if (attempt >= MAX_RETRIES_PER_BRIDGE || !isRetryable(error)) {
+      if (signal?.aborted || attempt >= MAX_RETRIES_PER_ZCTRL || !isRetryable(error)) {
         throw error;
       }
       attempt += 1;
       const delayMs = backoff.next();
       onRetry(error, delayMs, attempt);
-      await sleepWithAbort(delayMs);
+      await sleepWithAbort(delayMs, signal);
     }
   }
 }
@@ -78,7 +83,7 @@ async function tryWithFallback(
   opts: ReportOptions,
   fn: (client: AgentServiceClient) => Promise<void>,
 ): Promise<void> {
-  const preferredBridge = opts.preferredBridge;
+  const preferredAddress = opts.preferredZctrl;
   const backoffCfg = {
     initial_ms: opts.retryInitialMs ?? RETRY_INITIAL_MS,
     max_ms: opts.retryMaxMs ?? RETRY_MAX_MS,
@@ -86,17 +91,17 @@ async function tryWithFallback(
   const addresses = pool.listAddresses();
 
   const ordered: string[] = [];
-  if (preferredBridge && addresses.includes(preferredBridge)) {
-    ordered.push(preferredBridge);
+  if (preferredAddress && addresses.includes(preferredAddress)) {
+    ordered.push(preferredAddress);
   }
   for (const addr of addresses) {
-    if (addr !== preferredBridge) {
+    if (addr !== preferredAddress) {
       ordered.push(addr);
     }
   }
 
   if (ordered.length === 0) {
-    throw new Error(`${rpcName}: no bridges available in pool`);
+    throw new Error(`${rpcName}: no zone controllers available in pool`);
   }
 
   let lastError: unknown;
@@ -116,11 +121,13 @@ async function tryWithFallback(
           });
         },
         backoffCfg,
+        opts.signal,
       );
       return;
     } catch (error) {
+      if (opts.signal?.aborted) throw error;
       lastError = error;
-      logger.warn(`${rpcName} failed on bridge, trying next`, {
+      logger.warn(`${rpcName} failed on zone controller, trying next`, {
         address: addr,
         err: getErrorMessage(error),
       });
@@ -128,25 +135,33 @@ async function tryWithFallback(
   }
 
   // Failover is safe: results are idempotent by work_id (Redis SET overwrites, duplicate PUBLISH is a no-op).
-  throw new Error(`${rpcName}: all ${ordered.length} bridges failed; last error: ${getErrorMessage(lastError)}`);
+  throw new Error(
+    `${rpcName}: all ${ordered.length} zone controllers failed; last error: ${getErrorMessage(lastError)}`,
+  );
 }
 
 export function createResultReporter(pool: TransportPool, options: ResultReporterOptions = {}): ResultReporter {
-  const call = { timeoutMs: options.deadlineMs ?? DEFAULT_RPC_DEADLINE_MS };
+  const timeoutMs = options.deadlineMs ?? DEFAULT_RPC_DEADLINE_MS;
+  const callOptions = (opts: ReportOptions) =>
+    opts.signal === undefined ? { timeoutMs } : { timeoutMs, signal: opts.signal };
   return {
     async reportResult(response: WorkResponse, opts: ReportOptions = {}): Promise<void> {
       await tryWithFallback(pool, 'reportResult', opts, async (client) => {
-        await client.reportResult(response, call);
+        await client.reportResult(response, callOptions(opts));
       });
     },
 
     async reportProgress(progress: WorkProgress, opts: ReportOptions = {}): Promise<void> {
       try {
         await tryWithFallback(pool, 'reportProgress', opts, async (client) => {
-          await client.reportProgress(progress, call);
+          await client.reportProgress(progress, callOptions(opts));
         });
       } catch (error) {
-        logger.warn('reportProgress: all bridges failed, dropping progress', {
+        if (opts.signal?.aborted) {
+          logger.debug('reportProgress abandoned', { work_id: progress.workId });
+          return;
+        }
+        logger.warn('reportProgress: all zone controllers failed, dropping progress', {
           work_id: progress.workId,
           err: getErrorMessage(error),
         });
@@ -155,7 +170,7 @@ export function createResultReporter(pool: TransportPool, options: ResultReporte
 
     async reportPartialResult(partial: PartialResult, opts: ReportOptions = {}): Promise<void> {
       await tryWithFallback(pool, 'reportPartialResult', opts, async (client) => {
-        await client.reportPartialResult(partial, call);
+        await client.reportPartialResult(partial, callOptions(opts));
       });
     },
   };

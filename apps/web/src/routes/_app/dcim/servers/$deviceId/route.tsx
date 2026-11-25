@@ -1,18 +1,13 @@
 import { createFileRoute, Link, Outlet, useLocation } from '@tanstack/react-router';
-import { Power, ScanSearch } from 'lucide-react';
+import { Hash, Power, ScanSearch } from 'lucide-react';
 import { useState } from 'react';
 
 import { PowerServerRequestSchema, type PowerServerRequest, type Server } from '@repo/api-client';
 import { DeviceStatusBadge } from '@repo/domain-ui/components/device-status-badge';
-import { DeviceRoleBadge, MetaFact, withSharedDeviceTabs } from '@repo/domain-ui/components/device-views';
-import {
-  BootHeaderLine,
-  HeaderLines,
-  HealthHeaderLine,
-  PhoneHomeHeaderLine,
-} from '@repo/domain-ui/components/diagnostic-header-lines';
+import { withSharedDeviceTabs } from '@repo/domain-ui/components/device-views';
+import { BmcHeaderFact, HealthHeaderFact } from '@repo/domain-ui/components/diagnostic-header-facts';
 import { ResponsiveNavTabs } from '@repo/domain-ui/components/responsive-nav-tabs';
-import { activeTab, tabHref, visibleTabs } from '@repo/domain-ui/hooks/server-tabs';
+import { tabHref, visibleTabs } from '@repo/domain-ui/hooks/server-tabs';
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -29,12 +24,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@repo/ui/components/dropdown-menu';
+import { HeaderFact } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { isPowerActionDisabled, type PowerAction } from '@repo/utils';
 import { ActiveDeploymentDiagnosticsIndicator } from '~/components/active-deployment-diagnostics';
-import { DeviceLocationPath, DeviceModelChip } from '~/components/devices/device-chips';
+import { DeviceLocationFacts } from '~/components/devices/device-chips';
 import { serverQueryKey } from '~/components/devices/device-tab-sources';
 import { useCanViewJobHistory } from '~/components/job-history-table';
 import { RecentJobChip, type RecentJob } from '~/components/recent-job-chip';
@@ -44,6 +40,8 @@ import { useDcimDeviceEvents } from '~/hooks/use-device-events';
 import { usePermissions } from '~/hooks/use-permissions';
 import { tsr } from '~/lib/api';
 import { HubDiagnosticsProvider } from '~/lib/diagnostics-api';
+import { isPluginDetailPath, resolveActiveDetailTab } from '~/plugin-host/entity-detail-tabs';
+import { usePluginDetailTabs } from '~/plugin-host/use-plugin-detail-tabs';
 import { showsPowerMenu, toDiagnosticDevice } from './-header-lines';
 import { GATE_PASSES, SERVER_TABS } from './-server-tabs';
 
@@ -103,17 +101,17 @@ function ServerLayout() {
 type ServerPowerAction = PowerServerRequest['action'];
 
 const POWER_ACTIONS: Record<ServerPowerAction, { label: string; guard: PowerAction; description: string }> = {
-  on: { label: 'Power on', guard: 'on', description: 'The bridge powers the server on through its BMC.' },
+  on: { label: 'Power on', guard: 'on', description: 'The zone controller powers the server on through its BMC.' },
   off: {
     label: 'Power off',
     guard: 'off',
-    description: 'The bridge powers the server off through its BMC. Running processes stop immediately.',
+    description: 'The zone controller powers the server off through its BMC. Running processes stop immediately.',
   },
   cycle: {
     label: 'Power cycle',
     guard: 'power-cycle',
     description:
-      'The bridge performs a hard reset, equivalent to unplugging and re-plugging the server. Running processes stop immediately.',
+      'The zone controller performs a hard reset, equivalent to unplugging and re-plugging the server. Running processes stop immediately.',
   },
 };
 
@@ -205,7 +203,7 @@ function ServerHeader({ device }: { device: Server }) {
   });
   const pathname = useLocation({ select: (location) => location.pathname });
   const basePath = `/dcim/servers/${deviceId}`;
-  const tabs = withSharedDeviceTabs(
+  const hostTabs = withSharedDeviceTabs(
     visibleTabs(
       SERVER_TABS,
       { canAccessJobLogs: can('job-log', 'access'), canViewJobs, canAccessSecrets },
@@ -214,40 +212,37 @@ function ServerHeader({ device }: { device: Server }) {
     device,
     'networking',
   );
-  const active = activeTab(pathname, basePath, tabs) ?? tabs[0];
+  const pluginTabs = usePluginDetailTabs('device');
+  const tabs = [...hostTabs, ...pluginTabs];
+  const active =
+    resolveActiveDetailTab(pathname, basePath, hostTabs, pluginTabs) ??
+    (isPluginDetailPath(pathname, basePath) ? undefined : tabs[0]);
   const power = gate('device', 'power-control');
 
   return (
     <PageHeader
+      variant="detail"
       title={<TypewriterText text={displayName} />}
       meta={
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            {device.status?.label && <DeviceStatusBadge status={device.status.label} />}
-            {device.powerStatus?.label && <DeviceStatusBadge status={device.powerStatus.label} icon={Power} />}
-            {device.deployment?.id && (
-              <Link to="/dcim/servers/$deviceId/diagnostics" params={{ deviceId }}>
-                <ActiveDeploymentDiagnosticsIndicator deploymentId={device.deployment.id} />
-              </Link>
-            )}
-            <DeviceRoleBadge label="Server" summary={null} />
-            {device.deviceModel && <DeviceModelChip model={device.deviceModel} />}
-            <DeviceLocationPath device={device} />
-            {device.dcim?.nickname && <MetaFact label="Name">{device.name}</MetaFact>}
-            {device.serial && <MetaFact label="Serial">{device.serial}</MetaFact>}
-            {device.assetTag && <MetaFact label="Asset tag">{device.assetTag}</MetaFact>}
-          </div>
-          <HeaderLines
-            device={diagnosticDevice}
-            extra={
-              <>
-                <BootHeaderLine device={diagnosticDevice} />
-                <HealthHeaderLine device={diagnosticDevice} />
-                <PhoneHomeHeaderLine device={diagnosticDevice} />
-              </>
-            }
-          />
-        </div>
+        <>
+          {device.status?.label && <DeviceStatusBadge status={device.status.label} />}
+          {device.powerStatus?.label && <DeviceStatusBadge status={device.powerStatus.label} icon={Power} />}
+          {device.deployment?.id && (
+            <Link to="/dcim/servers/$deviceId/diagnostics" params={{ deviceId }}>
+              <ActiveDeploymentDiagnosticsIndicator deploymentId={device.deployment.id} />
+            </Link>
+          )}
+        </>
+      }
+      facts={
+        <>
+          <DeviceLocationFacts device={device} />
+          <HeaderFact label="Serial" icon={Hash}>
+            {device.serial}
+          </HeaderFact>
+          <BmcHeaderFact device={diagnosticDevice} />
+          <HealthHeaderFact device={diagnosticDevice} />
+        </>
       }
       tags={<TagsEditor key={deviceId} objectType="DEVICE" objectId={deviceId} />}
       actions={

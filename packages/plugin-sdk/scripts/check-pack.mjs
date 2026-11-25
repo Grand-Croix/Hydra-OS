@@ -10,6 +10,7 @@ import { stableApiReport } from './stable-api.mjs';
 
 const PACKAGE_DIR = dirname(dirname(fileURLToPath(import.meta.url)));
 const fromPackage = createRequire(join(PACKAGE_DIR, 'package.json'));
+const TSC = fromPackage.resolve('typescript/bin/tsc');
 const REPOSITORY_URL = 'git+https://github.com/Hydra-Host/Hydra-OS.git';
 const REPOSITORY_DIRECTORY = 'packages/plugin-sdk';
 const SOURCE_MANIFEST = JSON.parse(readFileSync(join(PACKAGE_DIR, 'package.json'), 'utf8'));
@@ -50,14 +51,39 @@ const EXPERIMENTAL = [
   'plugin-contracts.d.ts:PluginContracts',
   'plugin-enabled-ids.d.ts:PLUGIN_ENABLED_IDS',
   'plugin-enabled-ids.d.ts:PluginEnabledIds',
-  'plugin-frontend-manifest.d.ts:contract',
   'plugin-manifest.d.ts:contract',
   'plugin-manifest.d.ts:documents',
   'plugin-manifest.d.ts:PluginManifestBase',
   'plugin-manifest.d.ts:operatorOnly',
+  'plugin-frontend-manifest.d.ts:audience',
+  'nest.d.ts:SECRET_RESPONSE',
+  'nest.d.ts:SecretResponse',
   'plugin-path.d.ts:pluginPath',
+  'plugin-route.d.ts:PluginBreadcrumbItem',
+  'plugin-route.d.ts:PluginHrefPath',
+  'plugin-route.d.ts:PluginLazyRoute',
+  'plugin-route.d.ts:PluginLinkPath',
+  'plugin-route.d.ts:PluginLinkProps',
+  'plugin-route.d.ts:PluginLinkTarget',
+  'plugin-route.d.ts:PluginNavigateTarget',
+  'plugin-route.d.ts:PluginPathParams',
+  'plugin-route.d.ts:PluginRedirectTarget',
+  'plugin-route.d.ts:PluginRouteContext',
+  'plugin-route.d.ts:PluginRouteDef',
+  'plugin-route.d.ts:PluginRouteEntry',
+  'plugin-route.d.ts:PluginRouteErrorProps',
+  'plugin-route.d.ts:PluginRouteHandle',
+  'plugin-route.d.ts:PluginRouteLoadArgs',
+  'plugin-route.d.ts:PluginRouteLocation',
+  'plugin-route.d.ts:PluginRouteOptions',
+  'plugin-route.d.ts:PluginRouteStaticData',
+  'plugin-route.d.ts:PluginRouteTable',
+  'plugin-route.d.ts:defineRoutes',
   'react.d.ts:SlotContributionsContext',
   'react.d.ts:useSlotContributions',
+  'router.d.ts:createPluginLinks',
+  'router.d.ts:createPluginRoutes',
+  'test-request-context.d.ts:createTestRequestContext',
   'sealed-secrets.d.ts:PLUGIN_SEALED_SECRETS',
   'sealed-secrets.d.ts:PluginDeviceSecretRevealStatusRequest',
   'sealed-secrets.d.ts:PluginRequestDeviceSecretRevealRequest',
@@ -80,12 +106,9 @@ const EXPERIMENTAL = [
   'slots.d.ts:SlotDefinition',
   'slots.d.ts:SlotId',
   'slots.d.ts:SlotKind',
+  'slots.d.ts:SourceSlotContribution',
   'slots.d.ts:defineSlot',
-  'slots.d.ts:PluginDeclaredRouteProps',
   'slots.d.ts:PluginRawSearch',
-  'slots.d.ts:PluginRouteDef',
-  'slots.d.ts:PluginRouteTable',
-  'slots.d.ts:defineRoutes',
   'slots.d.ts:routes',
   'slots.d.ts:SlotRegionProps',
   'slots.d.ts:regions',
@@ -104,10 +127,52 @@ const EXPERIMENTAL = [
   'geocoder.d.ts:GeocoderSuggestion',
   'env-default.d.ts:collectEnvSources',
   'env-default.d.ts:source',
+  'plugin-redis.d.ts:deleteIfValue',
+  'plugin-redis.d.ts:extendIfValue',
+  'plugin-redis.d.ts:expire',
+  'capabilities.d.ts:CAPABILITY_ITEM_PATTERN',
+  'capabilities.d.ts:CAPABILITY_KINDS',
+  'capabilities.d.ts:CapabilitySource',
+  'capabilities.d.ts:CapabilityKind',
+  'capabilities.d.ts:CapabilityItem',
+  'capabilities.d.ts:isCapabilityItem',
+  'capabilities.d.ts:declaredCapabilities',
+  'plugin-schema-db.d.ts:PLUGIN_SCHEMA_DB',
+  'plugin-schema-db.d.ts:PluginSchemaDb',
+  'plugin-schema-db.d.ts:PluginSchemaTransactionalDb',
+  'plugin-schema-db.d.ts:PluginTransactionOptions',
+  'plugin-manifest.d.ts:dataAccess',
+  'plugin-manifest.d.ts:staffCsp',
+  'route-policy.d.ts:RouteAudience',
+  'route-policy.d.ts:GatedRouteAudience',
+  'route-policy.d.ts:PluginRoutePolicy',
+  'plugin-manifest.d.ts:routePolicy',
+  'path-alias.d.ts:PATH_ALIAS_METHODS',
+  'path-alias.d.ts:PathAliasMethod',
+  'path-alias.d.ts:PluginPathAlias',
+  'plugin-manifest.d.ts:pathAliases',
+  'plugin-permissions.d.ts:PluginPermissionScope',
+  'plugin-permissions.d.ts:scope',
+  'core-policies.d.ts:StaffCandidate',
+  'core-policies.d.ts:StaffPolicy',
+  'core-policies.d.ts:organizationSsoProviderId',
+  'request-context.d.ts:PluginAuditPayload',
+  'request-context.d.ts:requestId',
+  'request-context.d.ts:isStaff',
+  'request-context.d.ts:isOperatorAudience',
+  'request-context.d.ts:permissions',
+  'request-context.d.ts:hasPermission',
+  'request-context.d.ts:requireStaff',
+  'request-context.d.ts:buildAuditPayload',
+  'plugin-audit.d.ts:PLUGIN_AUDIT',
+  'plugin-audit.d.ts:PluginAuditJsonValue',
+  'plugin-audit.d.ts:PluginAuditEntry',
+  'plugin-audit.d.ts:PluginAudit',
+  'events.d.ts:EventDevice',
 ];
 // a doc comment that holds the tag, then the name of the declaration or member it documents
 const EXPERIMENTAL_DECLARATION =
-  /\/\*\*(?:(?!\*\/)[\s\S])*@experimental(?:(?!\*\/)[\s\S])*\*\/\s*(?:export\s+)?(?:declare\s+)?(?:class|const|type|interface|function)?\s*([A-Za-z_$][\w$]*)/g;
+  /\/\*\*(?:(?!\*\/)[\s\S])*@experimental(?:(?!\*\/)[\s\S])*\*\/\s*(?:export\s+)?(?:declare\s+)?(?:readonly\s+)?(?:class|const|type|interface|function)?\s*([A-Za-z_$][\w$]*)/g;
 const PEER_RANGE = /^\^(\d+\.\d+\.\d+)$/;
 // the types the consumers need, at the versions this workspace installed
 const TYPE_PACKAGES = ['@types/node', '@types/react'];
@@ -118,15 +183,17 @@ const CONSUMERS = {
   'esm-bundler': { type: 'module', module: 'esnext', moduleResolution: 'bundler' },
 };
 const CONSUMER_SOURCE = `import { definePlugin, defineRoutes, defineSlot, pluginPath } from '@hydrahost/plugin-sdk';
-import type { BlockSlotContribution, PluginDeclaredRouteProps, PluginRawSearch, PluginRouteDef, SlotContributionEntry, SlotContributionMap, SlotRegionProps } from '@hydrahost/plugin-sdk';
+import type { BlockSlotContribution, PluginLinkPath, PluginRawSearch, PluginRouteTable, SlotContributionEntry, SlotContributionMap, SlotRegionProps } from '@hydrahost/plugin-sdk';
 import { PublicRoute } from '@hydrahost/plugin-sdk/nest';
 import { useSlotContributions } from '@hydrahost/plugin-sdk/react';
+import { createPluginLinks, createPluginRoutes } from '@hydrahost/plugin-sdk/router';
 import { resetInventoryVisibilityFiltersForTest } from '@hydrahost/plugin-sdk/testing';
 import { defineFrontendModule } from '@hydrahost/plugin-sdk';
 import { z } from 'zod';
 import type { PluginDocumentHeaders } from '@hydrahost/plugin-sdk';
 import * as contractSdk from '@hydrahost/plugin-sdk';
 import type { PluginLifecycleControl } from '@hydrahost/plugin-sdk';
+import { BRIDGE_AGENT_DISPATCH, BRIDGE_PLUGIN_KV, BRIDGE_PLUGIN_SAGAS, PLUGIN_BRIDGE_RESULTS, PLUGIN_BRIDGE_SAGAS } from '@hydrahost/plugin-sdk';
 
 declare module '@hydrahost/plugin-sdk' {
   interface PluginSlotContributions {
@@ -160,14 +227,39 @@ export function useMissingSlot(): void {
 export const missingSlot = defineSlot({ id: 'consumer/missing', kind: 'block', description: 'No key' });
 // @ts-expect-error a plugin slot id needs a <plugin-id>/ prefix
 export const bareSlot = defineSlot({ id: 'made-up', kind: 'block', description: 'No prefix' });
-export const usersRoute: PluginRouteDef<{ page: number }> = { path: 'users/$userId', component: (props) => props.search.page, validateSearch: (search) => ({ page: Number(search.page ?? 1) }) };
-export const routes = defineRoutes([{ path: '', component: (props: PluginDeclaredRouteProps<PluginRawSearch>) => props.pluginId }, usersRoute]);
-// @ts-expect-error validateSearch returns the search type that the component takes
-export const mismatched: PluginRouteDef<{ page: number }> = { path: 'p', component: (props) => props.search.page, validateSearch: () => ({ q: 'x' }) };
+const consumerRoutes = createPluginRoutes('consumer');
+export const usersRoute = consumerRoutes.definePluginRoute('/users/$userId')({ validateSearch: (search: PluginRawSearch) => ({ page: Number(search.page ?? 1) }), loader: ({ params }) => params.userId });
+export const keysRoute = consumerRoutes.lazyPluginRoute('/users/$userId/keys', async () => ({ Route: consumerRoutes.definePluginRoute('/users/$userId/keys')({}) }), { requiredPermission: { resource: 'api-key', action: 'read' } });
+export const routes = consumerRoutes.defineRoutes([consumerRoutes.definePluginRoute('/')({}), usersRoute, keysRoute]);
+export const sameRoutes: PluginRouteTable = defineRoutes(routes);
+// @ts-expect-error a route path starts with /
+export const relativeRoute = consumerRoutes.definePluginRoute('users/$userId')({});
+// @ts-expect-error a lazy route path starts with /
+export const relativeLazyRoute = consumerRoutes.lazyPluginRoute('users/$userId/keys', () => Promise.reject(new Error('no page')));
 // @ts-expect-error a route whose search type names a key declares validateSearch
-export const unvalidated: PluginRouteDef<{ page: number }> = { path: 'p', component: (props) => props.search.page };
+export const unvalidated = consumerRoutes.definePluginRoute('/pages')<{ page: number }>({});
 // @ts-expect-error an optional key is not in the raw search either
-export const unvalidatedOptional: PluginRouteDef<{ tab?: string }> = { path: 't', component: (props) => props.search.tab };
+export const unvalidatedOptional = consumerRoutes.definePluginRoute('/tabs')<{ tab?: string }>({});
+export const routedModule = defineFrontendModule({ rootRoute: { component: () => null, label: 'Consumer' }, routes });
+export function useUsersPage(): { userId: string; page: number; loaded: string } {
+  return { userId: usersRoute.useParams().userId, page: usersRoute.useSearch().page, loaded: usersRoute.useLoaderData() };
+}
+export const consumerLinks = createPluginLinks<PluginLinkPath<typeof routes>>('consumer');
+export function linkTargets(): void {
+  consumerLinks.Link({ to: '/users/$userId', params: { userId: '1' } });
+  consumerLinks.Link({ to: '/' });
+  // @ts-expect-error the consumer declares no such route
+  consumerLinks.Link({ to: '/users/$userId/nope', params: { userId: '1' } });
+  // @ts-expect-error the param name is wrong
+  consumerLinks.Link({ to: '/users/$userId', params: { id: '1' } });
+  // @ts-expect-error the param is missing
+  consumerLinks.Link({ to: '/users/$userId' });
+  // @ts-expect-error a redirect target is a declared route or an href
+  consumerLinks.redirect({ to: '/devices/$deviceId', params: { deviceId: '1' } });
+}
+export const userHref: string = consumerLinks.pluginHref('/users/1');
+// @ts-expect-error an href is below a declared route
+export const deviceHref: string = consumerLinks.pluginHref('/devices/1');
 export function otherRegionEntries<K extends keyof SlotContributionMap>(props: SlotRegionProps<K>): readonly SlotContributionEntry<K>[] {
   return props.contributions;
 }
@@ -187,6 +279,30 @@ export const documented = definePlugin({
 export const framedHeaders: PluginDocumentHeaders = { 'X-Frame-Options': 'DENY' };
 // @ts-expect-error a document header value only adds isolation
 export const openOpener: PluginDocumentHeaders = { 'Cross-Origin-Opener-Policy': 'unsafe-none' };
+export const aliased = definePlugin({
+  id: 'consumer-aliases',
+  version: '1.0.0',
+  pathAliases: [
+    {
+      domain: 'servers',
+      method: 'GET',
+      from: '/api/v1/admin/servers/:id/jobs',
+      to: '/api/v1/plugins/consumer-aliases/servers/:id/jobs',
+      since: '2026-01-01',
+      endsOn: '2027-01-01',
+    },
+  ],
+});
+// @ts-expect-error a path alias names GET, POST, PUT, PATCH or DELETE
+export const headAliased = definePlugin({ id: 'consumer-aliases', version: '1.0.0', pathAliases: [{ domain: 'servers', method: 'HEAD', from: '/api/v1/admin/servers', to: '/api/v1/plugins/consumer-aliases/servers', since: '2026-01-01', endsOn: '2027-01-01' }] });
+// the deprecated tokens stay unique symbols, so a plugin may still key a type by them
+export interface ByDeprecatedToken {
+  [BRIDGE_AGENT_DISPATCH]: string;
+  [BRIDGE_PLUGIN_KV]: string;
+  [BRIDGE_PLUGIN_SAGAS]: string;
+  [PLUGIN_BRIDGE_RESULTS]: string;
+  [PLUGIN_BRIDGE_SAGAS]: string;
+}
 
 declare module '@hydrahost/plugin-sdk' {
   interface PluginContractImplementations {
@@ -217,6 +333,9 @@ export const contractManifest = contractSdk.defineManifest({
 });
 export const contractBackend: contractSdk.PluginManifest = { ...contractManifest };
 export const contractFrontend = contractSdk.defineFrontendPlugin({ ...contractManifest, frontend: async () => ({}) });
+export const audienceFrontend = contractSdk.defineFrontendPlugin({ id: 'consumer', version: '1.0.0', audience: 'staff', frontend: async () => ({}) });
+// @ts-expect-error a frontend audience is tenant, operator or staff
+export const publicFrontend = contractSdk.defineFrontendPlugin({ id: 'consumer', version: '1.0.0', audience: 'public', frontend: async () => ({}) });
 export const contractProvider = contractSdk.provideContract('consumer/greeter/v1', ContractGreeter);
 // @ts-expect-error the class does not implement the greeter contract
 export const contractWaveProvider = contractSdk.provideContract('consumer/greeter/v1', ContractWave);
@@ -266,15 +385,27 @@ export const coreHelpdeskId: coreContractsSdk.CoreContractId = 'hydraos/helpdesk
 `;
 // proves the consumer config is strict: this file must hold the only error
 const CONTROL_SOURCE = 'export const control: string = null;\n';
+// a workspace plugin compiles the router entry as source under its own options, with strictNullChecks off, so
+// this consumer maps the entry to src. Its last line is an error unless the option is off
+const SOURCE_ROUTER = '../node_modules/@hydrahost/plugin-sdk/src/router.ts';
+const SOURCE_CONSUMER_SOURCE = `import { createPluginLinks, createPluginRoutes } from '@hydrahost/plugin-sdk/router';
+const { definePluginRoute, defineRoutes } = createPluginRoutes('consumer');
+export const userRoute = definePluginRoute('/users/$userId')({ loader: ({ params }) => params.userId });
+export const routes = defineRoutes([definePluginRoute('/')({}), userRoute]);
+export const links = createPluginLinks<'/' | '/users/$userId'>('consumer');
+export const toUser: unknown = links.redirect({ to: '/users/$userId', params: { userId: '1' } });
+export const control: string = null;
+`;
 const RUNTIME_ESM = `import { definePlugin, pluginPath } from '@hydrahost/plugin-sdk';
 import { PublicRoute } from '@hydrahost/plugin-sdk/nest';
 import { useSlotContributions } from '@hydrahost/plugin-sdk/react';
-import { resetInventoryVisibilityFiltersForTest } from '@hydrahost/plugin-sdk/testing';
-for (const value of [definePlugin, pluginPath, PublicRoute, useSlotContributions, resetInventoryVisibilityFiltersForTest]) {
+import { createPluginLinks, createPluginRoutes } from '@hydrahost/plugin-sdk/router';
+import { resetInventoryVisibilityFiltersForTest, createTestRequestContext } from '@hydrahost/plugin-sdk/testing';
+for (const value of [definePlugin, pluginPath, PublicRoute, useSlotContributions, createPluginLinks, createPluginRoutes, resetInventoryVisibilityFiltersForTest, createTestRequestContext]) {
   if (typeof value !== 'function') throw new Error('an ESM named import is not a function');
 }
 `;
-const RUNTIME_CJS = `for (const [path, name] of [['@hydrahost/plugin-sdk', 'definePlugin'], ['@hydrahost/plugin-sdk', 'pluginPath'], ['@hydrahost/plugin-sdk/nest', 'PublicRoute'], ['@hydrahost/plugin-sdk/react', 'useSlotContributions'], ['@hydrahost/plugin-sdk/testing', 'resetInventoryVisibilityFiltersForTest']]) {
+const RUNTIME_CJS = `for (const [path, name] of [['@hydrahost/plugin-sdk', 'definePlugin'], ['@hydrahost/plugin-sdk', 'pluginPath'], ['@hydrahost/plugin-sdk/nest', 'PublicRoute'], ['@hydrahost/plugin-sdk/react', 'useSlotContributions'], ['@hydrahost/plugin-sdk/router', 'createPluginLinks'], ['@hydrahost/plugin-sdk/router', 'createPluginRoutes'], ['@hydrahost/plugin-sdk/testing', 'resetInventoryVisibilityFiltersForTest'], ['@hydrahost/plugin-sdk/testing', 'createTestRequestContext']]) {
   if (typeof require(path)[name] !== 'function') throw new Error(path + ' has no ' + name);
 }
 `;
@@ -311,7 +442,7 @@ function run(command, args, cwd) {
 
 function typeErrors(dir) {
   try {
-    run(process.execPath, [fromPackage.resolve('typescript/bin/tsc'), '-p', dir], dir);
+    run(process.execPath, [TSC, '-p', dir], dir);
     return [];
   } catch (error) {
     return String(error.stdout)
@@ -440,6 +571,37 @@ function checkConsumer(root, name, options) {
   );
 }
 
+// not a CONSUMERS entry: those compile the declarations in strict mode and expect the control error
+function checkSourceConsumer(root) {
+  const dir = join(root, 'source-router');
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'consumer-source-router', private: true }));
+  writeFileSync(
+    join(dir, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {
+        module: 'esnext',
+        moduleResolution: 'bundler',
+        target: 'es2022',
+        strict: true,
+        strictNullChecks: false,
+        skipLibCheck: true,
+        noEmit: true,
+        paths: { '@hydrahost/plugin-sdk/router': [SOURCE_ROUTER] },
+      },
+      files: ['consumer.ts'],
+    }),
+  );
+  writeFileSync(join(dir, 'consumer.ts'), SOURCE_CONSUMER_SOURCE);
+  const program = run(process.execPath, [TSC, '-p', dir, '--listFilesOnly'], dir);
+  expect(
+    program.split('\n').some((file) => file.endsWith('/plugin-sdk/src/router.ts')),
+    'source-router: the program does not hold src/router.ts, so the consumer compiled no router source',
+  );
+  const errors = typeErrors(dir);
+  expect(errors.length === 0, `source-router: expected no error; tsc printed:\n${errors.join('\n')}`);
+}
+
 function checkRuntime(root) {
   for (const [args, label] of [
     [['--input-type=module', '-e', RUNTIME_ESM], 'ESM'],
@@ -534,6 +696,7 @@ try {
   checkExperimental(installed, files);
   checkStableApi(realpathSync(installed), JSON.parse(manifestText));
   for (const [name, options] of Object.entries(CONSUMERS)) checkConsumer(root, name, options);
+  checkSourceConsumer(root);
   checkRuntime(root);
 } catch (error) {
   failures.push(`the check stopped: ${error instanceof Error ? error.message.trim() : String(error)}`);
@@ -546,5 +709,5 @@ if (failures.length > 0) {
   process.exit(1);
 }
 console.info(
-  `plugin-sdk pack check passed: ${Object.keys(CONSUMERS).length} strict consumers, CommonJS and ESM runtime`,
+  `plugin-sdk pack check passed: ${Object.keys(CONSUMERS).length} strict consumers, 1 router source consumer without strictNullChecks, CommonJS and ESM runtime`,
 );

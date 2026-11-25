@@ -38,7 +38,7 @@ const h = vi.hoisted(() => {
   );
   const telemetryPool = {
     getClient: vi.fn((a: string) => ({ __addr: a })),
-    removeBridge: vi.fn(),
+    removeZctrl: vi.fn(),
     listAddresses: vi.fn(() => []),
   };
   const pool = {
@@ -46,7 +46,7 @@ const h = vi.hoisted(() => {
       __addr: a,
       renewToken: (_req: unknown, opts?: { signal?: AbortSignal }) => renewToken(a, opts),
     })),
-    removeBridge: vi.fn(),
+    removeZctrl: vi.fn(),
     listAddresses: vi.fn(() => []),
   };
   return {
@@ -140,7 +140,7 @@ describe('GrpcConnectionManager lifecycle', () => {
     mgr = null;
   });
 
-  it('reconcile starts one session per configured bridge', async () => {
+  it('reconcile starts one session per configured zone controller', async () => {
     mgr = new GrpcConnectionManager(makeConfig(['b1:443', 'b2:443']), options);
     await mgr.start();
 
@@ -150,7 +150,7 @@ describe('GrpcConnectionManager lifecycle', () => {
     expect(h.tokenRenewer.start).toHaveBeenCalledOnce();
   });
 
-  it('a permanent result evicts the bridge and a later reconcile does not re-add it', async () => {
+  it('a permanent result evicts the zone controller and a later reconcile does not re-add it', async () => {
     mgr = new GrpcConnectionManager(makeConfig(['b1:443']), options);
     await mgr.start();
     await vi.waitFor(() => expect(h.sessionCalls).toHaveLength(1));
@@ -158,8 +158,8 @@ describe('GrpcConnectionManager lifecycle', () => {
     const first = h.sessionCalls[0]!;
     first.resolve({ permanent: true });
 
-    await vi.waitFor(() => expect(h.pool.removeBridge).toHaveBeenCalledWith(first.addr));
-    await vi.waitFor(() => expect(h.telemetryPool.removeBridge).toHaveBeenCalledWith(first.addr));
+    await vi.waitFor(() => expect(h.pool.removeZctrl).toHaveBeenCalledWith(first.addr));
+    await vi.waitFor(() => expect(h.telemetryPool.removeZctrl).toHaveBeenCalledWith(first.addr));
 
     first.callbacks.onTopologyUpdate([{ address: 'b1:443', bridge_id: 'x' }], []);
     await Promise.resolve();
@@ -179,7 +179,7 @@ describe('GrpcConnectionManager lifecycle', () => {
     expect(h.sleepWithAbort.mock.calls[0]![0]).toBeGreaterThanOrEqual(1_000);
   });
 
-  it('reconcile is idempotent — re-listing an active bridge does not start a second session', async () => {
+  it('reconcile is idempotent — re-listing an active zone controller does not start a second session', async () => {
     mgr = new GrpcConnectionManager(makeConfig(['b1:443']), options);
     await mgr.start();
     await vi.waitFor(() => expect(h.sessionCalls).toHaveLength(1));
@@ -189,7 +189,7 @@ describe('GrpcConnectionManager lifecycle', () => {
     expect(h.runSession).toHaveBeenCalledTimes(1);
   });
 
-  it('reconcile removes a dropped bridge: aborts its session and calls pool.removeBridge', async () => {
+  it('reconcile removes a dropped zone controller: aborts its session and calls pool.removeZctrl', async () => {
     mgr = new GrpcConnectionManager(makeConfig(['b1:443', 'b2:443']), options);
     await mgr.start();
     await vi.waitFor(() => expect(h.sessionCalls).toHaveLength(2));
@@ -199,8 +199,8 @@ describe('GrpcConnectionManager lifecycle', () => {
     await Promise.resolve();
 
     expect(b2.signal.aborted).toBe(true);
-    expect(h.pool.removeBridge).toHaveBeenCalledWith(b2.addr);
-    expect(h.telemetryPool.removeBridge).toHaveBeenCalledWith(b2.addr);
+    expect(h.pool.removeZctrl).toHaveBeenCalledWith(b2.addr);
+    expect(h.telemetryPool.removeZctrl).toHaveBeenCalledWith(b2.addr);
   });
 
   it('ships logs on the telemetry pool, not the pool carrying the sessions', async () => {
@@ -261,7 +261,7 @@ describe('GrpcConnectionManager lifecycle', () => {
     await vi.waitFor(() => expect(h.sessionCalls).toHaveLength(2));
     expect(h.sleepWithAbort).toHaveBeenCalledWith(60_000, expect.anything());
     expect(h.sessionCalls[1]!.addr).toBe(first.addr);
-    expect(h.pool.removeBridge).not.toHaveBeenCalled();
+    expect(h.pool.removeZctrl).not.toHaveBeenCalled();
     expect(h.runSession.mock.calls.every((c) => c[1] === first.addr)).toBe(true);
   });
 
@@ -407,7 +407,7 @@ describe('GrpcConnectionManager lifecycle', () => {
     expect(h.sessionCalls[0]!.runtime).toEqual(expect.not.objectContaining({ outbox: expect.anything() }));
   });
 
-  it('live-client provider rotates across live bridges instead of pinning to index 0', async () => {
+  it('live-client provider rotates across live zone controllers instead of pinning to index 0', async () => {
     mgr = new GrpcConnectionManager(makeConfig(['b1:443', 'b2:443', 'b3:443']), options);
     await mgr.start();
     await vi.waitFor(() => expect(h.sessionCalls).toHaveLength(3));
@@ -419,7 +419,7 @@ describe('GrpcConnectionManager lifecycle', () => {
     expect(picks).toEqual([...new Set(picks)]);
   });
 
-  it('live-client provider never returns a permanently-rejected / removed bridge', async () => {
+  it('live-client provider never returns a permanently-rejected / removed zone controller', async () => {
     mgr = new GrpcConnectionManager(makeConfig(['b1:443', 'b2:443', 'b3:443']), options);
     await mgr.start();
     await vi.waitFor(() => expect(h.sessionCalls).toHaveLength(3));
@@ -427,22 +427,22 @@ describe('GrpcConnectionManager lifecycle', () => {
     const provider = acceptedProvider();
     const evicted = h.sessionCalls.find((c) => c.addr.includes('b2'))!;
     evicted.resolve({ permanent: true });
-    await vi.waitFor(() => expect(h.pool.removeBridge).toHaveBeenCalledWith(evicted.addr));
-    await vi.waitFor(() => expect(h.telemetryPool.removeBridge).toHaveBeenCalledWith(evicted.addr));
+    await vi.waitFor(() => expect(h.pool.removeZctrl).toHaveBeenCalledWith(evicted.addr));
+    await vi.waitFor(() => expect(h.telemetryPool.removeZctrl).toHaveBeenCalledWith(evicted.addr));
 
     const picks = Array.from({ length: 6 }, () => provider()).map(addrOf);
     expect(picks).not.toContain(evicted.addr);
     expect(new Set(picks)).toEqual(new Set([h.sessionCalls[0]!.addr, h.sessionCalls[2]!.addr]));
   });
 
-  it('live-client provider returns null when no bridge is live', async () => {
+  it('live-client provider returns null when no zone controller is live', async () => {
     mgr = new GrpcConnectionManager(makeConfig(['b1:443']), options);
     await mgr.start();
     await vi.waitFor(() => expect(h.sessionCalls).toHaveLength(1));
 
     const provider = acceptedProvider();
     h.sessionCalls[0]!.resolve({ permanent: true });
-    await vi.waitFor(() => expect(h.pool.removeBridge).toHaveBeenCalled());
+    await vi.waitFor(() => expect(h.pool.removeZctrl).toHaveBeenCalled());
 
     expect(provider()).toBeNull();
   });
@@ -528,7 +528,7 @@ describe('GrpcConnectionManager credential bootstrap', () => {
     expect(vi.mocked(TokenRenewer).mock.calls[0]?.[0]).toMatchObject({ credentials: holder });
   });
 
-  it('exits fatally when a bridge rejects the bootstrap token as unauthenticated', async () => {
+  it('exits fatally when a zone controller rejects the bootstrap token as unauthenticated', async () => {
     h.renewToken.mockRejectedValue(new ConnectError('bootstrap token already used', Code.Unauthenticated));
     mgr = new GrpcConnectionManager(bootstrapConfig(['b1:443', 'b2:443']), options);
 
@@ -561,7 +561,7 @@ describe('GrpcConnectionManager credential bootstrap', () => {
     expect(h.runSession).not.toHaveBeenCalled();
   });
 
-  it('tries the next bridge when one is unreachable', async () => {
+  it('tries the next zone controller when one is unreachable', async () => {
     h.renewToken.mockImplementation(async (addr: string) => {
       if (addr.includes('b1')) throw new ConnectError('connect ECONNREFUSED', Code.Unavailable);
       return { newExpiresInS: 3600, credential: { token: 'device-token', expiresInS: 3600 } };
@@ -575,7 +575,7 @@ describe('GrpcConnectionManager credential bootstrap', () => {
     expect(sharedHolder().current()).toBe('device-token');
   });
 
-  it('backs off and retries when every bridge fails transiently', async () => {
+  it('backs off and retries when every zone controller fails transiently', async () => {
     h.renewToken
       .mockRejectedValueOnce(new ConnectError('down', Code.Unavailable))
       .mockRejectedValueOnce(new ConnectError('busy', Code.Internal))

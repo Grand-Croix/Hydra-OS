@@ -17,7 +17,7 @@ The MCP server shares auth state with the CLI. The simplest approach for MCP use
 
 ```bash
 # Option A: environment variable (no config needed)
-export BROKKR_API_KEY=brk_...
+export HYDRAOS_API_KEY=brk_...
 
 # Option B: log in via CLI (session persists on disk)
 pnpm --filter @repo/cli dev -- login
@@ -60,7 +60,7 @@ Verify it registered:
 claude mcp list
 ```
 
-The server uses your existing CLI auth state. To use an API key instead, set `BROKKR_API_KEY` in your shell before running Claude Code.
+The server uses your existing CLI auth state. To use an API key instead, set `HYDRAOS_API_KEY` in your shell before running Claude Code.
 
 ---
 
@@ -68,27 +68,27 @@ The server uses your existing CLI auth state. To use an API key instead, set `BR
 
 Credentials are resolved in this order:
 
-| Priority | Source                   | How to set                                       |
-| -------- | ------------------------ | ------------------------------------------------ |
-| 1        | `BROKKR_API_KEY` env var | Set in shell or MCP client config                |
-| 2        | Session file API key     | `brokkr login --api-key brk_...`                 |
-| 3        | Session file cookie      | `brokkr login` (email/password)                  |
-| 4        | Config file API key      | Add `"apiKey"` to `~/.config/brokkr/config.json` |
+| Priority | Source                    | How to set                                       |
+| -------- | ------------------------- | ------------------------------------------------ |
+| 1        | `HYDRAOS_API_KEY` env var | Set in shell or MCP client config                |
+| 2        | Session file API key      | `brokkr login --api-key brk_...`                 |
+| 3        | Session file cookie       | `brokkr login` (email/password)                  |
+| 4        | Config file API key       | Add `"apiKey"` to `~/.config/brokkr/config.json` |
 
-For MCP use, **`BROKKR_API_KEY` is recommended** — it requires no login flow and survives server restarts.
+For MCP use, **`HYDRAOS_API_KEY` is recommended** — it requires no login flow and survives server restarts.
 
 ---
 
 ## Troubleshooting
 
 **`Not authenticated` error**
-The server cannot find credentials. Set `BROKKR_API_KEY` in the MCP client config, or run `brokkr login` in a terminal first.
+The server cannot find credentials. Set `HYDRAOS_API_KEY` in the MCP client config, or run `brokkr login` in a terminal first.
 
 **`No organization selected` error**
 A cookie session requires an active org. Run `brokkr org select` in a terminal, or switch to API key auth (API keys carry org context automatically).
 
 **Wrong environment (hitting wrong API URL)**
-Run `brokkr env use <name>` to switch, or set `BROKKR_API_KEY` with an API key scoped to the correct environment.
+Run `brokkr env use <name>` to switch, or set `HYDRAOS_API_KEY` with an API key scoped to the correct environment.
 
 **Server not appearing in Claude**
 Verify the `command`/`args` path is absolute. Relative paths are not resolved correctly by MCP clients.

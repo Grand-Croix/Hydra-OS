@@ -16,7 +16,7 @@ Inject `PLUGIN_EVENT_BUS` to receive a `PluginEventBus` with `emit`, `on`, and `
 
 | Event                                                          | Fires when                                                                                                                                                |
 | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lifecycle.dispatched`                                         | A job passed its gates and was sent to the Bridge                                                                                                         |
+| `lifecycle.dispatched`                                         | A job passed its gates and was sent to the zone controller                                                                                                |
 | `lifecycle.deferred`                                           | A job was parked: a gate deferred it (`cause: 'gate'`) or an east-west fabric write has yet to verify (`cause: 'fabric'`); the payload carries the reason |
 | `provision.completed` / `provision.failed`                     | Provision outcomes. `provision.failed` also fires when a reprovision fails; there is no `reprovision.failed`. An aborted reprovision emits no event       |
 | `provision.started`                                            | An interruptible-capacity takeover provision dispatched (ordinary provisions emit `lifecycle.dispatched` only)                                            |
@@ -24,6 +24,8 @@ Inject `PLUGIN_EVENT_BUS` to receive a `PluginEventBus` with `emit`, `on`, and `
 | `deprovision.completed` / `deprovision.failed`                 | Deprovision outcomes                                                                                                                                      |
 | `deployment.interruption.scheduled` / `.queued` / `.completed` | Interruptible-capacity takeover stages                                                                                                                    |
 | `cluster.attached` / `cluster.detached`                        | A deployment joined or left a cluster network                                                                                                             |
+
+Events that name a device carry `device`, an `EventDevice` the host reads when the event fires, or null. `deployment.fabric_applied` and `deployment.fabric_failed` carry `deviceId` but no `device`.
 
 Events are fire-and-forget. The host wraps every handler. A throw or rejected promise is logged against your plugin id and does not reach other handlers or the emitter. Subscribe in `onModuleInit` or `onApplicationBootstrap`. The hub applies plugin migrations before either hook runs. Keep the unsubscribe function that `on()` returns, and call it on shutdown:
 
@@ -41,7 +43,7 @@ Events report outcomes and cannot change them. To block or defer an operation be
 
 ## Lifecycle gates
 
-A gate is a handler that the host awaits before it performs an irreversible action. Three gates exist. The lifecycle engine runs `provision.authorize` and `deprovision.authorize`, and the hub runs `reservation.invite.authorize` before it creates a reservation invite. Your manifest must list each gate it uses in `allowedGates`. Registering an unlisted gate throws `GateRegistrationDeniedError`. Handlers run in ascending `priority` order. Handlers with the same priority run in plugin id order, compared by UTF-16 code unit and not by locale, so `commerce` runs before `operator-hub` at the default priority `0`. Each handler has three possible outcomes:
+A gate is a handler that the host awaits before it performs an irreversible action. Three gates exist. The lifecycle engine runs `provision.authorize` and `deprovision.authorize`, and the hub runs `reservation.invite.authorize` before it creates a reservation invite. Your manifest must list each gate it uses in `allowedGates`. Registering an unlisted gate throws `GateRegistrationDeniedError`. Each listed gate is also a capability item, `gate:<name>`, that the operator grants in config. The hub seeds the gate allowlist from the granted items only, and a declared gate with no grant stops the hub at boot with the plugin id and the item. See [Grants](/extend/installing-plugins#grants). Handlers run in ascending `priority` order. Handlers with the same priority run in plugin id order, compared by UTF-16 code unit and not by locale, so `commerce` runs before `operator-hub` at the default priority `0`. Each handler has three possible outcomes:
 
 | Outcome | How                            | Effect                                                                                                                                                                                                                                                                               |
 | ------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -71,7 +73,8 @@ The host binds injectable tokens that let a plugin act on the platform.
 <Warning>
   Every host service token is a cross-tenant surface that does not check the request identity. Authorize your own
   callers first. `PLUGIN_REQUEST_CONTEXT` exposes the caller's identity plus `requirePermission`, `requireOperator`,
-  `requireInstanceOperator`, and `requireSessionAuth`.
+  `requireInstanceOperator`, and `requireSessionAuth`. A grant is not a sandbox: a plugin runs in the hub process, so
+  `db:full` and `PLUGIN_SCHEMA_DB` record what the operator accepted and do not limit what the process can reach.
 </Warning>
 
 For operator plugin HTTP handlers, use the SDK's `PluginOperatorGuard` instead of a plugin-local `CanActivate`.
@@ -85,7 +88,7 @@ import { PLUGIN_OPERATOR_ADMIN_ORG, PluginOperatorGuard } from '@hydrahost/plugi
   controllers: [OperatorFooController],
   providers: [
     PluginOperatorGuard,
-    // Omit this token to accept instance operators only (operator-hub).
+    // Deprecated, and ignored for a session while a staff policy is bound. Omit it to accept the operator audience only.
     {
       provide: PLUGIN_OPERATOR_ADMIN_ORG,
       useFactory: (c) => c.adminOrganizationId,
@@ -96,18 +99,310 @@ import { PLUGIN_OPERATOR_ADMIN_ORG, PluginOperatorGuard } from '@hydrahost/plugi
 export class FooModule {}
 ```
 
-`requireOperator({ adminOrganizationId })` is host-backed. Instance operators always pass. A non-empty `adminOrganizationId` that matches the caller's organization also passes. Empty or missing admin org id does not grant access. Missing request identity fails closed.
+`requireOperator({ adminOrganizationId })` is host-backed, and missing request identity fails closed. See [Who passes requireOperator](#who-passes-requireoperator) for the rule.
 
-| Token                        | Surface                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PLUGIN_LIFECYCLE_REQUESTS`  | Request provision, reprovision, deprovision, lifecycle-only deprovision (reset a stuck device with no active deployment), reboot, and power on/off. Every call creates a lifecycle job and returns `{ jobId, jobType, phase }`; the Bridge saga dispatches unless a gate defers the job (returned in the `DEFERRED` phase, no dispatch) or vetoes it (the call throws). Only provision and deprovision run their gates. Reprovision, reboot, power, and lifecycle-only deprovision dispatch without one. |
-| `PLUGIN_LIFECYCLE`           | `resumeDeferred(jobId)` and `abortDeferred(jobId, reason, { customerNotified? })` release or abort a job that a gate parked. Both return `false` if the job already left `DEFERRED`. Resume accepts only provision jobs. Pass `customerNotified: true` when the plugin already told the customer why the job ended, and the host then sends no failure notice.                                                                                                                                           |
-| `PLUGIN_DEVICE_OPS_REQUESTS` | Device operations outside the lifecycle state machine: force hardware discovery, run GPU validation, and activate or deactivate rescue mode.                                                                                                                                                                                                                                                                                                                                                             |
-| `PLUGIN_IPAM_PROVISIONING`   | [IPAM](/network/ipam) writes: `createPrefix`, `createIpAddress`, `setPrefixGateway`, `createIpRange`. The host runs each write as the system actor scoped to the `organizationId` you pass. `rollbackProvisioned` soft-deletes the rows of a failed multi-step provision in a single transaction. Record the ids you create so you can compensate.                                                                                                                                                       |
-| `PLUGIN_EMAIL`               | `send({ to, subject, html, from? })` through the host's configured transport. Escape user-controlled text before embedding it in HTML.                                                                                                                                                                                                                                                                                                                                                                   |
-| `PLUGIN_CONTRACTS`           | Read the contracts that your manifest lists under `provides`, `requires` or `optional`: `provider(id)`, `get(id)`, `all(id)` and `choose(id, stored)`. Read at call time, not in a constructor. See [Provide or require a contract](/extend/writing-a-plugin#provide-or-require-a-contract).                                                                                                                                                                                                             |
-| `PLUGIN_RATE_LIMITER`        | Atomic fixed-window counters in plugin-scoped Redis. Backend controllers should normally use `PluginRateLimit` from `@hydrahost/plugin-sdk/nest`; limits hold across replicas and restarts.                                                                                                                                                                                                                                                                                                              |
-| `PLUGIN_REDIS_CLIENT`        | Plugin-scoped Redis keys. `get` reads a key and `set` writes one with a TTL. `setIfAbsent(key, value, ttlSeconds)` writes a key only when it is absent and resolves `true` for the one caller that wrote it. `del(key)` removes a key. A `@Cron` job takes a once-per-tick lock with `setIfAbsent` and lets the key expire, so pick a TTL shorter than the schedule interval.                                                                                                                            |
+| Token                        | Surface                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PLUGIN_LIFECYCLE_REQUESTS`  | Request provision, reprovision, deprovision, lifecycle-only deprovision (reset a stuck device with no active deployment), reboot, and power on/off. Every call creates a lifecycle job and returns `{ jobId, jobType, phase }`; the zone controller saga dispatches unless a gate defers the job (returned in the `DEFERRED` phase, no dispatch) or vetoes it (the call throws). Only provision and deprovision run their gates. Reprovision, reboot, power, and lifecycle-only deprovision dispatch without one. |
+| `PLUGIN_LIFECYCLE`           | `resumeDeferred(jobId)` and `abortDeferred(jobId, reason, { customerNotified? })` release or abort a job that a gate parked. Both return `false` if the job already left `DEFERRED`. Resume accepts only provision jobs. Pass `customerNotified: true` when the plugin already told the customer why the job ended, and the host then sends no failure notice.                                                                                                                                                    |
+| `PLUGIN_DEVICE_OPS_REQUESTS` | Device operations outside the lifecycle state machine: force hardware discovery, run GPU validation, and activate or deactivate rescue mode.                                                                                                                                                                                                                                                                                                                                                                      |
+| `PLUGIN_DHCP_REQUESTS`       | List and republish the zone controller DHCP configuration of a prefix or zone. Plugins gate their own callers.                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `PLUGIN_IPAM_PROVISIONING`   | [IPAM](/network/ipam) writes: `createPrefix`, `createIpAddress`, `setPrefixGateway`, `createIpRange`. The host runs each write as the system actor scoped to the `organizationId` you pass. `rollbackProvisioned` soft-deletes the rows of a failed multi-step provision in a single transaction. Record the ids you create so you can compensate.                                                                                                                                                                |
+| `PLUGIN_EMAIL`               | `send({ to, subject, html, from? })` through the host's configured transport. Escape user-controlled text before embedding it in HTML.                                                                                                                                                                                                                                                                                                                                                                            |
+| `PLUGIN_CONTRACTS`           | Read the contracts that your manifest lists under `provides`, `requires` or `optional`: `provider(id)`, `get(id)`, `all(id)` and `choose(id, stored)`. Read at call time, not in a constructor. See [Provide or require a contract](/extend/writing-a-plugin#provide-or-require-a-contract).                                                                                                                                                                                                                      |
+| `PLUGIN_RATE_LIMITER`        | Atomic fixed-window counters in plugin-scoped Redis. Backend controllers should normally use `PluginRateLimit` from `@hydrahost/plugin-sdk/nest`; limits hold across replicas and restarts.                                                                                                                                                                                                                                                                                                                       |
+| `PLUGIN_REDIS_CLIENT`        | Plugin-scoped Redis keys. `get` reads a key and `set` writes one with a TTL. `setIfAbsent(key, value, ttlSeconds)` writes a key only when it is absent and resolves `true` for the one caller that wrote it. `del(key)` removes a key. A `@Cron` job takes a once-per-tick lock with `setIfAbsent` and lets the key expire, so pick a TTL shorter than the schedule interval.                                                                                                                                     |
+| `PLUGIN_AUDIT`               | `record(entry)` writes one row to the hub event log for the current request, under the id of your plugin. See [Audit](#audit).                                                                                                                                                                                                                                                                                                                                                                                    |
+
+### Database access
+
+Two tokens give a plugin a database client. The one you inject decides what your manifest must declare.
+
+| Token                  | Client                                                                                                                                                                                                                                               | Declaration                                                                    |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `PLUGIN_SCHEMA_DB`     | `PluginSchemaDb`: a client whose `search_path` is your own schema, so a bare table name resolves there. Tagged `$queryRaw` and `$executeRaw` only, plus `$transaction` on `PluginSchemaTransactionalDb`. No `$queryRawUnsafe` and no model delegates | `schemaName`. Without it the first call throws, and the error names the plugin |
+| `PLUGIN_PRISMA_CLIENT` | `PluginDb`: the host client with `$queryRawUnsafe` and `$executeRawUnsafe`, so every table of every schema                                                                                                                                           | `dataAccess: 'full'` in the manifest, and the `db:full` grant in config        |
+
+`PLUGIN_SCHEMA_DB` is `@experimental`. The scoped client runs as the host database role, so a fully qualified `public."Device"` still resolves on it. The pin stops bare core table names and string-built SQL. It is not a privilege boundary.
+
+The scoped client is a separate connection pool, with 2 connections per schema by default. `HYDRAOS_PLUGIN_SCHEMA_DB_POOL_MAX` raises the limit for every plugin. The pin is a connection startup option. At boot the hub runs `SHOW search_path` on each scoped client and stops when the value is not the schema, because a pooler in transaction mode drops the option. Point `DATABASE_URL` at Postgres directly, or use session mode. The scoped client has no host extensions and no model delegates, so no host hook applies to its queries.
+
+A plugin that injects `PLUGIN_PRISMA_CLIENT` without `dataAccess: 'full'` gets a client whose first call throws:
+
+```text
+Plugin "acme-billing" injects PLUGIN_PRISMA_CLIENT without dataAccess: 'full' in its manifest and the db:full grant
+```
+
+Discovery runs no plugin code, so this check happens at the first call and not at boot. The `db:full` grant itself is checked at boot like every other item. See [Own a Postgres schema](/extend/writing-a-plugin#own-a-postgres-schema) for the scoped client in use.
+
+#### Records in a managed plugin
+
+A plugin in the tree of a managed deployment can read core models through `@repo/active-record`, the record layer of the hub. A public plugin or a third-party plugin does not use this path. It injects `PLUGIN_PRISMA_CLIENT` or `PLUGIN_SCHEMA_DB`.
+
+The package holds the record registry as static state, so the hub and the plugin must load one copy of it. The hub supplies that copy, as it does for `@nestjs/common`. List the package as a peer and as a dev dependency, and list `@repo/database` as a dev dependency:
+
+```json
+{
+  "peerDependencies": {
+    "@repo/active-record": "workspace:*"
+  },
+  "devDependencies": {
+    "@repo/active-record": "workspace:*",
+    "@repo/database": "workspace:*"
+  }
+}
+```
+
+The workspace sets `injectWorkspacePackages: true`, so pnpm can resolve a workspace package to an injected `file:` copy and not to a `link:`. A plugin that lists `@repo/active-record` in `dependencies` gets such a copy in the lockfile. A plugin that lists the peer and leaves `@repo/database` out of `devDependencies` gets one too. The copy is a second record registry that the hub never fills, and the plugin does not build. In the development tree the copied `@repo/database` has no generated client. In the image build `tsc` stops with `TS2307: Cannot find module '@repo/active-record'`.
+
+A record reads through the full host client, so the backend manifest declares `dataAccess: 'full'`, and a config layer grants `db:full`:
+
+```typescript
+// plugin.ts
+export const acmeReportsManifest = definePlugin({
+  ...pluginManifest,
+  dataAccess: 'full',
+  backendModule: () => import('./backend'),
+  contract: contractFragment,
+});
+```
+
+At boot the hub reads the `package.json` of each enabled plugin. A plugin that lists `@repo/active-record` in `dependencies`, `peerDependencies` or `optionalDependencies` and does not declare `dataAccess: 'full'` stops the boot with the grant problem `G6`:
+
+```text
+capability grants failed (1 problem):
+  • Plugin "acme-reports" depends on @repo/active-record, and its manifest does not declare dataAccess: 'full'.
+    Fix: add dataAccess: 'full' to the manifest of the plugin, and grant db:full.
+    Or disable it: HYDRAOS_PLUGIN_ACME_REPORTS_ENABLED=false
+```
+
+The check reads the dependency lists and not the imports of the plugin. A dev dependency alone does not count, because a production install has none.
+
+`@repo/active-record` exports its TypeScript source as its types, so the plugin compiles that source with its own compiler settings. Two settings follow:
+
+- Extend `@repo/typescript-config/nestjs.json` and keep its `strictNullChecks: false` and `noImplicitAny: false`. A plugin that turns them on gets errors inside the source of the package.
+- Set `declaration: false`. With declarations on, a record class fails with `TS2742`, because its inferred type needs a path into the generated database client.
+
+```json
+{
+  "extends": "@repo/typescript-config/nestjs.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": ".",
+    "declaration": false,
+    "declarationMap": false
+  }
+}
+```
+
+A record wraps one model and names its tenant field:
+
+```typescript
+// backend/report-zone.record.ts
+import { createActiveRecord } from '@repo/active-record';
+import { z } from 'zod';
+
+const ReportZoneSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  organizationId: z.string(),
+  deletedAt: z.date().nullable(),
+});
+
+export class ReportZoneRecord extends createActiveRecord(ReportZoneSchema, 'zone', {
+  tenantField: 'organizationId',
+}) {
+  static async activeIds(): Promise<string[]> {
+    const records: ReportZoneRecord[] = await this.findMany({ where: { deletedAt: null }, orderBy: { id: 'asc' } });
+    return records.map((record) => record.data.id);
+  }
+
+  static async activeIdsAcrossTenants(): Promise<string[]> {
+    const records: ReportZoneRecord[] = await this.findManyUnscoped({
+      where: { deletedAt: null },
+      orderBy: { id: 'asc' },
+    });
+    return records.map((record) => record.data.id);
+  }
+}
+```
+
+<Warning>
+  `findMany` reads the rows of the organization of the request. `findManyUnscoped`, like each other `*Unscoped` finder,
+  reads the rows of each tenant and checks no permission. Give the routes of such a plugin a [route
+  policy](/extend/writing-a-plugin#declare-a-typed-endpoint), and check the caller in each handler before the read:
+  `requirePermission` or `requireOperator` on `PLUGIN_REQUEST_CONTEXT`, or `PluginOperatorGuard` on the controller.
+</Warning>
+
+## The operator audience
+
+The **operator audience** is the set of requests that act for the operator of the instance. A request is in it when its organization is the instance operator, or when the staff policy says that its user is staff. Only these requests get operator-scope permission keys. `requireOperator` passes each of them, and it can pass one more caller: see [Who passes `requireOperator`](#who-passes-requireoperator). See [Declare permissions](/extend/writing-a-plugin#declare-permissions) for the `scope` of a key.
+
+The identity guard decides the audience for a session and for an API key in the same way. It first checks that the user is a member of the organization and is not banned:
+
+```d2
+direction: down
+req: "Session or API key"
+org: "Organization of the request:\nmember, not banned"
+op: "Instance operator?" {shape: diamond}
+bound: "Staff policy bound?" {shape: diamond}
+staff: "isStaff(candidate)?" {shape: diamond}
+audience: "Operator audience"
+tenant: "Tenant audience:\nno operator-scope key"
+req -> org
+org -> op
+op -> audience: yes
+op -> bound: no
+bound -> tenant: no
+bound -> staff: yes
+staff -> audience: yes
+staff -> tenant: no
+```
+
+The web host reads the same two facts from `GET /api/v1/plugins/host-context` (`isOperatorAudience` and `isStaff`) and applies them to the `audience` of each plugin UI. That check decides what the browser loads. It does not replace a guard on a route.
+
+### The staff policy
+
+The staff policy is the core contract `hydraos/staff-policy/v1`. An edition provides it with `provideContract`, and only a `bind` entry selects the provider. In the open edition no package provides it. The core fallback `core-no-staff` then serves. No user is staff, so the operator audience is the instance operator organization. See [Editions](/about/editions).
+
+A provider implements `StaffPolicy`:
+
+| Member                  | Returns                                                          |
+| ----------------------- | ---------------------------------------------------------------- |
+| `staffOrganizationId()` | The organization whose roles hold operator-scope keys, or `null` |
+| `isStaff(candidate)`    | `true` when the user of the `StaffCandidate` is staff            |
+
+The hub builds the `StaffCandidate` from the request:
+
+| Field                   | Value                                                                                                                              |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `userId`                | The caller                                                                                                                         |
+| `memberOrganizationIds` | The organization of the request. On the staff hostname, a session of a member of the staff organization has that organization here |
+| `authType`              | `'session'` or `'api-key'`                                                                                                         |
+| `sessionCreatedAt`      | The start time of the session, or `null` for an API key. A session refresh does not change it                                      |
+| `sessionProviderId`     | The `providerId` of the SSO provider that created the session. `null` for a password session and for an API key                    |
+| `onStaffHost`           | `true` when the `Host` header of the request is the staff hostname (`STAFF_BASE_URL`). `false` when the hub has no staff hostname  |
+| `staffKey`              | Always `false`                                                                                                                     |
+
+The hub has no source for the last field. It holds `false`. The hub compares no session age. `StaffPolicy` and `StaffCandidate` are `@experimental`.
+
+`onStaffHost` is a necessary condition, and it is not proof that the caller is staff. The hub takes it from the `Host` header that the proxy in front of the hub sends on, and the staff hostname is public. A staff policy must use it together with `sessionProviderId` and `memberOrganizationIds`.
+
+A session that the SSO provider of an organization created has `sessionProviderId` equal to `organizationSsoProviderId(organizationId)` of `@hydrahost/plugin-sdk`. When the staff policy names a staff organization, a session request on the staff hostname from a live member of that organization uses that membership: `organizationId`, the role and the permissions of the request are those of the staff organization, whatever the active organization of the session is.
+
+### Request context members
+
+The table lists seven `@experimental` members of `PLUGIN_REQUEST_CONTEXT`.
+
+| Member                            | Type                  | Value                                                                                                                               |
+| --------------------------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `requestId`                       | `string \| null`      | The id of the request, or `null` when it has none                                                                                   |
+| `isStaff`                         | `boolean`             | `true` when the staff policy says that the caller is staff                                                                          |
+| `isOperatorAudience`              | `boolean`             | `true` for an instance operator or for staff                                                                                        |
+| `permissions`                     | `ReadonlySet<string>` | The `resource:action` keys of the request. Outside the operator audience it holds no operator-scope key                             |
+| `hasPermission(resource, action)` | `boolean`             | `true` when `permissions` holds the key. For a user request that lacks the key it returns `false`, where `requirePermission` throws |
+| `requireStaff()`                  | `void`                | Throws `ForbiddenException` with the message `This action is restricted to staff` when `isStaff` is `false`                         |
+| `buildAuditPayload(extra?)`       | `PluginAuditPayload`  | `triggeredBy`, `triggeredByEmail`, `organizationId`, `requestId` and `isStaff` from the hub, with your data under `extra`           |
+
+In the open edition no user is staff, so `requireStaff()` always throws. `buildAuditPayload` keeps your data under `extra`, so a key of yours cannot replace an actor field.
+
+`requireStaff()`, `buildAuditPayload()` and the fields `isStaff`, `isOperatorAudience` and `permissions` need a user request, the same as the identity fields. Plugin crons and queue workers have no user request, and device requests have none either. In each of them a call throws `UnauthorizedException`.
+
+In specs, `createTestRequestContext` from `@hydrahost/plugin-sdk/testing` returns a context in which each `require` method passes. Its two staff fields and `hasPermission` give `false`, and `permissions` is empty. Pass overrides to change a member.
+
+### Who passes `requireOperator`
+
+`requireOperator(policy?)` passes each caller in the operator audience. It also passes a caller whose organization is a non-empty `policy.adminOrganizationId`, in two cases: no staff policy is bound, or the request uses an API key. An empty or missing value gives no access. `PluginOperatorGuard` passes the value of `PLUGIN_OPERATOR_ADMIN_ORG` as `adminOrganizationId`. A refused caller gets `ForbiddenException` with the message `This action is restricted to the instance operator`.
+
+While a staff policy is bound, `requireOperator` ignores `adminOrganizationId` and `PLUGIN_OPERATOR_ADMIN_ORG` for a session: a member of that organization passes only as staff. An API key of that organization keeps the grant, because a key is never staff. Both are deprecated. Omit the token to accept the operator audience only.
+
+## Audit
+
+Inject `PLUGIN_AUDIT` to record an action that a user takes through your plugin. `record(entry)` writes one row to the hub [event log](/security/audit-and-event-log). The hub binds the token separately for each plugin, so each row names the plugin that wrote it.
+
+```typescript
+import {
+  PLUGIN_AUDIT,
+  PLUGIN_REQUEST_CONTEXT,
+  type PluginAudit,
+  type PluginRequestContext,
+} from '@hydrahost/plugin-sdk';
+import { Inject, Injectable } from '@nestjs/common';
+
+import { InvoicesRepository } from './invoices.repository';
+
+@Injectable()
+export class RefundsService {
+  constructor(
+    private readonly invoices: InvoicesRepository,
+    @Inject(PLUGIN_AUDIT) private readonly audit: PluginAudit,
+    @Inject(PLUGIN_REQUEST_CONTEXT) private readonly ctx: PluginRequestContext,
+  ) {}
+
+  async refund(organizationId: string, invoiceId: string, amountCents: number): Promise<void> {
+    this.ctx.requirePermission('acme-billing', 'refund-any');
+    await this.invoices.refund(organizationId, invoiceId, amountCents);
+    await this.audit.record({
+      action: 'invoices.refund',
+      target: { type: 'invoice', id: invoiceId },
+      organizationId,
+      metadata: { amountCents },
+    });
+  }
+}
+```
+
+The hub maps the entry to one event log row:
+
+| Row field                                                       | Value                                                                    |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `organizationId`                                                | `entry.organizationId`, or the organization of the request               |
+| `tier`                                                          | `EVIDENCE`                                                               |
+| `durability`                                                    | `POST_COMMIT`. The row is a separate write, outside your own transaction |
+| `resource`                                                      | `plugin.<plugin id>`                                                     |
+| `action`                                                        | `entry.action`                                                           |
+| `actionKey`                                                     | `plugin.<plugin id>.<entry.action>`                                      |
+| `actorType`, `actorId`, `actorLabel`, `apiKeyId`, `apiKeyLabel` | The caller                                                               |
+| `targetId`                                                      | `entry.target.id`, or `null`                                             |
+| `targetLabel`                                                   | `entry.target.type`, or `null`                                           |
+| `outcome`                                                       | `SUCCEEDED`                                                              |
+| `requestId`, `method`, `path`, `ipAddress`, `userAgent`         | The request                                                              |
+| `metadata`                                                      | `entry.metadata`, plus `pluginId` and `isStaff` from the hub             |
+
+Follow these rules when you call `record`:
+
+- `action` is lower-case words joined by dots, such as `invoices.refund`. It must match `/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/`. Another value throws an `Error` that names the plugin, and no row is written.
+- `metadata` holds JSON values (`PluginAuditJsonValue`). The hub adds `pluginId` and `isStaff` after your keys, so the hub values win over a key of the same name.
+- Await `record`. A failed write rejects the promise, so the request fails unless you catch the error.
+- Each row has the outcome `SUCCEEDED`. Call `record` after the action succeeds.
+- `record` needs a user request. In a plugin cron or a queue worker it throws `UnauthorizedException`, and a device request gets the same error.
+
+`PLUGIN_AUDIT` and its types are `@experimental`.
+
+## Secret responses
+
+Mark a handler with `@SecretResponse()` when its response body holds a secret, such as a credential or a key. Import the decorator from `@hydrahost/plugin-sdk/nest`:
+
+```typescript
+import { SecretResponse } from '@hydrahost/plugin-sdk/nest';
+
+@Controller()
+export class RevealController {
+  @Get('reveal')
+  @SecretResponse()
+  reveal() {
+    return this.secrets.reveal();
+  }
+}
+```
+
+The hub does three things for a marked handler:
+
+- The response has `Cache-Control: private, no-store, no-cache, must-revalidate`. No browser or proxy keeps a copy.
+- The response has no `ETag`.
+- A conditional request never gets a 304. The hub ignores `If-None-Match` and `If-Modified-Since`, so the body is always sent in full.
+
+This option is experimental and can change. The hub applies the `ETag` and 304 rules. A host with no secret response interceptor sends only the cache header.
 
 ## Worked example: provision approvals
 
@@ -134,4 +429,4 @@ The full loop:
 
 Approvals survive restarts because no state lives in memory. The job's `DEFERRED` phase is a database row, and the pending approval is a row in the plugin's own schema. Reuse the same division of labor in your own plugins: gates control the operation, events provide awareness, and host services take action.
 
-See [Bridge and agent plugins](/extend/bridge-and-agent-plugins) to run policy on the zone side instead of the hub.
+See [Zone controller and agent plugins](/extend/bridge-and-agent-plugins) to run policy on the zone side instead of the hub.

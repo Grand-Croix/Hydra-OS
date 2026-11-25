@@ -27,11 +27,12 @@ function roleFixture(id: string, keys: string[], overrides: Record<string, unkno
     id,
     name: `role-${id}`,
     slug: `slug-${id}`,
+    description: null,
     archivedAt: null,
     isSystem: false,
     organizationId: ORG,
     rolePermissions: grantsFor(keys),
-    _count: { members: 0, invitations: 0 },
+    _count: { members: 0, invitations: 0, ssoProviderDefaults: 0 },
     ...overrides,
   };
 }
@@ -96,13 +97,41 @@ function buildHarness(options: { existingSlug?: object | null } = {}) {
 }
 
 describe('RbacService transaction-local emit', () => {
-  it('invokes emit with the client the bare-transaction mutation used', async () => {
+  it('invokes emit with the client the role-update mutation used and the role as it stood before', async () => {
     const { service, tx } = buildHarness();
     const emit = vi.fn().mockResolvedValue(undefined);
 
-    await service.updateRolePermissions('r-plain', ['device:read'], ORG, FULL_CATALOG, emit);
+    await service.updateRolePermissionsAndMetadata('r-plain', ORG, { permissions: ['device:read'] }, FULL_CATALOG, emit);
 
-    expect(emit).toHaveBeenCalledWith(tx);
+    expect(emit).toHaveBeenCalledWith(tx, { name: 'role-r-plain', description: null });
+  });
+
+  it('propagates a failing role-update emit so the enclosing transaction rolls back', async () => {
+    const { service } = buildHarness();
+    const emit = vi.fn().mockRejectedValue(new Error('event write failed'));
+
+    await expect(
+      service.updateRolePermissionsAndMetadata('r-plain', ORG, { permissions: ['device:read'] }, FULL_CATALOG, emit),
+    ).rejects.toThrow('event write failed');
+  });
+
+  it('runs the role-update emit after the grant replacement and the role write', async () => {
+    const { service, tx } = buildHarness();
+    const order: string[] = [];
+    tx.rolePermission.createMany.mockImplementation(async () => {
+      order.push('grants');
+    });
+    tx.organizationMemberRole.update.mockImplementation(async () => {
+      order.push('role');
+      return roleFixture('r-plain', ['device:read']);
+    });
+    const emit = vi.fn().mockImplementation(async () => {
+      order.push('emit');
+    });
+
+    await service.updateRolePermissionsAndMetadata('r-plain', ORG, { permissions: ['device:read'] }, FULL_CATALOG, emit);
+
+    expect(order).toEqual(['grants', 'role', 'emit']);
   });
 
   it('invokes emit with the client the owner-lock mutation used', async () => {
@@ -159,5 +188,58 @@ describe('RbacService transaction-local emit', () => {
     const { service } = buildHarness();
 
     await expect(service.archiveCustomRole('r-plain', ORG, FULL_CATALOG)).resolves.toBeDefined();
+  });
+});
+
+describe('RbacService.resolvePermissionRecords', () => {
+  const KEYS = ['device:read', 'device:write'];
+  const where = {
+    OR: [
+      { resource: 'device', action: 'read' },
+      { resource: 'device', action: 'write' },
+    ],
+  };
+  const rowsOf = (client: string) => [
+    { id: `${client}-read`, resource: 'device', action: 'read' },
+    { id: `${client}-write`, resource: 'device', action: 'write' },
+  ];
+
+  function buildLookup(givenRows = rowsOf('given')) {
+    const rootFindMany = vi.fn().mockResolvedValue(rowsOf('root'));
+    const givenFindMany = vi.fn().mockResolvedValue(givenRows);
+    return {
+      service: new RbacService(asPrisma({ permission: { findMany: rootFindMany } }), catalog),
+      given: asPrisma({ permission: { findMany: givenFindMany } }),
+      rootFindMany,
+      givenFindMany,
+    };
+  }
+
+  it('reads through the given client and not the root client', async () => {
+    const { service, given, rootFindMany, givenFindMany } = buildLookup();
+
+    await expect(service.resolvePermissionRecords(KEYS, given)).resolves.toEqual(rowsOf('given'));
+
+    expect(givenFindMany).toHaveBeenCalledWith({ where });
+    expect(rootFindMany).not.toHaveBeenCalled();
+  });
+
+  it('reads through the root client when no client is given', async () => {
+    const { service, rootFindMany, givenFindMany } = buildLookup();
+
+    await expect(service.resolvePermissionRecords(KEYS)).resolves.toEqual(rowsOf('root'));
+
+    expect(rootFindMany).toHaveBeenCalledWith({ where });
+    expect(givenFindMany).not.toHaveBeenCalled();
+  });
+
+  it('names each key that has no row in the given client', async () => {
+    const { service, given, rootFindMany } = buildLookup([rowsOf('given')[0]]);
+
+    await expect(service.resolvePermissionRecords(KEYS, given)).rejects.toThrow(
+      'Permissions missing from database (seed out of sync): device:write',
+    );
+
+    expect(rootFindMany).not.toHaveBeenCalled();
   });
 });

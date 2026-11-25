@@ -83,7 +83,7 @@ export function analyze(raw) {
     if (n > 0) warns.push(`banned phrase "${phrase}" x${n}`);
   }
 
-  // Number + noun phrase only ("Five product surfaces"); a comma clause ("One hub, a bridge per zone") is descriptive, not counting.
+  // Number + noun phrase only ("Five product surfaces"); a comma clause ("One hub, one zone controller per zone") is descriptive, not counting.
   const countHeading = body.match(/^#+\s+(?:Three|Four|Five|Six|Seven|Eight|Nine|Ten)\s+[\w ]+$/gim);
   if (countHeading) warns.push(`counting heading: ${countHeading.map((h) => h.trim()).join('; ')}`);
 

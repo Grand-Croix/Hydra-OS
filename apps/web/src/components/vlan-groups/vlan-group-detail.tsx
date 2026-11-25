@@ -4,12 +4,14 @@ import { withTabCounts, type ServerTab } from '@repo/domain-ui/hooks/server-tabs
 import { Badge } from '@repo/ui/components/badge';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { SummaryRow } from '@repo/ui/components/detail-section';
+import { FactGrid } from '@repo/ui/components/fact-grid';
+import { HeaderFact } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
-import { Pencil, Trash2 } from 'lucide-react';
+import { ListOrdered, Pencil, Trash2 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { EntityChip, entityIcon } from '~/components/entity-chip';
+import { EntityFact, entityIcon } from '~/components/entity-chip';
 import { FactCard } from '~/components/fact-card';
 import { PermittedAction } from '~/components/permitted-action';
 import { SummaryChip } from '~/components/summary-chips';
@@ -39,16 +41,16 @@ export function VlanGroupDetailLayout({ vlanGroupId, children }: { vlanGroupId: 
   return (
     <div className="space-y-6">
       <PageHeader
+        variant="detail"
         title={<TypewriterText text={group.name} />}
-        description={group.description ?? undefined}
-        meta={
+        description={group.description}
+        meta={!group.zone && <Badge variant="secondary">Global</Badge>}
+        facts={
           <>
-            {group.zone ? (
-              <EntityChip kind="zone" id={group.zone.id} label={group.zone.name} />
-            ) : (
-              <Badge variant="secondary">Global</Badge>
-            )}
-            <span>VID range: {vidRange(group)}</span>
+            <EntityFact label="Zone" kind="zone" target={group.zone} />
+            <HeaderFact label="VID range" icon={ListOrdered}>
+              {vidRange(group)}
+            </HeaderFact>
           </>
         }
         actions={
@@ -102,7 +104,7 @@ export function VlanGroupOverview({ vlanGroupId }: { vlanGroupId: string }) {
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 sm:grid-cols-2">
+      <FactGrid>
         <FactCard icon={VlanGroupIcon} title="VLAN group">
           <SummaryRow label="Name">{group.name}</SummaryRow>
           <SummaryRow label="Zone">
@@ -114,7 +116,7 @@ export function VlanGroupOverview({ vlanGroupId }: { vlanGroupId: string }) {
           <SummaryRow label="VLANs">{group.vlanCount}</SummaryRow>
           <SummaryRow label="Description">{group.description}</SummaryRow>
         </FactCard>
-      </div>
+      </FactGrid>
     </div>
   );
 }

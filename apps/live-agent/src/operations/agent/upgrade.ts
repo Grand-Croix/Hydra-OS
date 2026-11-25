@@ -2,8 +2,8 @@ import { Buffer } from 'node:buffer';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 
-import type { OperationInput, OperationOutput } from '@repo/bridge-agent-protocol';
 import { getErrorMessage } from '@repo/utils';
+import type { OperationInput, OperationOutput } from '@repo/zctrl-agent-protocol';
 import type { HandlerContext } from '../../dispatch/registry';
 import { registerOperation } from '../../dispatch/registry';
 import { scheduleExit } from './upgrade-exit';

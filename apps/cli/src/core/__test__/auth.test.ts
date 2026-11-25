@@ -118,7 +118,7 @@ describe('getSession cookie default', () => {
     );
     vi.stubEnv('HOME', home);
     vi.stubEnv('BROKKR_BRIDGE', undefined);
-    vi.stubEnv('BROKKR_API_KEY', ENV_KEY);
+    vi.stubEnv('HYDRAOS_API_KEY', ENV_KEY);
     fetchMock = vi.fn(
       async () =>
         new Response(JSON.stringify({ user: { id: 'user-1', email: 'user@example.com', name: 'Test User' } }), {
@@ -140,7 +140,7 @@ describe('getSession cookie default', () => {
     return init && typeof init === 'object' && 'headers' in init ? init.headers : undefined;
   }
 
-  it('sends the stored cookie instead of x-api-key when no cookie is passed, so BROKKR_API_KEY cannot break the cookie-only get-session', async () => {
+  it('sends the stored cookie instead of x-api-key when no cookie is passed, so HYDRAOS_API_KEY cannot break the cookie-only get-session', async () => {
     const { getSession } = await import('../auth.js');
 
     await getSession();

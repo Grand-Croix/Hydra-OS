@@ -32,6 +32,7 @@ import type {
 import { ServerTokenSchema } from './server-token-atom.schema';
 
 const DEFAULT_BROKKR_LIVE_TTL_SECONDS = 24 * 60 * 60;
+const LIVE_STATUSES: DeviceTokenStatus[] = [DeviceTokenStatus.ACTIVE, DeviceTokenStatus.PENDING];
 const SERVER_TOKEN_ATOM_TTL_SECONDS = 24 * 60 * 60;
 const LAST_USED_THROTTLE_SECONDS = 60;
 
@@ -51,6 +52,7 @@ type DeploymentOsIssueArgs = {
   context: typeof DeviceTokenContext.DEPLOYMENT_OS;
   deviceId: string;
   deploymentId: string | null;
+  jobId: string | null;
   expiresAt: null;
   issuedBy: string | null;
   revokeExistingReason: DeviceTokenRevocationReason;
@@ -59,6 +61,7 @@ type BrokkrLiveIssueArgs = {
   context: typeof DeviceTokenContext.BROKKR_LIVE;
   deviceId: string;
   deploymentId: null;
+  jobId: null;
   expiresAt: Date;
   issuedBy: string | null;
   revokeExistingReason: DeviceTokenRevocationReason;
@@ -68,6 +71,7 @@ type RevokedPublishedAuthMaterial = {
   deviceId: string;
   context: DeviceTokenContext;
 };
+type LockedTokenRow = { id: string; status: DeviceTokenStatus; jobId: string | null };
 
 @Injectable()
 export class DeviceTokensService {
@@ -90,15 +94,21 @@ export class DeviceTokensService {
     this.pepper = pepper;
   }
 
+  /**
+   * Mints a PENDING token; the device's ACTIVE token stays valid until {@link promotePending} supersedes it.
+   * `jobId` binds it to a provision plan for promotion at deploy_os; null leaves first use as the only promotion.
+   */
   async issueDeploymentOsToken(args: {
     deviceId: string;
     deploymentId?: string | null;
+    jobId?: string | null;
     issuedBy?: string | null;
   }): Promise<IssuedDeviceToken<DeploymentOsTokenMaterial>> {
     return this.issueToken({
       context: DeviceTokenContext.DEPLOYMENT_OS,
       deviceId: args.deviceId,
       deploymentId: args.deploymentId ?? null,
+      jobId: args.jobId ?? null,
       expiresAt: null,
       issuedBy: args.issuedBy ?? this.currentActor(),
       revokeExistingReason: DeviceTokenRevocationReason.REPROVISION,
@@ -114,6 +124,7 @@ export class DeviceTokensService {
       context: DeviceTokenContext.BROKKR_LIVE,
       deviceId: args.deviceId,
       deploymentId: null,
+      jobId: null,
       expiresAt: this.expiresIn(this.getBrokkrLiveTtlSeconds()),
       issuedBy: args.issuedBy ?? this.currentActor(),
       revokeExistingReason: args.revokeExistingReason ?? DeviceTokenRevocationReason.ROTATION,
@@ -188,21 +199,46 @@ export class DeviceTokensService {
     note?: string | null;
     actor?: string | null;
   }): Promise<void> {
-    const revokedMaterials = await this.prisma.$transaction(async (tx) => {
-      const record = await DeviceTokenRecord.findTokenById(args.tokenId, { tx });
-      if (!record) {
-        return [];
-      }
-      const revokedMaterial = await this.revokeRecord(
+    const revokedMaterials = await this.prisma.$transaction(async (tx) =>
+      this.revokeWhereTx(
         tx,
-        record,
+        { id: args.tokenId, status: { in: LIVE_STATUSES } },
         args.reason,
         args.note ?? null,
         args.actor ?? this.currentActor(),
-      );
-      return revokedMaterial ? [revokedMaterial] : [];
-    });
+      ),
+    );
     await this.clearPublishedAuthMaterialForRevokedTokens(revokedMaterials);
+  }
+
+  /**
+   * Promotes the PENDING token minted by provision plan `jobId` once its OS is on disk. No-op (false) when that
+   * plan has no PENDING token: a duplicate or stale result, or a later mint superseded it.
+   */
+  async promoteDeploymentOsTokenForJob(deviceId: string, jobId: string): Promise<boolean> {
+    const pending = await this.prisma.deviceToken.findFirst({
+      where: { deviceId, context: DeviceTokenContext.DEPLOYMENT_OS, status: DeviceTokenStatus.PENDING, jobId },
+      select: { id: true },
+    });
+    if (!pending) {
+      this.logger.log(`device token promotion skipped: no PENDING token for job context=DEPLOYMENT_OS`, jobId);
+      return false;
+    }
+    return (await this.promotePending(pending.id, { jobId, actor: 'system' })) === DeviceTokenStatus.ACTIVE;
+  }
+
+  /** True when a PENDING DEPLOYMENT_OS token other than `tokenId` exists, i.e. `tokenId` belongs to a superseded OS. */
+  async hasOtherPendingDeploymentOsToken(deviceId: string, tokenId: string): Promise<boolean> {
+    const pending = await this.prisma.deviceToken.findFirst({
+      where: {
+        deviceId,
+        context: DeviceTokenContext.DEPLOYMENT_OS,
+        status: DeviceTokenStatus.PENDING,
+        id: { not: tokenId },
+      },
+      select: { id: true },
+    });
+    return pending !== null;
   }
 
   async revokeDeploymentTokensForDevice(
@@ -210,7 +246,7 @@ export class DeviceTokensService {
     reason: DeviceTokenRevocationReason,
     note?: string | null,
   ): Promise<void> {
-    await this.revokeActiveTokensForDeviceContext(deviceId, DeviceTokenContext.DEPLOYMENT_OS, reason, note);
+    await this.revokeLiveTokensForDeviceContext(deviceId, DeviceTokenContext.DEPLOYMENT_OS, reason, note);
   }
 
   async revokeBrokkrLiveTokensForDevice(
@@ -218,17 +254,25 @@ export class DeviceTokensService {
     reason: DeviceTokenRevocationReason,
     note?: string | null,
   ): Promise<void> {
-    await this.revokeActiveTokensForDeviceContext(deviceId, DeviceTokenContext.BROKKR_LIVE, reason, note);
+    await this.revokeLiveTokensForDeviceContext(deviceId, DeviceTokenContext.BROKKR_LIVE, reason, note);
   }
 
-  private async revokeActiveTokensForDeviceContext(
+  private async revokeLiveTokensForDeviceContext(
     deviceId: string,
     context: DeviceTokenContext,
     reason: DeviceTokenRevocationReason,
     note?: string | null,
   ): Promise<void> {
     const revokedMaterials = await this.prisma.$transaction(async (tx) =>
-      this.revokeActiveTokensForDeviceContextTx(tx, deviceId, context, reason, note ?? null, this.currentActor()),
+      this.revokeTokensForDeviceContextTx(
+        tx,
+        deviceId,
+        context,
+        LIVE_STATUSES,
+        reason,
+        note ?? null,
+        this.currentActor(),
+      ),
     );
     await this.clearPublishedAuthMaterialForRevokedTokens(revokedMaterials);
   }
@@ -243,10 +287,11 @@ export class DeviceTokensService {
   ): Promise<T> {
     const result = await this.prisma.$transaction(async (tx) => {
       const actionResult = await action(tx);
-      const revokedMaterials = await this.revokeActiveTokensForDeviceContextTx(
+      const revokedMaterials = await this.revokeTokensForDeviceContextTx(
         tx,
         args.deviceId,
         DeviceTokenContext.DEPLOYMENT_OS,
+        LIVE_STATUSES,
         args.reason,
         args.note ?? null,
         this.currentActor(),
@@ -278,17 +323,7 @@ export class DeviceTokensService {
     }
 
     if (token.status === DeviceTokenStatus.REVOKED) {
-      this.logger.warn(`revoked device token used context=${token.context}`);
-      await this.createAuditEvent(this.prisma, token.id, DeviceTokenAuditEventType.USED_AFTER_REVOKE, {
-        actor: this.currentActor(),
-        ip: args.ip ?? null,
-        userAgent: args.userAgent ?? null,
-      });
-      throw new UnauthorizedException('Device token has been revoked');
-    }
-
-    if (token.status !== DeviceTokenStatus.ACTIVE) {
-      throw new UnauthorizedException('Device token is not active');
+      return this.rejectRevokedToken(token, args);
     }
 
     if (token.expiresAt && token.expiresAt.getTime() <= Date.now()) {
@@ -301,9 +336,34 @@ export class DeviceTokensService {
       throw new UnauthorizedException('Device token has expired');
     }
 
+    // First use of a PENDING token proves its OS is installed: the fallback for a lost deploy_os result and the
+    // only promotion path for plan-less (render-on-miss) tokens.
+    if (token.status === DeviceTokenStatus.PENDING) {
+      const status = await this.promotePending(token.id, { actor: `device:${token.deviceId}` });
+      if (status !== DeviceTokenStatus.ACTIVE) {
+        this.logger.warn(
+          `pending device token revoked during promotion context=${token.context} token=${token.displayId} status=${status ?? 'missing'}`,
+        );
+        return this.rejectRevokedToken(token, args);
+      }
+    }
+
     await this.throttleLastUsedUpdate(token, args.ip ?? null);
 
     return this.toDeviceIdentity(token);
+  }
+
+  private async rejectRevokedToken(
+    token: VerifiedDeviceToken,
+    args: { ip?: string | null; userAgent?: string | null },
+  ): Promise<never> {
+    this.logger.warn(`revoked device token used context=${token.context}`);
+    await this.createAuditEvent(this.prisma, token.id, DeviceTokenAuditEventType.USED_AFTER_REVOKE, {
+      actor: this.currentActor(),
+      ip: args.ip ?? null,
+      userAgent: args.userAgent ?? null,
+    });
+    throw new UnauthorizedException('Device token has been revoked');
   }
 
   async listForDevice(deviceId: string) {
@@ -355,11 +415,17 @@ export class DeviceTokensService {
     const tokenHash = hashDeviceToken(plaintext, this.pepper);
     const displayId = displayIdFromHash(tokenHash);
 
+    // A DEPLOYMENT_OS token reaches the machine only once its OS is written, so it starts PENDING and supersedes
+    // only the prior PENDING; the running OS keeps its ACTIVE token until promotePending.
+    const status =
+      args.context === DeviceTokenContext.DEPLOYMENT_OS ? DeviceTokenStatus.PENDING : DeviceTokenStatus.ACTIVE;
+
     const result = await this.prisma.$transaction(async (tx) => {
-      const revokedMaterials = await this.revokeActiveTokensForDeviceContextTx(
+      const revokedMaterials = await this.revokeTokensForDeviceContextTx(
         tx,
         args.deviceId,
         args.context,
+        [status],
         args.revokeExistingReason,
         null,
         args.issuedBy,
@@ -368,10 +434,11 @@ export class DeviceTokensService {
       const record: DeviceTokenRecord = DeviceTokenRecord.build({
         deviceId: args.deviceId,
         deploymentId: args.deploymentId,
+        jobId: args.jobId,
         context: args.context,
         tokenHash,
         displayId,
-        status: DeviceTokenStatus.ACTIVE,
+        status,
         expiresAt: args.expiresAt,
         lastUsedAt: null,
         lastUsedIp: null,
@@ -415,48 +482,127 @@ export class DeviceTokensService {
     return result.issued;
   }
 
-  private async revokeActiveTokensForDeviceContextTx(
+  /**
+   * Promotes PENDING token `tokenId` to the device's sole ACTIVE token. Returns the token's resulting status: ACTIVE
+   * when promoted (here or by a concurrent promoter), otherwise unchanged (REVOKED, or PENDING on a `jobId`
+   * mismatch); null when the token does not exist.
+   */
+  private async promotePending(
+    tokenId: string,
+    opts: { jobId?: string; actor: string | null },
+  ): Promise<DeviceTokenStatus | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const target = await tx.deviceToken.findUnique({
+        where: { id: tokenId },
+        select: { deviceId: true, context: true, displayId: true },
+      });
+      if (!target) {
+        return null;
+      }
+
+      // Locking the token first serializes concurrent promoters (the loser sees ACTIVE and no-ops) and keeps a
+      // concurrent revoke from landing between the two writes below and leaving the device with no valid token.
+      const locked = await this.lockTokensTx(tx, target.deviceId, target.context, [DeviceTokenStatus.ACTIVE], tokenId);
+      const self = locked.find((row) => row.id === tokenId);
+      if (!self || self.status !== DeviceTokenStatus.PENDING) {
+        return self?.status ?? null;
+      }
+      if (opts.jobId !== undefined && self.jobId !== opts.jobId) {
+        return self.status;
+      }
+
+      await this.revokeWhereTx(
+        tx,
+        { deviceId: target.deviceId, context: target.context, status: DeviceTokenStatus.ACTIVE, id: { not: tokenId } },
+        DeviceTokenRevocationReason.REPROVISION,
+        `Superseded by ${target.displayId}`,
+        opts.actor,
+      );
+      const { count } = await tx.deviceToken.updateMany({
+        where: { id: tokenId, status: DeviceTokenStatus.PENDING },
+        data: { status: DeviceTokenStatus.ACTIVE },
+      });
+      if (count !== 1) {
+        throw new Error(`Device token ${tokenId} left PENDING while locked for promotion`);
+      }
+      await this.createAuditEvent(tx, tokenId, DeviceTokenAuditEventType.PROMOTED, {
+        actor: opts.actor,
+        payload: { jobId: opts.jobId ?? null },
+      });
+      this.logger.log(
+        `device token promoted context=${target.context} token=${target.displayId}${opts.jobId ? ` jobId=${opts.jobId}` : ''}`,
+      );
+      return DeviceTokenStatus.ACTIVE;
+    });
+  }
+
+  private async revokeTokensForDeviceContextTx(
     tx: Prisma.TransactionClient,
     deviceId: string,
     context: DeviceTokenContext,
+    statuses: DeviceTokenStatus[],
     reason: DeviceTokenRevocationReason,
     note: string | null,
     actor: string | null,
   ): Promise<RevokedPublishedAuthMaterial[]> {
-    const revoked: RevokedPublishedAuthMaterial[] = [];
-    const records = await DeviceTokenRecord.findActiveByDeviceAndContext(deviceId, context, { tx });
-    for (const record of records) {
-      const revokedMaterial = await this.revokeRecord(tx, record, reason, note, actor);
-      if (revokedMaterial) {
-        revoked.push(revokedMaterial);
-      }
-    }
-    return revoked;
+    await this.lockTokensTx(tx, deviceId, context, statuses);
+    return this.revokeWhereTx(tx, { deviceId, context, status: { in: statuses } }, reason, note, actor);
   }
 
-  private async revokeRecord(
+  /**
+   * Row-locks the device+context tokens in `statuses` (plus `includeId`) in id order: the one order every
+   * multi-row token transaction locks in, so promotion and bulk revokes cannot deadlock each other.
+   */
+  private lockTokensTx(
     tx: Prisma.TransactionClient,
-    record: DeviceTokenRecord,
+    deviceId: string,
+    context: DeviceTokenContext,
+    statuses: DeviceTokenStatus[],
+    includeId?: string,
+  ): Promise<LockedTokenRow[]> {
+    const includeClause = includeId ? Prisma.sql`id = ${includeId}::uuid OR ` : Prisma.empty;
+    return tx.$queryRaw<LockedTokenRow[]>`
+      SELECT id, status, "jobId"
+      FROM "DeviceToken"
+      WHERE ${includeClause}("deviceId" = ${deviceId}
+        AND context = ${context}::"DeviceTokenContext"
+        AND status = ANY(${statuses}::"DeviceTokenStatus"[]))
+      ORDER BY id
+      FOR UPDATE
+    `;
+  }
+
+  /**
+   * Revokes the rows matching `where`, which must pin the expected prior status: a conditional update, never
+   * load-then-save, so a token a concurrent promotion just made ACTIVE is not overwritten. Audits only rows changed.
+   */
+  private async revokeWhereTx(
+    tx: Prisma.TransactionClient,
+    where: Prisma.DeviceTokenWhereInput,
     reason: DeviceTokenRevocationReason,
     note: string | null,
     actor: string | null,
-  ): Promise<RevokedPublishedAuthMaterial | null> {
-    const wasActive = record.data.status === DeviceTokenStatus.ACTIVE;
-    record.revoke(reason, note);
-    await record.save({ tx });
-    if (wasActive) {
-      const auditEvent =
-        reason === DeviceTokenRevocationReason.ROTATION
-          ? DeviceTokenAuditEventType.ROTATED
-          : DeviceTokenAuditEventType.REVOKED;
-      await this.createAuditEvent(tx, record.id, auditEvent, {
-        actor,
-        payload: { reason, note },
-      });
-      this.logger.log(`device token revoked context=${record.data.context} reason=${reason}`);
-      return { deviceId: record.data.deviceId, context: record.data.context };
+  ): Promise<RevokedPublishedAuthMaterial[]> {
+    const revoked = await tx.deviceToken.updateManyAndReturn({
+      where,
+      data: {
+        status: DeviceTokenStatus.REVOKED,
+        rotationGeneration: { increment: 1 },
+        revokedAt: new Date(),
+        revokedReason: reason,
+        revokedNote: note,
+      },
+      select: { id: true, deviceId: true, context: true },
+    });
+    const auditEvent =
+      reason === DeviceTokenRevocationReason.ROTATION
+        ? DeviceTokenAuditEventType.ROTATED
+        : DeviceTokenAuditEventType.REVOKED;
+    for (const row of revoked) {
+      await this.createAuditEvent(tx, row.id, auditEvent, { actor, payload: { reason, note } });
+      this.logger.log(`device token revoked context=${row.context} reason=${reason}`);
     }
-    return null;
+    return revoked.map((row) => ({ deviceId: row.deviceId, context: row.context }));
   }
 
   private async clearPublishedAuthMaterialForRevokedTokens(tokens: RevokedPublishedAuthMaterial[]): Promise<void> {

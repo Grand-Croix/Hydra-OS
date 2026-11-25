@@ -108,6 +108,10 @@ apps/cli/src/
 
 **Key rule:** domain fetchers (`core/<domain>/*.ts`) never touch config or session state directly — they only accept a `CliApiClient` and return typed data. Config/session lookup lives in one place: `core/client.ts` (and `core/fetch.ts` for pre-client auth). This is what lets the MCP server, the browser bundle, and the Node CLI all reuse the same domain fetchers.
 
+### Command names and retired aliases
+
+A resource command is named the way the product names the resource: `brokkr dcim zctrls` lists zone controllers, and `core/dcim/zctrls.ts` fetches them. When a command is renamed, the old spelling is kept as a Commander alias and `ui/deprecation.ts` writes one deprecation line to stderr, naming the replacement. stdout is untouched, so `--json` bytes stay identical between the two spellings. MCP tool names work the same way: the new name registers, and the old one stays registered with a description that starts with "Deprecated".
+
 ---
 
 ## 4. API client & auth resolution
@@ -133,7 +137,7 @@ This is where **auth** and **bridge transport** plug in. Commands/TUI/MCP never 
           │                                  the cookies)                  │
           │                                                                │
           │   else (HTTP mode), resolve auth in order:                     │
-          │     1. process.env.BROKKR_API_KEY         → x-api-key header   │
+          │     1. process.env.HYDRAOS_API_KEY         → x-api-key header   │
           │     2. session-{env}.json .apiKey         → x-api-key header   │
           │     3. session-{env}.json .cookie         → cookie header      │
           │        (requireActiveOrg() — cookies need an active org)       │

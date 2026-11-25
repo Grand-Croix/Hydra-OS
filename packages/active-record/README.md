@@ -246,7 +246,7 @@ export class ServerRecord extends createActiveRecord(ServerSchema, 'device', {
 - **Shared "load + validate" rules** used by multiple service methods → a service-level entry point that returns an **aggregate**; consumers then read it or wrap it with `fromRow()` to mutate. Prefer fetching aggregates (`aggregate → record` via `fromRow` is free; `record → aggregate` needs a re-query).
 - **Caller-kind-specific behavior** (admin/saga/billing filters) → the consuming service, **not** the record. Keep `*ForAdmin`/`*ForSaga` methods off the record.
 
-See `.agents/skills/active-record-pattern/SKILL.md` for the decision tree, heuristics, and migration checklist.
+The decision tree above and the three tiers are the migration checklist.
 
 ---
 

@@ -6,14 +6,14 @@ import {
   dispatchContext,
   makeLogger,
 } from '@repo/agent-channel-client';
+import { getErrorMessage } from '@repo/utils';
 import type {
   CollectionResult,
   OperationError,
   WorkProgress,
   WorkRequest,
   WorkResponse,
-} from '@repo/bridge-agent-protocol';
-import { getErrorMessage } from '@repo/utils';
+} from '@repo/zctrl-agent-protocol';
 import { extractDispatchContext } from '../telemetry/init';
 import { CodedOperationError } from './operation-error';
 import type { RegistrationLookup } from './registry';
@@ -212,7 +212,7 @@ class TimeoutError extends Error {
   }
 }
 
-// Prevent raw subprocess stderr from flooding bridge logs or leaking paths.
+// Prevent raw subprocess stderr from flooding the zone controller's logs or leaking paths.
 const MAX_MESSAGE_LENGTH = 2048;
 
 function truncateMessage(message: string): string {

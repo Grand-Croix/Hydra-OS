@@ -31,7 +31,7 @@ describe('RelaySpanExporter', () => {
 
   it('reports FAILED when the sender rejects', async () => {
     const sender = vi.fn(async () => {
-      throw new Error('no bridge reachable');
+      throw new Error('no zone controller reachable');
     });
     const result = await exportAsync(new RelaySpanExporter(sender), buildSpans());
     expect(result.code).toBe(ExportResultCode.FAILED);

@@ -26,7 +26,7 @@ export class HostConcurrencyGovernor {
   }
 
   private semaphoreFor(hostKey: string): HostSemaphores {
-    // Entries persist for the process lifetime; the key set is bounded by the devices this bridge owns.
+    // Entries persist for the process lifetime; the key set is bounded by the devices this zone controller owns.
     const limits = this.limits();
     let entry = this.hosts.get(hostKey);
     // on a limit change, calls already holding or awaiting the old permits finish on them

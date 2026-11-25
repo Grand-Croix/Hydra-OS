@@ -537,7 +537,7 @@ export function getTransactionStatusBadgeVariant(status: string) {
   }
 }
 
-export function getBridgeStatusBadgeVariant(status: string) {
+export function getZoneControllerStatusBadgeVariant(status: string) {
   switch (status.toLowerCase()) {
     case 'active':
       return 'success';
@@ -554,7 +554,7 @@ export function getBridgeStatusBadgeVariant(status: string) {
   }
 }
 
-export function getBridgeTypeBadgeVariant(type: string) {
+export function getZoneControllerTypeBadgeVariant(type: string) {
   switch (type) {
     case 'managed':
       return 'info';
@@ -565,7 +565,7 @@ export function getBridgeTypeBadgeVariant(type: string) {
   }
 }
 
-export function getBridgeRequestStatusBadgeVariant(status: string) {
+export function getZoneControllerRequestStatusBadgeVariant(status: string) {
   switch (status.toUpperCase()) {
     case 'PENDING':
       return 'warning';
@@ -579,6 +579,13 @@ export function getBridgeRequestStatusBadgeVariant(status: string) {
       return 'secondary';
   }
 }
+
+/** @deprecated Use `getZoneControllerStatusBadgeVariant`. */
+export const getBridgeStatusBadgeVariant = getZoneControllerStatusBadgeVariant;
+/** @deprecated Use `getZoneControllerTypeBadgeVariant`. */
+export const getBridgeTypeBadgeVariant = getZoneControllerTypeBadgeVariant;
+/** @deprecated Use `getZoneControllerRequestStatusBadgeVariant`. */
+export const getBridgeRequestStatusBadgeVariant = getZoneControllerRequestStatusBadgeVariant;
 
 export function getPrefixTypeBadgeVariant(type: string) {
   switch (type) {

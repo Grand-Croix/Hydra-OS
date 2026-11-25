@@ -1,4 +1,4 @@
-import { createActiveRecord, type SaveOptions } from '@repo/active-record';
+import { createActiveRecord } from '@repo/active-record';
 import { DeviceTokenContext, DeviceTokenRevocationReason, DeviceTokenStatus } from '@repo/database';
 import { z } from 'zod';
 
@@ -18,6 +18,7 @@ const DeviceTokenPersistenceSchema = z.object({
   revokedReason: z.nativeEnum(DeviceTokenRevocationReason).nullable(),
   revokedNote: z.string().nullable(),
   issuedBy: z.string().nullable(),
+  jobId: z.string().nullable(),
   createdAt: z.date(),
   updatedAt: z.date(),
 });
@@ -25,10 +26,6 @@ const DeviceTokenPersistenceSchema = z.object({
 export class DeviceTokenRecord extends createActiveRecord(DeviceTokenPersistenceSchema, 'deviceToken') {
   get id(): string {
     return this.data.id;
-  }
-
-  static findTokenById(id: string, opts?: Pick<SaveOptions, 'tx'>): Promise<DeviceTokenRecord | null> {
-    return this.findOneUnscoped({ where: { id } }, opts);
   }
 
   static findActiveByHash(tokenHash: string): Promise<DeviceTokenRecord | null> {
@@ -48,37 +45,6 @@ export class DeviceTokenRecord extends createActiveRecord(DeviceTokenPersistence
         status: DeviceTokenStatus.ACTIVE,
       },
       orderBy: { createdAt: 'desc' },
-    });
-  }
-
-  static findActiveByDeviceAndContext(
-    deviceId: string,
-    context: DeviceTokenContext,
-    opts?: Pick<SaveOptions, 'tx'>,
-  ): Promise<DeviceTokenRecord[]> {
-    return this.findManyUnscoped(
-      {
-        where: {
-          deviceId,
-          context,
-          status: DeviceTokenStatus.ACTIVE,
-        },
-      },
-      opts,
-    );
-  }
-
-  revoke(reason: DeviceTokenRevocationReason, note?: string | null): this {
-    if (this.data.status === DeviceTokenStatus.REVOKED) {
-      return this;
-    }
-
-    return this.set({
-      status: DeviceTokenStatus.REVOKED,
-      rotationGeneration: this.data.rotationGeneration + 1,
-      revokedAt: new Date(),
-      revokedReason: reason,
-      revokedNote: note ?? null,
     });
   }
 

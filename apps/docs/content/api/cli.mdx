@@ -31,7 +31,7 @@ brokkr org select     # switch organizations later
 **API key via login.** [API keys](/brokkr-api-authentication) are org-scoped. The key embeds the organization, so `org select` is not needed.
 
 ```bash
-BROKKR_API_KEY=brk_... brokkr login   # preferred: no argv leak
+HYDRAOS_API_KEY=brk_... brokkr login   # preferred: no argv leak
 brokkr login -k                       # interactive, masked prompt
 ```
 
@@ -40,13 +40,13 @@ brokkr login -k                       # interactive, masked prompt
   CLI warns when you use it.
 </Warning>
 
-**`BROKKR_API_KEY` directly.** For CI and scripts, skip `login`. Set the variable and run commands:
+**`HYDRAOS_API_KEY` directly.** For CI and scripts, skip `login`. Set the variable and run commands:
 
 ```bash
-BROKKR_API_KEY=brk_... brokkr deployments --json
+HYDRAOS_API_KEY=brk_... brokkr deployments --json
 ```
 
-Credentials resolve in this order: the `BROKKR_API_KEY` environment variable, then the session file's API key, then the session cookie, then an `apiKey` in the config file. `brokkr logout` clears the session and deletes the `apiKey` from the active environment's profile in the config file. Keys on other environment profiles are untouched.
+Credentials resolve in this order: the `HYDRAOS_API_KEY` environment variable, then the session file's API key, then the session cookie, then an `apiKey` in the config file. `brokkr logout` clears the session and deletes the `apiKey` from the active environment's profile in the config file. Keys on other environment profiles are untouched.
 
 ## Environments
 
@@ -106,7 +106,7 @@ The filter grammar is `field:op:value|field:op:value` with operators `eq`, `neq`
 
 ```bash
 # (zone dc1 OR dc2) AND type managed
-brokkr dcim bridges --filters "zoneName:eq:dc1|zoneName:eq:dc2|type:eq:managed" --json
+brokkr dcim zctrls --filters "zoneName:eq:dc1|zoneName:eq:dc2|type:eq:managed" --json
 ```
 
 ## Recipes
@@ -159,10 +159,10 @@ See [webhooks](/brokkr-api-webhooks) for event payloads and signature verificati
 
 ### CI
 
-Combine `BROKKR_API_KEY` with `--force` and `--json` for fully non-interactive pipelines:
+Combine `HYDRAOS_API_KEY` with `--force` and `--json` for fully non-interactive pipelines:
 
 ```bash
-export BROKKR_API_KEY=brk_...
+export HYDRAOS_API_KEY=brk_...
 IP=$(brokkr deployments <id> --json | jq -r '.networking.ipv4')
 brokkr deployments:power <id> --action on --json | jq -e '.success'
 ```

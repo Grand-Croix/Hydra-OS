@@ -59,7 +59,28 @@ export interface PluginSetPrefixGatewayInput {
   gatewayIpId: string;
 }
 
-/** Host IPAM write surface used by managed operator plugins (bridge-request approve, etc.). */
+export interface PluginVrrpBinding {
+  /** Zone controller device in the prefix's zone that binds the VIP. */
+  bridgeId: string;
+  /** That zone controller's own NIC name for the VIP. */
+  iface: string;
+}
+
+export interface PluginSetPrefixVrrpVipInput {
+  organizationId: string;
+  prefixId: string;
+  /** Existing IP address inside the prefix to advertise as the floating IP. */
+  vrrpVipId: string;
+  /** Replaces the prefix's bindings; zone controllers left out never bind the VIP. */
+  bindings: PluginVrrpBinding[];
+}
+
+export interface PluginClearPrefixVrrpVipInput {
+  organizationId: string;
+  prefixId: string;
+}
+
+/** Host IPAM write surface used by managed operator plugins (zone controller request approve, etc.). */
 export interface PluginIpamProvisioning {
   createPrefix(input: PluginCreatePrefixInput): Promise<PluginCreatedPrefix>;
   createIpAddress(input: PluginCreateIpAddressInput): Promise<PluginCreatedIpAddress>;
@@ -67,4 +88,8 @@ export interface PluginIpamProvisioning {
   createIpRange(input: PluginCreateIpRangeInput): Promise<PluginCreatedIpRange>;
   /** Soft-delete rows created during a failed multi-step provision (best-effort compensation). */
   rollbackProvisioned(input: PluginIpamRollbackInput): Promise<void>;
+  /** Same rules and zone controller publish as the tenant VRRP route: a zoned PRIMARY prefix, a VIP inside it, zone controllers of its zone. */
+  setPrefixVrrpVip(input: PluginSetPrefixVrrpVipInput): Promise<void>;
+  /** Clears the VIP and its bindings and withdraws it from the zone's zone controllers. */
+  clearPrefixVrrpVip(input: PluginClearPrefixVrrpVipInput): Promise<void>;
 }

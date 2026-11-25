@@ -1,8 +1,8 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import type { Invitation, InvitationWithOrganization, PaginationMeta, User } from '@repo/api-client';
 import { type SecondaryStorage } from '@repo/auth';
 import { roleBelongsToCatalog } from '@repo/auth/rbac';
-import { Prisma } from '@repo/database';
+import { Prisma, UserKind } from '@repo/database';
 import { paginateArray } from '@repo/database/pagination';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
@@ -66,10 +66,13 @@ export class UsersService {
   async updateUser(id: string, data: { firstName?: string; lastName?: string }) {
     const current = await this.prisma.user.findUnique({
       where: { id },
-      select: { firstName: true, lastName: true },
+      select: { firstName: true, lastName: true, kind: true },
     });
     if (!current) {
       throw new NotFoundException('User not found');
+    }
+    if (current.kind === UserKind.Service) {
+      throw new ForbiddenException("A service user's name cannot be changed");
     }
 
     const updateData: Prisma.UserUpdateInput = {};

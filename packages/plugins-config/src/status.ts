@@ -32,10 +32,20 @@ export interface PluginConfigLayer {
   version?: string;
 }
 
+// one row per enabled plugin; the items are <kind>:<value> strings on the wire, and sources holds layer labels only
+export interface PluginGrantRow {
+  pluginId: string;
+  declared: string[];
+  granted: string[];
+  missing: string[];
+  sources: Record<string, string>;
+}
+
 export interface PluginStatusReport {
   sdkVersion: string;
   configLayers: PluginConfigLayer[];
   plugins: PluginStatusRow[];
+  grants: PluginGrantRow[];
 }
 
 export function configLayers(

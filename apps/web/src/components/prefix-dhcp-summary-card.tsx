@@ -132,29 +132,27 @@ export function PrefixDhcpSummaryCard({ prefixId }: { prefixId: string }) {
     <Card>
       {DHCP_HEADER}
       <CardContent>
-        <div className="divide-border divide-y">
-          <SummaryRow label="Mode">
-            <Badge variant={modeBadgeVariant(mode)}>{mode}</Badge>
+        <SummaryRow label="Mode">
+          <Badge variant={modeBadgeVariant(mode)}>{mode}</Badge>
+        </SummaryRow>
+
+        {mode === 'AUTHORITATIVE' && (
+          <SummaryRow label="Lease TTL">
+            {configData.dhcpLeaseTtlSeconds != null ? `${configData.dhcpLeaseTtlSeconds}s` : '600s (default)'}
           </SummaryRow>
+        )}
 
-          {mode === 'AUTHORITATIVE' && (
-            <SummaryRow label="Lease TTL">
-              {configData.dhcpLeaseTtlSeconds != null ? `${configData.dhcpLeaseTtlSeconds}s` : '600s (default)'}
-            </SummaryRow>
-          )}
+        <SummaryRow label="iPXE target">{configData.ipxeBuildTarget}</SummaryRow>
 
-          <SummaryRow label="iPXE target">{configData.ipxeBuildTarget}</SummaryRow>
+        {servingAddresses.length > 0 && (
+          <SummaryRow label="Serving addresses">
+            <span className="text-right">{servingAddresses.join(', ')}</span>
+          </SummaryRow>
+        )}
 
-          {servingAddresses.length > 0 && (
-            <SummaryRow label="Serving addresses">
-              <span className="text-right">{servingAddresses.join(', ')}</span>
-            </SummaryRow>
-          )}
+        <SummaryRow label="Reservations">{reservations?.length ?? 0}</SummaryRow>
 
-          <SummaryRow label="Reservations">{reservations?.length ?? 0}</SummaryRow>
-
-          {mode === 'AUTHORITATIVE' && <SummaryRow label="Active leases">{leases?.length ?? 0}</SummaryRow>}
-        </div>
+        {mode === 'AUTHORITATIVE' && <SummaryRow label="Active leases">{leases?.length ?? 0}</SummaryRow>}
       </CardContent>
     </Card>
   );

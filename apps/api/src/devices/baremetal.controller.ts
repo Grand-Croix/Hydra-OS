@@ -153,8 +153,11 @@ export class BaremetalController {
 
   @TsRestHandler(contract.createReservationInvite)
   async createReservationInvite() {
-    return tsRestHandler(contract.createReservationInvite, async ({ body }) => {
-      const invite = await this.reservationInvitesService.createReservationInviteAsASupplyCustomer(body);
+    return tsRestHandler(contract.createReservationInvite, async ({ params, body }) => {
+      const invite = await this.reservationInvitesService.createReservationInviteAsASupplyCustomer(
+        params.deviceId,
+        body,
+      );
       return { status: 201 as const, body: invite };
     });
   }

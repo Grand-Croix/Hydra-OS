@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "license": "Apache-2.0",
   "private": true,
-  "description": "Agent side of the bridge<->agent gRPC channel: config schema (per-device bearer token model), transport pool, auth interceptor, token renewal, envelope adaptation, and the generated proto code. Session orchestration and operations stay in the consuming app.",
+  "description": "Agent side of the zone-controller<->agent gRPC channel: config schema (per-device bearer token model), transport pool, auth interceptor, token renewal, envelope adaptation, and the generated proto code. Session orchestration and operations stay in the consuming app.",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {
@@ -11,6 +11,11 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts",
       "require": "./src/index.ts"
+    },
+    "./config": {
+      "types": "./src/config.ts",
+      "import": "./src/config.ts",
+      "require": "./src/config.ts"
     },
     "./gen/*": {
       "types": "./src/gen/*.ts",
@@ -30,6 +35,7 @@
   },
   "files": [
     "src/",
+    "config/",
     "log-markers/",
     "logger/"
   ],
@@ -47,8 +53,8 @@
     "@connectrpc/connect": "^2.1.1",
     "@connectrpc/connect-node": "^2.1.1",
     "@opentelemetry/api": "1.9.1",
-    "@repo/bridge-agent-protocol": "workspace:*",
     "@repo/utils": "workspace:*",
+    "@repo/zctrl-agent-protocol": "workspace:*",
     "js-yaml": "^4.3.0",
     "zod": "^3.23.8"
   },

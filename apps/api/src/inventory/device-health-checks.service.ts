@@ -20,11 +20,11 @@ import {
   type SnapshotRedis,
   toHealthCheckRow,
 } from '@repo/device-domain';
-import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
 import { ContextService } from 'src/common/context/context.service';
 import { REDIS_CLIENT } from 'src/common/redis';
 import { BaremetalRecord } from 'src/devices/baremetal.record';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { DeviceContextService } from 'src/zctrl/device-context.service';
 
 type HealthCheckField = ModelFieldPaths<DeviceHealthCheck>;
 

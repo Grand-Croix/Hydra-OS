@@ -52,4 +52,15 @@ describe('the fixture operator root', () => {
       expect(lock, name).not.toContain(`\n  '${name}@`);
     }
   });
+
+  it('declares one plugin that is off until a layer turns it on', () => {
+    const json = readJson('plugin-root-optin/package.json');
+    expect(readHydraosPackageMeta(json, 'optin')).toMatchObject({
+      id: 'root-optin',
+      backend: './backend',
+      enable: false,
+    });
+    expect(semver.satisfies(hubSdkVersion, sdkPeer.parse(json).peerDependencies['@hydrahost/plugin-sdk'])).toBe(true);
+    expect(readFileSync(join(fixture, 'pnpm-lock.yaml'), 'utf8')).toContain('@fixture/plugin-root-optin');
+  });
 });

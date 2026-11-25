@@ -84,7 +84,7 @@ ensure_nix_trusted_user() {
 
 # Advisory floor, never a gate: this repo does not own the CLI. MUST equal devenv.latestVersion
 # in devenv.nix — devenv/tests/bootstrap-skip-messages.bats asserts they agree. Also the exact
-# version install_nix_and_direnv pins, so a fresh host does not inherit whatever the unlocked
+# version install_direnv_and_devenv pins, so a fresh host does not inherit whatever the unlocked
 # nixpkgs registry happens to hold that day.
 DEVENV_MIN_VERSION="2.4.0"
 
@@ -92,9 +92,8 @@ DEVENV_MIN_VERSION="2.4.0"
 DEVENV_PIN_REF="github:cachix/devenv/v$DEVENV_MIN_VERSION"
 
 ensure_team_nix_cache() {
-  local hook="$DIR/../../../taskfiles/nix-cache-trust.sh"
-  [ -f "$hook" ] || return 0
-  bash "$hook" || echo "⚠ team nix cache not configured; devenv will build locally. Retry with 'task nix-cache:trust'."
+  bash "$DIR/nix-cache-trust.sh" ||
+    echo "⚠ team nix cache not configured; devenv will build locally. Retry with 'bash apps/local-sim/provisioning/nix-cache-trust.sh'."
 }
 
 # _version_lt A B — true when A sorts strictly below B, over the first three numeric fields.
@@ -146,7 +145,7 @@ _check_devenv_version() {
   echo "✓ devenv $have satisfies the >=$DEVENV_MIN_VERSION floor"
 }
 
-install_nix_and_direnv() {
+install_nix() {
   # announce the DECISION, not the intention: printing a header and then silently doing nothing
   # reads as a stall, which is exactly how a long bootstrap gets misread as a hang
   if command -v nix >/dev/null 2>&1; then
@@ -156,10 +155,16 @@ install_nix_and_direnv() {
     curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix |
       sh -s -- install --no-confirm
   fi
-  # make nix available in THIS shell for the direnv step below
+  # make nix available in THIS shell for the steps that follow
   [ -e /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh ] &&
     . /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+  return 0
+}
 
+# install_direnv_and_devenv — runs after ensure_nix_trusted_user and ensure_team_nix_cache: nix
+# ignores a flake's substituters for an untrusted user, and the pinned devenv then compiles from
+# source (33 minutes measured on a 16-core host) although its cache holds the binary.
+install_direnv_and_devenv() {
   if command -v direnv >/dev/null 2>&1; then
     echo "✓ direnv already installed"
   else
@@ -283,9 +288,10 @@ bootstrap_main() {
       exit 1
       ;;
     esac
-    install_nix_and_direnv
+    install_nix
     ensure_nix_trusted_user
     ensure_team_nix_cache
+    install_direnv_and_devenv
     if needs_os_packages; then
       install_docker_macos
     else
@@ -303,9 +309,10 @@ bootstrap_main() {
     else
       echo "✓ OS packages already applied (bootstrap unchanged since last run)"
     fi
-    install_nix_and_direnv
+    install_nix
     ensure_nix_trusted_user
     ensure_team_nix_cache
+    install_direnv_and_devenv
     hook_direnv bash
     allow_repo
     print_next_steps "Linux-side" \

@@ -8,10 +8,10 @@ import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { prefixBreadcrumb } from '@repo/utils';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
 import { MapPin, Pencil, Trash2 } from 'lucide-react';
+import { EntityFact } from '~/components/entity-chip';
 import { PermittedAction } from '~/components/permitted-action';
 import { AllocatePrefixDialog } from '~/components/prefixes/allocate-prefix-dialog';
 import { usePrefix } from '~/components/prefixes/use-prefix';
-import { SummaryChip } from '~/components/summary-chips';
 import { TagsEditor } from '~/components/tags-editor';
 import { IpamStatusBadge } from '~/components/vlans/vlan-cells';
 import { tsr } from '~/lib/api';
@@ -48,13 +48,14 @@ function PrefixLayout() {
   return (
     <div className="space-y-6">
       <PageHeader
+        variant="detail"
         title={<TypewriterText text={prefix.prefix} />}
-        description={prefix.description ?? undefined}
-        meta={
+        description={prefix.description}
+        meta={<IpamStatusBadge status={prefix.status} />}
+        facts={
           <>
-            <IpamStatusBadge status={prefix.status} />
-            <SummaryChip kind="vrf" summary={prefix.vrf} empty={null} />
-            <SummaryChip kind="zone" summary={prefix.zone} empty={null} />
+            <EntityFact label="VRF" kind="vrf" target={prefix.vrf} />
+            <EntityFact label="Zone" kind="zone" target={prefix.zone} />
           </>
         }
         tags={<TagsEditor key={prefixId} objectType="PREFIX" objectId={prefixId} />}

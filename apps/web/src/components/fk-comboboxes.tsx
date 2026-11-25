@@ -1,3 +1,4 @@
+import { deviceModelLabel } from '@repo/domain-ui/components/device-views';
 import { FormCombobox } from '@repo/ui/form/form-combobox';
 import { asnLabel } from '@repo/utils';
 import { keepPreviousData } from '@tanstack/react-query';
@@ -35,7 +36,7 @@ interface SearchFkProps<T extends FieldValues> extends SeedableFkProps<T> {
   useOptions: (search: string) => ComboboxOption[];
 }
 
-function SearchFkCombobox<T extends FieldValues>({
+export function SearchFkCombobox<T extends FieldValues>({
   control,
   name,
   label,
@@ -222,6 +223,27 @@ export function ManufacturerCombobox<T extends FieldValues>({ label = 'Manufactu
   );
 }
 
+function useDeviceModelOptions(search: string): ComboboxOption[] {
+  const { data } = tsr.listDeviceModels.useQuery({
+    queryKey: ['device-models', 'fk', search],
+    queryData: { query: { search: search || undefined, pageSize: 50 } },
+    placeholderData: keepPreviousData,
+  });
+  return data?.status === 200 ? data.body.data.map((m) => ({ value: m.id, label: deviceModelLabel(m) })) : [];
+}
+
+export function DeviceModelCombobox<T extends FieldValues>({ label = 'Model', ...props }: SeedableFkProps<T>) {
+  return (
+    <SearchFkCombobox
+      {...props}
+      label={label}
+      placeholder="Search device models…"
+      emptyMessage="No device models found"
+      useOptions={useDeviceModelOptions}
+    />
+  );
+}
+
 function usePrefixOptions(search: string, zoneId: string | undefined): ComboboxOption[] {
   const { data } = tsr.listPrefixes.useQuery({
     queryKey: ['prefixes', 'fk', zoneId, search],
@@ -376,7 +398,7 @@ export function useDeviceOptions(search: string): ComboboxOption[] {
     queryData: { query },
     ...options,
   });
-  const bridges = tsr.getBridges.useQuery({ queryKey: ['bridges', 'fk', search], queryData: { query }, ...options });
+  const zctrls = tsr.getZctrls.useQuery({ queryKey: ['zctrls', 'fk', search], queryData: { query }, ...options });
   const switches = tsr.listSwitches.useQuery({
     queryKey: ['switches', 'fk', search],
     queryData: { query },
@@ -406,7 +428,7 @@ export function useDeviceOptions(search: string): ComboboxOption[] {
 
   return [
     ...labelled(servers.data?.status === 200 ? servers.data.body.data : undefined, 'Server'),
-    ...labelled(bridges.data?.status === 200 ? bridges.data.body.data : undefined, 'Bridge'),
+    ...labelled(zctrls.data?.status === 200 ? zctrls.data.body.data : undefined, 'Zone Controller'),
     ...roleRows(switches.data?.status === 200 ? switches.data.body.data : undefined, 'Switch'),
     ...roleRows(routers.data?.status === 200 ? routers.data.body.data : undefined, 'Router'),
     ...roleRows(pdus.data?.status === 200 ? pdus.data.body.data : undefined, 'PDU'),

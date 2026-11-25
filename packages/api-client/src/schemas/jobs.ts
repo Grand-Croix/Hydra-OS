@@ -11,7 +11,7 @@ export const LifecycleJobPhaseSchema = zodEnumFromPrisma(LifecycleJobPhase).desc
 );
 
 export const LifecycleJobSummarySchema = z.object({
-  id: z.string().uuid().describe('Lifecycle job identifier — the plan_id correlation key sent to bridges'),
+  id: z.string().uuid().describe('Lifecycle job identifier — the plan_id correlation key sent to zone controllers'),
   jobType: LifecycleJobKindSchema.describe('Kind of lifecycle operation'),
   phase: LifecycleJobPhaseSchema.describe('Current engine state-machine phase'),
   deviceId: z.string().nullable().describe('Target device id'),
@@ -39,13 +39,13 @@ export const LIFECYCLE_JOB_EVENT_CAP = 500;
 
 export const LifecycleJobEventWarningSchema = z.object({
   code: z.string().describe('Machine-readable finding code, for example PXE-117'),
-  message: z.string().describe('Operator-facing sentence the bridge attached to the finding'),
+  message: z.string().describe('Operator-facing sentence the zone controller attached to the finding'),
 });
 export type LifecycleJobEventWarning = z.infer<typeof LifecycleJobEventWarningSchema>;
 
 export const LifecycleJobEventSchema = z.object({
   id: z.string().describe('Event row id'),
-  sagaName: z.string().describe('Bridge saga that produced the event, for example provision or power_on'),
+  sagaName: z.string().describe('Zone controller saga that produced the event, for example provision or power_on'),
   stepName: z
     .string()
     .describe("Step inside the saga; '(saga)' for the completion row, 'phone_home' for the hub-stamped phone-home row"),
@@ -53,35 +53,39 @@ export const LifecycleJobEventSchema = z.object({
     .string()
     .nullable()
     .describe(
-      "The bridge's label for the step, for example 'Disable OS boot options'; null when the row carries none, such as the saga completion row or a row recorded before the label was carried",
+      "The zone controller's label for the step, for example 'Disable OS boot options'; null when the row carries none, such as the saga completion row or a row recorded before the label was carried",
     ),
   eventType: z
     .string()
     .describe(
-      'Bridge event kind such as job_started, job_completed, job_failed; hub-stamped rows use power_watchdog, stuck_sweep, phone_home',
+      'Zone controller event kind such as job_started, job_completed, job_failed; hub-stamped rows use power_watchdog, stuck_sweep, phone_home',
     ),
-  status: z.string().describe('Step outcome the bridge reported, for example complete or failed'),
+  status: z.string().describe('Step outcome the zone controller reported, for example complete or failed'),
   result: z
     .unknown()
     .nullable()
     .describe('Redacted step result. Keys that look like secrets are removed and the payload is capped at 16 KiB'),
-  error: z.string().nullable().describe('Error text the bridge reported for a failed step'),
+  error: z.string().nullable().describe('Error text the zone controller reported for a failed step'),
   attempt: z.number().int().nonnegative().describe('Retry ordinal of the step; the only retry trace the hub holds'),
   deadlineAtMs: z
     .number()
     .int()
     .nullable()
     .describe(
-      'Unix epoch in milliseconds by which the bridge expects a running wait step to finish; null when the step carries no deadline',
+      'Unix epoch in milliseconds by which the zone controller expects a running wait step to finish; null when the step carries no deadline',
     ),
   warning: LifecycleJobEventWarningSchema.nullable().describe(
-    'Non-fatal finding the bridge attached to the step; null when it reported none',
+    'Non-fatal finding the zone controller attached to the step; null when it reported none',
   ),
-  occurredAt: z.string().describe('Event clock, ISO 8601. Bridge time for bridge rows, hub time for hub-stamped rows'),
+  occurredAt: z
+    .string()
+    .describe('Event clock, ISO 8601. Zone controller time for zone controller rows, hub time for hub-stamped rows'),
   recordedAt: z.string().describe('Hub ingest clock, ISO 8601'),
   origin: z
     .enum(['bridge', 'hub'])
-    .describe("'hub' for rows the engine stamped itself (power_watchdog, stuck_sweep, phone_home); 'bridge' otherwise"),
+    .describe(
+      "'hub' for rows the engine stamped itself (power_watchdog, stuck_sweep, phone_home); the zone controller otherwise",
+    ),
 });
 export type LifecycleJobEvent = z.infer<typeof LifecycleJobEventSchema>;
 
@@ -99,8 +103,11 @@ export const SagaPlanManifestSchema = z
     steps: z
       .array(
         z.object({
-          step_name: z.string().describe('Step name as the bridge plan declares it'),
-          operation: z.string().nullable().describe("The bridge's label for the step; null when it declares none"),
+          step_name: z.string().describe('Step name as the zone controller plan declares it'),
+          operation: z
+            .string()
+            .nullable()
+            .describe("The zone controller's label for the step; null when it declares none"),
           group: z
             .string()
             .nullable()
@@ -110,7 +117,7 @@ export const SagaPlanManifestSchema = z
       .describe('Every step of the plan in run order'),
   })
   .describe(
-    `Result of the ${SAGA_PLAN_STEP_NAME} running row: the steps the bridge plans to run`,
+    `Result of the ${SAGA_PLAN_STEP_NAME} running row: the steps the zone controller plans to run`,
   ) satisfies z.ZodType<SagaPlanManifest>;
 
 export function parseSagaPlanManifest(result: unknown): SagaPlanManifest | null {

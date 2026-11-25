@@ -36,7 +36,7 @@ export const DeviceHealthCheckSchema = HealthChecksSchema.extend({
   testedAt: z
     .string()
     .describe(
-      'ISO 8601 time the change was recorded. Not the time of the last check: the bridge sends a row only when a result changed',
+      'ISO 8601 time the change was recorded. Not the time of the last check: the zone controller sends a row only when a result changed',
     ),
   reachability: DeviceReachabilitySchema,
 });
@@ -59,7 +59,7 @@ export const DeviceHealthSummarySchema = z.object({
   source: z
     .enum(['snapshot', 'history', 'none'])
     .describe(
-      "'snapshot' = the bridge live snapshot (at most 10 minutes old); 'history' = the newest recorded change; 'none' = nothing known",
+      "'snapshot' = the zone controller live snapshot (at most 10 minutes old); 'history' = the newest recorded change; 'none' = nothing known",
     ),
   checkedAt: z
     .string()
@@ -81,7 +81,7 @@ export const RequestDeviceHealthCheckResponseSchema = z.object({
 });
 export type RequestDeviceHealthCheckResponse = z.infer<typeof RequestDeviceHealthCheckResponseSchema>;
 
-/** The plain JSON the bridge SETs at `{zone}:device-health:{deviceId}` with a 600 s TTL. */
+/** The plain JSON the zone controller SETs at `{zone}:device-health:{deviceId}` with a 600 s TTL. */
 export const DeviceHealthSnapshotSchema = z.object({
   device_id: z.string().describe('Device the probes ran against'),
   primary_reachable: z.boolean().nullable().describe('Primary IP answered ICMP; null when skipped'),
@@ -96,13 +96,13 @@ export const DeviceHealthSnapshotSchema = z.object({
     .nullable()
     .default(null)
     .describe(
-      'Last judged PXE TFTP transfer lost few or no packets; null when none was judged or the bridge predates it',
+      'Last judged PXE TFTP transfer lost few or no packets; null when none was judged or the zone controller predates it',
     ),
   checked_at: z
     .number()
     .nonnegative()
     .describe(
-      'Bridge clock when the probes ran, Unix epoch seconds with a fractional part, as the bridge writes Date.now() / 1000',
+      'Zone controller clock when the probes ran, Unix epoch seconds with a fractional part, as the zone controller writes Date.now() / 1000',
     ),
 });
 export type DeviceHealthSnapshot = z.infer<typeof DeviceHealthSnapshotSchema>;

@@ -4,7 +4,8 @@
    scoping wrapper — see ThemeScope):
 
      data-style = retro | modern      (style-retro.css / style-modern.css)
-     data-color = violet | blue | green | pink | gold   (colors.css)
+     data-color = violet | blue | green | pink | gold | solarized   (colors.css,
+                  plus palette-solarized.css for the solarized neutrals)
      data-mode  = dark | light        (modes.css, via color-scheme + light-dark())
 
    The @theme block declares every token (which generates the Tailwind

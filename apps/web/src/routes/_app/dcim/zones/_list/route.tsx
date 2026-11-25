@@ -15,11 +15,11 @@ import { Card, CardContent } from '@repo/ui/components/card';
 import { PageHeader } from '@repo/ui/components/page-header';
 import type { FilterFieldConfig } from '@repo/ui/hooks/use-filters';
 
+import { ServerCommissionIcon } from '@repo/domain-ui/components/server-commission-icon';
 import { formatZoneLocation } from '~/components/commission-servers-button';
 import { EmptyCell } from '~/components/empty-cell';
 import { EntityChip } from '~/components/entity-chip';
 import { EntityPanel } from '~/components/entity-panel';
-import { ServerCommissionIcon } from '~/components/server-commission-icon';
 import { SummaryChip } from '~/components/summary-chips';
 import { tsr } from '~/lib/api';
 

@@ -31,7 +31,7 @@ describe('deviceTabs', () => {
 });
 
 describe('sharedDeviceTabs', () => {
-  it('leaves out the Overview, Interfaces and Metadata tabs a server or bridge page owns', () => {
+  it('leaves out the Overview, Interfaces and Metadata tabs a server or zctrl page owns', () => {
     const rackAssignment = { rack: { id: 'r', name: 'R1' }, position: 1, face: 'FRONT' as const, heightU: 8 };
     const tabs = sharedDeviceTabs({
       counts: { ...counts, interfaces: 12, consolePorts: 1, powerPorts: 2, cables: 14 },

@@ -1,7 +1,7 @@
 import { isRecord, sleep } from '@repo/utils';
 import { load } from 'js-yaml';
 
-import { uuidv5 } from '../brokkr-bridge/device-record/placeholder-id';
+import { uuidv5 } from '../zctrl/device-record/placeholder-id';
 import type { ZoneCryptoRepository } from '../zone-crypto/zone-crypto.repository';
 
 export interface BmcCreds {

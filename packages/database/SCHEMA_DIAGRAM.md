@@ -1,6 +1,6 @@
 # Database Schema Diagram
 
-> Auto-maintained by Claude Code. Update this file whenever Prisma schema models change.
+> Update this file whenever Prisma schema models change.
 
 ## Core Device Model
 
@@ -14,7 +14,7 @@ erDiagram
         string serial
         enum status "PLANNED, STAGED, ACTIVE, MAINTENANCE (coarse, role-agnostic)"
         enum role "Server, Bridge, Switch, Router, PDU, CDU, RackBrush, PatchPanel, NetworkSwitch"
-        enum networkType "NAT, Public"
+        enum egressType "Public, NAT, Private (nullable; null inherits Zone.defaultEgressType)"
         string systemUuid UK "SMBIOS UUID from ghw_product"
         string productSku "Vendor SKU (e.g. 755258-B21)"
         string assetTag "Operator-assigned tag"
@@ -281,6 +281,44 @@ erDiagram
     Device ||--o| DeviceSolConfig : "deviceId"
 ```
 
+## Device Components (NetBox Modules)
+
+Ported from Thor so the ETL can carry NetBox module bays, modules and module types. Classification: internal.
+
+```mermaid
+erDiagram
+    DeviceComponentModel {
+        uuid id PK
+        enum kind "NIC, TRANSCEIVER, BMC, POWER_SUPPLY, OTHER"
+        string manufacturerId FK
+        string model
+        string partNumber
+        string description
+    }
+
+    DeviceComponent {
+        uuid id PK
+        string name "bay name, unique per device"
+        string label
+        string position
+        string description
+        string deviceId FK
+        string parentId FK "nesting (Cascade)"
+        string componentModelId FK "null = empty bay"
+        enum status "PLANNED, STAGED, ACTIVE, OFFLINE, FAILED, DECOMMISSIONING"
+        string serial
+    }
+
+    Manufacturer ||--o{ DeviceComponentModel : "manufacturerId (Restrict)"
+    Device ||--o{ DeviceComponent : "deviceId (Restrict)"
+    DeviceComponent |o--o{ DeviceComponent : "parentId (Cascade)"
+    DeviceComponentModel |o--o{ DeviceComponent : "componentModelId (Restrict)"
+    DeviceComponent |o--o{ Interface : "deviceComponentId (SetNull)"
+```
+
+- `(manufacturerId, model)` is unique on `DeviceComponentModel`; `(deviceId, name)` is unique on `DeviceComponent`.
+- CHECK `DeviceComponent_model_required_for_status_serial`: an empty bay (no `componentModelId`) has no `status` or `serial`. It is raw SQL in the migration; Prisma cannot express it.
+
 ## Discovery Pipeline
 
 ```mermaid
@@ -347,6 +385,7 @@ erDiagram
         string operstate "UP, DOWN, NO-CARRIER"
         bool linkOperUp
         bool linkPhysicalUp
+        string deviceComponentId FK "module the port sits on (SetNull)"
     }
 
     IpAddress {
@@ -374,6 +413,7 @@ erDiagram
     Device |o--o| IpAddress : "primaryIp4Id (SetNull)"
     Device |o--o| IpAddress : "primaryIp6Id (SetNull)"
     Device |o--o| IpAddress : "oobIpId (SetNull)"
+    DeviceComponent |o--o{ Interface : "deviceComponentId (SetNull)"
 ```
 
 Unique constraints on `Interface` (partial, active rows only — `WHERE "deletedAt" IS NULL`): `(deviceId, name)`, and `(deviceId, lower(macAddress))` where `macAddress IS NOT NULL`. Both are raw-SQL indexes Prisma cannot express, so the model carries no `@@unique`; `InterfaceRecord` pre-checks them for a readable 409.
@@ -461,7 +501,6 @@ erDiagram
     Prefix ||--o{ IpRange : "prefixId"
     Zone |o--o{ IpRange : "zoneId"
     IpamPrefixVlanRole |o--o{ IpRange : "roleId"
-    IpAddress }o--o| Prefix : "gatewayForPrefixes"
     IpAddress }o--o| Prefix : "vrrpForPrefixes (VRRP VIP)"
     Prefix ||--o{ PrefixVrrpBinding : "prefixId (per-bridge VIP iface)"
     Gateway }o--|| IpAddress : "gatewayIpId"
@@ -528,6 +567,7 @@ erDiagram
         string name
         string uuidSuffix UK "Last 5 of id; per-zone device-name suffix"
         string internalName "Admin-only label"
+        enum defaultEgressType "Public, NAT, Private (default NAT); egress of devices with null egressType"
         string layerBuildId FK "Pin to a specific LayerBuild (nullable)"
         string liveLayerId FK "Layer (kind=LIVE) — zone live OS default (nullable)"
         bool dnsEnabled "Hub-controlled DNS toggle (default false)"
@@ -758,6 +798,9 @@ an owner-capable role (rejected at write time and re-checked at apply time). `la
 `SsoProvider` is a single most-recent-success snapshot (not a history) of that resolution, written
 best-effort so it never blocks or fails a sign-in.
 
+`Session.ssoProviderId` holds the `providerId` of the SSO sign-in that created the session, with no
+foreign key, and is null for a password session.
+
 ```mermaid
 erDiagram
     SsoProvider {
@@ -771,10 +814,16 @@ erDiagram
         string organizationId FK "Owning org (nullable, CASCADE on delete)"
         boolean enabled "default true"
         boolean required "default false"
+        boolean exactDomain "default false; true = subdomains of domain do not match"
+        string defaultRoleId FK "nullable; role of a member that SSO provisions (SET NULL on delete)"
         string domainVerificationToken "nullable; published at _hydraos-sso.<domain> (not a secret)"
         datetime domainVerifiedAt "nullable; set once the DNS TXT proof resolves"
         datetime domainSupersededAt "nullable; set when another org verified the same domain"
         string rolesClaimName "nullable; ID-token claim carrying IdP role values, null disables role-claim sync"
+        boolean strict "default false; true = members act only through a session of this provider"
+        string breakGlassUserId "nullable; the one user who keeps password sign-in under strict (no FK)"
+        boolean demoteOnMissingClaim "default false; true = a member with no mapped claim value moves to defaultRoleId at sign-in"
+        datetime sessionsValidFrom "default now; the strict gate refuses a session of the provider that started before it; an issuer change sets it to now"
         datetime lastRoleSyncVerifiedAt "nullable; last time a claim value resolved to a mapped role"
         string lastRoleSyncClaimValue "nullable; the claim value from that last successful resolution"
         string lastRoleSyncResolvedRoleId FK "nullable; the role it resolved to (SET NULL on delete)"
@@ -787,11 +836,19 @@ erDiagram
         string internalRoleId FK "OrganizationMemberRole.id (CASCADE on delete); never owner-capable"
     }
 
+    Session {
+        string id PK
+        string ssoProviderId "nullable; SsoProvider.providerId of the SSO sign-in that created the session (no FK)"
+        boolean staffHost "default false; true for a session created on the staff hostname"
+    }
+
     Organization ||--o{ SsoProvider : "organizationId"
     User ||--o{ SsoProvider : "userId"
     SsoProvider ||--o{ SsoRoleMapping : "providerId"
+    SsoProvider |o..o{ Session : "ssoProviderId (no FK)"
     OrganizationMemberRole ||--o{ SsoRoleMapping : "internalRoleId"
     OrganizationMemberRole |o--o{ SsoProvider : "lastRoleSyncResolvedRoleId"
+    OrganizationMemberRole |o--o{ SsoProvider : "defaultRoleId"
 ```
 
 ## Organization Event Log
@@ -818,7 +875,7 @@ erDiagram
         string resource "device, member, api-key"
         string action "removed, role-changed, power-control"
         string actionKey "Denormalized resource.action for filter/group"
-        enum actorType "UI, API, DEVICE, ADMIN, SYSTEM"
+        enum actorType "UI, API, DEVICE, ADMIN, SYSTEM, DATABASE"
         string actorId "User id; null for DEVICE/SYSTEM (not an FK)"
         string actorLabel "Email or device name as of the action"
         string apiKeyId "The key's own id; API actors resolve actorId to the owner"
@@ -1106,6 +1163,7 @@ erDiagram
         enum phase "REQUESTED/AWAITING_APPROVAL/SCHEDULED..COMPLETED/FAILED/ABORTED"
         json payload
         datetime scheduledAt "interruptible grace"
+        datetime dispatchedAt "first dispatch"
         datetime phoneHomeDeadline "watchdog"
         string linkedJobId "interruptible: outgoing deprovision -> incoming provision"
         string deferredBy "plugin id that parked the job; null for a hub hold"
@@ -1150,7 +1208,6 @@ erDiagram
         string zoneId FK
         string instanceId "Bridge instance hostname"
         bool isLeader
-        string netbirdIp
         string brokkrWorkerVersion
         string brokkrLiveVersion
         string osImageVersion
@@ -1260,6 +1317,13 @@ the destination zone's enrollment key and cannot open it — only that zone's br
 can. Current version = MAX(version) WHERE invalidatedAt IS NULL per (deviceId, purpose);
 a row sealed to a superseded keyGen is invalidated and never leaves the hub.
 
+`ZoneEnrollment.bridgeCryptoBlob` is the hub's copy of the bridge's zone keypair cache.
+Classification: **secret**. It is the AES-256-GCM ciphertext of the cache, zone private key
+included, under the bridge's `BRIDGE_AT_REST_KEY`, a key the hub never holds. The hub never
+decrypts it and only the backup reconcile reads it: it restores the value to Redis when the key
+is missing there, and the enrollment reader omits the column. Re-enrollment nulls it in the
+transaction that rotates the zone key.
+
 ```mermaid
 erDiagram
     DeviceSecret {
@@ -1319,6 +1383,19 @@ erDiagram
 
     Zone ||--o{ ZoneSecret : "zoneId"
     User ||--o{ ZoneSecret : "createdById"
+
+    ZoneEnrollment {
+        uuid id PK
+        string zoneId FK "Unique: one current enrollment per zone"
+        bytes zonePub "32-byte X25519 public key"
+        int generation "++ on each re-enrollment"
+        datetime enrolledAt
+        string consumedTokenId "nullable; token that produced this enrollment"
+        string bridgeCryptoBlob "nullable; classification secret: backup of the bridge's {zoneId}:zone_crypto, AES-256-GCM ciphertext of the zone private key under BRIDGE_AT_REST_KEY; never decrypted by the hub; nulled on re-enrollment"
+        datetime bridgeCryptoBlobCapturedAt "nullable; when the hub last copied the backup from Redis; nulled on re-enrollment"
+    }
+
+    Zone ||--o| ZoneEnrollment : "zoneId"
 ```
 
 ## Layers & Artifacts (OS Customization)
@@ -1478,6 +1555,11 @@ erDiagram
 
 One inbox row per recipient user. Deduped by `(userId, idempotencyKey)`. Optional
 `organizationId` scopes a row to an org; null means unscoped (shown under any org filter).
+`visible` is false when the user had in-app delivery off; that row still dedupes the email
+and is omitted from the inbox. `emailSentAt` is claimed just before the email is sent and cleared if
+the send fails; a duplicate publish retries the email while it is still null. `NotificationPreference` is the user's
+global channel switches. A user with no row receives both channels. Classification:
+internal (`Notification.visible`, `Notification.emailSentAt` and `NotificationPreference`).
 
 ```mermaid
 erDiagram
@@ -1492,9 +1574,19 @@ erDiagram
         string href "nullable in-app path"
         datetime readAt "nullable"
         datetime createdAt
+        boolean visible "false when in-app delivery was off"
+        datetime emailSentAt "nullable; claimed before the send, cleared on failure"
+    }
+
+    NotificationPreference {
+        string userId PK, FK
+        boolean inApp
+        boolean email
+        datetime updatedAt
     }
 
     User ||--o{ Notification : "userId"
+    User ||--o| NotificationPreference : "userId"
     Organization ||--o{ Notification : "organizationId"
 ```
 

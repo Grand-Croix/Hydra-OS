@@ -1,6 +1,8 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
+import type { UpdateRolePermissionsRequest } from '@repo/api-client';
 import { RbacService } from '@repo/auth/rbac';
-import type { Prisma } from '@repo/database';
+import { roleUpdateEvent, roleUpdateMetadata } from '@repo/auth/role-evidence';
+import { humanUserWhere, type Prisma } from '@repo/database';
 import { AuthType } from 'src/auth/identity-context';
 import { ContextService, type PermissionIntentHandle } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
@@ -72,21 +74,19 @@ export class OrganizationRolesService {
     return result;
   }
 
-  async updatePermissions(roleId: string, permissions: string[]) {
+  async update(roleId: string, data: UpdateRolePermissionsRequest) {
     const handle = this.contextService.requirePermission('member', 'change-role');
-    const result = await this.rbacService.updateRolePermissions(
+    const result = await this.rbacService.updateRolePermissionsAndMetadata(
       roleId,
-      permissions,
       this.contextService.organizationId,
+      data,
       this.contextService.permissions,
-      // A role's permission set changing is a privilege change, not a member role change —
-      // `member:change-role` gates both, so the label cannot be derived from the permission.
-      this.emitForRole(roleId, {
-        resource: 'role',
-        action: 'permissions-changed',
-        actionKey: 'role.permissions-changed',
-        metadata: { grantedKeys: [...permissions].sort() },
-      }),
+      (tx, before) =>
+        this.emitForRole(roleId, {
+          resource: 'role',
+          ...roleUpdateEvent(data.permissions !== undefined),
+          metadata: roleUpdateMetadata(data, before),
+        })(tx),
     );
     this.supersede(handle);
     return result;
@@ -113,7 +113,7 @@ export class OrganizationRolesService {
   }
 
   listPermissions() {
-    return this.rbacService.listAllPermissions();
+    return this.rbacService.listAllPermissions({ operatorAudience: this.contextService.isOperatorAudience });
   }
 
   async assignToMember(memberId: string, roleId: string) {
@@ -301,7 +301,7 @@ export class OrganizationRolesService {
   /** Same IdP lock gate as the legacy-role endpoint (`assertRoleNotLocked`). */
   private async assertRoleEditable(organizationId: string, memberId: string): Promise<void> {
     const member = await this.prisma.member.findUnique({
-      where: { id: memberId },
+      where: { id: memberId, user: humanUserWhere },
       select: { user: { select: { email: true } } },
     });
     if (!member) return;

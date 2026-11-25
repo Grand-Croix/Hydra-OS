@@ -57,7 +57,7 @@ function build() {
         versionRow(DeviceSecretPurpose.BMC_DEFAULT, 1),
       ]),
   };
-  const bridgeQueue = { enqueueSagaJob: vi.fn() };
+  const zctrlQueue = { enqueueSagaJob: vi.fn() };
   const audit = { record: vi.fn() };
   const eventLog = { record: vi.fn() };
   const access = new DeviceSecretAccessService(
@@ -65,7 +65,7 @@ function build() {
     { identity: { authType: 'session' }, requirePermission: vi.fn() } as never,
     prisma as never,
     redis as never,
-    bridgeQueue as never,
+    zctrlQueue as never,
     { privateKey: HUB_PRIV } as never,
     audit as never,
     {} as never,
@@ -87,7 +87,7 @@ function build() {
     access,
     binding: new HostPluginSealedSecrets(access, {} as never),
     prisma,
-    bridgeQueue,
+    zctrlQueue,
     audit,
     eventLog,
     stash,
@@ -101,7 +101,7 @@ describe('delegated device-secret reveal', () => {
     ctx = build();
   });
 
-  it('records REVEAL_REQUESTED as the delegated actor with the key id, then queues the bridge', async () => {
+  it('records REVEAL_REQUESTED as the delegated actor with the key id, then queues the zone controller', async () => {
     const result = await ctx.binding.requestDeviceSecretReveal({
       deviceId: DEVICE_ID,
       purpose: 'MGMT_ADMIN',
@@ -121,7 +121,7 @@ describe('delegated device-secret reveal', () => {
       }),
       ctx.prisma,
     );
-    expect(ctx.bridgeQueue.enqueueSagaJob).toHaveBeenCalledWith(
+    expect(ctx.zctrlQueue.enqueueSagaJob).toHaveBeenCalledWith(
       'zone-1',
       'secret_reveal',
       result.requestId,
@@ -131,7 +131,7 @@ describe('delegated device-secret reveal', () => {
     expect(ctx.eventLog.record).not.toHaveBeenCalled();
   });
 
-  it('stays pending until the bridge stashes the reply', async () => {
+  it('stays pending until the zone controller stashes the reply', async () => {
     const status = await ctx.binding.getDeviceSecretRevealStatus({
       deviceId: DEVICE_ID,
       requestId: REQUEST_ID,

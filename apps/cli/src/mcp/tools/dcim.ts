@@ -1,6 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { listBridges } from '../../core/dcim/bridges.js';
 import { getDatacenter, listDatacenters } from '../../core/dcim/datacenters.js';
 import {
   decommissionServer,
@@ -9,6 +8,7 @@ import {
   updateServerSettings,
 } from '../../core/dcim/mutations.js';
 import { getServer, listServers } from '../../core/dcim/servers.js';
+import { listZctrls } from '../../core/dcim/zctrls.js';
 import { customizationsSchema, DiskLayoutSchema } from '../../core/deployments/schemas.js';
 import { paginationSchema, withClient } from '../shared.js';
 
@@ -44,20 +44,26 @@ export function registerDcimTools(server: McpServer) {
 
   server.tool(
     'get_datacenter',
-    'Get full details for a data center by ID, including address, bridges, and contacts.',
+    'Get full details for a data center by ID, including address, zone controllers (in the `bridges` field), and contacts.',
     { id: z.string().describe('Data center (zone) ID') },
     (args) => withClient((client) => getDatacenter(client, args.id)),
   );
 
+  const zctrlListSchema = {
+    ...paginationSchema,
+    search: z.string().optional().describe('Search by name'),
+    sort: z.string().optional().describe('Sort field'),
+  };
+
+  server.tool('list_zctrls', 'List all zone controllers across data centers.', zctrlListSchema, (args) =>
+    withClient((client) => listZctrls(client, args)),
+  );
+
   server.tool(
     'list_bridges',
-    'List all bridges across data centers.',
-    {
-      ...paginationSchema,
-      search: z.string().optional().describe('Search by name'),
-      sort: z.string().optional().describe('Sort field'),
-    },
-    (args) => withClient((client) => listBridges(client, args)),
+    'Deprecated: use list_zctrls. List all zone controllers across data centers.',
+    zctrlListSchema,
+    (args) => withClient((client) => listZctrls(client, args)),
   );
 
   server.tool(

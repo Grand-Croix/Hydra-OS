@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  IPMI_CHASSIS_MEASUREMENTS,
-  IPMI_INVENTORY_MEASUREMENTS,
-  type IpmiMeasurement,
   chassisExtraPoints,
   fruPoints,
+  IPMI_CHASSIS_MEASUREMENTS,
+  IPMI_GAP_FILL_MEASUREMENTS,
+  IPMI_INVENTORY_MEASUREMENTS,
   ipmiSensorPoints,
+  REDFISH_OWNED,
+  type IpmiMeasurement,
 } from '../ipmi-sensors';
 import type { MeasurementPoints } from '../scrape-plan.service';
 
@@ -64,6 +66,28 @@ describe('ipmiSensorPoints classifies sensor list rows the way the exporter name
     expect(points.gpu_temperature_celsius).toBeUndefined();
     expect(points.bmc_temperature_celsius?.map((p) => p.sensor)).not.toContain('Inlet Temp');
     expect(points.bmc_temperature_celsius?.map((p) => p.sensor)).not.toContain('GPU2 Temp');
+  });
+
+  it('keeps exactly the redfish-owned readings the caller says redfish does not supply', () => {
+    const all = ipmiSensorPoints(B300_SENSOR_LIST, REDFISH_OWNED);
+    expect(all.bmc_inlet_temperature_celsius?.map((p) => p.sensor)).toEqual(['Inlet Temp']);
+    expect(all.bmc_voltage_volts?.map((p) => p.sensor)).toContain('MB 12V');
+    expect(all.gpu_temperature_celsius?.map((p) => p.sensor)).toContain('GPU2 Temp');
+
+    const inletOnly = ipmiSensorPoints(B300_SENSOR_LIST, new Set(['bmc_inlet_temperature_celsius']));
+    expect(inletOnly.bmc_inlet_temperature_celsius?.map((p) => p.sensor)).toEqual(['Inlet Temp']);
+    expect(inletOnly.bmc_voltage_volts).toBeUndefined();
+  });
+
+  it('declares a parser block for every reading ipmi can fill in for redfish, tagged with the labels it emits', () => {
+    expect(IPMI_GAP_FILL_MEASUREMENTS.map((m) => m.name).sort()).toEqual([...REDFISH_OWNED].sort());
+    expect(IPMI_GAP_FILL_MEASUREMENTS.find((m) => m.name === 'bmc_voltage_volts')?.tags).toEqual(['sensor']);
+    expect(IPMI_GAP_FILL_MEASUREMENTS.find((m) => m.name === 'bmc_inlet_temperature_celsius')?.tags).toEqual([
+      'component',
+      'metric_type',
+      'zone',
+      'sensor',
+    ]);
   });
 
   it('still ships the ipmi status of a reading redfish owns', () => {

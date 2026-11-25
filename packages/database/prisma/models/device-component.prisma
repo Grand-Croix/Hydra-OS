@@ -1,0 +1,73 @@
+// What a DeviceComponentModel is. Lets callers list every transceiver / NIC model in use.
+enum DeviceComponentKind {
+  NIC
+  TRANSCEIVER
+  BMC
+  POWER_SUPPLY
+  OTHER
+}
+
+// Lifecycle of an installed component (NetBox module status values).
+enum DeviceComponentStatus {
+  PLANNED
+  STAGED
+  ACTIVE
+  OFFLINE
+  FAILED
+  DECOMMISSIONING
+}
+
+// What can be installed in a slot (NetBox module type), e.g. NVIDIA ConnectX-8 800G OSFP.
+// classification: internal; hardware catalog (manufacturer, model, part number), the same class as DeviceModel.
+model DeviceComponentModel {
+  id             String              @id @default(uuid())
+  kind           DeviceComponentKind @default(OTHER)
+  manufacturer   Manufacturer        @relation(fields: [manufacturerId], references: [id])
+  manufacturerId String
+  model          String
+  partNumber     String?
+  description    String?
+
+  components DeviceComponent[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([manufacturerId, model])
+  @@index([kind])
+}
+
+// A slot on a device (NetBox module bay) and what is installed in it (NetBox module).
+// componentModelId NULL = empty slot. parentId nests a slot inside an installed component
+// (e.g. a transceiver cage on a NIC). status and serial describe the installed component only:
+// backed by the DeviceComponent_model_required_for_status_serial CHECK in the migration.
+// classification: internal; slot layout, lifecycle status and module serials, the same class as Device.systemSerial.
+model DeviceComponent {
+  id          String  @id @default(uuid())
+  name        String
+  label       String?
+  position    String?
+  description String?
+
+  device   Device @relation(fields: [deviceId], references: [id])
+  deviceId String
+
+  parent   DeviceComponent?  @relation("DeviceComponentNesting", fields: [parentId], references: [id], onDelete: Cascade)
+  parentId String?
+  children DeviceComponent[] @relation("DeviceComponentNesting")
+
+  componentModel   DeviceComponentModel?  @relation(fields: [componentModelId], references: [id], onDelete: Restrict)
+  componentModelId String?
+  status           DeviceComponentStatus?
+  serial           String?
+
+  interfaces Interface[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([deviceId, name])
+  @@index([deviceId])
+  @@index([parentId])
+  @@index([componentModelId])
+}

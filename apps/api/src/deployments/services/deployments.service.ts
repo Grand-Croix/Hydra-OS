@@ -5,8 +5,6 @@ import { serverPowerStatusToLegacy, ServerSpecHelper } from '@repo/device-domain
 import { type CustomizationCatalog, resolveZoneBuildId } from '@repo/layers';
 import { LifecycleJobRecord } from '@repo/lifecycle';
 import { normalizeArchForArtifact, TRANSITIONAL_POWER_STATUSES } from '@repo/utils';
-import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
-import { SolLogService } from 'src/brokkr-bridge/sol-logs/sol-log.service';
 import { CloudInitTemplatesService } from 'src/cloud-init-templates/cloud-init-templates.service';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
@@ -22,6 +20,8 @@ import { PowerControlDeploymentJob } from 'src/provision/provision.types';
 import { WebhookDeliveryService } from 'src/webhook/webhook-delivery.service';
 import { WebhookRepository } from 'src/webhook/webhook.repository';
 import { WebhookEventDTO } from 'src/webhook/webhook.types';
+import { DeviceContextService } from 'src/zctrl/device-context.service';
+import { SolLogService } from 'src/zctrl/sol-logs/sol-log.service';
 import { hydrateDeploymentCatalogs } from '../deployment-catalogs';
 import { DeploymentProjectRecord } from '../deployment-project.record';
 import { DeploymentPresenter } from '../deployment.presenter';

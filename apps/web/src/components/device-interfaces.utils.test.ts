@@ -6,6 +6,7 @@ import {
   type NewRow,
   NONE,
   blankNewRow,
+  buildCreateBody,
   buildPatch,
   fieldErrors,
   formatSpeed,
@@ -143,6 +144,11 @@ describe('toDraft', () => {
       mtu: '9000',
       enabled: false,
       markConnected: true,
+      mgmtOnly: false,
+      mode: NONE,
+      linkType: NONE,
+      lagId: NONE,
+      parentId: NONE,
     });
   });
 
@@ -170,6 +176,11 @@ describe('isActiveNewRow', () => {
     mtu: '',
     enabled: true,
     markConnected: false,
+    mgmtOnly: false,
+    mode: NONE,
+    linkType: NONE,
+    lagId: NONE,
+    parentId: NONE,
   };
 
   it('returns false for a completely blank row', () => {
@@ -195,6 +206,14 @@ describe('isActiveNewRow', () => {
   it('ignores whitespace-only fields', () => {
     expect(isActiveNewRow({ ...blank, name: '   ' })).toBe(false);
   });
+
+  it('returns true if only a link, mode or management field is set', () => {
+    expect(isActiveNewRow({ ...blank, lagId: 'bond0' })).toBe(true);
+    expect(isActiveNewRow({ ...blank, parentId: 'eth0' })).toBe(true);
+    expect(isActiveNewRow({ ...blank, mode: 'TAGGED' })).toBe(true);
+    expect(isActiveNewRow({ ...blank, linkType: 'ETHERNET' })).toBe(true);
+    expect(isActiveNewRow({ ...blank, mgmtOnly: true })).toBe(true);
+  });
 });
 
 describe('blankNewRow', () => {
@@ -214,6 +233,8 @@ describe('blankNewRow', () => {
     expect(r.mtu).toBe('');
     expect(r.enabled).toBe(true);
     expect(r.markConnected).toBe(false);
+    expect(r.mgmtOnly).toBe(false);
+    expect([r.mode, r.linkType, r.lagId, r.parentId]).toEqual([NONE, NONE, NONE, NONE]);
   });
 });
 
@@ -356,17 +377,21 @@ describe('validateEdits', () => {
     expect(result.hasErrors).toBe(false);
   });
 
+  it('requires a name on a new row touched only in its LAG', () => {
+    const newRow: NewRow = { ...blankNewRow(), tempId: 'new-98', lagId: 'bond0' };
+    const result = validateEdits({
+      interfaces: allInterfaces,
+      allInterfaces,
+      drafts: { a: toDraft(ifA), b: toDraft(ifB) },
+      newRows: [newRow],
+      markedDelete: new Set(),
+    });
+    expect(result.hasErrors).toBe(true);
+    expect(result.byTempId['new-98']?.name).toBe('Name is required');
+  });
+
   it('flags a new row colliding with an existing interface name', () => {
-    const newRow: NewRow = {
-      tempId: 'new-99',
-      name: 'eth0',
-      type: NONE,
-      macAddress: '',
-      speed: '',
-      mtu: '',
-      enabled: true,
-      markConnected: false,
-    };
+    const newRow: NewRow = { ...blankNewRow(), tempId: 'new-99', name: 'eth0' };
     const drafts: Record<string, Draft> = {
       a: toDraft(ifA),
       b: toDraft(ifB),
@@ -456,5 +481,38 @@ describe('buildPatch', () => {
   it('treats a whitespace-only name edit as a no-op (trimmed name equals the original)', () => {
     const d: Draft = { ...toDraft(orig), name: '  eth0  ' };
     expect(buildPatch(orig, d)).not.toHaveProperty('name');
+  });
+
+  it('sends changed operator fields and clears them with null', () => {
+    const linked = makeIface({
+      id: 'l',
+      name: 'eth0',
+      mode: 'ACCESS',
+      linkType: 'ETHERNET',
+      lagId: 'bond0',
+      parentId: null,
+    });
+    const d: Draft = { ...toDraft(linked), mgmtOnly: true, mode: NONE, lagId: NONE, parentId: 'eth9' };
+    expect(buildPatch(linked, d)).toEqual({ mgmtOnly: true, mode: null, lagId: null, parentId: 'eth9' });
+  });
+});
+
+describe('buildCreateBody', () => {
+  it('omits blank optional fields and sends the operator fields that are set', () => {
+    const row: NewRow = { ...blankNewRow(), name: ' eth5 ', mgmtOnly: true, mode: 'TAGGED', lagId: 'bond0' };
+    expect(buildCreateBody(row)).toEqual({
+      name: 'eth5',
+      type: undefined,
+      macAddress: undefined,
+      speed: undefined,
+      mtu: undefined,
+      enabled: true,
+      markConnected: false,
+      mgmtOnly: true,
+      mode: 'TAGGED',
+      linkType: undefined,
+      lagId: 'bond0',
+      parentId: undefined,
+    });
   });
 });

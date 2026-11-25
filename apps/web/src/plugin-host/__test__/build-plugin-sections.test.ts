@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { NavIcon } from '@repo/ui/lib/nav';
 
-import { buildPluginSections } from '../build-plugin-sections';
+import { buildPluginSections, resolvePluginNav } from '../build-plugin-sections';
 
 const WalletIcon: NavIcon = () => null;
 
@@ -38,25 +38,25 @@ function titles(sections: ReturnType<typeof buildPluginSections>) {
 
 describe('buildPluginSections', () => {
   it('excludes a gated entry when the member lacks permission', () => {
-    expect(titles(buildPluginSections([billing], denyAll, false))).toEqual([]);
+    expect(titles(buildPluginSections([billing], denyAll, false, 'tenant'))).toEqual([]);
   });
 
   it('excludes a gated entry while permissions are loading', () => {
-    expect(titles(buildPluginSections([billing], canBillingRead, true))).toEqual([]);
+    expect(titles(buildPluginSections([billing], canBillingRead, true, 'tenant'))).toEqual([]);
   });
 
   it('keeps unrestricted entries regardless of permission state', () => {
-    expect(titles(buildPluginSections([docs], denyAll, true))).toEqual([
+    expect(titles(buildPluginSections([docs], denyAll, true, 'tenant'))).toEqual([
       { title: 'Account', items: [{ title: 'Docs', url: '/docs' }] },
     ]);
   });
 
   it('drops a section when every entry is filtered out', () => {
-    expect(titles(buildPluginSections([billing, billing], denyAll, false))).toEqual([]);
+    expect(titles(buildPluginSections([billing, billing], denyAll, false, 'tenant'))).toEqual([]);
   });
 
   it('keeps the section when a sibling unrestricted entry remains', () => {
-    expect(titles(buildPluginSections([billing, docs], denyAll, false))).toEqual([
+    expect(titles(buildPluginSections([billing, docs], denyAll, false, 'tenant'))).toEqual([
       { title: 'Account', items: [{ title: 'Docs', url: '/docs' }] },
     ]);
   });
@@ -72,6 +72,7 @@ describe('buildPluginSections', () => {
       ],
       canBillingRead,
       false,
+      'tenant',
     );
     expect(section?.icon).not.toBe(Puzzle);
   });
@@ -85,8 +86,8 @@ describe('buildPluginSections', () => {
       pluginId: 'commerce',
       contribution: { ...billing.contribution, sectionIcon: WalletIcon },
     };
-    const [section] = buildPluginSections([first, second], canBillingRead, false);
-    const [onlyFirst] = buildPluginSections([first], canBillingRead, false);
+    const [section] = buildPluginSections([first, second], canBillingRead, false, 'tenant');
+    const [onlyFirst] = buildPluginSections([first], canBillingRead, false, 'tenant');
     expect(section?.icon).toBe(onlyFirst?.icon);
   });
 
@@ -103,9 +104,68 @@ describe('buildPluginSections', () => {
         ],
       },
     };
-    expect(buildPluginSections([operator], denyAll, false)[0]?.items[0]?.tabs).toEqual([
+    expect(buildPluginSections([operator], denyAll, false, 'tenant')[0]?.items[0]?.tabs).toEqual([
       { title: 'All Deployments', url: '/plugins/operator-hub/deployments' },
       { title: 'Users', url: '/plugins/operator-hub/users' },
     ]);
+  });
+
+  it('lists an item with no view in the tenant view only', () => {
+    expect(titles(buildPluginSections([docs], denyAll, false, 'tenant'))).toEqual([
+      { title: 'Account', items: [{ title: 'Docs', url: '/docs' }] },
+    ]);
+    expect(titles(buildPluginSections([docs], denyAll, false, 'operator'))).toEqual([]);
+  });
+
+  it('lists an operator item in the operator view only', () => {
+    const fleet = {
+      pluginId: 'operator-hub',
+      contribution: { label: 'Fleet', to: '/plugins/operator-hub/fleet', section: 'Fleet', view: 'operator' },
+    };
+    expect(titles(buildPluginSections([fleet], denyAll, false, 'tenant'))).toEqual([]);
+    expect(titles(buildPluginSections([fleet, docs], denyAll, false, 'operator'))).toEqual([
+      { title: 'Fleet', items: [{ title: 'Fleet', url: '/plugins/operator-hub/fleet' }] },
+    ]);
+  });
+});
+
+describe('resolvePluginNav', () => {
+  const gatedFleet = {
+    pluginId: 'operator-hub',
+    contribution: {
+      label: 'Fleet',
+      to: '/plugins/operator-hub/fleet',
+      section: 'Fleet',
+      view: 'operator',
+      requiredPermission: { resource: 'fleet', action: 'read' },
+    },
+  };
+  const openFleet = {
+    pluginId: 'operator-hub',
+    contribution: { label: 'Users', to: '/plugins/operator-hub/users', section: 'Fleet', view: 'operator' },
+  };
+
+  it('offers no operator view when the only operator item is hidden by permission', () => {
+    const nav = resolvePluginNav([docs, gatedFleet], denyAll, false, true);
+    expect(nav.available).toBe(false);
+    expect(titles(nav.operatorSections)).toEqual([]);
+  });
+
+  it('offers the operator view when one operator item is visible', () => {
+    const nav = resolvePluginNav([gatedFleet, openFleet], denyAll, false, true);
+    expect(nav.available).toBe(true);
+    expect(titles(nav.operatorSections)).toEqual([
+      { title: 'Fleet', items: [{ title: 'Users', url: '/plugins/operator-hub/users' }] },
+    ]);
+  });
+
+  it('offers no operator view to a member who is not an instance operator', () => {
+    const nav = resolvePluginNav([openFleet], denyAll, false, false);
+    expect(nav.available).toBe(false);
+  });
+
+  it('reports the operator view unavailable while permissions are loading', () => {
+    const nav = resolvePluginNav([gatedFleet], denyAll, true, true);
+    expect(nav.available).toBe(false);
   });
 });

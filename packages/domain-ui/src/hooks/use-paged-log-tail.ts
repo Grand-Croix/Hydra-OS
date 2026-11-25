@@ -113,7 +113,7 @@ export function usePagedLogTail<Cursor>({
   const { refetch } = query;
   const wasInFlight = useRef(inFlight);
   useEffect(() => {
-    // the bridge sink flushes after completion, so drain once more when the job turns terminal
+    // the zone controller sink flushes after completion, so drain once more when the job turns terminal
     if (wasInFlight.current && !inFlight) void refetch();
     wasInFlight.current = inFlight;
   }, [inFlight, refetch]);

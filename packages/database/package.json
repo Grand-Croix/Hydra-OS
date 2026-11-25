@@ -12,6 +12,11 @@
       "require": "./dist/index.js",
       "import": "./src/index.ts"
     },
+    "./changelog-audit": {
+      "types": "./src/changelog-audit.ts",
+      "require": "./dist/changelog-audit.js",
+      "import": "./src/changelog-audit.ts"
+    },
     "./pagination": {
       "types": "./src/pagination/index.ts",
       "require": "./dist/pagination/index.js",
@@ -21,6 +26,11 @@
       "types": "./src/extensions/mac-address.ts",
       "require": "./dist/extensions/mac-address.js",
       "import": "./dist/extensions/mac-address.js"
+    },
+    "./extensions/changelog-audit": {
+      "types": "./src/extensions/changelog-audit.ts",
+      "require": "./dist/extensions/changelog-audit.js",
+      "import": "./dist/extensions/changelog-audit.js"
     },
     "./enums": {
       "types": "./generated/client/enums.ts",

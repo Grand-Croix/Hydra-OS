@@ -1,6 +1,7 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { contract } from '@repo/api-client';
 import { Prisma } from '@repo/database';
+import { zoneMintLockKey } from '@repo/utils';
 import { createHash, randomBytes } from 'node:crypto';
 import { AuthType } from 'src/auth/identity-context';
 import { ContextService } from 'src/common/context/context.service';
@@ -84,9 +85,8 @@ export class ZoneRegistrationTokenService {
     const tokenHash = createHash('sha256').update(token, 'utf8').digest('hex');
     const expiresAt = new Date(Date.now() + TOKEN_TTL_HOURS * 60 * 60 * 1000);
 
-    const lockKey = `zone_mint:${zoneId}`;
     const row = await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${zoneMintLockKey(zoneId)}))`;
 
       const existing = await tx.zoneRegistrationToken.findFirst({
         where: { zoneId, consumedAt: null, expiresAt: { gt: new Date() } },
@@ -134,7 +134,7 @@ export class ZoneRegistrationTokenService {
     }
     if (row.consumedAt !== null) {
       throw new ConflictException(
-        'Registration token has already been consumed by a bridge; the resulting enrollment cannot be undone via this endpoint',
+        'Registration token has already been consumed by a zone controller; the resulting enrollment cannot be undone via this endpoint',
       );
     }
 
@@ -145,7 +145,7 @@ export class ZoneRegistrationTokenService {
       return;
     }
 
-    // The `consumedAt: null` guard closes the invalidate-vs-bridge-consume race — a mid-flight consume surfaces as P2025 → the same 409.
+    // The `consumedAt: null` guard closes the invalidate-vs-zone-controller-consume race — a mid-flight consume surfaces as P2025 → the same 409.
     try {
       await this.prisma.zoneRegistrationToken.update({
         where: { id: tokenId, consumedAt: null },
@@ -154,7 +154,7 @@ export class ZoneRegistrationTokenService {
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
         throw new ConflictException(
-          'Registration token was consumed by a bridge between the read and the invalidate; the resulting enrollment cannot be undone via this endpoint',
+          'Registration token was consumed by a zone controller between the read and the invalidate; the resulting enrollment cannot be undone via this endpoint',
         );
       }
       throw error;

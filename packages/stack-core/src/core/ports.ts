@@ -144,8 +144,8 @@ export interface Clock {
  * machines. The engine asks for device ids it may allocate (eligible by the
  * adapter's own policy, e.g. an "available" status allow-list), excluding ids
  * already claimed across stacks. The standalone adapter backs this with the
- * bridge fleet (BridgeInventoryClient); omit it and provisionCount slots stay
- * synthetic placeholders (the prior behaviour).
+ * zone controller fleet; omit it and provisionCount slots stay synthetic
+ * placeholders (the prior behaviour).
  */
 /**
  * Context for one allocation request — which stack (and, crucially, which

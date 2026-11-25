@@ -34,6 +34,7 @@ describe.skipIf(!connectionString)('api key event capture (integration, live DB)
       organization: { id: organizationId },
       permissions: new Set(permissions),
       session: {
+        session: { createdAt: new Date('2026-11-01T00:00:00Z') },
         user: { id: userId, email: 'keys-int@example.com', name: 'Keys Int', firstName: 'Keys', lastName: 'Int' },
       },
     } as unknown as IdentityContext;
@@ -94,6 +95,7 @@ describe.skipIf(!connectionString)('api key event capture (integration, live DB)
       prisma,
       authClient as never,
       rbacResolver as never,
+      { isOperatorAudience: () => false } as never,
       eventLog,
       logger as never,
     );

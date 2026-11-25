@@ -35,6 +35,7 @@ function pkg(
     meta: { enable: true, ...meta },
     version: '1.0.0',
     installedIn: 'plugins-config',
+    usesRecords: false,
     manifest:
       meta.backend === undefined
         ? undefined
@@ -66,6 +67,7 @@ function layeredConfig(layers: readonly (readonly [string, readonly ConfigEntry[
     plugins: [...merged.values()],
     bind: [],
     preferLists: [],
+    grants: [],
     chain: [],
     layers: [],
   };
@@ -150,6 +152,69 @@ describe('assemblePluginsConfig', () => {
       'HYDRAOS_PLUGIN_GHOST_ENABLED names no installed plugin; ignored',
       `plugin foo has no settings schema and ignores settings from ${OPERATOR_FILE}, HYDRAOS_PLUGIN_FOO_SETTINGS`,
     ]);
+  });
+
+  it('exposes capabilities and a grants table on the registry', () => {
+    const { registry, warnings } = assemble(
+      [pkg('@example/plugin-foo', { id: 'foo', backend: '.' }, { allowedGates: ['test.gate'] })],
+      { env: { HYDRAOS_PLUGIN_FOO_GRANTS: 'gate:test.gate' } },
+    );
+
+    expect(registry.capabilities.get('foo')?.gates).toEqual(['test.gate']);
+    expect(registry.grants.problems).toEqual([]);
+    expect(registry.status.grants).toEqual(registry.grants.rows);
+    expect(registry.status.configLayers).toEqual([{ kind: 'overlay', spec: 'HYDRAOS_PLUGIN_FOO_GRANTS' }]);
+    expect(warnings).toEqual([]);
+  });
+
+  it('records the overlay variable as the item source', () => {
+    const { registry } = assemble(
+      [pkg('@example/plugin-foo', { id: 'foo', backend: '.' }, { allowedGates: ['test.gate'] })],
+      { env: { HYDRAOS_PLUGIN_FOO_GRANTS: 'gate:test.gate' } },
+    );
+
+    expect(registry.grants.rows).toEqual([
+      {
+        pluginId: 'foo',
+        declared: ['gate:test.gate'],
+        granted: ['gate:test.gate'],
+        missing: [],
+        sources: { 'gate:test.gate': 'HYDRAOS_PLUGIN_FOO_GRANTS' },
+      },
+    ]);
+  });
+
+  it('records a G1 problem and no capabilities for a disabled plugin', () => {
+    const { registry } = assemble([
+      pkg('@example/plugin-foo', { id: 'foo', backend: '.' }, { allowedGates: ['test.gate'] }),
+      pkg('@example/plugin-bar', { id: 'bar', backend: '.', enable: false }, { allowedGates: ['test.gate'] }),
+    ]);
+
+    expect(registry.grants.problems.map((problem) => problem.code)).toEqual(['G1']);
+    expect(registry.capabilities.get('foo')).toEqual({
+      gates: [],
+      csp: {},
+      dataAccess: false,
+      publicRoutes: [],
+      staffCsp: {},
+    });
+    expect(registry.capabilities.has('bar')).toBe(false);
+  });
+
+  it('passes usesRecords to the grant resolver', () => {
+    const { registry } = assemble([{ ...pkg('@example/plugin-foo', { id: 'foo', backend: '.' }), usesRecords: true }]);
+
+    expect(registry.grants.problems.map((problem) => [problem.level, problem.code])).toEqual([['fail', 'G6']]);
+  });
+
+  it('records a G4 problem for a malformed env grant item, also under a key no plugin matches', () => {
+    const { registry } = assemble(
+      [pkg('@example/plugin-foo', { id: 'foo', backend: '.' }, { allowedGates: ['test.gate'] })],
+      { env: { HYDRAOS_PLUGIN_FOO_GRANTS: 'gate:test.gate,full', HYDRAOS_PLUGIN_GHOST_GRANTS: 'full' } },
+    );
+
+    expect(registry.grants.problems.map((problem) => problem.code)).toEqual(['G4', 'G4']);
+    expect(registry.capabilities.get('foo')?.gates).toEqual(['test.gate']);
   });
 
   it('skips settings validation for a disabled entry', () => {

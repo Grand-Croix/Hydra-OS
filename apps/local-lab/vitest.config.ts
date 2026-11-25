@@ -8,6 +8,7 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['src/**/*.spec.ts', 'src/**/*.test.ts'],
+    setupFiles: ['./src/__test__/hermetic-state.setup.ts'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],

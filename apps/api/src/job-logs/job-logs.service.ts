@@ -1,12 +1,12 @@
 import { HttpException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { type JobLogsResponse } from '@repo/api-client';
 import { type JobLogStream, JobLogStreamReader, LifecycleJobRecord } from '@repo/lifecycle';
-import { DeviceContextService } from 'src/brokkr-bridge/device-context.service';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { REDIS_CLIENT } from 'src/common/redis';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { DeviceContextService } from 'src/zctrl/device-context.service';
 
 export { jobLogStreamEntrySchema } from '@repo/lifecycle';
 

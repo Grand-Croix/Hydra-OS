@@ -126,7 +126,7 @@ describe('InfrastructureAlertNotificationObserver', () => {
       distinct: ['supplierId'],
     });
     expect(prisma.member.findMany).toHaveBeenCalledWith({
-      where: { organizationId: { in: ['sup-a', 'sup-b'] }, deletedAt: null },
+      where: { organizationId: { in: ['sup-a', 'sup-b'] }, deletedAt: null, user: { kind: 'Human' } },
       select: { organizationId: true, user: { select: { id: true } } },
     });
     expect(notifications.publish).toHaveBeenCalledWith({
@@ -155,7 +155,7 @@ describe('InfrastructureAlertNotificationObserver', () => {
     });
 
     expect(prisma.member.findMany).toHaveBeenCalledWith({
-      where: { organizationId: { in: ['sup-a'] }, deletedAt: null },
+      where: { organizationId: { in: ['sup-a'] }, deletedAt: null, user: { kind: 'Human' } },
       select: { organizationId: true, user: { select: { id: true } } },
     });
     expect(notifications.publish).toHaveBeenCalledWith(
@@ -185,8 +185,8 @@ describe('InfrastructureAlertNotificationObserver', () => {
     const lastSeenAt = new Date('2030-01-01T01:00:00.000Z');
 
     await handlers.get('bridge.alert')!({
-      deviceId: 'bridge-device',
-      instanceId: 'bridge-1',
+      deviceId: 'zctrl-device',
+      instanceId: 'zctrl-1',
       zoneId: 'zone-1',
       zoneName: 'iad-1',
       lastSeenAt,
@@ -202,11 +202,11 @@ describe('InfrastructureAlertNotificationObserver', () => {
     });
     expect(notifications.publish).toHaveBeenCalledWith({
       type: 'bridge.alert',
-      idempotencyKey: `bridge-alert:bridge-device:${lastSeenAt.toISOString()}`,
+      idempotencyKey: `bridge-alert:zctrl-device:${lastSeenAt.toISOString()}`,
       userIds: ['u-a'],
       organizationId: 'sup-a',
-      title: 'Bridge offline',
-      body: `Bridge bridge-1 in zone iad-1 is offline. Last seen ${lastSeenAt.toISOString()} (90s ago).`,
+      title: 'Zone controller offline',
+      body: `Zone controller zctrl-1 in zone iad-1 is offline. Last seen ${lastSeenAt.toISOString()} (90s ago).`,
       href: '/dcim/zones/zone-1',
       channels: { inApp: true, email: true },
     });
@@ -214,8 +214,8 @@ describe('InfrastructureAlertNotificationObserver', () => {
 
   it('skips bridge.alert when zoneId is missing', async () => {
     await handlers.get('bridge.alert')!({
-      deviceId: 'bridge-device',
-      instanceId: 'bridge-1',
+      deviceId: 'zctrl-device',
+      instanceId: 'zctrl-1',
       zoneId: '',
       zoneName: 'iad-1',
       lastSeenAt: new Date(),

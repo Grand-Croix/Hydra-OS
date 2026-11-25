@@ -22,6 +22,7 @@ export interface ThemeStyleOption {
 export interface ThemeColorOption {
   value: ThemeColor;
   label: string;
+  darkLabel?: string;
   swatchDark: string;
   swatchLight: string;
 }
@@ -43,10 +44,15 @@ const COLOR_META: Record<ThemeColor, Omit<ThemeColorOption, 'value'>> = {
   green: { label: 'Green', swatchDark: '#53ff99', swatchLight: '#15803d' },
   pink: { label: 'Pink', swatchDark: '#ffaaf1', swatchLight: '#a21caf' },
   gold: { label: 'Gold', swatchDark: '#ffdc75', swatchLight: '#a16207' },
+  solarized: { label: 'Solarized', darkLabel: 'Solarized Black', swatchDark: '#40c0b5', swatchLight: '#1a746d' },
 };
 
 export const THEME_STYLES: ThemeStyleOption[] = THEME_STYLE_VALUES.map((value) => ({ value, ...STYLE_META[value] }));
 export const THEME_COLORS: ThemeColorOption[] = THEME_COLOR_VALUES.map((value) => ({ value, ...COLOR_META[value] }));
+export function colorLabel(option: ThemeColorOption, mode: ResolvedMode): string {
+  return mode === 'dark' ? (option.darkLabel ?? option.label) : option.label;
+}
+
 export const THEME_MODES: ThemeModeOption[] = [
   { value: 'light', label: 'Light', icon: Sun },
   { value: 'dark', label: 'Dark', icon: Moon },
@@ -87,7 +93,7 @@ export const LEGACY_THEME_AXES: Record<string, Axes> = {
   pink: { style: 'retro', color: 'pink', mode: 'dark' },
   'hydra-light': { style: 'retro', color: 'violet', mode: 'light' },
   'atom-light': { style: 'retro', color: 'violet', mode: 'light' },
-  'solarized-light': { style: 'retro', color: 'violet', mode: 'light' },
+  'solarized-light': { style: 'retro', color: 'solarized', mode: 'light' },
   'commerce-dark': { style: 'modern', color: 'violet', mode: 'dark' },
   'commerce-light': { style: 'modern', color: 'violet', mode: 'light' },
 };

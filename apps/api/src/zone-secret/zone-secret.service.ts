@@ -1,4 +1,12 @@
-import { ConflictException, Inject, Injectable, NotFoundException, forwardRef } from '@nestjs/common';
+import {
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  forwardRef,
+  type OnApplicationBootstrap,
+} from '@nestjs/common';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { ZONE_SNMP_DEFAULT_PURPOSES } from '@repo/api-client';
 import {
   DeviceRole,
@@ -8,21 +16,22 @@ import {
   Prisma,
   ZoneSecretPurpose,
 } from '@repo/database';
+import { zoneSnmpDefaultKey } from '@repo/monitoring-common';
 import { Redis } from 'ioredis';
 import { Buffer } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
-import { BridgeQueueService } from 'src/brokkr-bridge/queue/bridge-queue.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
-import { REDIS_CLIENT } from 'src/common/redis';
+import { ConfigAtomWriter, REDIS_CLIENT, TTL_DEVICE_SECRET_SECONDS } from 'src/common/redis';
 import type { DelegatedSecretActor } from 'src/device-secret/device-secret-access.service';
+import { DeviceSecretAtomSchema, type DeviceSecretAtom } from 'src/device-secret/device-secret-atom.schema';
 import { DeviceSecretAuditService, type DeviceSecretActor } from 'src/device-secret/device-secret-audit.service';
 import { sealDeviceSecret } from 'src/device-secret/device-secret.crypto';
-import type { SealedSecretEnvelope } from 'src/device-secret/device-secret.service';
 import { resolveUserEmails } from 'src/device-secret/resolve-user-emails';
 import { consumeRevealStash } from 'src/device-secret/reveal-stash.crypto';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { ZctrlQueueService } from 'src/zctrl/queue/zctrl-queue.service';
 import { ZoneCryptoConfig } from 'src/zone-crypto/zone-crypto.config';
 import { ZoneCryptoRepository } from 'src/zone-crypto/zone-crypto.repository';
 import { zoneSecretAadDeviceId } from './zone-secret-aad';
@@ -54,19 +63,18 @@ type VersionRow = Prisma.ZoneSecretGetPayload<{ select: typeof VERSION_META_SELE
 
 export const ZONE_SNMP_PURPOSES: Partial<Record<DeviceRole, ZoneSecretPurpose>> = ZONE_SNMP_DEFAULT_PURPOSES;
 
-export type SealedZoneSecretEnvelope = Omit<SealedSecretEnvelope, 'purpose'> & { purpose: ZoneSecretPurpose };
-
-// Callers gate access (the plugin seam admits only the operator org). Only the SNMP defaults reach a bridge, under the device atoms of devices without their own.
+// Callers gate access (the plugin seam admits only the operator org). Only the SNMP defaults reach a zone controller, as one zone atom per purpose.
 @Injectable()
-export class ZoneSecretService {
+export class ZoneSecretService implements OnApplicationBootstrap {
   constructor(
     private readonly prisma: PrismaClient,
     private readonly zoneCryptoConfig: ZoneCryptoConfig,
     private readonly zoneCryptoRepository: ZoneCryptoRepository,
     private readonly audit: DeviceSecretAuditService,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
-    @Inject(forwardRef(() => BridgeQueueService)) private readonly bridgeQueue: BridgeQueueService,
+    @Inject(forwardRef(() => ZctrlQueueService)) private readonly zctrlQueue: ZctrlQueueService,
     @Logger(ZoneSecretService.name) private readonly logger: LoggerService,
+    private readonly atomWriter: ConfigAtomWriter,
   ) {}
 
   /** `ifAbsent` returns the newest live current-generation version of the purpose (any kind) instead of writing. */
@@ -78,7 +86,7 @@ export class ZoneSecretService {
     await this.assertZoneExists(zoneId);
     const hubPriv = this.zoneCryptoConfig.privateKey;
     if (hubPriv === null) {
-      throw new ConflictException('Cannot store secret: hub crypto dormant (BROKKR_HUB_PRIVATE_KEY not set)');
+      throw new ConflictException('Cannot store secret: hub crypto dormant (HYDRAOS_HUB_PRIVATE_KEY not set)');
     }
     if (!(await this.zoneCryptoRepository.findEnrollmentByZoneId(zoneId))) {
       throw this.notEnrolled(zoneId);
@@ -175,34 +183,31 @@ export class ZoneSecretService {
     return rows.map((row) => toVersion(row, emails));
   }
 
-  /** The zone's SNMP default for this device's role, if it is of `kind`; the device's own secret is the caller's to check first. */
-  async getSnmpDefaultFor(
-    deviceId: string,
-    kind: DeviceSecretKind,
+  /** Makes the zone's `config:snmp-default:<purpose>` atom match the newest live default, or withdraws it when
+   * there is none. Writes only on a difference and audits only what it wrote. */
+  async publishSnmpDefaultAtom(
+    zoneId: string,
+    purpose: ZoneSecretPurpose,
     actor: DeviceSecretActor,
-  ): Promise<SealedZoneSecretEnvelope | null> {
-    const device = await this.prisma.device.findUnique({
-      where: { id: deviceId },
-      select: { zoneId: true, role: true },
-    });
-    const purpose = device?.role ? ZONE_SNMP_PURPOSES[device.role] : undefined;
-    if (!device?.zoneId || purpose === undefined) return null;
-    await this.invalidateStale(device.zoneId);
+  ): Promise<'written' | 'withdrawn' | 'unchanged'> {
+    await this.invalidateStale(zoneId);
     const row = await this.prisma.zoneSecret.findFirst({
-      where: { zoneId: device.zoneId, purpose, invalidatedAt: null },
+      where: { zoneId, purpose, invalidatedAt: null },
       orderBy: { version: 'desc' },
     });
-    if (!row || row.kind !== kind) return null;
-    await this.audit.record({
-      zoneId: row.zoneId,
-      event: DeviceSecretAuditEventType.DISPATCH,
-      zoneSecretPurpose: purpose,
-      kind: row.kind,
-      version: row.version,
-      actor,
-      payload: { keyGen: row.keyGen, deviceId },
-    });
-    return {
+    const key = zoneSnmpDefaultKey(purpose);
+    let current: DeviceSecretAtom | null = null;
+    try {
+      current = await this.atomWriter.readAtom(zoneId, key, DeviceSecretAtomSchema);
+    } catch {
+      // an unreadable atom is rewritten or withdrawn below, like a missing one
+    }
+    if (!row) {
+      if (current === null) return 'unchanged';
+      await this.atomWriter.delKey(zoneId, key);
+      return 'withdrawn';
+    }
+    const value: DeviceSecretAtom = DeviceSecretAtomSchema.parse({
       zoneId: row.zoneId,
       zoneKeyId: row.zoneKeyId,
       deviceId: zoneSecretAadDeviceId(row.zoneId),
@@ -212,7 +217,56 @@ export class ZoneSecretService {
       ephPub: Buffer.from(row.ephPub).toString('base64'),
       ciphertext: Buffer.from(row.ciphertext).toString('base64'),
       tag: Buffer.from(row.tag).toString('base64'),
-    };
+    });
+    if (current !== null && JSON.stringify(current) === JSON.stringify(value)) return 'unchanged';
+    const result = await this.atomWriter.writeAtomJson(
+      zoneId,
+      key,
+      value,
+      DeviceSecretAtomSchema,
+      TTL_DEVICE_SECRET_SECONDS,
+      { request_id: null },
+    );
+    // a refused write lost to a newer envelope, which carries this default or a later one: nothing was dispatched
+    if (!result.written) return 'unchanged';
+    await this.audit.record({
+      zoneId: row.zoneId,
+      event: DeviceSecretAuditEventType.DISPATCH,
+      zoneSecretPurpose: purpose,
+      kind: row.kind,
+      version: row.version,
+      actor,
+      payload: { keyGen: row.keyGen },
+    });
+    return 'written';
+  }
+
+  onApplicationBootstrap(): void {
+    void this.reconcileSnmpDefaultAtoms();
+  }
+
+  // a default whose publish failed, an atom lost from redis, or one a zone re-key invalidated; never rejects.
+  // No announcement follows: a zone controller notices the difference on its backstop re-read.
+  @Cron(CronExpression.EVERY_HOUR, { name: 'zone-snmp-default-reconciler' })
+  async reconcileSnmpDefaultAtoms(): Promise<void> {
+    try {
+      const pairs = await this.prisma.zoneSecret.findMany({
+        where: { purpose: { in: [...new Set(Object.values(ZONE_SNMP_PURPOSES))] } },
+        distinct: ['zoneId', 'purpose'],
+        select: { zoneId: true, purpose: true },
+      });
+      let corrected = 0;
+      for (const { zoneId, purpose } of pairs) {
+        const outcome = await this.publishSnmpDefaultAtom(zoneId, purpose, {
+          type: DeviceSecretActorType.SYSTEM,
+          id: 'zone-snmp-default-reconciler',
+        });
+        if (outcome !== 'unchanged') corrected += 1;
+      }
+      if (corrected > 0) this.logger.log(`zone SNMP default reconcile corrected ${corrected} atom(s)`);
+    } catch (error) {
+      this.logger.warn(`zone SNMP default reconcile failed: ${getErrorMessage(error)}`);
+    }
   }
 
   // Flips only rows still live and audits only what it flipped, so concurrent lists never double-audit a row.
@@ -257,7 +311,7 @@ export class ZoneSecretService {
     }
   }
 
-  /** Queues the version to the zone bridge to open; poll getRevealStatusFor with the returned id. */
+  /** Queues the version to the zone controller to open; poll getRevealStatusFor with the returned id. */
   async requestRevealFor(
     actor: DelegatedSecretActor,
     zoneId: string,
@@ -266,7 +320,7 @@ export class ZoneSecretService {
   ): Promise<{ requestId: string; status: 'pending' }> {
     // The stash needs the hub key, so a reveal could never complete while crypto is dormant.
     if (this.zoneCryptoConfig.privateKey === null) {
-      throw new ConflictException('Hub crypto is dormant (BROKKR_HUB_PRIVATE_KEY not set); cannot reveal a secret');
+      throw new ConflictException('Hub crypto is dormant (HYDRAOS_HUB_PRIVATE_KEY not set); cannot reveal a secret');
     }
     await this.assertZoneExists(zoneId);
     const row = await this.prisma.zoneSecret.findUnique({
@@ -314,7 +368,7 @@ export class ZoneSecretService {
         tx,
       ),
     );
-    await this.bridgeQueue.enqueueSagaJob(
+    await this.zctrlQueue.enqueueSagaJob(
       zoneId,
       'secret_reveal',
       requestId,
@@ -348,7 +402,9 @@ export class ZoneSecretService {
     if (stash.kind === 'pending') return { status: 'pending', secret: null };
     if (stash.kind === 'consumed') return { status: 'unavailable', secret: null };
     if (stash.kind === 'expired') {
-      this.logger.warn(`Zone reveal ${zoneId}/${requestId} passed its deadline without a readable bridge reply`);
+      this.logger.warn(
+        `Zone reveal ${zoneId}/${requestId} passed its deadline without a readable zone controller reply`,
+      );
       return { status: 'unavailable', secret: null };
     }
 

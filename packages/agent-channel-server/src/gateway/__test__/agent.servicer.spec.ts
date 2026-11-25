@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto';
 
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 
-import type { AuthSubject, BootstrapSubject, BridgeSubject, DeviceSubject, DiscoverySubject } from '../../auth-subject';
+import type { AuthSubject, BootstrapSubject, DeviceSubject, DiscoverySubject, ZctrlSubject } from '../../auth-subject';
 import { NIL_DEVICE_ID } from '../../constants';
 import { ConnectionRegistry } from '../../registry/connection-registry.service';
 import { buildEndpoints } from '../../topology/endpoints';
-import type { BridgeSnapshot } from '../../topology/topology-types';
+import type { ZctrlSnapshot } from '../../topology/topology-types';
 import { AgentServicer, SUPPORTED_PROTOCOL_VERSION, classifyCollectorPartial } from '../agent.servicer';
 import {
   BundleArtifact,
@@ -109,7 +109,7 @@ interface DepsOverrides {
   bundleConfig?: AgentServicerDeps['bundleConfig'];
   redisCache?: AgentServicerDeps['redisCache'];
   results?: AgentServicerDeps['results'];
-  bridgeRegistryReader?: AgentServicerDeps['bridgeRegistryReader'];
+  zctrlRegistryReader?: AgentServicerDeps['zctrlRegistryReader'];
   peerAnchorResolver?: AgentServicerDeps['peerAnchorResolver'];
   registry?: AgentServicerDeps['registry'];
   agentVersionConfig?: AgentServicerDeps['agentVersionConfig'];
@@ -169,13 +169,13 @@ function buildServicer(overrides: DepsOverrides = {}): {
     },
     upgradeService: overrides.upgradeService ?? { upgradeAgent: vi.fn(async () => undefined) },
     authContext,
-    bridgeRegistryReader: overrides.bridgeRegistryReader ?? {
-      getAllBridgeHostnames: vi.fn(async () => []),
-      getBridgeRegistrySnapshot: vi.fn(async () => []),
+    zctrlRegistryReader: overrides.zctrlRegistryReader ?? {
+      getAllZctrlHostnames: vi.fn(async () => []),
+      getZctrlRegistrySnapshot: vi.fn(async () => []),
     },
     peerAnchorResolver: overrides.peerAnchorResolver ?? { resolve: vi.fn(async () => null) },
     buildEndpoints: overrides.buildEndpoints ?? (() => []),
-    hostsEntriesForPeer: overrides.hostsEntriesForPeer ?? (async () => ({ hostsEntries: [], missingBridges: [] })),
+    hostsEntriesForPeer: overrides.hostsEntriesForPeer ?? (async () => ({ hostsEntries: [], missingZctrls: [] })),
     maybeEnqueueCollectionOnRegister: overrides.maybeEnqueueCollectionOnRegister ?? (async () => undefined),
     onSessionLive: overrides.onSessionLive,
     recordLiveSession: overrides.recordLiveSession ?? (async () => undefined),
@@ -185,7 +185,7 @@ function buildServicer(overrides: DepsOverrides = {}): {
     },
     agentVersionConfig: overrides.agentVersionConfig ?? { expectedAgentVersion: '2.5.0' },
     grpcConfig: overrides.grpcConfig ?? { externalPort: 443 },
-    leaderConfig: overrides.leaderConfig ?? { instanceId: 'bridge-test' },
+    leaderConfig: overrides.leaderConfig ?? { instanceId: 'zctrl-test' },
     bundleConfig: overrides.bundleConfig ?? { bundlePath: '/nonexistent/main.js', unitPath: '/nonexistent/unit' },
     redisCache: overrides.redisCache ?? { secretGet: vi.fn(async () => null) },
     readFile:
@@ -228,7 +228,7 @@ function discovery(id = 'aa:bb'): DiscoverySubject {
   return { kind: 'discovery', discoveryId: id, issuedAt: 1, expiresAt: 2 };
 }
 
-function bridge(id: string): BridgeSubject {
+function zctrl(id: string): ZctrlSubject {
   return { kind: 'bridge', bridgeId: id, issuedAt: 1 };
 }
 
@@ -239,6 +239,7 @@ function regReq(args: Partial<AgentRegistrationRequest> = {}): AgentRegistration
     agentVersion: args.agentVersion ?? '1.0.0',
     readiness: args.readiness ?? Readiness.READINESS_READY,
     ...(args.nomadCertsPresent === undefined ? {} : { nomadCertsPresent: args.nomadCertsPresent }),
+    ...(args.netbirdConnected === undefined ? {} : { netbirdConnected: args.netbirdConnected }),
   };
 }
 
@@ -291,7 +292,7 @@ describe('AgentServicer.OpenSession — protocol-version gate', () => {
     expect(abort).toHaveBeenCalledOnce();
     expect(abort.mock.calls[0][0]).toBe(GrpcStatusCode.FAILED_PRECONDITION);
     expect(abort.mock.calls[0][1]).toContain(String(SUPPORTED_PROTOCOL_VERSION + 1));
-    expect(abort.mock.calls[0][1]).toContain(`bridge speaks ${SUPPORTED_PROTOCOL_VERSION}`);
+    expect(abort.mock.calls[0][1]).toContain(`the zone controller speaks ${SUPPORTED_PROTOCOL_VERSION}`);
   });
 
   it('proceeds to SessionAccepted when protocolVersion matches SUPPORTED_PROTOCOL_VERSION', async () => {
@@ -345,14 +346,14 @@ describe('AgentServicer.OpenSession — auth-subject enforcement', () => {
 describe('AgentServicer.OpenSession — initial topology', () => {
   it('uses one registry snapshot for SessionAccepted and a subnet matched TopologyUpdate', async () => {
     const registry = new ConnectionRegistry();
-    const getAllBridgeHostnames = vi.fn(async () => ['unstable-bridge']);
-    const getBridgeRegistrySnapshot = vi.fn(
-      async (): Promise<BridgeSnapshot> => [
+    const getAllZctrlHostnames = vi.fn(async () => ['unstable-bridge']);
+    const getZctrlRegistrySnapshot = vi.fn(
+      async (): Promise<ZctrlSnapshot> => [
         ['bridge-a', [{ iface: 'eth0', subnet: '10.0.0.0/24', ip: '10.0.0.231' }]],
         ['bridge-b', [{ iface: 'eth0', subnet: '10.0.0.0/24', ip: '10.0.0.232' }]],
       ],
     );
-    // Subnet matching itself is app policy (bridge-network); the servicer receives it injected.
+    // Subnet matching itself is app policy (zctrl-network); the servicer receives it injected.
     const hostsEntriesForPeer = vi.fn(async (peerIp: string | null) => ({
       hostsEntries:
         peerIp === '10.0.0.5'
@@ -361,11 +362,11 @@ describe('AgentServicer.OpenSession — initial topology', () => {
               { ip: '10.0.0.232', hostname: 'bridge-b' },
             ]
           : [],
-      missingBridges: [],
+      missingZctrls: [],
     }));
     const { servicer, authContext } = buildServicer({
       registry: registry as unknown as AgentServicerDeps['registry'],
-      bridgeRegistryReader: { getAllBridgeHostnames, getBridgeRegistrySnapshot },
+      zctrlRegistryReader: { getAllZctrlHostnames, getZctrlRegistrySnapshot },
       buildEndpoints,
       hostsEntriesForPeer,
       buildSessionAcceptedMessage: (args) => ({ sessionAccepted: args }),
@@ -378,7 +379,7 @@ describe('AgentServicer.OpenSession — initial topology', () => {
     expect(await iterator.next()).toEqual({
       value: {
         sessionAccepted: {
-          bridgeId: 'bridge-test',
+          bridgeId: 'zctrl-test',
           topology: [
             { address: 'bridge-a:443', bridgeId: 'bridge-a' },
             { address: 'bridge-b:443', bridgeId: 'bridge-b' },
@@ -403,8 +404,8 @@ describe('AgentServicer.OpenSession — initial topology', () => {
       },
       done: false,
     });
-    expect(getBridgeRegistrySnapshot).toHaveBeenCalledOnce();
-    expect(getAllBridgeHostnames).not.toHaveBeenCalled();
+    expect(getZctrlRegistrySnapshot).toHaveBeenCalledOnce();
+    expect(getAllZctrlHostnames).not.toHaveBeenCalled();
     // x-real-ip parsing feeds the injected matcher with the registry snapshot and the anchor resolver.
     expect(hostsEntriesForPeer).toHaveBeenCalledWith(
       '10.0.0.5',
@@ -418,15 +419,15 @@ describe('AgentServicer.OpenSession — initial topology', () => {
     await iterator.return?.();
   });
 
-  it('sends a TopologyUpdate without host rows when no bridge subnet matches', async () => {
+  it('sends a TopologyUpdate without host rows when no zone controller subnet matches', async () => {
     const registry = new ConnectionRegistry();
-    const hostsEntriesForPeer = vi.fn(async () => ({ hostsEntries: [], missingBridges: ['bridge-a'] }));
+    const hostsEntriesForPeer = vi.fn(async () => ({ hostsEntries: [], missingZctrls: ['bridge-a'] }));
     const { servicer, authContext, logger } = buildServicer({
       registry: registry as unknown as AgentServicerDeps['registry'],
-      bridgeRegistryReader: {
-        getAllBridgeHostnames: vi.fn(async () => []),
-        getBridgeRegistrySnapshot: vi.fn(
-          async (): Promise<BridgeSnapshot> => [
+      zctrlRegistryReader: {
+        getAllZctrlHostnames: vi.fn(async () => []),
+        getZctrlRegistrySnapshot: vi.fn(
+          async (): Promise<ZctrlSnapshot> => [
             ['bridge-a', [{ iface: 'eth0', subnet: '192.168.1.0/24', ip: '192.168.1.231' }]],
           ],
         ),
@@ -454,7 +455,7 @@ describe('AgentServicer.OpenSession — initial topology', () => {
     const partial = logger.warning.mock.calls.map(([msg]) => String(msg)).filter((msg) => msg.includes('partial'));
     expect(partial).toHaveLength(1);
     expect(partial[0]).toContain('peer=10.0.0.5');
-    expect(partial[0]).toContain('unresolved bridges=[bridge-a]');
+    expect(partial[0]).toContain('unresolved zone controllers=[bridge-a]');
 
     await iterator.return?.();
   });
@@ -499,7 +500,7 @@ describe('AgentServicer.OpenSession — transport cancel reaps the session', () 
 });
 
 describe('AgentServicer.OpenSession — session lifecycle', () => {
-  it("sends the bridge's expected agent version first, then topology, then queued work, and unregisters on close", async () => {
+  it("sends the zone controller's expected agent version first, then topology, then queued work, and unregisters on close", async () => {
     const registry = new ConnectionRegistry();
     const { servicer, authContext } = buildServicer({
       registry: registry as unknown as AgentServicerDeps['registry'],
@@ -533,9 +534,9 @@ describe('AgentServicer.OpenSession — session lifecycle', () => {
     const registry = new ConnectionRegistry();
     const { servicer, authContext, logger } = buildServicer({
       registry: registry as unknown as AgentServicerDeps['registry'],
-      bridgeRegistryReader: {
-        getAllBridgeHostnames: vi.fn(async () => []),
-        getBridgeRegistrySnapshot: vi.fn(async (): Promise<BridgeSnapshot> => {
+      zctrlRegistryReader: {
+        getAllZctrlHostnames: vi.fn(async () => []),
+        getZctrlRegistrySnapshot: vi.fn(async (): Promise<ZctrlSnapshot> => {
           throw new Error('redis down');
         }),
       },
@@ -554,7 +555,9 @@ describe('AgentServicer.OpenSession — session lifecycle', () => {
 
     const accepted = await iterator.next();
     expect(accepted.value).toMatchObject({ sessionAccepted: { topology: [] } });
-    expect(logger.warning).toHaveBeenCalledWith('SessionAccepted: failed to fetch bridge topology: redis down');
+    expect(logger.warning).toHaveBeenCalledWith(
+      'SessionAccepted: failed to fetch zone controller topology: redis down',
+    );
     expect(await iterator.next()).toEqual({
       value: { topologyUpdate: { bridges: [], hostsEntries: [] } },
       done: false,
@@ -640,14 +643,14 @@ describe('AgentServicer.OpenSession — session lifecycle', () => {
   });
 });
 
-describe('AgentServicer.OpenSession — bridge subjects and the session-live hook', () => {
-  const BRIDGE_ID = 'f0f0f0f0-1111-2222-3333-444444444444';
+describe('AgentServicer.OpenSession — zone controller subjects and the session-live hook', () => {
+  const ZCTRL_ID = 'f0f0f0f0-1111-2222-3333-444444444444';
 
   async function flushFireAndForget(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
-  it('registers a bridge under its bridge UUID and fires onSessionLive without device-only side effects', async () => {
+  it('registers a zone controller under its UUID and fires onSessionLive without device-only side effects', async () => {
     const registry = new ConnectionRegistry();
     const onSessionLive = vi.fn(async () => undefined);
     const maybeEnqueueCollectionOnRegister = vi.fn(async () => undefined);
@@ -658,20 +661,20 @@ describe('AgentServicer.OpenSession — bridge subjects and the session-live hoo
       maybeEnqueueCollectionOnRegister,
       tokenService: { slideDeviceTtl, deviceTtlS: 3600 },
     });
-    authContext.subject = bridge(BRIDGE_ID);
+    authContext.subject = zctrl(ZCTRL_ID);
     const { context, abort } = abortContext();
 
     const iterator = servicer
-      .OpenSession(regReq({ deviceId: BRIDGE_ID, agentVersion: '9.9.9' }), context)
+      .OpenSession(regReq({ deviceId: ZCTRL_ID, agentVersion: '9.9.9' }), context)
       [Symbol.asyncIterator]();
     const first = await iterator.next();
     expect(first.done).toBe(false);
     expect(abort).not.toHaveBeenCalled();
-    expect(registry.isConnected(BRIDGE_ID)).toBe(true);
+    expect(registry.isConnected(ZCTRL_ID)).toBe(true);
 
     await flushFireAndForget();
     expect(onSessionLive).toHaveBeenCalledExactlyOnceWith({
-      deviceId: BRIDGE_ID,
+      deviceId: ZCTRL_ID,
       subjectKind: 'bridge',
       agentVersion: '9.9.9',
     });
@@ -682,46 +685,47 @@ describe('AgentServicer.OpenSession — bridge subjects and the session-live hoo
     await iterator.return?.();
   });
 
-  it('forwards the nomad_certs_present fact to onSessionLive only when the agent set it', async () => {
-    for (const [sent, expected] of [
-      [false, { nomadCertsPresent: false }],
-      [true, { nomadCertsPresent: true }],
-      [undefined, {}],
-    ] as const) {
+  it('forwards the nomad_certs_present and netbird_connected facts to onSessionLive only when the agent set them', async () => {
+    for (const sent of [
+      { nomadCertsPresent: false },
+      { nomadCertsPresent: true },
+      { netbirdConnected: false },
+      { nomadCertsPresent: true, netbirdConnected: true },
+      {},
+    ] satisfies Partial<AgentRegistrationRequest>[]) {
       const registry = new ConnectionRegistry();
       const onSessionLive = vi.fn(async (_event: SessionLiveEvent) => undefined);
       const { servicer, authContext } = buildServicer({
         registry: registry as unknown as AgentServicerDeps['registry'],
         onSessionLive,
       });
-      authContext.subject = bridge(BRIDGE_ID);
+      authContext.subject = zctrl(ZCTRL_ID);
       const { context } = abortContext();
 
-      const iterator = servicer
-        .OpenSession(regReq({ deviceId: BRIDGE_ID, nomadCertsPresent: sent }), context)
-        [Symbol.asyncIterator]();
+      const iterator = servicer.OpenSession(regReq({ deviceId: ZCTRL_ID, ...sent }), context)[Symbol.asyncIterator]();
       await iterator.next();
       await flushFireAndForget();
       expect(onSessionLive).toHaveBeenCalledExactlyOnceWith({
-        deviceId: BRIDGE_ID,
+        deviceId: ZCTRL_ID,
         subjectKind: 'bridge',
         agentVersion: '1.0.0',
-        ...expected,
+        ...sent,
       });
-      // An unset fact must be absent, not an explicit undefined key.
-      expect('nomadCertsPresent' in onSessionLive.mock.calls[0]![0]!).toBe(sent !== undefined);
+      const event = onSessionLive.mock.calls[0]![0]!;
+      expect('nomadCertsPresent' in event).toBe('nomadCertsPresent' in sent);
+      expect('netbirdConnected' in event).toBe('netbirdConnected' in sent);
       await iterator.return?.();
     }
   });
 
-  it('rejects a bridge registering as a device_id other than its bridge UUID', async () => {
+  it('rejects a zone controller registering as a device_id other than its UUID', async () => {
     const { servicer, authContext } = buildServicer();
-    authContext.subject = bridge(BRIDGE_ID);
+    authContext.subject = zctrl(ZCTRL_ID);
     const { context, abort } = abortContext();
     const stream = servicer.OpenSession(regReq({ deviceId: 'someone-else' }), context);
     await expect(drainSession(stream)).rejects.toBeInstanceOf(AbortError);
     expect(abort.mock.calls[0][0]).toBe(GrpcStatusCode.PERMISSION_DENIED);
-    expect(abort.mock.calls[0][1]).toContain(`bridge_id=${BRIDGE_ID}`);
+    expect(abort.mock.calls[0][1]).toContain(`bridge_id=${ZCTRL_ID}`);
   });
 
   it('fires onSessionLive for device subjects too, alongside the collection enqueue', async () => {
@@ -758,32 +762,32 @@ describe('AgentServicer.OpenSession — bridge subjects and the session-live hoo
       registry: registry as unknown as AgentServicerDeps['registry'],
       onSessionLive,
     });
-    authContext.subject = bridge(BRIDGE_ID);
+    authContext.subject = zctrl(ZCTRL_ID);
     const { context } = abortContext();
 
-    const iterator = servicer.OpenSession(regReq({ deviceId: BRIDGE_ID }), context)[Symbol.asyncIterator]();
+    const iterator = servicer.OpenSession(regReq({ deviceId: ZCTRL_ID }), context)[Symbol.asyncIterator]();
     const first = await iterator.next();
     const second = await iterator.next();
     expect(first.done).toBe(false);
     expect(second.done).toBe(false);
     await flushFireAndForget();
-    expect(registry.isConnected(BRIDGE_ID)).toBe(true);
+    expect(registry.isConnected(ZCTRL_ID)).toBe(true);
     const warned = logger.warning.mock.calls.map((call) => String(call[0]));
-    expect(warned.some((msg) => msg.includes('on-session-live hook failed') && msg.includes(BRIDGE_ID))).toBe(true);
+    expect(warned.some((msg) => msg.includes('on-session-live hook failed') && msg.includes(ZCTRL_ID))).toBe(true);
 
     await iterator.return?.();
   });
 });
 
-describe('AgentServicer — bridge subjects on the work-reporting RPCs', () => {
-  const BRIDGE_ID = 'f0f0f0f0-1111-2222-3333-444444444444';
+describe('AgentServicer — zone controller subjects on the work-reporting RPCs', () => {
+  const ZCTRL_ID = 'f0f0f0f0-1111-2222-3333-444444444444';
 
-  it('ReportResult accepts a bridge whose work_id meta names its bridge UUID', async () => {
+  it('ReportResult accepts a zone controller whose work_id meta names its UUID', async () => {
     const publisher = makePublisher({
-      'w-b1': { device_id: BRIDGE_ID, operation: 'setup.deliverZoneFacts' },
+      'w-b1': { device_id: ZCTRL_ID, operation: 'setup.deliverZoneFacts' },
     });
     const { servicer, authContext } = buildServicer({ publisher });
-    authContext.subject = bridge(BRIDGE_ID);
+    authContext.subject = zctrl(ZCTRL_ID);
     const { context, abort } = abortContext();
     const ack = await servicer.ReportResult(workResponseReq({ workId: 'w-b1' }), context);
     expect(ack).toEqual({});
@@ -791,12 +795,12 @@ describe('AgentServicer — bridge subjects on the work-reporting RPCs', () => {
     expect(publisher.publishResult).toHaveBeenCalledOnce();
   });
 
-  it('ReportResult rejects a bridge reporting against another peer\u2019s work_id', async () => {
+  it('ReportResult rejects a zone controller reporting against another peer\u2019s work_id', async () => {
     const publisher = makePublisher({
       'w-b1': { device_id: 'some-device', operation: 'setup.deliverZoneFacts' },
     });
     const { servicer, authContext } = buildServicer({ publisher });
-    authContext.subject = bridge(BRIDGE_ID);
+    authContext.subject = zctrl(ZCTRL_ID);
     const { context, abort } = abortContext();
     await expect(servicer.ReportResult(workResponseReq({ workId: 'w-b1' }), context)).rejects.toBeInstanceOf(
       AbortError,
@@ -805,22 +809,22 @@ describe('AgentServicer — bridge subjects on the work-reporting RPCs', () => {
     expect(publisher.publishResult).not.toHaveBeenCalled();
   });
 
-  it('RenewToken slides the bridge token through the host token port', async () => {
+  it('RenewToken slides the zone controller token through the host token port', async () => {
     const slideDeviceTtl = vi.fn(async () => true);
     const { servicer, authContext } = buildServicer({ tokenService: { slideDeviceTtl, deviceTtlS: 1234 } });
-    authContext.subject = bridge(BRIDGE_ID);
+    authContext.subject = zctrl(ZCTRL_ID);
     const { context, abort } = abortContext();
     const ack = await servicer.RenewToken({}, context);
     expect(abort).not.toHaveBeenCalled();
-    expect(slideDeviceTtl).toHaveBeenCalledExactlyOnceWith(BRIDGE_ID);
+    expect(slideDeviceTtl).toHaveBeenCalledExactlyOnceWith(ZCTRL_ID);
     expect(ack).toEqual({ newExpiresInS: 1234 });
   });
 
-  it('ReportLogs stays device-only and rejects a bridge subject', async () => {
+  it('ReportLogs stays device-only and rejects a zone controller subject', async () => {
     const { servicer, authContext } = buildServicer();
-    authContext.subject = bridge(BRIDGE_ID);
+    authContext.subject = zctrl(ZCTRL_ID);
     const { context, abort } = abortContext();
-    await expect(servicer.ReportLogs(logBatchReq(BRIDGE_ID, []), context)).rejects.toBeInstanceOf(AbortError);
+    await expect(servicer.ReportLogs(logBatchReq(ZCTRL_ID, []), context)).rejects.toBeInstanceOf(AbortError);
     expect(abort.mock.calls[0][0]).toBe(GrpcStatusCode.PERMISSION_DENIED);
   });
 });
@@ -890,7 +894,7 @@ describe('AgentServicer.OpenSession — live session marker', () => {
       [Symbol.asyncIterator]();
     const first = await iterator.next();
 
-    expect(first).toMatchObject({ done: false, value: { sessionAccepted: { bridgeId: 'bridge-test' } } });
+    expect(first).toMatchObject({ done: false, value: { sessionAccepted: { bridgeId: 'zctrl-test' } } });
     expect(logger.warning).toHaveBeenCalledWith(expect.stringContaining('redis away'));
     expect(registry.isConnected(NIL_DEVICE_ID)).toBe(true);
 
@@ -1159,7 +1163,7 @@ describe('AgentServicer.ReportLogs — auth + device_id check + entry cap', () =
     expect(abort.mock.calls[0][1]).toMatch(/CLAIMED.*AUTHED/);
   });
 
-  it('accepts matching device_id with logs forwarded through the bridge logger', async () => {
+  it('accepts matching device_id with logs forwarded through the zone controller logger', async () => {
     const { servicer, authContext, logger } = buildServicer();
     authContext.subject = dev('dev-ok');
     const { context, abort } = abortContext();
@@ -1277,7 +1281,7 @@ describe('AgentServicer.ReportTraces — auth + device_id check + byte cap + bes
     expect(traceRelay.forward).not.toHaveBeenCalled();
   });
 
-  it('drops and acks when the relay is disabled (bridge telemetry off)', async () => {
+  it('drops and acks when the relay is disabled (zone controller telemetry off)', async () => {
     const { servicer, authContext, traceRelay } = buildServicer();
     traceRelay.isEnabled.mockReturnValue(false);
     authContext.subject = dev('dev-off');
@@ -1806,7 +1810,7 @@ describe('AgentServicer.RenewToken — bootstrap exchange', () => {
 });
 
 describe('ConsoleStream', () => {
-  const BRIDGE: BridgeSubject = { kind: 'bridge', bridgeId: 'bridge-7', issuedAt: 1 };
+  const ZCTRL: ZctrlSubject = { kind: 'bridge', bridgeId: 'bridge-7', issuedAt: 1 };
 
   async function* frames(...bytes: number[][]): AsyncIterable<ConsoleFrameEnvelopeMsg> {
     for (const b of bytes) yield { frame: Uint8Array.from(b) };
@@ -1838,7 +1842,7 @@ describe('ConsoleStream', () => {
 
   it('aborts UNIMPLEMENTED when the host injected no relay port', async () => {
     const { servicer, authContext } = buildServicer();
-    authContext.subject = BRIDGE;
+    authContext.subject = ZCTRL;
     const { context, abort } = abortContext();
     await expect(drain(servicer.ConsoleStream(frames([1]), context))).rejects.toBeInstanceOf(AbortError);
     expect(abort).toHaveBeenCalledWith(
@@ -1847,7 +1851,7 @@ describe('ConsoleStream', () => {
     );
   });
 
-  it('hands the authenticated bridge id, the inbound frames and the context to the injected port', async () => {
+  it('hands the authenticated zone controller id, the inbound frames and the context to the injected port', async () => {
     const port: ConsoleStreamPort = {
       attach: vi.fn(async function* (args) {
         for await (const msg of args.inbound) {
@@ -1856,7 +1860,7 @@ describe('ConsoleStream', () => {
       }),
     };
     const { servicer, authContext, logger } = buildServicer({ consoleStream: port });
-    authContext.subject = BRIDGE;
+    authContext.subject = ZCTRL;
     const { context, abort } = abortContext();
     const out = await drain(servicer.ConsoleStream(frames([1], [2]), context));
     expect(out).toEqual([{ frame: Uint8Array.from([1, 0xff]) }, { frame: Uint8Array.from([2, 0xff]) }]);
@@ -1877,7 +1881,7 @@ describe('ConsoleStream', () => {
       },
     };
     const { servicer, authContext, logger } = buildServicer({ consoleStream: port });
-    authContext.subject = BRIDGE;
+    authContext.subject = ZCTRL;
     const { context } = abortContext();
     await expect(drain(servicer.ConsoleStream(frames(), context))).rejects.toThrow('relay gone');
     expect(logger.info).toHaveBeenCalledWith('console stream closed bridge_id=bridge-7');

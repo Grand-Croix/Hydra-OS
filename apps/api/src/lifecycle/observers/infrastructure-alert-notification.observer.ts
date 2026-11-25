@@ -22,7 +22,7 @@ export class InfrastructureAlertNotificationObserver implements OnModuleInit, On
     this.unsubscribers.push(
       this.eventBus.on('device.failed', (e) => this.handleDeviceFailed(e), opts),
       this.eventBus.on('zone.alert', (e) => this.handleZoneAlert(e), opts),
-      this.eventBus.on('bridge.alert', (e) => this.handleBridgeAlert(e), opts),
+      this.eventBus.on('bridge.alert', (e) => this.handleZctrlAlert(e), opts),
       this.eventBus.on('deployment.fabric_failed', (e) => this.handleFabricFailed(e), opts),
     );
   }
@@ -81,7 +81,7 @@ export class InfrastructureAlertNotificationObserver implements OnModuleInit, On
     }
   }
 
-  private async handleBridgeAlert(event: BrokkrEventMap['bridge.alert']): Promise<void> {
+  private async handleZctrlAlert(event: BrokkrEventMap['bridge.alert']): Promise<void> {
     try {
       if (!event.zoneId) {
         this.logger.warn(`Skipping bridge.alert notification: missing zoneId for device ${event.deviceId}`);
@@ -96,8 +96,8 @@ export class InfrastructureAlertNotificationObserver implements OnModuleInit, On
         idempotencyKey: `bridge-alert:${event.deviceId}:${event.lastSeenAt.toISOString()}`,
         userIds: recipients.userIds,
         organizationId: recipients.organizationId,
-        title: 'Bridge offline',
-        body: `Bridge ${event.instanceId} in zone ${event.zoneName} is offline. Last seen ${event.lastSeenAt.toISOString()} (${event.timeSinceLastSeenSeconds}s ago).`,
+        title: 'Zone controller offline',
+        body: `Zone controller ${event.instanceId} in zone ${event.zoneName} is offline. Last seen ${event.lastSeenAt.toISOString()} (${event.timeSinceLastSeenSeconds}s ago).`,
         href: `/dcim/zones/${event.zoneId}`,
         channels: { inApp: true, email: true },
       });

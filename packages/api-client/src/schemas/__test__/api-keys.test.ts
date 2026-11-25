@@ -79,6 +79,31 @@ describe('CreateApiKeyRequestSchema.name', () => {
   it('rejects 33 characters', () => {
     expect(CreateApiKeyRequestSchema.safeParse({ name: 'a'.repeat(33) }).success).toBe(false);
   });
+
+  it('parses a plain name', () => {
+    expect(CreateApiKeyRequestSchema.parse({ name: 'ci-key' }).name).toBe('ci-key');
+  });
+
+  it('rejects a short name that contains html metacharacters', () => {
+    const result = CreateApiKeyRequestSchema.safeParse({ name: 'a05-key-<b>x</b>' });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual([
+      'API key name contains characters that are not allowed: < > /',
+    ]);
+  });
+
+  it('rejects an html payload', () => {
+    expect(CreateApiKeyRequestSchema.safeParse({ name: '<img src=x onerror=window.__a05fired=1>' }).success).toBe(
+      false,
+    );
+  });
+
+  it.each([
+    ['an html entity', 'a&amp;b', '&amp;'],
+    ['a bidi control', 'a\u202Eb', 'U+202E'],
+  ])('rejects %s', (_label, name, token) => {
+    expect(nameIssues(name)).toEqual([`API key name contains characters that are not allowed: ${token}`]);
+  });
 });
 
 // A key the caller flagged as restricted must never fall back to the owner's full permission set,

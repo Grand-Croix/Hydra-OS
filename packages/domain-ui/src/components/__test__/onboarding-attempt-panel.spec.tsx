@@ -137,7 +137,7 @@ afterEach(() => {
 });
 
 describe('handoffEvidence', () => {
-  it('states what the bridge saw with each retention window', () => {
+  it('states what the zone controller saw with each retention window', () => {
     const lines = handoffEvidence(
       trail({
         pxe: { outcome: 'offered', atMs: STARTED_MS + 40_000 },
@@ -167,7 +167,7 @@ describe('handoffEvidence', () => {
   it('says what was not seen and names the give-up', () => {
     const lines = handoffEvidence(trail({ handoff: { ...EMPTY_BOOT_HANDOFF, chainGaveUpAt: STARTED_MS + 90_000 } }));
     expect(lines[0]).toBe(
-      `No PXE request from ${MAC} has reached the bridge in this window · PXE decisions are kept 7 days`,
+      `No PXE request from ${MAC} has reached the zone controller in this window · PXE decisions are kept 7 days`,
     );
     expect(lines[1]).toBe('The boot script was not fetched · chain hits are kept 24 hours');
     expect(lines[2]).toMatch(/^iPXE gave up fetching the boot script at /);
@@ -294,7 +294,9 @@ describe('OnboardingAttemptPanel', () => {
           occurredAt: '2026-09-22T14:02:49.000Z',
           recordedAt: '2026-09-22T14:02:49.000Z',
           error: 'PXE-110 (chain): refused',
-          result: { reason: { code: 'PXE-110', stage: 'chain', detail: `The bridge heard ${MAC} and refused it.` } },
+          result: {
+            reason: { code: 'PXE-110', stage: 'chain', detail: `The zone controller heard ${MAC} and refused it.` },
+          },
         }),
       ],
       trail({ pxe: { outcome: 'refused-allowlist', atMs: STARTED_MS + 37_000 } }),
@@ -328,7 +330,9 @@ describe('OnboardingAttemptPanel', () => {
         occurredAt: '2026-09-22T14:02:49.000Z',
         recordedAt: '2026-09-22T14:02:49.000Z',
         error: 'PXE-110 (chain): refused',
-        result: { reason: { code: 'PXE-110', stage: 'chain', detail: `The bridge heard ${MAC} and refused it.` } },
+        result: {
+          reason: { code: 'PXE-110', stage: 'chain', detail: `The zone controller heard ${MAC} and refused it.` },
+        },
       }),
       event({
         id: 'e-3',
@@ -397,7 +401,7 @@ describe('OnboardingAttemptPanel', () => {
         event({
           id: 'e-2',
           stepName: 'wait_for_live_contact',
-          operation: 'Wait for the live OS to reach the bridge',
+          operation: 'Wait for the live OS to reach the zone controller',
           status: 'complete',
           warning: { code: 'PXE-117', message: 'The live OS booted with a DHCP fallback.' },
         }),

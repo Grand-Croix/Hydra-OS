@@ -14,7 +14,7 @@ vi.mock('node:fs/promises', async (importOriginal) => ({
   chown: vi.fn(async () => {}),
 }));
 
-const RENDER_CONFIG: RenderConfig = { bridge_api_url: 'http://127.0.0.1:8000' };
+const RENDER_CONFIG: RenderConfig = { zctrl_api_url: 'http://127.0.0.1:8000' };
 const DEBOUNCE = 30;
 
 let baseDir: string;

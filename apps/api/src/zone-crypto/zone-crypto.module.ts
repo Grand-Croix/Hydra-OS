@@ -3,6 +3,7 @@ import { InstanceOperatorGuard } from 'src/auth/guards/instance-operator.guard';
 import { PrismaModule } from 'src/prisma/prisma.module';
 
 import { ZoneRegistrationTokenGuard } from './guards/zone-registration-token.guard';
+import { ZoneCryptoBackupService } from './zone-crypto-backup.service';
 import { ZoneCryptoConfig } from './zone-crypto.config';
 import { ZoneCryptoController } from './zone-crypto.controller';
 import { ZoneCryptoRepository } from './zone-crypto.repository';
@@ -14,6 +15,7 @@ import { ZoneRegistrationTokenService } from './zone-registration-token.service'
   imports: [PrismaModule],
   controllers: [ZoneCryptoController, ZoneRegistrationTokenController],
   providers: [
+    ZoneCryptoBackupService,
     ZoneCryptoConfig,
     ZoneCryptoRepository,
     ZoneCryptoService,

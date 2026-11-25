@@ -1,7 +1,14 @@
 import * as p from '@clack/prompts';
 import chalk from 'chalk';
 import { Command } from 'commander';
-import { clearEnvApiKey, getActiveEnv, getApiUrl, getConnectionMode, initConfigIfNeeded } from '../config/env.js';
+import {
+  clearEnvApiKey,
+  getActiveEnv,
+  getApiUrl,
+  getConnectionMode,
+  getProcessApiKey,
+  initConfigIfNeeded,
+} from '../config/env.js';
 import { clearSession, getActiveOrg, getSession, saveActiveOrg, saveSession } from '../config/store.js';
 import type { LoginResult } from '../core/auth.js';
 import {
@@ -124,7 +131,7 @@ export function registerAuthCommands(program: Command, opts?: { isBridge?: boole
     .description('Authenticate with your Brokkr account')
     .option(
       '-k, --api-key [key]',
-      'Log in with an API key instead of email/password. For scripting, prefer the BROKKR_API_KEY env var over passing the key inline (an inline key leaks into shell history and process listings).',
+      'Log in with an API key instead of email/password. For scripting, prefer the HYDRAOS_API_KEY env var over passing the key inline (an inline key leaks into shell history and process listings).',
     )
     .action(async (flags: { apiKey?: string | boolean }) => {
       initConfigIfNeeded();
@@ -136,7 +143,7 @@ export function registerAuthCommands(program: Command, opts?: { isBridge?: boole
 
       const baseUrl = getApiUrl();
 
-      const resolution = resolveApiKeySource(flags.apiKey, process.env.BROKKR_API_KEY);
+      const resolution = resolveApiKeySource(flags.apiKey, getProcessApiKey());
 
       if (flags.apiKey !== undefined || resolution.source === 'env') {
         p.intro(chalk.bold('Brokkr Login — API Key') + dim(` (${getActiveEnv()})`));
@@ -144,7 +151,7 @@ export function registerAuthCommands(program: Command, opts?: { isBridge?: boole
         let key: string;
         if (resolution.source === 'argv') {
           warn(
-            'Passing --api-key on the command line exposes the secret via shell history and process listings (ps). Prefer the BROKKR_API_KEY env var or the interactive prompt.',
+            'Passing --api-key on the command line exposes the secret via shell history and process listings (ps). Prefer the HYDRAOS_API_KEY env var or the interactive prompt.',
           );
           key = resolution.key;
         } else if (resolution.source === 'env') {

@@ -1,7 +1,7 @@
 /// Maps one SSO provider's external IdP role-claim value (e.g. an Entra App Role) to one of the
-/// organization's own internal roles. Applied by SsoProvisioningService on every SSO login; never an
-/// owner-capable internal role — rejected at write time (organization-sso.service.ts) and re-checked
-/// at apply time (sso-provisioning.service.ts) as defense-in-depth against a stale or racing write.
+/// organization's own internal roles. Applied by SsoProvisioningService on every SSO login. The
+/// write path (organization-sso.service.ts) accepts only a role that the actor could assign, so an
+/// owner-capable role needs an owner-capable actor; the boot seed never maps an owner-capable role.
 model SsoRoleMapping {
   id             String   @id @default(uuid())
   providerId     String

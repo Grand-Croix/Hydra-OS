@@ -30,7 +30,8 @@ model OrganizationMemberRole {
   members              Member[]
   invitations          Invitation[]
   ssoRoleMappings      SsoRoleMapping[]
-  ssoProviderRoleSyncs SsoProvider[]
+  ssoProviderRoleSyncs SsoProvider[]    @relation("SsoProviderLastRoleSync")
+  ssoProviderDefaults  SsoProvider[]    @relation("SsoProviderDefaultRole")
 
   @@unique([slug, organizationId])
   @@index([organizationId])

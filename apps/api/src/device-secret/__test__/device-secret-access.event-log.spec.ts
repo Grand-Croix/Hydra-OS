@@ -81,7 +81,7 @@ function build() {
   const redisStore = new Map<string, string>();
   const redis = revealRedisFake(redisStore);
 
-  const bridgeQueue = {
+  const zctrlQueue = {
     enqueueSagaJob: vi.fn(async () => {
       order.push('enqueue');
     }),
@@ -98,7 +98,7 @@ function build() {
     contextService as never,
     prisma as never,
     redis as never,
-    bridgeQueue as never,
+    zctrlQueue as never,
     zoneCryptoConfig as never,
     audit as never,
     atomPublisher as never,
@@ -152,7 +152,7 @@ function build() {
     order,
     audit,
     auditEventStore,
-    bridgeQueue,
+    zctrlQueue,
     logger,
     inContext,
     stash,
@@ -377,7 +377,7 @@ describe('DeviceSecretAccessService mirror projections', () => {
     const result = await harness.inContext(revealRequest(7), () => revealCall(harness));
 
     expect(result.status).toBe('pending');
-    expect(harness.bridgeQueue.enqueueSagaJob).toHaveBeenCalledOnce();
+    expect(harness.zctrlQueue.enqueueSagaJob).toHaveBeenCalledOnce();
   });
 
   it('records the DeviceSecretAuditEvent before its mirror projection', async () => {

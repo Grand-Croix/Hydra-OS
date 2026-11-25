@@ -20,7 +20,7 @@ fails CI.
 It is **not** a cross-implementation parity gate — the corpus is
 generated and verified by the same TS implementation, and no second
 runtime currently loads it. A genuine second-runtime gate (having
-`apps/bridge` decrypt/reproduce these vectors with its own AEAD
+`apps/zctrl` decrypt/reproduce these vectors with its own AEAD
 implementation) is tracked separately.
 
 ## Schema

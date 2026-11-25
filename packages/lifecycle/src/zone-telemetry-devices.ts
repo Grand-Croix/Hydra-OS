@@ -116,7 +116,7 @@ export async function setZoneTelemetryDevicePaused(
   return device ?? null;
 }
 
-// the owning bridge relays each collected device's tier: redfish outcomes for servers and cdus, its snmp probe for pdus and switches
+// the owning zone controller relays each collected device's tier: redfish outcomes for servers and cdus, its snmp probe for pdus and switches
 async function withStates(
   states: ZoneTelemetryStateReader,
   zoneId: string,
@@ -133,7 +133,7 @@ async function withStates(
       monitoringPaused: row.monitoringPaused,
     };
     if (row.monitoringPaused) return { ...base, state: 'paused', stateSince: null };
-    // the hub stops publishing a powered-off server, so no bridge reports one
+    // the hub stops publishing a powered-off server, so no zone controller reports one
     if (row.server?.powerStatus === ServerPowerStatus.Off) return { ...base, state: 'powered_off', stateSince: null };
     const raw = raws[i];
     const parsed = raw == null ? null : deviceMonitoringStateSchema.safeParse(JSON.parse(raw));

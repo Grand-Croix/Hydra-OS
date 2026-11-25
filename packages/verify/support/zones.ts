@@ -36,7 +36,7 @@ const DhcpConfigBody = z.record(z.string(), z.unknown());
 const DnsConfigBody = z.object({ upstreamResolvers: z.array(z.string()) }).passthrough();
 const DomainBody = z.object({ id: z.string(), name: z.string() });
 
-const BridgeBody = z.object({
+const ZoneControllerBody = z.object({
   id: z.string(),
   name: z.string(),
   status: z.string().nullable(),
@@ -47,7 +47,7 @@ const BridgeBody = z.object({
   interfaces: z.array(z.object({ name: z.string(), mac_address: z.string().nullable() })),
 });
 
-export type Bridge = z.infer<typeof BridgeBody>;
+export type ZoneController = z.infer<typeof ZoneControllerBody>;
 export type Zone = z.infer<typeof ZoneBody>;
 export type CreatedZone = z.infer<typeof CreatedZoneBody>;
 export type ZoneContact = z.infer<typeof ContactBody>;
@@ -161,12 +161,12 @@ export async function regionBySlug(api: AuthApi, slug: string): Promise<{ id: st
   return region;
 }
 
-export async function bridges(api: AuthApi): Promise<Bridge[]> {
+export async function zctrls(api: AuthApi): Promise<ZoneController[]> {
   return parseResponse(
-    await api.request('GET', '/api/v1/bridges?pageSize=100'),
+    await api.request('GET', '/api/v1/zctrls?pageSize=100'),
     200,
-    page(BridgeBody),
-    'listing bridges',
+    page(ZoneControllerBody),
+    'listing zone controllers',
   ).data;
 }
 

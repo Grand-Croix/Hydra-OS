@@ -2,18 +2,19 @@ import { Test } from '@nestjs/testing';
 import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { TagAssignmentRepository } from '@repo/tags';
-import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
-import { DhcpConfigRedisWriterService } from 'src/brokkr-bridge/dhcp/dhcp-config-redis-writer.service';
-import { DhcpDerivationService } from 'src/brokkr-bridge/dhcp/dhcp-derivation.service';
-import { DhcpLeaseReaderService } from 'src/brokkr-bridge/dhcp/dhcp-lease-reader.service';
-import { DnsConfigPublisherService } from 'src/brokkr-bridge/dns/dns-config-publisher.service';
-import { NetplanLiveInvalidatorService } from 'src/brokkr-bridge/netplan/netplan-live-invalidator.service';
-import { VrrpRedisWriterService } from 'src/brokkr-bridge/vrrp/vrrp-redis-writer.service';
 import { DesignationOperatorPolicy } from 'src/common/authz/operator-policy';
 import { ContextService } from 'src/common/context/context.service';
+import { DhcpConfigPublisherService } from 'src/zctrl/dhcp/dhcp-config-publisher.service';
+import { DhcpConfigRedisWriterService } from 'src/zctrl/dhcp/dhcp-config-redis-writer.service';
+import { DhcpDerivationService } from 'src/zctrl/dhcp/dhcp-derivation.service';
+import { DhcpLeaseReaderService } from 'src/zctrl/dhcp/dhcp-lease-reader.service';
+import { DnsConfigPublisherService } from 'src/zctrl/dns/dns-config-publisher.service';
+import { NetplanLiveInvalidatorService } from 'src/zctrl/netplan/netplan-live-invalidator.service';
+import { VrrpRedisWriterService } from 'src/zctrl/vrrp/vrrp-redis-writer.service';
 import { describe, expect, it, vi } from 'vitest';
 import { IpamChangelogRepository } from '../changelog/changelog.repository';
 import { IpamChangelogService } from '../changelog/changelog.service';
+import { GatewayRepository } from '../gateway/gateway.repository';
 import { IpAddressService } from '../ip-address/ip-address.service';
 import { IpRangeRepository } from '../ip-range/ip-range.repository';
 import { IpRangeService } from '../ip-range/ip-range.service';
@@ -44,6 +45,10 @@ describe('IPAM module service delegation coverage', () => {
         {
           provide: repositoryToken,
           useValue: repositoryMock,
+        },
+        {
+          provide: GatewayRepository,
+          useValue: { upsertForPrefix: vi.fn(), deletePrimaryForPrefix: vi.fn() },
         },
         {
           provide: ContextService,

@@ -1,6 +1,6 @@
 # @repo/telemetry
 
-OpenTelemetry bootstrap shared by the Brokkr apps (hub + bridge). Off by
+OpenTelemetry bootstrap shared by the Brokkr apps (hub + zone controller). Off by
 default: without an OTLP endpoint the SDK is never even `require`d.
 
 ## How it works
@@ -14,14 +14,16 @@ before `@hydrahost/plugins-config` / `@nestjs/core`. Do not move that import;
 The `hub` preset instruments: incoming/outgoing HTTP, Express, NestJS, ioredis
 (covers BullMQ's connections), pg, undici/fetch, and Prisma. Better Auth's
 native spans activate automatically once a tracer provider is registered.
-The `bridge` preset swaps Express/pg/Prisma for Fastify (@fastify/otel) and
-gRPC. Probe paths (`/healthcheck`, `/api/health`) are not traced.
+The `zctrl` preset swaps Express/pg/Prisma for Fastify (@fastify/otel) and
+gRPC. Probe paths are not traced: `/healthcheck` and `/healthcheck/ready` on
+the hub, `/api/health` on the zone controller (`PROBE_PATHS` in `src/sdk.ts`).
+The `bridge` preset is still accepted and instruments exactly what `zctrl` does.
 
 BullMQ tracing is constructor opt-in: every Queue/Worker passes
 `telemetry: getBullMqTelemetry(...)` (undefined when disabled). Context rides
 on `job.opts.telemetry`, never `job.data`, so payload validation on either
 side is unaffected — a provisioning saga is one distributed trace across
-hub enqueue → bridge worker → bridge results → hub results consumer.
+hub enqueue → zone controller worker → zone controller results → hub results consumer.
 
 ## Configuration (standard OTEL env contract)
 

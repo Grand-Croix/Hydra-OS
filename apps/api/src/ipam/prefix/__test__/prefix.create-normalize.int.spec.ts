@@ -5,16 +5,17 @@ import { Test } from '@nestjs/testing';
 import { createPrismaClient, type PrismaClient as ImportedPrismaClient } from '@repo/database';
 import { TagAssignmentRepository } from '@repo/tags';
 import { randomUUID } from 'node:crypto';
-import { DhcpConfigPublisherService } from 'src/brokkr-bridge/dhcp/dhcp-config-publisher.service';
-import { DhcpConfigRedisWriterService } from 'src/brokkr-bridge/dhcp/dhcp-config-redis-writer.service';
-import { DhcpDerivationService } from 'src/brokkr-bridge/dhcp/dhcp-derivation.service';
-import { DhcpLeaseReaderService } from 'src/brokkr-bridge/dhcp/dhcp-lease-reader.service';
-import { DnsConfigPublisherService } from 'src/brokkr-bridge/dns/dns-config-publisher.service';
-import { VrrpRedisWriterService } from 'src/brokkr-bridge/vrrp/vrrp-redis-writer.service';
 import { DesignationOperatorPolicy } from 'src/common/authz/operator-policy';
 import { ContextService } from 'src/common/context/context.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { DhcpConfigPublisherService } from 'src/zctrl/dhcp/dhcp-config-publisher.service';
+import { DhcpConfigRedisWriterService } from 'src/zctrl/dhcp/dhcp-config-redis-writer.service';
+import { DhcpDerivationService } from 'src/zctrl/dhcp/dhcp-derivation.service';
+import { DhcpLeaseReaderService } from 'src/zctrl/dhcp/dhcp-lease-reader.service';
+import { DnsConfigPublisherService } from 'src/zctrl/dns/dns-config-publisher.service';
+import { VrrpRedisWriterService } from 'src/zctrl/vrrp/vrrp-redis-writer.service';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { GatewayRepository } from '../../gateway/gateway.repository';
 import { PrefixRepository } from '../prefix.repository';
 import { PrefixService } from '../prefix.service';
 
@@ -48,6 +49,7 @@ describe.skipIf(!connectionString)('prefix create normalizes the CIDR (integrati
       providers: [
         PrefixService,
         PrefixRepository,
+        GatewayRepository,
         { provide: PrismaClient, useValue: prisma },
         { provide: ContextService, useValue: contextService },
         { provide: VrrpRedisWriterService, useValue: {} },

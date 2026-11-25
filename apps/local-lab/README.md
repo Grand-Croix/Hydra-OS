@@ -2,7 +2,7 @@
 
 The NestJS API behind the **local-dev control center** (the web cockpit is `apps/local-lab-web`). It drives the local devenv stack and the simulated fleet (`apps/local-sim`) over the process-compose REST API and direct sim-engine calls — fleet power/console, lifecycle test runs, status, builds, and stack ops (reconcile, nuke, raw SQL, root SSH-exec). It is **local dev tooling, not shipped product**: it comes up alongside the rest of the stack under `task up` and is not part of the customer-facing hub (`apps/api`).
 
-> This is the API. For the engine it drives see `../local-sim/README.md`; for the cockpit UI see `../local-lab-web/README.md`. For the full bring-up DAG and devenv layout see the repo-root `README.md` / `CLAUDE.md`.
+> This is the API. For the engine it drives see `../local-sim/README.md`; for the cockpit UI see `../local-lab-web/README.md`. For the full bring-up DAG and devenv layout see the repo-root `README.md`.
 
 ## Running it
 

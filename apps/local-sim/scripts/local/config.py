@@ -273,7 +273,7 @@ class BridgeSettings(BaseSettings):
             validation_alias="HUB_REPO_PATH",
         ),
     ]
-    """brokkr-app monorepo checkout — used to cpio-pack brokkr-live.img from apps/bridge/boot/initrd-live.
+    """brokkr-app monorepo checkout — used to cpio-pack brokkr-live.img from apps/zctrl/boot/initrd-live.
     Defaults to the checkout this file lives in (scripts/local/config.py → parents[4] is the repo root),
     so it's correct for any clone path; override with ``HUB_REPO_PATH``."""
 

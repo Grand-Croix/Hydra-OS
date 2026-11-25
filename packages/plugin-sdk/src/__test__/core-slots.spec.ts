@@ -36,6 +36,9 @@ describe('CORE_SLOTS', () => {
       'deployment-header-actions': 'action',
       'deployment-overview-cards': 'block',
       'organization-settings-extras': 'block',
+      'app-header-actions': 'action',
+      'entity-detail-tabs': 'page',
+      'app-search': 'source',
     });
   });
 

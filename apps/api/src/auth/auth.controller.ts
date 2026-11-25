@@ -1,13 +1,16 @@
-import { All, Controller, ForbiddenException, Inject, Post, Req, Res } from '@nestjs/common';
+import { All, Controller, ForbiddenException, Inject, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { API_PREFIX } from '@repo/api-client';
-import { INTERNAL_CLIENT_IP_HEADER, type AuthClient } from '@repo/auth';
+import { INTERNAL_CLIENT_IP_HEADER, REPLACED_SSO_MANAGEMENT_PATHS, type AuthClient } from '@repo/auth';
 import { sleep } from '@repo/utils';
-import { toNodeHandler } from 'better-auth/node';
 import type { Request, Response } from 'express';
 import { Public } from './decorators/public.decorator';
+import { CanonicalAuthPathGuard } from './guards/canonical-auth-path.guard';
+import { toPathBoundNodeHandler } from './path-bound-auth-handler';
 
 @Controller(`${API_PREFIX.slice(1)}/auth`)
 @Public()
+// on the class so no handler, and no route order, can reach the library with a path it would rewrite
+@UseGuards(CanonicalAuthPathGuard)
 export class AuthController {
   constructor(@Inject('AUTH_CLIENT') private readonly authClient: AuthClient) {}
 
@@ -24,7 +27,7 @@ export class AuthController {
     const start = Date.now();
 
     const authClient = this.authClient;
-    const handler = toNodeHandler(async (webRequest) => {
+    const handler = toPathBoundNodeHandler(async (webRequest) => {
       const webResponse = await authClient.handler(webRequest);
 
       const elapsed = Date.now() - start;
@@ -49,15 +52,7 @@ export class AuthController {
     throw new ForbiddenException('Better Auth built-in api-key endpoints are disabled; use /organizations/api-keys');
   }
 
-  @All([
-    'sso/register',
-    'sso/providers',
-    'sso/get-provider',
-    'sso/update-provider',
-    'sso/delete-provider',
-    'sso/request-domain-verification',
-    'sso/verify-domain',
-  ])
+  @All(REPLACED_SSO_MANAGEMENT_PATHS.map((path) => path.slice(1)))
   blockBuiltInSsoManagementEndpoints(): never {
     throw new ForbiddenException(
       'Better Auth built-in SSO registration endpoints are disabled; use the /organizations/sso-provider REST API',
@@ -67,7 +62,8 @@ export class AuthController {
   @All('*path')
   async handleAuth(@Req() req: Request, @Res() res: Response) {
     this.stampClientIp(req);
-    const handler = toNodeHandler(this.authClient);
+    const authClient = this.authClient;
+    const handler = toPathBoundNodeHandler((webRequest) => authClient.handler(webRequest));
     return handler(req, res);
   }
 }

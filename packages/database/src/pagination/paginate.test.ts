@@ -8,7 +8,9 @@ import {
   parseFiltersString,
   parseListFilters,
   queryPillValues,
+  resolveQueryFilters,
   resolveSortTerms,
+  withListFilterRejection,
   type PaginationConfig,
   type PaginationQuery,
 } from './paginate';
@@ -620,5 +622,138 @@ describe('paginateQuery: literal string filters and __none__', () => {
     const a = await args({ filters: 'name:eq:__none__' });
 
     expect(a.where).toEqual({ AND: [{ name: { equals: '__none__', mode: 'insensitive' } }] });
+  });
+});
+
+describe('resolveQueryFilters', () => {
+  class Rejected extends Error {
+    constructor(readonly issues: string[]) {
+      super(issues.join('; '));
+    }
+  }
+  const strictly = <T>(run: () => T): T =>
+    withListFilterRejection((issues) => {
+      throw new Rejected(issues);
+    }, run);
+  const rejection = (run: () => unknown) => {
+    try {
+      strictly(run);
+    } catch (error) {
+      if (error instanceof Rejected) return error.issues;
+      throw error;
+    }
+    return undefined;
+  };
+
+  describe('lenient, as hub lists document', () => {
+    it('drops an unknown field and a disallowed enum value', () => {
+      expect(resolveQueryFilters('role:eq:Superuser|nope:eq:x|role:eq:Bridge', config)).toEqual([
+        { field: 'role', operator: 'eq', value: 'Bridge' },
+      ]);
+    });
+
+    it('drops a field named after an Object.prototype member instead of throwing', () => {
+      expect(resolveQueryFilters('constructor:eq:x|__proto__:eq:x|toString:eq:x|role:eq:Bridge', config)).toEqual([
+        { field: 'role', operator: 'eq', value: 'Bridge' },
+      ]);
+    });
+
+    it('drops every tuple when the list has no advanced filter fields', () => {
+      expect(resolveQueryFilters('nope:eq:x', { advancedFilterFields: undefined })).toEqual([]);
+    });
+  });
+
+  describe('strict', () => {
+    it('refuses an unknown field, naming it', () => {
+      expect(rejection(() => resolveQueryFilters('nope:eq:x', config))).toEqual([
+        'Unknown filter field "nope"; filterable fields: role, memory, createdAt, name',
+      ]);
+    });
+
+    it('refuses any tuple on a list with no filterable fields', () => {
+      expect(rejection(() => resolveQueryFilters('nope:eq:x', {}))).toEqual([
+        'Unknown filter field "nope"; filterable fields: none',
+      ]);
+    });
+
+    it('refuses a disallowed enum value, an unsupported operator and a malformed tuple', () => {
+      expect(rejection(() => resolveQueryFilters('role:eq:Superuser|role:gt:Bridge|role', config))).toHaveLength(3);
+    });
+
+    it('refuses a value that fails coercion instead of dropping it', () => {
+      expect(rejection(() => resolveQueryFilters('memory:lt:notanumber', config))).toHaveLength(1);
+    });
+
+    it('accepts a caller-applied field without compiling it', () => {
+      const cfg = { ...config, callerFilterFields: { status: { type: 'enum', allowedValues: ['active'] } } } as const;
+      expect(strictly(() => resolveQueryFilters('status:eq:active|role:eq:Bridge', cfg))).toEqual([
+        { field: 'role', operator: 'eq', value: 'Bridge' },
+      ]);
+      expect(rejection(() => resolveQueryFilters('status:eq:gone', cfg))).toHaveLength(1);
+    });
+
+    it('accepts the empty and absent filters', () => {
+      expect(strictly(() => resolveQueryFilters('', config))).toEqual([]);
+      expect(strictly(() => resolveQueryFilters(undefined, config))).toEqual([]);
+    });
+
+    it('refuses before the list queries', async () => {
+      const { calls, delegate } = makeDelegate();
+      await expect(strictly(() => paginateQuery(delegate, { filters: 'nope:eq:x' }, config))).rejects.toBeInstanceOf(
+        Rejected,
+      );
+      expect(calls.findMany).toBeUndefined();
+    });
+
+    it('still compiles valid tuples', async () => {
+      const a = await strictly(() => args({ filters: 'role:eq:Baremetal|memory:gt:32' }));
+      expect(a.where).toEqual({ AND: [{ role: 'Baremetal' }, { memory: { gt: 32 } }] });
+    });
+
+    it('refuses inside an await of the run, where a request handler lists', async () => {
+      const issues = await strictly(async () => {
+        await Promise.resolve();
+        try {
+          resolveQueryFilters('nope:eq:x', config);
+        } catch (error) {
+          return error instanceof Rejected ? error.issues : undefined;
+        }
+        return undefined;
+      });
+      expect(issues).toHaveLength(1);
+    });
+
+    it('is lenient again once the run returns', () => {
+      strictly(() => undefined);
+      expect(resolveQueryFilters('nope:eq:x', config)).toEqual([]);
+    });
+  });
+
+  describe('strict __none__', () => {
+    const bounded: PaginationConfig = {
+      ...config,
+      advancedFilterFields: {
+        serverRole: { prismaField: 'server.role', type: 'enum', allowedValues: ['gpu', 'storage'], allowNone: true },
+      },
+    };
+
+    it.each(['eq', 'neq'])('keeps serverRole:%s:__none__ on a field that allows it', (operator) => {
+      expect(strictly(() => resolveQueryFilters(`serverRole:${operator}:__none__`, bounded))).toEqual([
+        { field: 'serverRole', operator, value: '__none__' },
+      ]);
+    });
+
+    it('compiles eq:__none__ on an enum to a null match', async () => {
+      const a = await strictly(() => args({ filters: 'serverRole:eq:__none__|serverRole:eq:gpu' }, bounded));
+      expect(a.where).toEqual({
+        AND: [{ OR: [{ server: { role: null } }, { server: { role: 'gpu' } }] }],
+      });
+    });
+
+    it('refuses __none__ on a field that does not allow it', () => {
+      expect(rejection(() => resolveQueryFilters('role:eq:__none__', config))).toEqual([
+        'Invalid value "__none__" for "role"; allowed: Baremetal, Bridge',
+      ]);
+    });
   });
 });

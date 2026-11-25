@@ -1,18 +1,18 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { Prisma } from '@repo/database';
 import type Redis from 'ioredis';
-import { sanitizationReportSchema, type SanitizationReport } from 'src/brokkr-bridge/types/queue.types';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { REDIS_CLIENT } from 'src/common/redis';
 import { pendingSanitizationReports, TTL_PENDING_SANITIZATION_REPORTS_SECONDS } from 'src/common/redis/redis-keys';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
+import { sanitizationReportSchema, type SanitizationReport } from 'src/zctrl/types/queue.types';
 import { z } from 'zod';
 
 const pendingReportSchema = z.object({
   actionType: z.string().describe('Saga that triggered the wipe'),
-  planId: z.string().optional().describe('Bridge plan id the report arrived under'),
-  report: sanitizationReportSchema.describe('Report as received from the bridge'),
+  planId: z.string().optional().describe('Zone controller plan id the report arrived under'),
+  report: sanitizationReportSchema.describe('Report as received from the zone controller'),
 });
 
 function parseJson(raw: string): unknown {

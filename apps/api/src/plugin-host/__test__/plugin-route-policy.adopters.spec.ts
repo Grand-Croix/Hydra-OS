@@ -1,0 +1,74 @@
+// proves that each first-party plugin with a route declares a route policy, and that each policy passes the boot
+// check against the module of its plugin. First party: each registry entry and the reference plugin hello-world.
+import helloWorldManifest from '@hydrahost/plugin-hello-world';
+import type { PluginManifest } from '@hydrahost/plugin-sdk';
+import pluginsConfig from '@hydrahost/plugins-config';
+import { describe, expect, it } from 'vitest';
+
+import { managedEditionInstalled } from '../../../test/hydraos-test-config';
+import { buildPluginRoutes, type PluginRouteReport, type PluginRouteSource } from '../plugin-route-policy';
+
+type FirstPartyPlugin = PluginRouteSource['manifest'] & Pick<PluginManifest, 'id' | 'backendModule'>;
+
+const NO_POLICY: string[] = ['device-monitoring'];
+
+const firstParty: FirstPartyPlugin[] = [...pluginsConfig.map((entry) => entry.plugin), helloWorldManifest];
+const withBackend = firstParty.filter((plugin) => plugin.backendModule !== undefined);
+const withPolicy = withBackend.filter((plugin) => plugin.routePolicy !== undefined);
+const operatorHub = withPolicy.find((plugin) => plugin.id === 'operator-hub');
+
+async function routeReport(plugin: FirstPartyPlugin): Promise<PluginRouteReport> {
+  const thunk = plugin.backendModule;
+  if (!thunk) throw new Error(`${plugin.id} has no backend module`);
+  const loaded = await thunk();
+  const moduleClass = typeof loaded === 'function' ? loaded : loaded.default;
+  return buildPluginRoutes([
+    { pluginId: plugin.id, manifest: plugin, moduleClass, publicRoutes: plugin.routePolicy?.public ?? [] },
+  ]);
+}
+
+async function idsWithRoutes(plugins: readonly FirstPartyPlugin[]): Promise<string[]> {
+  const ids: string[] = [];
+  for (const plugin of plugins) {
+    const { routes } = await routeReport(plugin);
+    if (routes.length > 0) ids.push(plugin.id);
+  }
+  return ids;
+}
+
+describe('first-party plugin route policies', () => {
+  it.each(withPolicy)('$id passes the route check', async (plugin) => {
+    const { problems } = await routeReport(plugin);
+    expect(problems.filter((problem) => problem.level === 'fail')).toEqual([]);
+  });
+
+  it('lists each plugin with a route and no policy', async () => {
+    const undeclared = await idsWithRoutes(withBackend.filter((plugin) => plugin.routePolicy === undefined));
+    expect(undeclared.filter((id) => !NO_POLICY.includes(id))).toEqual([]);
+  });
+
+  it('lists no plugin that has a policy or has no route', async () => {
+    const listed = firstParty.filter((plugin) => NO_POLICY.includes(plugin.id));
+    const stillUndeclared = await idsWithRoutes(
+      listed.filter((plugin) => plugin.backendModule !== undefined && plugin.routePolicy === undefined),
+    );
+    expect(listed.map((plugin) => plugin.id).filter((id) => !stillUndeclared.includes(id))).toEqual([]);
+  });
+
+  it.runIf(managedEditionInstalled())('lists only plugins of the internal tree', () => {
+    const ids = firstParty.map((plugin) => plugin.id);
+    expect(NO_POLICY.filter((id) => !ids.includes(id))).toEqual([]);
+  });
+
+  it('keeps the tenant default for each plugin but operator-hub', () => {
+    const others = withPolicy.filter((plugin) => plugin.routePolicy?.default !== 'tenant').map((plugin) => plugin.id);
+    expect(others).toEqual(operatorHub ? ['operator-hub'] : []);
+  });
+
+  it.skipIf(operatorHub === undefined)('gives each of the 11 operator-hub routes the operator audience', async () => {
+    if (!operatorHub) throw new Error('operator-hub is not in the registry');
+    const { routes, problems } = await routeReport(operatorHub);
+    expect(routes.map((route) => route.audience)).toEqual(Array.from({ length: 11 }, () => 'operator'));
+    expect(problems.filter((problem) => problem.level === 'fail')).toEqual([]);
+  });
+});

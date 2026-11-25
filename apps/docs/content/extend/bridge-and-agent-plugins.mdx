@@ -1,18 +1,18 @@
 ---
-title: Bridge and Agent Plugins
-description: Run plugin code inside each zone's Bridge and on the devices. The host provides namespaced state, typed events, and cancellable device-side operations.
+title: Zone controller and agent plugins
+description: Run plugin code inside each zone's zone controller and on the devices. The host provides namespaced state, typed events, and cancellable device-side operations.
 section: extend
-order: 5
+order: 6
 slug: extend/bridge-and-agent-plugins
 ---
 
 import { BRAND_NAME } from '~/lib/branding';
 
-The same plugin package that extends {BRAND_NAME}'s control plane (the hub) can run a module inside each zone's Bridge (the zone gateway) and register operations on the Brokkr Live Agent on each device. The host namespaces every key and operation name, so a plugin cannot collide with the core or with another plugin.
+The same plugin package that extends {BRAND_NAME}'s control plane (the hub) can run a module inside each zone's zone controller (the zone gateway) and register operations on the Brokkr Live Agent on each device. The host namespaces every key and operation name, so a plugin cannot collide with the core or with another plugin.
 
-## The Bridge module
+## The zone controller module
 
-Add a `bridgeModule` thunk to your plugin manifest. The Bridge lazy-imports it at boot and mounts it as a NestJS module:
+Add a `bridgeModule` thunk to your plugin manifest. The manifest key keeps its published name, so existing plugins load unchanged. The zone controller lazy-imports the thunk at boot and mounts it as a NestJS module:
 
 ```typescript
 import { definePlugin } from '@hydrahost/plugin-sdk';
@@ -26,26 +26,28 @@ export default definePlugin({
 });
 ```
 
-Each Bridge decides whether the plugin runs. The Bridge's plugin registry reads one environment variable per plugin (`BRIDGE_PLUGIN_HELLO_WORLD_ENABLED=true` for this plugin), so you enable a plugin per Bridge rather than fleet-wide. A zone runs multiple Bridges, so set the flag on every Bridge in the zone. The Bridge never imports a disabled plugin's module.
+Each zone controller decides whether the plugin runs. Its plugin registry reads one environment variable per plugin (`BRIDGE_PLUGIN_HELLO_WORLD_ENABLED=true` for this plugin), so you enable a plugin per zone controller rather than fleet-wide. A zone runs more than one zone controller, so set the flag on every instance in the zone. The zone controller never imports a disabled plugin's module.
 
-If the manifest declares a Zod `configSchema`, the Bridge parses the installer-supplied settings at boot. A validation failure aborts boot with a per-field error list that names the plugin. A Bridge never starts on a config it cannot trust.
+If the manifest declares a Zod `configSchema`, the zone controller parses the installer-supplied settings at boot. A validation failure aborts boot with a per-field error list that names the plugin. A zone controller never starts on a config it cannot trust.
 
-## What the Bridge injects
+## What the zone controller injects
 
-An enabled Bridge module can inject four tokens from `@hydrahost/plugin-sdk`. The key-value store and agent dispatch are bound in a private per-plugin scope. The event bus is a single shared instance, and the plugin host module provides the config tokens app-wide.
+An enabled zone controller module can inject four tokens from `@hydrahost/plugin-sdk`. The key-value store and agent dispatch are bound in a private per-plugin scope. The event bus is a single shared instance, and the plugin host module provides the config tokens app-wide.
 
-| Token                      | What you get                                                    |
-| -------------------------- | --------------------------------------------------------------- |
-| `PLUGIN_EVENT_BUS`         | Typed, fire-and-forget notifications of Bridge activity         |
-| `BRIDGE_PLUGIN_KV`         | Redis-backed key-value store, keys prefixed `plugin:<id>:`      |
-| `BRIDGE_AGENT_DISPATCH`    | Dispatch operations to a device's agent, names prefixed `<id>.` |
-| `getPluginConfigToken(id)` | Your parsed, schema-validated configuration object              |
+| Token                            | What you get                                                     |
+| -------------------------------- | ---------------------------------------------------------------- |
+| `PLUGIN_EVENT_BUS`               | Typed, fire-and-forget notifications of zone controller activity |
+| `ZONE_CONTROLLER_PLUGIN_KV`      | Redis-backed key-value store, keys prefixed `plugin:<id>:`       |
+| `ZONE_CONTROLLER_AGENT_DISPATCH` | Dispatch operations to a device's agent, names prefixed `<id>.`  |
+| `getPluginConfigToken(id)`       | Your parsed, schema-validated configuration object               |
+
+`BRIDGE_PLUGIN_KV` and `BRIDGE_AGENT_DISPATCH` are deprecated aliases of `ZONE_CONTROLLER_PLUGIN_KV` and `ZONE_CONTROLLER_AGENT_DISPATCH`. They resolve to the same providers, so a plugin built on an earlier SDK keeps working. Use the new names in new code.
 
 **Key-value store.** The store exposes `get`, `set` (with an optional TTL in seconds), `delete`, and `scan`. Every key is transparently prefixed with your plugin id, and `scan` strips the prefix and filters to your namespace. A plugin cannot read or overwrite another plugin's state.
 
-**Agent dispatch.** `dispatch(deviceId, operation, input, { timeoutS, signal })` sends work to a connected agent. The Bridge prefixes the operation name with your plugin id, so `dispatch(deviceId, 'ping', input)` invokes the agent operation `bridge-hello-world.ping`, the same name the agent side registers below. If you omit `timeoutS`, the Bridge applies its 300-second default. `dispatch` throws when the device has no live agent session.
+**Agent dispatch.** `dispatch(deviceId, operation, input, { timeoutS, signal })` sends work to a connected agent. The zone controller prefixes the operation name with your plugin id, so `dispatch(deviceId, 'ping', input)` invokes the agent operation `bridge-hello-world.ping` (the plugin id is a published name), the same name the agent side registers below. If you omit `timeoutS`, the zone controller applies its 300-second default. `dispatch` throws when the device has no live agent session.
 
-**Events.** The bus carries four Bridge events today:
+**Events.** The bus carries four zone controller events today:
 
 | Event                        | Payload                          |
 | ---------------------------- | -------------------------------- |
@@ -103,25 +105,25 @@ The execution contract is strict in both directions:
 
 - The agent validates input against your schema before the handler runs. A mismatch returns `INVALID_INPUT` without invoking your code.
 - The agent validates output after the handler returns. A result that fails your schema returns `INTERNAL_ERROR` and never leaves the device.
-- The handler receives `{ work_id, job_id, signal, reportProgress }`. Honor `signal`. The agent aborts it when the dispatch timeout fires or when the Bridge cancels the work, and the caller then sees a timeout or a `CANCELLED` result.
-- `reportProgress(progress, message?)` streams progress back to the Bridge while long work runs.
+- The handler receives `{ work_id, job_id, signal, reportProgress }`. Honor `signal`. The agent aborts it when the dispatch timeout fires or when the zone controller cancels the work, and the caller then sees a timeout or a `CANCELLED` result.
+- `reportProgress(progress, message?)` streams progress back to the zone controller while long work runs.
 
 ## Enable a plugin
 
-On the Bridge, the flag takes effect at that Bridge's next restart. The restart imports the module, validates the config, and brings the plugin live on that Bridge. The plugin is live in the zone once every Bridge in the zone restarts with the flag set.
+On the zone controller, the flag takes effect at that instance's next restart. The restart imports the module, validates the config, and brings the plugin live on that instance. The plugin is live in the zone once every zone controller in the zone restarts with the flag set.
 
-On the Brokkr Live Agent, plugins are statically imported into the agent's plugin registry and bundled at compile time. There is no dynamic loading on devices. The registry checks the same environment variable as the Bridge, `BRIDGE_PLUGIN_HELLO_WORLD_ENABLED` for this plugin. Each registry entry names its own flag rather than deriving it from the plugin id.
+On the Brokkr Live Agent, plugins are statically imported into the agent's plugin registry and bundled at compile time. There is no dynamic loading on devices. The registry checks the same environment variable as the zone controller, `BRIDGE_PLUGIN_HELLO_WORLD_ENABLED` for this plugin. Each registry entry names its own flag rather than deriving it from the plugin id.
 
 <Note>
-  The Bridge does not forward `BRIDGE_PLUGIN_*` variables to the agent's environment, so the environment toggle is
-  Bridge-only today.
+  The zone controller does not forward `BRIDGE_PLUGIN_*` variables to the agent's environment, so the environment toggle
+  applies to the zone controller only today.
 </Note>
 
 Enabling an agent plugin means building a new agent version and rolling it out to the fleet. Plan agent-side plugin changes as agent upgrades rather than config toggles.
 
 ## Next steps
 
-- [Plugins overview](/extend/plugins-overview): how the Bridge and agent tiers fit into a single plugin package
+- [Plugins overview](/extend/plugins-overview): how the zone controller and agent tiers fit into a single plugin package
 - [Writing your first plugin](/extend/writing-a-plugin): the hub-side manifest, schema, and endpoint walkthrough
 - [Events, gates, and host services](/extend/events-gates-and-host-services): the hub's larger event and gate surface
 - [The Brokkr Live Agent](/infrastructure/host-agent): what the agent is and how it stays connected

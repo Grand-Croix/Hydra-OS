@@ -5,25 +5,18 @@ set -euo pipefail
 
 # the [v] bracket keeps a sibling wrapper's concurrent `pgrep -f` (whose argv
 # contains the literal pattern) from matching itself — otherwise two wrappers
-# starting together both false-adopt and no daemon ever spawns
-if pgrep -f '[v]irtqemud --timeout 0' >/dev/null 2>&1; then
-  echo "virtqemud already running; adopting (this process is a no-op holder)"
-  exec tail -f /dev/null
-fi
-
-# a bare virsh call auto-spawns a transient --timeout=120 daemon that holds the
-# pidfile lock; wait for it to expire rather than racing it
-for _ in $(seq 1 130); do
-  pgrep -f '[v]irtqemud --timeout[= ]120' >/dev/null 2>&1 || break
-  sleep 1
+# starting together both false-adopt and no daemon ever spawns.
+# a transient --timeout=120 daemon never expires while a domain runs or a client is
+# connected, so it is adopted like the permanent one; the holder spawns when it exits
+adopted=0
+while pgrep -f '[v]irtqemud --timeout[= ]' >/dev/null 2>&1; do
+  if [ "$adopted" = 0 ]; then
+    echo "virtqemud already running; adopting (this process holds until that daemon exits)"
+    adopted=1
+  fi
+  sleep "${VIRTQEMUD_ADOPT_POLL:-1}"
 done
-
-# a concurrent wrapper may have spawned during the wait — re-check before touching
-# the socket paths, or our rm -f would unlink a live daemon's socket off the fs
-if pgrep -f '[v]irtqemud --timeout 0' >/dev/null 2>&1; then
-  echo "virtqemud appeared during the transient wait; adopting"
-  exec tail -f /dev/null
-fi
+[ "$adopted" = 0 ] || echo "adopted virtqemud exited; spawning virtqemud --timeout 0"
 
 rm -f "$HOME/.cache/libvirt/virtqemud.pid" \
   "$HOME/.cache/libvirt/virtqemud-sock" \

@@ -26,6 +26,7 @@ describe('DeploymentLifecycleActionObserver', () => {
     organizationId: 'org-1',
     source: RequestSource.API,
     performedBy: 'user-1',
+    device: null,
   };
 
   beforeEach(async () => {

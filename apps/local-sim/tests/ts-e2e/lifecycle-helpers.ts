@@ -499,6 +499,8 @@ export async function powerCycle(
   step('power-cycle complete -> still PROVISIONED');
 }
 
+const END_RENTAL_CONFLICT_TIMEOUT_MS = 900_000;
+
 // mirrors the contract's DeploymentActionResponseSchema; the harness aliases only schemas/common
 const DeprovisionAcceptedSchema = z.object({ jobId: z.string().optional() });
 
@@ -532,7 +534,23 @@ export async function endRentalToInventory(
   }
 
   step(`firing end-rental (deployment=${depId})...`);
-  const response = await hubAdmin.endRental(depId);
+  // The hub answers 409 while a bridge saga or another lifecycle request still holds the device.
+  const response = await pollUntil(
+    async () => {
+      const res = await hubAdmin.endRental(depId);
+      if (res.status === 409)
+        step(`end-rental refused (409), device still in a transition: ${JSON.stringify(res.body)}`);
+      return res;
+    },
+    (res) => res.status !== 409,
+    { timeout: END_RENTAL_CONFLICT_TIMEOUT_MS, interval: 15_000 },
+  );
+  if (response.status === 409) {
+    throw new Error(
+      `end-rental still refused with 409 after ${END_RENTAL_CONFLICT_TIMEOUT_MS / 1000}s -- ` +
+        `device ${deviceId} stays rented (deployment=${depId}): ${JSON.stringify(response.body)}`,
+    );
+  }
   expect(response.status, `end-rental rejected: ${JSON.stringify(response.body)}`).toBe(200);
   const { jobId } = DeprovisionAcceptedSchema.parse(response.body);
 

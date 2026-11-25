@@ -53,6 +53,7 @@ describe('rack labels', () => {
     expect(rackFaceLabel('REAR')).toBe('Rear');
     expect(deviceRoleLabel('PatchPanel')).toBe('Patch panel');
     expect(deviceRoleLabel('PDU')).toBe('PDU');
+    expect(deviceRoleLabel('Bridge')).toBe('Zone Controller');
     expect(deviceRoleLabel(null)).toBe('No role');
   });
 });

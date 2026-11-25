@@ -7,7 +7,7 @@
    The shared mapping below turns the seeds into the accent family with the
    retro mapping; style-modern.css remaps accent/dim onto the mid/deep seeds.
    Adding a stock color = one seed block here + one THEME_COLORS entry in
-   theme-provider.tsx. */
+   theme-provider.tsx. Solarized also sets its own neutrals (palette-solarized.css). */
 :root {
   --seed-accent-strong: #a19af6;
   --seed-accent: #857cff;
@@ -53,4 +53,10 @@
   --seed-accent-strong: #ffdc75;
   --seed-accent: #eab308;
   --seed-accent-deep: #a16207;
+}
+
+[data-color='solarized'] {
+  --seed-accent-strong: #40c0b5;
+  --seed-accent: #2aa198;
+  --seed-accent-deep: #1a746d;
 }

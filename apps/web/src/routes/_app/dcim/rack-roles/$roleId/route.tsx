@@ -3,12 +3,13 @@ import { DetailTabs } from '@repo/domain-ui/components/detail-tabs';
 import { RACK_ROLE_TABS } from '@repo/domain-ui/hooks/catalog-tabs';
 import { ButtonLink } from '@repo/ui/components/button-link';
 import { ColorSwatch } from '@repo/ui/components/color-swatch';
+import { HeaderFact } from '@repo/ui/components/header-fact';
 import { PageHeader } from '@repo/ui/components/page-header';
 import { Skeleton } from '@repo/ui/components/skeleton';
 import { TypewriterText } from '@repo/ui/components/typewriter-text';
 import { useDocumentTitle } from '@repo/ui/hooks/use-document-title';
 import { Outlet, createFileRoute } from '@tanstack/react-router';
-import { Pencil, Trash2 } from 'lucide-react';
+import { Code, Pencil, Trash2 } from 'lucide-react';
 import { useIsInstanceOperator } from '~/hooks/use-is-instance-operator';
 import { tsr } from '~/lib/api';
 
@@ -56,14 +57,19 @@ function RackRoleLayout() {
   return (
     <div className="space-y-6">
       <PageHeader
+        variant="detail"
         title={
           <span className="flex items-center gap-3">
             {role.color && <ColorSwatch color={role.color} compact />}
             <TypewriterText text={role.name} />
           </span>
         }
-        description={role.description ?? undefined}
-        meta={<span>Slug: {role.slug}</span>}
+        description={role.description}
+        facts={
+          <HeaderFact label="Slug" icon={Code}>
+            {role.slug}
+          </HeaderFact>
+        }
         actions={
           isInstanceOperator && (
             <>

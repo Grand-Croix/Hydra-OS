@@ -112,7 +112,7 @@ describe('PrefixRepository.loadDhcpServingAddresses scope + VIP fallthrough', ()
 
     const result = await repo.loadDhcpServingAddresses(prefixArg);
 
-    expect(result).toEqual({ vipAddress: '10.0.1.1', bridgeIps: [] });
+    expect(result).toEqual({ vipAddress: '10.0.1.1', zctrlIps: [] });
     expect(queryRaw).toHaveBeenCalledTimes(1);
     const [template, ...values] = queryRaw.mock.calls[0];
     expect(template.join('?')).toContain('"organizationId"');
@@ -120,7 +120,7 @@ describe('PrefixRepository.loadDhcpServingAddresses scope + VIP fallthrough', ()
     expect(values).toContain('vip-id');
   });
 
-  it('falls through to the bridge-NIC query when the VIP does not resolve (stale/non-IPv4)', async () => {
+  it('falls through to the zctrl-NIC query when the VIP does not resolve (stale/non-IPv4)', async () => {
     const queryRaw = vi
       .fn()
       .mockResolvedValueOnce([])
@@ -129,13 +129,15 @@ describe('PrefixRepository.loadDhcpServingAddresses scope + VIP fallthrough', ()
 
     const result = await repo.loadDhcpServingAddresses(prefixArg);
 
-    expect(result).toEqual({ vipAddress: null, bridgeIps: ['10.0.1.10', '10.0.1.11'] });
+    expect(result).toEqual({ vipAddress: null, zctrlIps: ['10.0.1.10', '10.0.1.11'] });
     expect(queryRaw).toHaveBeenCalledTimes(2);
-    const [bridgeTemplate, ...bridgeValues] = queryRaw.mock.calls[1];
-    const bridgeSql = bridgeTemplate.join('?');
-    expect(bridgeSql).toContain('"organizationId"');
-    expect(bridgeSql).toContain("'ACTIVE'");
-    expect(bridgeValues).toContain('10.0.1.0/24');
+    const [zctrlTemplate, ...zctrlValues] = queryRaw.mock.calls[1];
+    const zctrlSql = zctrlTemplate.join('?');
+    expect(zctrlSql).toContain('"organizationId"');
+    expect(zctrlSql).toContain("'ACTIVE'");
+    // The device-role literal is a stored enum value, not a product name: a rename here returns zero rows.
+    expect(zctrlSql).toContain(`AND dev.role = 'Bridge'`);
+    expect(zctrlValues).toContain('10.0.1.0/24');
   });
 
   it('skips the VIP query entirely when the prefix has no vrrpVipId', async () => {
@@ -144,7 +146,7 @@ describe('PrefixRepository.loadDhcpServingAddresses scope + VIP fallthrough', ()
 
     const result = await repo.loadDhcpServingAddresses({ ...prefixArg, vrrpVipId: null });
 
-    expect(result).toEqual({ vipAddress: null, bridgeIps: ['10.0.1.10'] });
+    expect(result).toEqual({ vipAddress: null, zctrlIps: ['10.0.1.10'] });
     expect(queryRaw).toHaveBeenCalledTimes(1);
   });
 
@@ -159,7 +161,7 @@ describe('PrefixRepository.loadDhcpServingAddresses scope + VIP fallthrough', ()
       cidr: '10.0.1.0/24',
     });
 
-    expect(result).toEqual({ vipAddress: null, bridgeIps: [] });
+    expect(result).toEqual({ vipAddress: null, zctrlIps: [] });
     expect(queryRaw).not.toHaveBeenCalled();
   });
 });
