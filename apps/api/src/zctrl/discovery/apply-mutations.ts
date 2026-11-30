@@ -1,4 +1,10 @@
-import { type InterfaceLinkType, type InterfaceType, Prisma, ServerLifecycleStatus } from '@repo/database';
+import {
+  type InterfaceLinkType,
+  type InterfaceType,
+  Prisma,
+  ServerLifecycleStatus,
+  ZoneNetworkType,
+} from '@repo/database';
 import { formatMacAddress } from '@repo/database/extensions/mac-address';
 import { guidStorageForms, guidsEqual, normalizeGuid, sleep } from '@repo/utils';
 import { randomUUID } from 'node:crypto';
@@ -221,16 +227,21 @@ async function upsertChildren(
     counts.memoryConfig = 1;
   }
 
-  let ipAddressScope: { organizationId: string; zoneId: string | null } | null | undefined;
-  const resolveIpAddressScope = async (): Promise<{ organizationId: string; zoneId: string | null } | null> => {
-    if (ipAddressScope !== undefined) return ipAddressScope;
+  // One device fetch backs both the IP-address scope and VPC name-authority (a VPC row is seeded with its MAC, so the
+  // stored name is authoritative). Memoized, so repeat calls across interfaces and natMappings reuse the one query.
+  type DeviceContext = { scope: { organizationId: string; zoneId: string | null } | null; nameAuthoritative: boolean };
+  let deviceContext: DeviceContext | undefined;
+  const resolveDeviceContext = async (): Promise<DeviceContext> => {
+    if (deviceContext !== undefined) return deviceContext;
     const device = await tx.device.findUnique({
       where: { id: deviceId },
-      select: { supplierId: true, zoneId: true, zone: { select: { organizationId: true } } },
+      select: { supplierId: true, zoneId: true, zone: { select: { organizationId: true, networkType: true } } },
     });
+    const nameAuthoritative = device?.zone?.networkType === ZoneNetworkType.VPC;
     const organizationId = device ? deviceOwningOrganizationId(device) : null;
-    ipAddressScope = organizationId ? { organizationId, zoneId: device?.zoneId ?? null } : null;
-    return ipAddressScope;
+    const scope = organizationId ? { organizationId, zoneId: device?.zoneId ?? null } : null;
+    deviceContext = { scope, nameAuthoritative };
+    return deviceContext;
   };
 
   if (upserts.interfaces?.length) {
@@ -297,7 +308,10 @@ async function upsertChildren(
         }
       }
       if (byMac && !byName && !writtenIds.has(byMac.id) && target === null) {
-        target = byMac; // the NIC was renamed since the row was written: live name wins
+        target = byMac;
+        // VPC names are authoritative — the row was seeded with this MAC, so keep the stored name.
+        const { nameAuthoritative } = await resolveDeviceContext();
+        if (nameAuthoritative) data.name = byMac.name;
       } else if (
         byMac &&
         !byName &&
@@ -336,7 +350,7 @@ async function upsertChildren(
       const interfaceId = macOwnerId ?? row.id;
 
       if (ipAddresses?.length) {
-        const scope = await resolveIpAddressScope();
+        const { scope } = await resolveDeviceContext();
         if (scope) {
           for (const address of ipAddresses) {
             const outcome = await ensureIpAddress(tx, {
@@ -359,7 +373,7 @@ async function upsertChildren(
   }
 
   if (upserts.natMappings?.length) {
-    const scope = await resolveIpAddressScope();
+    const { scope } = await resolveDeviceContext();
     if (scope) {
       for (const mapping of upserts.natMappings) {
         const outcome = await ensureNatMapping(tx, { ...mapping, organizationId: scope.organizationId, deviceId });

@@ -1,17 +1,8 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import type { OperatingSystemSlug } from '@repo/api-client';
-import { type Layer, LayerKind, ServerLifecycleStatus } from '@repo/database';
+import { ServerLifecycleStatus } from '@repo/database';
 import { LayerRecord } from '@repo/layers';
 import { PrismaClient } from 'src/prisma/prisma.client';
-
-const logger = new Logger('LifecycleRepository');
-
-export function assertInstallableLayer(layer: Pick<Layer, 'kind'>, slug: string): void {
-  if (layer.kind !== LayerKind.BASE && layer.kind !== LayerKind.LEGACY) {
-    logger.warn(`assertInstallableLayer: slug=${slug} kind=${layer.kind}`);
-    throw new BadRequestException(`Operating system ${slug} is not installable`);
-  }
-}
 
 @Injectable()
 export class LifecycleRepository {

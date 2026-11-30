@@ -1,7 +1,7 @@
 {
   "name": "@hydrahost/plugin-nomad",
   "version": "0.1.0",
-  "description": "Brokkr plugin that drives a customer-supplied Nomad cluster (validate / plan / submit / status for Brokkr-oriented jobs). Opt-in; disabled by default until configured.",
+  "description": "Hydra OS plugin that drives a customer-supplied Nomad cluster (validate / plan / submit / status for Hydra OS-oriented jobs). Opt-in; disabled by default until configured.",
   "license": "Apache-2.0",
   "private": true,
   "main": "./dist/cjs/plugin.js",

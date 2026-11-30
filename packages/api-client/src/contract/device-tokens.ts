@@ -1,6 +1,6 @@
 import { initContract } from '@ts-rest/core';
 import { z } from 'zod';
-import { DeviceTokenSummarySchema, IssueBrokkrLiveDeviceTokenResponseSchema } from '../schemas/device-tokens';
+import { DeviceTokenSummarySchema, IssueHydraOsLiveDeviceTokenResponseSchema } from '../schemas/device-tokens';
 import { ErrorResponseSchema } from '../schemas/responses';
 import { type RouteMetadata } from './metadata';
 import { authedRoleGatedErrorResponses } from './responses';
@@ -13,13 +13,13 @@ export const deviceTokensRoutes = c.router({
     path: '/devices/me/live-token/rotate',
     body: z.object({}).optional(),
     responses: {
-      200: IssueBrokkrLiveDeviceTokenResponseSchema,
+      200: IssueHydraOsLiveDeviceTokenResponseSchema,
       401: ErrorResponseSchema,
     },
     metadata: { visibility: 'internal' } satisfies RouteMetadata,
-    summary: 'Rotate Brokkr Live device token',
+    summary: 'Rotate Hydra OS Live device token',
     description:
-      'Issues a new Brokkr Live device token for the authenticated caller, revokes the presented token, republishes live token material to Redis when the device is zone-bound, and returns the new plaintext exactly once.',
+      'Issues a new Hydra OS Live device token for the authenticated caller, revokes the presented token, republishes live token material to Redis when the device is zone-bound, and returns the new plaintext exactly once.',
   },
   listDeviceTokenSummaries: {
     method: 'GET',

@@ -1,6 +1,6 @@
-# Contributing to Brokkr
+# Contributing to Hydra OS
 
-Thanks for your interest in contributing to Brokkr! This guide covers the
+Thanks for your interest in contributing to Hydra OS! This guide covers the
 general contribution workflow for the public GitHub repository. By
 participating, you agree to abide by our [Code of Conduct](./CODE_OF_CONDUCT.md).
 
@@ -11,7 +11,7 @@ participating, you agree to abide by our [Code of Conduct](./CODE_OF_CONDUCT.md)
 
 ## Contribution Workflow
 
-Brokkr uses the standard GitHub fork-and-pull-request flow:
+Hydra OS uses the standard GitHub fork-and-pull-request flow:
 
 1. **Fork** the repository on GitHub to your own account.
 2. **Clone** your fork and add the upstream repository as a remote:
@@ -52,7 +52,7 @@ the shipped change** rather than showing as merged.
 
 ## Development Setup
 
-Brokkr is a pnpm + [Turborepo](https://turborepo.dev/) monorepo. Full local
+Hydra OS is a pnpm + [Turborepo](https://turborepo.dev/) monorepo. Full local
 environment setup (devenv/Nix toolchain, datastores, and the simulator fleet)
 is documented in the [README](./README.md). For most code contributions you
 need Node.js `>=24.13.1 <25` (the `engines` range in `package.json`; the operator-root
@@ -142,7 +142,7 @@ static SBOM goes stale as soon as dependencies change. Generate it on demand
 
 ## License and Contributor License Agreement
 
-Brokkr is licensed under the [Apache License 2.0](./LICENSE). See
+Hydra OS is licensed under the [Apache License 2.0](./LICENSE). See
 [LICENSING.md](./LICENSING.md) for details on per-package licensing.
 
 Before your first contribution can be merged, you must sign the

@@ -26,7 +26,7 @@ export const NULL_RESTART_LAUNCHER: RestartLauncher = {
 /** Tried in order: one the host lacks, or whose launch fails, falls through to the next. */
 export const RESTART_LAUNCH_ORDER: readonly RestartLauncherKind[] = ['launchctl', 'systemd-run', 'fork'];
 
-const restartUnitLabel = (slot: number): string => `brokkr-stack-restart-${slot}`;
+const restartUnitLabel = (slot: number): string => `hydraos-stack-restart-${slot}`;
 
 export interface LaunchResult {
   code: number | null;

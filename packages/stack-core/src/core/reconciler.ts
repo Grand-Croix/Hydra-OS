@@ -77,7 +77,7 @@ export interface ReconcileDeps {
   provisionClaimResolver?: ProvisionClaimResolver;
   /**
    * Real inventory client: when set, the reconciler fetches device attributes
-   * from the brokkr-app API at the start of each wave for rentalId-bound hosts
+   * from the hub API at the start of each wave for rentalId-bound hosts
    * and patches their topology attrs with the real values (IP, GPU count/model,
    * CPU count, RAM). Omitted → synthetic attrs from expandHosts() are used.
    */

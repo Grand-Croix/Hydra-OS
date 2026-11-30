@@ -71,32 +71,3 @@ export function jobBlockedResult(over: Partial<JobResultEnvelope> = {}): JobResu
     ...over,
   };
 }
-
-/** A device row as readEventDevice selects it: one server with one GPU. */
-export const EVENT_DEVICE_ROW = {
-  role: 'Server',
-  status: 'ACTIVE',
-  zoneId: 'zone-1',
-  supplierId: 'org-1',
-  architecture: 'x86_64',
-  createdAt: new Date('2026-01-15T00:00:00.000Z'),
-  deviceModel: null,
-  server: {
-    id: 'server-1',
-    serverRole: null,
-    lifecycleStatus: 'INVENTORY',
-    powerStatus: 'On',
-    teeCapable: 'FALSE',
-    teeEnabled: false,
-    vpcCapable: false,
-    ecoMode: false,
-    isListed: false,
-    isInterruptible: false,
-    hourlyPrice: null,
-    floorHourlyPrice: null,
-  },
-  cpus: [],
-  gpus: [{ vendor: 'NVIDIA', model: 'NVIDIA H100 80GB HBM3', architecture: 'Hopper', memoryTotalMb: 81_559 }],
-  memoryConfig: null,
-  storageDrives: [],
-};

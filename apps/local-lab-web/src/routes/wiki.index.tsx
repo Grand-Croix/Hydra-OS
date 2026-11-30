@@ -36,7 +36,7 @@ function WikiIndexPage() {
           <h1 className="text-text-primary text-xl font-bold tracking-tight">Wiki</h1>
         </div>
         <p className="text-text-muted text-sm">
-          A glossary for the brokkr·sim cockpit. Click any term to read its definition.
+          A glossary for the Hydra OS Sim cockpit. Click any term to read its definition.
         </p>
       </div>
 

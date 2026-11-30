@@ -70,7 +70,7 @@
     },
     {
       "type": "device_key",
-      "name": "device_id_netbox_uuid_shape",
+      "name": "device_id_numeric_shape",
       "input": "12345",
       "expected": "agent-token:device:12345"
     },

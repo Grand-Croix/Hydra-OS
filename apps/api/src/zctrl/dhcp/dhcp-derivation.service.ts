@@ -339,7 +339,6 @@ export class DhcpDerivationService {
     `;
   }
 
-  // Zone filter mirrors the legacy Kea config's location-based range filtering.
   private async loadPools(prefixIds: string[]): Promise<Map<string, PoolRow[]>> {
     if (prefixIds.length === 0) return new Map();
 

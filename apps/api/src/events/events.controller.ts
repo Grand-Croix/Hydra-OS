@@ -1,5 +1,7 @@
 import { Controller, Sse } from '@nestjs/common';
-import { Observable, filter, map } from 'rxjs';
+import { NOTIFICATION_EVENTS_PATH } from '@repo/api-client';
+import { EMPTY, Observable, filter, map } from 'rxjs';
+import { isSessionIdentity } from 'src/auth/identity-context';
 import { ContextService } from 'src/common/context/context.service';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { LoggerService } from 'src/logger/logger.service';
@@ -34,6 +36,18 @@ export class EventsController {
     return this.redisPubSub.deviceEvents$.pipe(
       filter((event) => eventVisibleTo(event, { organizationId, canReadJobs })),
       map((event) => ({ data: JSON.stringify(toWire(event)) })),
+    );
+  }
+
+  @Sse(NOTIFICATION_EVENTS_PATH.slice(1))
+  streamNotificationPings(): Observable<SseMessage> {
+    // An API key gets an empty stream. The inbox routes use the same session check and throw.
+    if (!isSessionIdentity(this.contextService.identity)) return EMPTY;
+    const userId = this.contextService.userId;
+    if (!userId) return EMPTY;
+    return this.redisPubSub.notificationPings$.pipe(
+      filter((ping) => ping.userId === userId),
+      map(() => ({ data: JSON.stringify({ type: 'notifications.changed' }) })),
     );
   }
 }

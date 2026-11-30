@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const docs = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (path) => readFileSync(join(docs, path), 'utf8');
 
-const PAGES = ['content/brokkr-api-inventory.mdx', 'content/brokkr-api-overview.mdx', 'content/api/cli.mdx'];
+const PAGES = ['content/api-inventory.mdx', 'content/api-overview.mdx', 'content/api/cli.mdx'];
 const LAST_WINS = [/last (occurrence|value) wins/i, /keep only the last value/i, /pass each field once/i];
 
 test('the inventory filters schema promises OR-combined repeated fields', () => {
@@ -23,6 +23,6 @@ test('no docs page says inventory keeps only the last value of a repeated field'
 });
 
 test('the inventory page says repeating a field OR-combines its values', () => {
-  const section = read('content/brokkr-api-inventory.mdx').split('## List and filter listings')[1].split('\n## ')[0];
+  const section = read('content/api-inventory.mdx').split('## List and filter listings')[1].split('\n## ')[0];
   assert.match(section, /Repeating a field OR-combines its values/);
 });

@@ -15,7 +15,7 @@ export function Header({ env, orgName }: HeaderProps) {
     <Box flexDirection="column" paddingX={1} marginBottom={1}>
       <Box>
         <Text bold color="cyan">
-          Brokkr
+          Hydra OS
         </Text>
         <Text>
           {' '}

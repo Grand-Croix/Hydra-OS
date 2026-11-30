@@ -11,7 +11,6 @@ const LAYER_BUILD_ID = 'test-layer-build-id';
 const ALL_LAYERS: { slug: string; kind: LayerKind }[] = [
   { slug: 'ubuntu-22.04', kind: 'BASE' },
   { slug: 'ubuntu-24.04', kind: 'BASE' },
-  { slug: 'debian-bookworm-hpc', kind: 'LEGACY' },
   { slug: 'nvidia-driver-535', kind: 'COMPONENT' },
   { slug: 'nvidia-driver-580', kind: 'COMPONENT' },
   { slug: 'nvidia-driver-595', kind: 'COMPONENT' },
@@ -189,21 +188,6 @@ describe('ProvisionValidatorService', () => {
         await expect(
           service.validateCustomizations(['nvidia-driver-580', 'cuda-99.9'], 'NVIDIA H100 SXM5 80GB', false),
         ).rejects.toThrow(BadRequestException);
-      });
-    });
-
-    describe('LEGACY OSes reject customizations', () => {
-      it('throws when operatingSystem kind is LEGACY', async () => {
-        await expect(
-          service.validateCustomizations(
-            ['nvidia-driver-580'],
-            'NVIDIA H100 SXM5 80GB',
-            false,
-            'debian-bookworm-hpc',
-            undefined,
-            LAYER_BUILD_ID,
-          ),
-        ).rejects.toThrow(/legacy operating systems/);
       });
     });
 
@@ -520,7 +504,6 @@ describe('ProvisionValidatorService', () => {
   });
 
   describe('validateDiskLayouts — direct consistency', () => {
-
     it('no-op when no row uses direct', () => {
       expect(() =>
         service.validateDiskLayouts(
@@ -947,10 +930,7 @@ describe('ProvisionValidatorService', () => {
     });
 
     it('rejects two identifiers that resolve to the same disk', () => {
-      const drives = [
-        storageDrive({ name: 'nvme0n1', serial: 'SERIAL-A' }),
-        storageDrive({ name: 'nvme1n1' }),
-      ];
+      const drives = [storageDrive({ name: 'nvme0n1', serial: 'SERIAL-A' }), storageDrive({ name: 'nvme1n1' })];
       expect(() =>
         service.validateDiskGroupHomogeneity(
           [raidRow({ config: 'raid1', mountpoint: '/', disks: ['nvme0n1', 'SERIAL-A'] })],
@@ -1178,9 +1158,7 @@ describe('ProvisionValidatorService', () => {
 
     it('accepts a root group at exactly the root minimum', () => {
       const drives = [storageDrive({ name: 'nvme0n1' })];
-      expect(() =>
-        service.validateDiskGroupSizeLimits([{ ...directRow(), size: ROOT_MIN }], drives),
-      ).not.toThrow();
+      expect(() => service.validateDiskGroupSizeLimits([{ ...directRow(), size: ROOT_MIN }], drives)).not.toThrow();
     });
 
     it('rejects a data group one byte below the data minimum', () => {
@@ -1238,9 +1216,9 @@ describe('ProvisionValidatorService', () => {
 
     it('runs the size-capacity check as part of the bundle (rejects an oversize root)', () => {
       const drives = [storageDrive({ name: 'nvme0n1' })];
-      expect(() =>
-        service.validate(provisionRequest([{ ...directRow(), size: 1_000_000_000_000 }]), drives),
-      ).toThrow(/exceeds the disk group's usable capacity/);
+      expect(() => service.validate(provisionRequest([{ ...directRow(), size: 1_000_000_000_000 }]), drives)).toThrow(
+        /exceeds the disk group's usable capacity/,
+      );
     });
 
     it('still enforces structural rules before homogeneity (rejects wipe:false on provision)', () => {

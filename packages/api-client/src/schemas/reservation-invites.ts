@@ -6,7 +6,7 @@ export const BillingFrequencySchema = zodEnumFromPrisma(BillingFrequency).descri
 export type { BillingFrequency };
 
 export const ReservationInviteListingSchema = z.object({
-  id: z.string().describe('Brokkr Device UUID'),
+  id: z.string().describe('Hydra OS Device UUID'),
   deviceId: z.string().uuid().describe('UUID of the associated device'),
   name: z.string().describe('Display name of the listing'),
   specs: z

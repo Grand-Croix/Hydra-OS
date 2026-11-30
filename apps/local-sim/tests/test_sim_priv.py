@@ -537,7 +537,7 @@ def test_cap_net_bind_rejects_dest_outside_home(home_work):
     src = home_work / "node"
     src.write_text("#!/bin/sh\n")
     src.chmod(0o755)
-    p = _run("cap-net-bind", str(src), "/tmp/brokkr-cap-net-bind-escape/node")
+    p = _run("cap-net-bind", str(src), "/tmp/hydraos-cap-net-bind-escape/node")
     assert p.returncode != 0
     assert "outside" in p.stderr
 
@@ -547,7 +547,7 @@ def test_cap_net_bind_traversal_dest_creates_nothing_outside_home(home_work):
     src = home_work / "node"
     src.write_text("#!/bin/sh\n")
     src.chmod(0o755)
-    escape_root = Path(f"/tmp/brokkr-cap-net-bind-traversal-{os.getpid()}")
+    escape_root = Path(f"/tmp/hydraos-cap-net-bind-traversal-{os.getpid()}")
     shutil.rmtree(escape_root, ignore_errors=True)
     rel = os.path.relpath(escape_root / "pwn", home_work)
     dest = home_work / rel / "node"
@@ -562,7 +562,7 @@ def test_cap_net_bind_deep_prefix_traversal_creates_nothing_outside_home(home_wo
     src.write_text("#!/bin/sh\n")
     src.chmod(0o755)
     (home_work / "a" / "b").mkdir(parents=True)
-    escape_root = Path(f"/tmp/brokkr-cap-net-bind-deep-{os.getpid()}")
+    escape_root = Path(f"/tmp/hydraos-cap-net-bind-deep-{os.getpid()}")
     shutil.rmtree(escape_root, ignore_errors=True)
     up = os.path.relpath(escape_root, home_work / "a" / "b" / "NEW")
     dest = home_work / "a" / "b" / "NEW" / up / "pwn" / "node"

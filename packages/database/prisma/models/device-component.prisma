@@ -7,7 +7,7 @@ enum DeviceComponentKind {
   OTHER
 }
 
-// Lifecycle of an installed component (NetBox module status values).
+// Lifecycle of an installed component.
 enum DeviceComponentStatus {
   PLANNED
   STAGED
@@ -17,7 +17,7 @@ enum DeviceComponentStatus {
   DECOMMISSIONING
 }
 
-// What can be installed in a slot (NetBox module type), e.g. NVIDIA ConnectX-8 800G OSFP.
+// What can be installed in a slot (a module type), e.g. NVIDIA ConnectX-8 800G OSFP.
 // classification: internal; hardware catalog (manufacturer, model, part number), the same class as DeviceModel.
 model DeviceComponentModel {
   id             String              @id @default(uuid())
@@ -37,7 +37,7 @@ model DeviceComponentModel {
   @@index([kind])
 }
 
-// A slot on a device (NetBox module bay) and what is installed in it (NetBox module).
+// A slot on a device (a module bay) and what is installed in it (a module).
 // componentModelId NULL = empty slot. parentId nests a slot inside an installed component
 // (e.g. a transceiver cage on a NIC). status and serial describe the installed component only:
 // backed by the DeviceComponent_model_required_for_status_serial CHECK in the migration.

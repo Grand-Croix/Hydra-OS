@@ -168,7 +168,9 @@ const EXPERIMENTAL = [
   'plugin-audit.d.ts:PluginAuditJsonValue',
   'plugin-audit.d.ts:PluginAuditEntry',
   'plugin-audit.d.ts:PluginAudit',
-  'events.d.ts:EventDevice',
+  'device-facts.d.ts:PLUGIN_DEVICE_FACTS',
+  'device-facts.d.ts:DeviceFacts',
+  'device-facts.d.ts:PluginDeviceFacts',
 ];
 // a doc comment that holds the tag, then the name of the declaration or member it documents
 const EXPERIMENTAL_DECLARATION =

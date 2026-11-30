@@ -31,7 +31,7 @@ Every submission must satisfy three rules:
 - `direct` partitions exactly one disk and always mounts `/`. When you pick `direct`, every other disk on the machine stays unpartitioned.
 
 <Note>
-  Address disks by WWN or serial. Device names like `nvme0n1` can drift between boots. The Brokkr Live Agent resolves
+  Address disks by WWN or serial. Device names like `nvme0n1` can drift between boots. The Hydra OS Live Agent resolves
   whichever identifier matches, and the provisioning form shows each disk's WWN or serial next to its name.
 </Note>
 
@@ -82,9 +82,9 @@ RAID groups compile to Linux mdraid arrays. No hardware controller is required. 
 | `raid50` | 6             | no                  |
 | `raid60` | 8             | no                  |
 
-Brokkr additionally rejects RAID groups whose members report differing types, sizes, or models.
+Hydra OS additionally rejects RAID groups whose members report differing types, sizes, or models.
 
-curtin cannot create RAID 50 or 60 as a single array, so {BRAND_NAME} decomposes them. The members split into two halves. Each half becomes an inner RAID 5 or RAID 6 array, and an outer RAID 0 stripes across the pair. A RAID 60 of eight disks is two 4-disk RAID 6 arrays under one stripe. After install, the Brokkr Live Agent writes `mdadm.conf` into the target OS so arrays assemble by UUID on every boot.
+curtin cannot create RAID 50 or 60 as a single array, so {BRAND_NAME} decomposes them. The members split into two halves. Each half becomes an inner RAID 5 or RAID 6 array, and an outer RAID 0 stripes across the pair. A RAID 60 of eight disks is two 4-disk RAID 6 arrays under one stripe. After install, the Hydra OS Live Agent writes `mdadm.conf` into the target OS so arrays assemble by UUID on every boot.
 
 ## LVM composition
 
@@ -103,7 +103,7 @@ Under `direct`, only the first disk is partitioned in either mode.
 
 ## Execution
 
-The zone controller compiles the disk groups into curtin `storage: version 2` YAML, and the Brokkr Live Agent executes it with curtin on the target machine. `encrypt: true` layers LUKS2 over a data group's RAID array or LVM volume. See [Disk encryption](/disk-encryption) for the zero-knowledge key model. `wipe: false` carries a data group's contents across a reprovision. See [Preserving data disks](/deployments/preserving-data-disks).
+The zone controller compiles the disk groups into curtin `storage: version 2` YAML, and the Hydra OS Live Agent executes it with curtin on the target machine. `encrypt: true` layers LUKS2 over a data group's RAID array or LVM volume. See [Disk encryption](/disk-encryption) for the zero-knowledge key model. `wipe: false` carries a data group's contents across a reprovision. See [Preserving data disks](/deployments/preserving-data-disks).
 
 ## Hardware RAID is detection-only
 

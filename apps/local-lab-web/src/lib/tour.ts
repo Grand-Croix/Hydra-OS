@@ -141,27 +141,27 @@ export function reportMissingAnchor(index: number, selector: string | undefined,
 export type TourNavigate = (path: string, search?: Record<string, string>) => Promise<unknown> | void;
 
 function showReopenHint(anchorSelector = '[data-tour="tour-button"]', label = 'Reopen the tour here anytime'): void {
-  document.querySelectorAll('.brokkr-tour-reopen-cue').forEach((el) => el.remove());
+  document.querySelectorAll('.hydraos-tour-reopen-cue').forEach((el) => el.remove());
   const anchor = document.querySelector(anchorSelector) ?? document.querySelector('[data-tour="tour-button"]');
   if (!anchor) return;
   const r = anchor.getBoundingClientRect();
 
   const cue = document.createElement('div');
-  cue.className = 'brokkr-tour-reopen-cue';
+  cue.className = 'hydraos-tour-reopen-cue';
   cue.style.left = `${r.left + r.width / 2}px`;
   cue.style.top = `${r.bottom + 6}px`;
 
   const arrow = document.createElement('span');
-  arrow.className = 'brokkr-tour-reopen-arrow';
+  arrow.className = 'hydraos-tour-reopen-arrow';
   arrow.textContent = '▲';
 
   const pill = document.createElement('div');
-  pill.className = 'brokkr-tour-reopen-label';
+  pill.className = 'hydraos-tour-reopen-label';
   const text = document.createElement('span');
   text.textContent = label;
   const close = document.createElement('button');
   close.type = 'button';
-  close.className = 'brokkr-tour-reopen-x';
+  close.className = 'hydraos-tour-reopen-x';
   close.setAttribute('aria-label', 'Dismiss');
   close.textContent = '✕';
   pill.append(text, close);
@@ -341,7 +341,7 @@ function runTour(steps: TourStep[], navigate: TourNavigate, opts: RunTourOptions
     exitArmed = true;
 
     const tip = document.createElement('div');
-    tip.className = 'brokkr-tour-exit-tip';
+    tip.className = 'hydraos-tour-exit-tip';
     tip.style.left = `${x}px`;
     tip.style.top = `${y}px`;
     tip.textContent = 'Click again (or press Esc) to exit the tour';
@@ -430,7 +430,7 @@ function runTour(steps: TourStep[], navigate: TourNavigate, opts: RunTourOptions
 
   obj = driver({
     steps: driveSteps,
-    popoverClass: 'brokkr-tour',
+    popoverClass: 'hydraos-tour',
     showProgress: true,
     progressText: '{{current}} / {{total}}',
     nextBtnText: 'Next →',
@@ -450,7 +450,7 @@ function runTour(steps: TourStep[], navigate: TourNavigate, opts: RunTourOptions
     onPopoverRender: (popover) => {
       const skip = document.createElement('button');
       skip.type = 'button';
-      skip.className = 'brokkr-tour-skip';
+      skip.className = 'hydraos-tour-skip';
       skip.textContent = 'Skip';
       skip.addEventListener('click', () => pause());
       popover.footerButtons.insertBefore(skip, popover.footerButtons.firstChild);

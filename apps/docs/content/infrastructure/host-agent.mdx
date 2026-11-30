@@ -1,5 +1,5 @@
 ---
-title: 'The Brokkr Live Agent'
+title: 'The Hydra OS Live Agent'
 description: The device-side agent that dials out to every zone controller in its zone and runs provisioning work over authenticated TLS gRPC.
 section: infrastructure
 order: 4
@@ -8,11 +8,11 @@ slug: infrastructure/host-agent
 
 import { BRAND_NAME } from '~/lib/branding';
 
-The Brokkr Live Agent (the agent) is the device-side component of {BRAND_NAME}. It executes provisioning work that the zone controllers in its zone dispatch to it. The agent dials out from the device to every zone controller in the zone, so a server provisions without any open inbound port. This covers servers behind NAT or a strict firewall and servers on private fabrics. The agent also upgrades itself in place over the encrypted session it already holds, and it verifies the hash of each artifact before installing it.
+The Hydra OS Live Agent (the agent) is the device-side component of {BRAND_NAME}. It executes provisioning work that the zone controllers in its zone dispatch to it. The agent dials out from the device to every zone controller in the zone, so a server provisions without any open inbound port. This covers servers behind NAT or a strict firewall and servers on private fabrics. The agent also upgrades itself in place over the encrypted session it already holds, and it verifies the hash of each artifact before installing it.
 
 ## What the agent is
 
-The agent is a Node.js bundle at `/opt/brokkr/agent/main.js`, supervised by systemd (`brokkr-bridge-agent.service`, `Restart=always`). A sibling bundle, `console-child.js`, is spawned by the console operation. The agent runs inside the ephemeral live OS during provisioning. It runs as root. Its work spans hardware probing, [disk sanitization](/security/disk-sanitization), storage preparation, and OS deployment, which require raw `/dev` access and `efibootmgr` and are incompatible with a capability-restricted profile. Zone controllers dispatch named operations to the agent, and the agent executes them and reports results. See [components](/brokkr-components) for where the agent sits between the hub and the zone controllers.
+The agent is a Node.js bundle at `/opt/brokkr/agent/main.js`, supervised by systemd (`brokkr-bridge-agent.service`, `Restart=always`). A sibling bundle, `console-child.js`, is spawned by the console operation. The agent runs inside the ephemeral live OS during provisioning. It runs as root. Its work spans hardware probing, [disk sanitization](/security/disk-sanitization), storage preparation, and OS deployment, which require raw `/dev` access and `efibootmgr` and are incompatible with a capability-restricted profile. Zone controllers dispatch named operations to the agent, and the agent executes them and reports results. See [components](/components) for where the agent sits between the hub and the zone controllers.
 
 ## Outbound-only dial-back
 
@@ -35,7 +35,7 @@ The agent reads `/opt/brokkr/agent.yaml` and validates it against a schema at st
 | Field                                | Default                       | Purpose                                                                                                   |
 | ------------------------------------ | ----------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `device_id`                          | none                          | Device identifier the agent registers with each zone controller                                           |
-| `zone_id`                            | none                          | UUID of the zone in Brokkr that the device belongs to                                                     |
+| `zone_id`                            | none                          | UUID of the zone in Hydra OS that the device belongs to                                                   |
 | `bridges[].address`                  | none                          | Bootstrap zone controller `host:port`; the first successful registration returns the full topology        |
 | `bridges[].grpc_address`             | derived                       | Explicit URL override; otherwise `https://` is prepended to `address`                                     |
 | `auth.token`                         | none                          | Per-device bearer token, rendered by the zone controller                                                  |

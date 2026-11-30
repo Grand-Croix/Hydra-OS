@@ -139,10 +139,9 @@ const DRIVER_CUDA_COMPAT = [
   { cuda: '13.2', driver: '595' },
 ] as const;
 
-// BASE slugs carry the version (`ubuntu-24.04`), legacy slugs the codename (`ubuntu-noble-vanilla`).
 function isUbuntuNoble(osSlug: string): boolean {
   const [distro, release] = osSlug.split('-');
-  return distro === 'ubuntu' && (release === '24.04' || release === 'noble');
+  return distro === 'ubuntu' && release === '24.04';
 }
 
 function DriverCudaReferenceTable({ osSlug }: { osSlug: string }) {

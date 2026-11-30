@@ -9,7 +9,7 @@ export function isUsbIpmiNicName(name: string): boolean {
 }
 
 // every name a NIC answers to (kernel name, udev altnames) -> its kernel name, the one its row carries.
-// never an altname: the live initramfs cannot rename a NIC onto one, so the device could not boot Brokkr Live
+// never an altname: the live initramfs cannot rename a NIC onto one, so the device could not boot Hydra OS Live
 export function buildInterfaceNameMap(rawIpA: unknown): ReadonlyMap<string, string> {
   const map = new Map<string, string>();
   const ipA = ipASchema.safeParse(rawIpA);

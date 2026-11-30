@@ -48,7 +48,7 @@ describe('serverPowerStatusToLegacy', () => {
 });
 
 describe('statusSlugToServerLifecycle', () => {
-  it('maps every known NetBox slug (case-insensitively) to a ServerLifecycleStatus', () => {
+  it('maps every known lifecycle slug (case-insensitively) to a ServerLifecycleStatus', () => {
     expect(statusSlugToServerLifecycle('inventory')).toBe(ServerLifecycleStatus.INVENTORY);
     expect(statusSlugToServerLifecycle('planned')).toBe(ServerLifecycleStatus.INVENTORY);
     expect(statusSlugToServerLifecycle('provisioning')).toBe(ServerLifecycleStatus.PROVISIONING);
@@ -73,7 +73,7 @@ describe('statusSlugToServerLifecycle', () => {
 });
 
 describe('serverLifecycleToSlug', () => {
-  it('maps each lifecycle status to its NetBox slug', () => {
+  it('maps each lifecycle status to its slug', () => {
     expect(serverLifecycleToSlug(ServerLifecycleStatus.INVENTORY)).toBe('inventory');
     expect(serverLifecycleToSlug(ServerLifecycleStatus.PROVISIONING)).toBe('provisioning');
     expect(serverLifecycleToSlug(ServerLifecycleStatus.PROVISIONED)).toBe('provisioned');

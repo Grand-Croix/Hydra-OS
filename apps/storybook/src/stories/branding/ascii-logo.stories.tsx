@@ -8,14 +8,11 @@ const meta = {
     docs: {
       description: {
         component:
-          'ASCII wordmark rendered from `ASCII_LOGOS`. When `logoIndex` is omitted the ' +
-          'component picks a random variant on mount, so stories pin an explicit index to ' +
-          'stay deterministic.',
+          'ASCII wordmark rendered from the configured brand art, or `HYDRA_ASCII_LOGOS` when ' +
+          'no brand is set. When `logoIndex` is omitted the component picks a random variant ' +
+          'on mount, so stories pin an explicit index to stay deterministic.',
       },
     },
-  },
-  argTypes: {
-    logoIndex: { control: { type: 'number', min: 0, max: 3, step: 1 } },
   },
 } satisfies Meta<typeof AsciiLogo>;
 
@@ -29,10 +26,6 @@ export const Default: Story = {
 export const Compact: Story = {
   render: (args) => <AsciiLogoCompact {...args} />,
   args: { logoIndex: 0 },
-};
-
-export const AlternateVariant: Story = {
-  args: { logoIndex: 2 },
 };
 
 export const SideBySide: Story = {

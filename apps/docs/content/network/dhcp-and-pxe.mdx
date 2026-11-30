@@ -8,7 +8,7 @@ slug: network/dhcp-and-pxe
 
 import { BRAND_NAME } from '~/lib/branding';
 
-Brokkr derives DHCP configuration from [IPAM](/network/ipam). Set a serving mode on a prefix and the zone's zone controller answers DHCP for that segment. Address pools, routers, and reservations come from the records IPAM already holds. There is no dhcpd.conf to keep in sync, so the address plan and the DHCP server cannot drift apart.
+Hydra OS derives DHCP configuration from [IPAM](/network/ipam). Set a serving mode on a prefix and the zone's zone controller answers DHCP for that segment. Address pools, routers, and reservations come from the records IPAM already holds. There is no dhcpd.conf to keep in sync, so the address plan and the DHCP server cannot drift apart.
 
 ## Serving modes
 
@@ -31,16 +31,16 @@ Switching modes does not clear stored values. If you switch a prefix from Proxy 
 
 ## Serve preconditions
 
-A prefix's DHCP policy reaches the wire only when all of the following hold. Brokkr rejects an enable up front when it can check the condition. The zone controller enforces the rest per subnet: it drops the offending subnet and continues to serve its other subnets.
+A prefix's DHCP policy reaches the wire only when all of the following hold. Hydra OS rejects an enable up front when it can check the condition. The zone controller enforces the rest per subnet: it drops the offending subnet and continues to serve its other subnets.
 
-- **The prefix is assigned to a zone.** DHCP configuration publishes per zone, so Brokkr rejects a serving mode on a prefix with no zone. Assign the prefix to a zone first. Brokkr also rejects IPv6 prefixes and `NAT`-role prefixes.
+- **The prefix is assigned to a zone.** DHCP configuration publishes per zone, so Hydra OS rejects a serving mode on a prefix with no zone. Assign the prefix to a zone first. Hydra OS also rejects IPv6 prefixes and `NAT`-role prefixes.
 - **The zone controller holds an address inside the prefix, or a relay is configured.** The in-subnet address is the subnet's DHCP server identity. The zone controller skips a subnet where no zone controller NIC address falls inside the CIDR and no relay agent IP is set. The [zone network setup](/zones/network-setup) flow avoids this case by building on prefixes reflected from the zone controller's own NICs.
 - **An authoritative subnet has something to serve.** `AUTHORITATIVE` with no `ACTIVE` in-prefix IP range and no reservations is rejected as "nothing to serve" and dropped. `PROXY` needs no pool because it never assigns addresses.
 - **Routers come only from the gateway.** The routers option (DHCP option 3) derives exclusively from the prefix's gateway IP. If the prefix has no gateway, leases carry no default route.
 
 <Warning>
-  When the zone controller skips a subnet, it logs a warning locally and nothing appears in Brokkr. A prefix that looks
-  enabled can serve nothing.
+  When the zone controller skips a subnet, it logs a warning locally and nothing appears in Hydra OS. A prefix that
+  looks enabled can serve nothing.
 </Warning>
 
 ## Authoritative mode

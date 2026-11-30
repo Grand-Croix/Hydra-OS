@@ -107,4 +107,4 @@ An API key's scope is set at creation and is one of two kinds. The key's owner c
 
 Effective permissions are recomputed on every call as the stored scope intersected with the owner's live role permissions. If you demote the owner, every one of their keys narrows immediately. If you remove the owner from the organization, their keys stop authenticating. A malformed stored scope resolves to zero permissions, so the key fails closed.
 
-See [API authentication](/brokkr-api-authentication) for creating and using keys. See [Organizations and tenancy](/organizations/orgs-and-tenancy) for how roles attach to memberships.
+See [API authentication](/api-authentication) for creating and using keys. See [Organizations and tenancy](/organizations/orgs-and-tenancy) for how roles attach to memberships.

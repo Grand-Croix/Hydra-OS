@@ -122,7 +122,7 @@ export class DeploymentProjectRecord extends createActiveRecord(
     return this.createWithRelations({ ...data, organizationId: ctx.organizationId });
   }
 
-  static async findOrCreateBrokkrAdminTest(organizationId: string) {
+  static async findOrCreateAdminTestProject(organizationId: string) {
     const client = ActiveRecordRegistry.client;
     return client.$transaction(async (tx) => {
       const existing = await tx.deploymentProject.findFirst({

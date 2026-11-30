@@ -10,7 +10,7 @@ import { registerSystemOperations } from './operations/system';
 
 registerSystemOperations();
 
-registerCollectionOperations('audit-0.0.0', '/tmp/brokkr-harness-snapshots');
+registerCollectionOperations('audit-0.0.0', '/tmp/hydraos-harness-snapshots');
 registerStorageOperations();
 registerDeployOperations();
 

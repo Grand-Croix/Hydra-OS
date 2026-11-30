@@ -1,4 +1,4 @@
-import type { BrokkrEventHandler, BrokkrEventMap, BrokkrEventName, PluginEventBus } from '@hydrahost/plugin-sdk';
+import type { HydraOsEventHandler, HydraOsEventMap, HydraOsEventName, PluginEventBus } from '@hydrahost/plugin-sdk';
 import { EventEmitter } from 'node:events';
 import { vi } from 'vitest';
 
@@ -8,13 +8,13 @@ export function fakeEventBus() {
   const off = vi.fn();
   const bus = {
     emit: vi.fn(),
-    on: vi.fn(<E extends BrokkrEventName>(event: E, handler: BrokkrEventHandler<E>) => {
+    on: vi.fn(<E extends HydraOsEventName>(event: E, handler: HydraOsEventHandler<E>) => {
       emitter.on(event, handler);
       return off;
     }),
     off: vi.fn(),
   } satisfies PluginEventBus;
-  const fire = async <E extends BrokkrEventName>(event: E, payload: BrokkrEventMap[E]): Promise<void> => {
+  const fire = async <E extends HydraOsEventName>(event: E, payload: HydraOsEventMap[E]): Promise<void> => {
     await Promise.all(emitter.listeners(event).map((listener) => listener(payload)));
   };
   return { bus, off, fire, events: () => emitter.eventNames().map(String) };

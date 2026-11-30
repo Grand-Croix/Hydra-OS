@@ -13,7 +13,7 @@ interface CustomIpxeBootCache {
 export class DisarmCustomIpxeBootStep {
   constructor(private readonly cache: CustomIpxeBootCache) {}
 
-  // A live marker outranks the hub's discovery override, so Phase 1 would PXE into the customer installer instead of Brokkr Live.
+  // A live marker outranks the hub's discovery override, so Phase 1 would PXE into the customer installer instead of Hydra OS Live.
   async execute(ctx: SagaContext): Promise<Record<string, unknown>> {
     if (typeof ctx.deviceId !== 'string' || ctx.deviceId.length === 0) {
       const reason = 'device_id is missing';

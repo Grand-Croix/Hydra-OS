@@ -1,5 +1,5 @@
 #!/bin/sh
-# Brokkr local-stack installer — from nothing to a running stack in one command:
+# Hydra OS local-stack installer — from nothing to a running stack in one command:
 #
 #   curl -fsSL https://raw.githubusercontent.com/Hydra-Host/Hydra-OS/master/install.sh | sh
 #
@@ -113,7 +113,7 @@ print_log_hint() {
 
 usage() {
   cat <<'EOF'
-Brokkr local-stack installer.
+Hydra OS local-stack installer.
 
 Usage:
   curl -fsSL <url> | sh
@@ -270,7 +270,7 @@ detect_host() {
     esac
     HOST_OS=linux
     ;;
-  *) die "unsupported OS: $(uname -s). Brokkr's local stack supports macOS and Linux." ;;
+  *) die "unsupported OS: $(uname -s). The Hydra OS local stack supports macOS and Linux." ;;
   esac
 }
 
@@ -304,7 +304,7 @@ confirm() {
 
 print_plan() {
   printf '\n'
-  log "Brokkr local-stack installer"
+  log "Hydra OS local-stack installer"
   info "repository : $REPO_URL${REPO_REF:+ (ref $REPO_REF)}"
   [ -z "$SSH_KEY" ] || info "ssh key    : $SSH_KEY"
   if [ "$TARGET_STATE" = adopt ]; then

@@ -272,7 +272,7 @@ The provider's `getContext()` returns the current request's `{ organizationId, p
 
 ## Errors
 
-- `TenantContextRequiredError` — a scoped operation ran with no context and no explicit tenant. Caught by a global exception filter (clients see a generic 500; logs/Sentry get `model` + `tenantField`).
+- `TenantContextRequiredError` — a scoped operation ran with no context and no explicit tenant. Caught by a global exception filter (clients see a generic 500; logs get `model` + `tenantField`).
 - `PermissionContextRequiredError` — a policy-gated mutation ran with no context bound (neither a user identity nor a `runAsSystem` system context). Fails closed; carries the required `permission` key. Like the tenant error, it signals a missing-context bug in headless code, not a user's 403.
 - `RecordNotFoundError` — a save/delete matched no row (Prisma `P2025`), typically a TOCTOU or cross-tenant write attempt.
 

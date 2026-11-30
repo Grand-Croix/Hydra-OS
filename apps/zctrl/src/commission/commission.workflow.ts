@@ -1,13 +1,14 @@
 import type { AdvisoryBootWait } from '../boot-watch/boot-wait';
 import { WAIT_FOR_DHCP_OFFER_OPERATION } from '../boot-watch/steps/wait-for-dhcp-offer.step';
 import { WAIT_FOR_IPXE_CHAIN_OPERATION } from '../boot-watch/steps/wait-for-ipxe-chain.step';
-import { BROKKR_LIVE_CHECK_OPERATION, BROKKR_LIVE_CHECK_STEP } from '../brokkr-live/steps/brokkr-live-check.step';
+import { HYDRAOS_LIVE_WAIT_OPERATION, HYDRAOS_LIVE_WAIT_STEP } from '../collection/steps/wait-for-hydraos-live.step';
+import { HYDRAOS_LIVE_CHECK_OPERATION, HYDRAOS_LIVE_CHECK_STEP } from '../hydraos-live/steps/hydraos-live-check.step';
 import type { SagaContext, SagaDef, SagaStepExecutor } from '../saga-framework/saga.types';
 
 export interface CommissionSagaStepServices {
   validateIpmi: SagaStepExecutor;
   redfishStandardize: SagaStepExecutor;
-  brokkrLiveCheck: SagaStepExecutor;
+  hydraOsLiveCheck: SagaStepExecutor;
   disableOsBoot: SagaStepExecutor;
   pcPowerOff: SagaStepExecutor;
   pcVerifyPowerOff: SagaStepExecutor;
@@ -17,7 +18,7 @@ export interface CommissionSagaStepServices {
   pcVerifyPowerOn: SagaStepExecutor;
   waitForDhcpOffer: AdvisoryBootWait;
   waitForIpxeChain: AdvisoryBootWait;
-  waitForBrokkrLive: SagaStepExecutor;
+  waitForHydraOsLive: SagaStepExecutor;
   waitForAgentSession: SagaStepExecutor;
   wipeDisks: SagaStepExecutor;
   collectHardware: SagaStepExecutor;
@@ -39,9 +40,9 @@ export function buildCommissionSaga(steps: CommissionSagaStepServices): SagaDef 
         execute: (ctx: SagaContext) => steps.redfishStandardize.execute(ctx),
       },
       {
-        name: BROKKR_LIVE_CHECK_STEP,
-        operation: BROKKR_LIVE_CHECK_OPERATION,
-        execute: (ctx: SagaContext) => steps.brokkrLiveCheck.execute(ctx),
+        name: HYDRAOS_LIVE_CHECK_STEP,
+        operation: HYDRAOS_LIVE_CHECK_OPERATION,
+        execute: (ctx: SagaContext) => steps.hydraOsLiveCheck.execute(ctx),
       },
       {
         name: 'disable_os_boot',
@@ -91,9 +92,9 @@ export function buildCommissionSaga(steps: CommissionSagaStepServices): SagaDef 
         maxAttempts: 1,
       },
       {
-        name: 'wait_for_brokkr_live',
-        operation: 'Wait for Brokkr Live OS',
-        execute: (ctx: SagaContext) => steps.waitForBrokkrLive.execute(ctx),
+        name: HYDRAOS_LIVE_WAIT_STEP,
+        operation: HYDRAOS_LIVE_WAIT_OPERATION,
+        execute: (ctx: SagaContext) => steps.waitForHydraOsLive.execute(ctx),
       },
       {
         name: 'wait_for_agent_session',

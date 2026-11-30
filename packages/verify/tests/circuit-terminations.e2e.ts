@@ -1,5 +1,5 @@
 // Proves: an Admin adds an A side ending in a zone and a Z side ending on a provider network, edits and deletes them, and a second termination on a side is refused.
-// Setup: a fresh Admin of "Brokkr Org" with a fresh circuit that has no terminations; the circuit is removed afterwards.
+// Setup: a fresh Admin of "Hydra OS Org" with a fresh circuit that has no terminations; the circuit is removed afterwards.
 import { test } from '@e2e-dev/web';
 import { expect, secrets } from 'e2e';
 import { getCircuit, pickOption, SEEDED, side, withCircuit, withOrgMember } from '../support/circuits.js';

@@ -13,13 +13,13 @@ import { AuthBackoff } from '../common/lab-auth';
 import { capabilityAllowed, type Principal } from '../common/lab-capability';
 import { auditOriginColumns, type LabOrigin } from '../common/lab-context';
 import { effectiveClientAddress, isLoopbackAddress, resolvePrincipal } from '../common/lab-net';
+import { localEnv } from '../common/local-env';
 import { serializeAuditParams } from '../common/redact';
 import type { AuditOutcome } from '../db/db';
 import type { AuditStore } from '../ledger/audit-store';
 import { runBacklog, type RunnerService } from '../runner/runner.service';
 
-const LIBVIRT_URI =
-  process.env.LOCAL_BROKKR_LIBVIRT_URI ?? (process.platform === 'darwin' ? 'qemu:///session' : 'qemu:///system');
+const LIBVIRT_URI = localEnv('LIBVIRT_URI') ?? (process.platform === 'darwin' ? 'qemu:///session' : 'qemu:///system');
 const NODE_RE = /^[a-zA-Z0-9_-]+$/;
 
 // Dimensions must be positive ints — node-pty's resize() throws on 0/negative/NaN, and an uncaught throw inside ws.on('message') would take down the lab API.

@@ -17,7 +17,7 @@ For every node in `fleet.yml`, over both IPMI and Redfish:
 
 - `power on` / `power off` / `power status` / `chassis power reset` (note: `power cycle`/0x02 is **not** implemented — use `reset`/0x03)
 - `chassis bootdev pxe|disk` — ipmi_sim's chassis hook persists the bootdev for the bridge's set-then-verify round-trip; what actually boots is decided server-side by the spoke's `/api/chain` (see [Bridge lifecycle compatibility](#bridge-lifecycle-compatibility))
-- A booted brokkr-live (discovery) OS reachable over SSH from the host directly (`ssh root@192.168.200.10`)
+- A booted Hydra OS Live (discovery) system reachable over SSH from the host directly (`ssh root@192.168.200.10`)
 - A provisioned customer OS reachable as `ssh ubuntu@192.168.200.10` (the installed-OS user is `ubuntu`, not `root`)
 - SSD-class disk wipe: `/dev/sda` reports non-rotational, so bridge takes the fast `blkdiscard` path
 
@@ -71,7 +71,7 @@ task sim:ipmi    -- cpu-1 chassis power on   # via ipmi_sim (the path the spoke 
 task sim:redfish -- cpu-1 power-on           # via sushy-emulator (HTTP Redfish)
 virsh --connect qemu:///session start cpu-1     # straight to libvirt (qemu:///system on Linux)
 
-ssh root@192.168.200.10                         # brokkr-live (discovery phase)
+ssh root@192.168.200.10                         # Hydra OS Live (discovery phase)
 ssh ubuntu@192.168.200.10                       # provisioned customer OS
 ```
 
@@ -137,9 +137,9 @@ chain --autofree ${base}/api/chain##params
 
 **Discovery initrds are keyed by `Hub.Device.id` (UUID)** — `brokkr-discovery-{UUID}.img`. `fleet.py:_node_device_ids()` joins `fleet.yml` ↔ Hub by BMC IP to resolve each node's UUID at `fleet:init` time.
 
-The per-VM iPXE binary is always direct-loaded as `<kernel>` and is never stripped — the boot decision is made server-side by the spoke's `/api/chain` from `Hub.Device.status` + the GPT on disk: inventory → discovery → brokkr-live; provisioned → grub-from-disk → `/dev/sda` (installed OS). ipmi_sim's chassis hook only persists the IPMI bootdev for the round-trip. See [Bridge lifecycle compatibility](#bridge-lifecycle-compatibility).
+The per-VM iPXE binary is always direct-loaded as `<kernel>` and is never stripped — the boot decision is made server-side by the spoke's `/api/chain` from `Hub.Device.status` + the GPT on disk: inventory → discovery → Hydra OS Live; provisioned → grub-from-disk → `/dev/sda` (installed OS). ipmi_sim's chassis hook only persists the IPMI bootdev for the round-trip. See [Bridge lifecycle compatibility](#bridge-lifecycle-compatibility).
 
-State (overlays, prefetched boot artifacts, rendered XMLs, NVRAM, pidfiles, logs, per-VM iPXE binaries) lives under **`~/.local/share/local/`** (override with `LOCAL_STATE`). The native-built `brokkr-live.img` / `bridge-agent.img` land under `/tmp/brokkr-dev/initrd-builds/` (override via `persistent_storage`).
+State (overlays, prefetched boot artifacts, rendered XMLs, NVRAM, pidfiles, logs, per-VM iPXE binaries) lives under **`~/.local/share/local/`** (override with `LOCAL_STATE`). The native-built `brokkr-live.img` / `bridge-agent.img` land under `/tmp/hydraos-dev/initrd-builds/` (override via `persistent_storage`).
 
 **For the full picture** — boot pipeline, IPMI routing, the ipmi_sim chassis-hook decision matrix, the data-plane/DHCP story — see [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -197,21 +197,21 @@ The seed generators under `sql-seed/` are the checklist of rows the saga reads. 
 export BRIDGE_SSH_PRIVKEY_PATH=$HOME/.ssh/id_ed25519   # in the spoke's environment
 ```
 
-The spoke reads `$BRIDGE_SSH_PRIVKEY_PATH.pub` and packs it (UID 0) into the discovery initrd's `/root/.ssh/authorized_keys` — so the same key reaches brokkr-live from both the host and the spoke. Your `~/.ssh/*.pub` keys (attached to the owner by the seed) are what land on the **provisioned** OS (`/home/ubuntu/.ssh/authorized_keys`). Change the key ⇒ restart the `fleet` process (`process-compose -U -u "$PC_SOCKET_PATH" process restart fleet`) to rebuild the discovery initrd.
+The spoke reads `$BRIDGE_SSH_PRIVKEY_PATH.pub` and packs it (UID 0) into the discovery initrd's `/root/.ssh/authorized_keys` — so the same key reaches Hydra OS Live from both the host and the spoke. Your `~/.ssh/*.pub` keys (attached to the owner by the seed) are what land on the **provisioned** OS (`/home/ubuntu/.ssh/authorized_keys`). Change the key ⇒ restart the `fleet` process (`process-compose -U -u "$PC_SOCKET_PATH" process restart fleet`) to rebuild the discovery initrd.
 
 ## Bridge lifecycle compatibility
 
-| Bridge saga / step                            | Status | Notes                                                                                                                       |
-| --------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------- |
-| IPMI `power on/off/reset/status`              | ✅     | ipmi_sim → virsh chassis hook                                                                                               |
-| IPMI `chassis bootdev pxe/disk`               | ✅     | ipmi_sim persists it for the round-trip; what boots is decided by the spoke's `/api/chain`                                  |
-| Redfish `Systems/.../Reset`                   | ✅     | sushy-emulator                                                                                                              |
-| SSH disk wipe / partition / curtin install    | ✅     | `/dev/sda` reports SSD → fast `blkdiscard` path                                                                             |
-| Provision saga (Inventory → installed Ubuntu) | ✅     |                                                                                                                             |
-| Reprovision saga                              | ✅     | works from both "installed Ubuntu" and "brokkr-live" starting states                                                        |
-| Deprovision saga (back to brokkr-live + wipe) | ✅     | spoke `/api/chain` reads `Hub.Device.status='DEPROVISIONING'` → discovery chain + wipe                                      |
-| Redfish vendor BIOS / TEE config              | ❌     | sushy doesn't emulate vendor BIOS endpoints — bridge skips/501s; doesn't block provision                                    |
-| IPMI SOL activate                             | ✅     | ipmi_sim backs SOL onto the VM's qemu telnet console (`ipmitool sol activate`); `task sim:node:console` still tails the log |
+| Bridge saga / step                              | Status | Notes                                                                                                                       |
+| ----------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------- |
+| IPMI `power on/off/reset/status`                | ✅     | ipmi_sim → virsh chassis hook                                                                                               |
+| IPMI `chassis bootdev pxe/disk`                 | ✅     | ipmi_sim persists it for the round-trip; what boots is decided by the spoke's `/api/chain`                                  |
+| Redfish `Systems/.../Reset`                     | ✅     | sushy-emulator                                                                                                              |
+| SSH disk wipe / partition / curtin install      | ✅     | `/dev/sda` reports SSD → fast `blkdiscard` path                                                                             |
+| Provision saga (Inventory → installed Ubuntu)   | ✅     |                                                                                                                             |
+| Reprovision saga                                | ✅     | works from both "installed Ubuntu" and "Hydra OS Live" starting states                                                      |
+| Deprovision saga (back to Hydra OS Live + wipe) | ✅     | spoke `/api/chain` reads `Hub.Device.status='DEPROVISIONING'` → discovery chain + wipe                                      |
+| Redfish vendor BIOS / TEE config                | ❌     | sushy doesn't emulate vendor BIOS endpoints — bridge skips/501s; doesn't block provision                                    |
+| IPMI SOL activate                               | ✅     | ipmi_sim backs SOL onto the VM's qemu telnet console (`ipmitool sol activate`); `task sim:node:console` still tails the log |
 
 The chain-driven boot decision (ipmi_sim's chassis hook + the spoke's `/api/chain`) is documented in `ARCHITECTURE.md §4`.
 

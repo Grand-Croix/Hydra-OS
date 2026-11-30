@@ -109,7 +109,7 @@ let
   baseHubEnv = {
     # app + logging
     HH_ENV = "dev";
-    IS_LOCAL = "true"; # Sentry off, brok-local gating
+    IS_LOCAL = "true";
     # Local sim runs the public BOSS edition by DEFAULT (managed-edition is
     # installed in the internal repo but skipped here) so operator-only features
     # like Operator Hub work against the BOSS DesignationOperatorPolicy. Override
@@ -175,7 +175,6 @@ let
     PHONE_HOME_BASE_URL = "http://${P.hosts.dataPlaneGateway}:${toString P.ports.hubApi.base}";
 
     # sim-only posture flags.
-    ENABLE_BRIDGE_API_MTLS = "false";
     HEARTBEAT_MONITOR_ENABLED = "false";
     # Deliver outbound email to the mailpit catcher (SMTP_* resolve to it via the secretspec
     # local profile) instead of skipping it the way IS_LOCAL otherwise would. Not a secret, so
@@ -238,7 +237,7 @@ let
       group = "Security";
       kind = "bool";
       danger = true;
-      description = "Relaxes auth SSO + Entra link + CSRF/origin + password length + seeds the local brokkr Owner. ON in sim; toggle OFF to exercise the production auth path locally. Gated by HH_ENV ∈ AUTH_BYPASS_ALLOWED_ENVS — never honored in prod.";
+      description = "Relaxes auth SSO + Entra link + CSRF/origin + password length + seeds the local Owner. ON in sim; toggle OFF to exercise the production auth path locally. Gated by HH_ENV ∈ AUTH_BYPASS_ALLOWED_ENVS — never honored in prod.";
     };
     LOG_LEVEL = {
       label = "Log level";
@@ -413,7 +412,7 @@ in
         ${cdRepo "HUB_REPO_PATH"}
         stamp=${lib.escapeShellArg hubInitStamp}
         [ -s "$stamp" ] || exit 1
-        # mirror brokkr-pnpm-install's own skip predicate: whenever IT would actually install, this
+        # mirror hydraos-pnpm-install's own skip predicate: whenever IT would actually install, this
         # task must run. (A lockfile edit also moves the fingerprint, so this is belt-and-braces.)
         [ -e node_modules/.modules.yaml ] || exit 1
         [ node_modules/.modules.yaml -nt pnpm-lock.yaml ] || exit 1
@@ -428,7 +427,7 @@ in
         . "${config.devenv.root}/devenv/lib/with-task-log.sh"
         begin_task_log "hub:init"
         ${cdRepo "HUB_REPO_PATH"}
-        brokkr-pnpm-install
+        hydraos-pnpm-install
         ${hubInitBuild}
         pnpm --filter @repo/cli build
         # stamp last, and only on a clean fingerprint: a failed build leaves the previous value, which
@@ -494,7 +493,7 @@ in
         "LAB_WEB_PATH=/api/swagger"
       ];
       namespace = "hub";
-      description = "Brokkr API";
+      description = "Hydra OS API";
     };
     exec = ''
       ${cdRepo "HUB_REPO_PATH"}
@@ -528,14 +527,14 @@ in
       environment = renderEnv;
       depends_on.hub-api.condition = "process_healthy";
       namespace = "hub";
-      description = "Brokkr Admin API";
+      description = "Hydra OS Admin API";
     };
     exec = ''
       ${cdRepo "HUB_REPO_PATH"}
       i="''${PC_REPLICA_NUM:-0}"
       export ADMIN_PORT=$((${toString P.ports.hubAdmin.base} + ${toString P.ports.hubAdmin.step} * i))
       # Staff org the admin guard scopes every identity to. Locally it derives from the same
-      # identity.orgId as HYDRAOS_OPERATOR_ORG_ID, so the sim brokkr org IS the admin org and the
+      # identity.orgId as HYDRAOS_OPERATOR_ORG_ID, so the sim org IS the admin org and the
       # bypass Owner is a member out of the box. Overridable via the process env (stack overrides).
       export HYDRAHOST_ORGANIZATION_ID="''${HYDRAHOST_ORGANIZATION_ID:-${config.identity.orgId}}"
       ${sourceEnvDir "admin-env.d"}
@@ -567,7 +566,7 @@ in
       ];
       depends_on.hub-api.condition = "process_healthy";
       namespace = "hub";
-      description = "Brokkr Web";
+      description = "Hydra OS Web";
     };
     exec = ''
       ${cdRepo "HUB_REPO_PATH"}
@@ -601,7 +600,7 @@ in
       ];
       depends_on = lib.optionalAttrs adminApiPresent { hub-admin.condition = "process_healthy"; };
       namespace = "hub";
-      description = "Brokkr Admin Web";
+      description = "Hydra OS Admin Web";
     };
     exec = ''
       ${cdRepo "HUB_REPO_PATH"}

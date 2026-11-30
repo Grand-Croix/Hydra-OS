@@ -21,7 +21,7 @@ import {
   type ReconcileZoneError,
 } from '../schemas';
 import { ZctrlSetupKeyRepository } from './bridge-setup-key.repository';
-import { type BridgeIdentity, BrokkrStateReader, type ZonePrefix, type ZoneRow } from './brokkr-state.reader';
+import { type BridgeIdentity, HydraOsStateReader, type ZonePrefix, type ZoneRow } from './hydraos-state.reader';
 import { JitGrantService } from './jit-grant.service';
 import { NetbirdApiClient, type NetbirdNetworkResourceSpec, type NetbirdPolicySpec } from './netbird-api.client';
 import { LedgerRepository } from './netbird-ledger.repository';
@@ -212,7 +212,7 @@ export class TopologyReconcilerService {
 
   constructor(
     private readonly netbird: NetbirdApiClient,
-    private readonly state: BrokkrStateReader,
+    private readonly state: HydraOsStateReader,
     private readonly ledger: LedgerRepository,
     private readonly networkResources: NetworkResourceRepository,
     @Inject(NETBIRD_CONFIG_TOKEN) private readonly config: NetbirdZoneAccessConfig,

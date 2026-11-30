@@ -24,7 +24,7 @@ docker compose up -d
 docker compose logs brokkr-hub | head   # migration output precedes app boot
 ```
 
-Upgrade a zone controller the same way in each zone: set `HYDRAOS_ZCTRL_IMAGE` in its `.env`, then run `docker compose pull && docker compose up -d`. Zone controllers have no migration step. They receive their configuration from Brokkr over Redis.
+Upgrade a zone controller the same way in each zone: set `HYDRAOS_ZCTRL_IMAGE` in its `.env`, then run `docker compose pull && docker compose up -d`. Zone controllers have no migration step. They receive their configuration from Hydra OS over Redis.
 
 ## How the migration path is verified
 
@@ -57,14 +57,14 @@ A plain-SQL dump works from inside the stack:
 ```bash
 cd <your-hub-unit-directory>
 docker compose exec postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' \
-  > brokkr-$(date +%F).sql
+  > hydra-os-$(date +%F).sql
 ```
 
 TLS certificates in `certs/` can be reissued, so they are not part of the backup set.
 
 ## What Redis rebuilds
 
-Redis is the message bus between the hub and the spokes and a configuration cache. It is not a system of record. Brokkr writes per-prefix and per-device configuration atoms into Redis and continuously re-derives them from Postgres. Reconciler crons converge the VRRP and DHCP atoms every cycle, and a zone controller that finds a device atom missing requests a re-render from Brokkr. If you wipe Redis, the reconcile loops repopulate it.
+Redis is the message bus between the hub and the spokes and a configuration cache. It is not a system of record. Hydra OS writes per-prefix and per-device configuration atoms into Redis and continuously re-derives them from Postgres. Reconciler crons converge the VRRP and DHCP atoms every cycle, and a zone controller that finds a device atom missing requests a re-render from Hydra OS. If you wipe Redis, the reconcile loops repopulate it.
 
 Losing Redis does cost in-flight work: queued saga jobs (provisions, power operations) disappear and must be re-issued. The stack persists Redis with an append-only file on the `redis-data` volume, so ordinary restarts drop nothing. Redis still does not belong in your recovery point.
 
@@ -80,4 +80,4 @@ Restore the `pgdata` volume (or load your SQL dump) and the matching `.env` onto
   orphans the stored secrets.
 </Warning>
 
-Zone registration tokens are outside the backup set by design. They are single-use, stored only as hashes, and expire after 24 hours if unused. When you rebuild a zone controller, mint a fresh token in the hub UI and enroll again. See [Create and enroll a zone](/zones/create-and-enroll). Re-enrollment replaces the zone's enrollment record and increments its key generation. Brokkr stamps every sealed device secret with the generation that sealed it, so secrets sealed under a previous key are detected as stale instead of silently trusted.
+Zone registration tokens are outside the backup set by design. They are single-use, stored only as hashes, and expire after 24 hours if unused. When you rebuild a zone controller, mint a fresh token in the hub UI and enroll again. See [Create and enroll a zone](/zones/create-and-enroll). Re-enrollment replaces the zone's enrollment record and increments its key generation. Hydra OS stamps every sealed device secret with the generation that sealed it, so secrets sealed under a previous key are detected as stale instead of silently trusted.

@@ -7,16 +7,16 @@ const NOMAD = '@hydrahost/plugin-nomad';
 
 describe('defineConfig', () => {
   it('accepts an unknown package with any settings', () => {
-    const entry = { package: '@example/brokkr-plugin-foo', settings: { region: 'eu', retries: 3 } };
+    const entry = { package: '@example/hydraos-plugin-foo', settings: { region: 'eu', retries: 3 } };
 
     expect(defineConfig({ plugins: [entry] }).plugins).toEqual([entry]);
   });
 
   it('keeps plugins unset for a file that only extends a preset', () => {
-    const config = defineConfig({ extends: ['@example/brokkr-preset'] });
+    const config = defineConfig({ extends: ['@example/hydraos-preset'] });
 
     expect(config.plugins).toBeUndefined();
-    expect(config.extends).toEqual(['@example/brokkr-preset']);
+    expect(config.extends).toEqual(['@example/hydraos-preset']);
   });
 
   it('accepts typed settings for a plugin that exports its config', () => {

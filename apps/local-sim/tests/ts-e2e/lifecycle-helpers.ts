@@ -68,7 +68,7 @@ export const OS_SLUG = process.env.SIM_LC_BASE?.trim() || 'ubuntu-24.04';
 const execFileP = promisify(execFile);
 
 /**
- * Set PXE boot-source + power the bare-metal box into brokkr-live so discovery
+ * Set PXE boot-source + power the bare-metal box into Hydra OS Live so discovery
  * runs and `getDataIpByBootMac` resolves.
  *
  * Shells out to `python -m local.bm_power <bootMac> <expectedUuid> --boot-live`
@@ -103,7 +103,7 @@ export function osReturnTimeoutMs(bareMetal: boolean): number {
 }
 
 export async function powerBmIntoDiscovery(bootMac: string, expectedUuid: string): Promise<void> {
-  step(`bare-metal: setting PXE boot + powering box into brokkr-live for discovery (${bootMac})...`);
+  step(`bare-metal: setting PXE boot + powering box into Hydra OS Live for discovery (${bootMac})...`);
   try {
     // argv order: bootMac (node), then expectedUuid (guard) — see JSDoc above.
     await execFileP('python', ['-m', 'local.bm_power', bootMac, expectedUuid, '--boot-live'], {
@@ -113,7 +113,7 @@ export async function powerBmIntoDiscovery(bootMac: string, expectedUuid: string
   } catch (err) {
     const stderr = err !== null && typeof err === 'object' && 'stderr' in err ? String(err.stderr) : '';
     const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(`bm_power failed to boot ${bootMac} into brokkr-live: ${msg}${stderr ? `\n${stderr}` : ''}`);
+    throw new Error(`bm_power failed to boot ${bootMac} into Hydra OS Live: ${msg}${stderr ? `\n${stderr}` : ''}`);
   }
 }
 
@@ -217,17 +217,17 @@ function sleep(ms: number): Promise<void> {
 // ---------------------------------------------------------------------------
 
 /**
- * Block until the device's brokkr-bridge-agent is active in brokkr-live.
+ * Block until the device's brokkr-bridge-agent is active in Hydra OS Live.
  *
  * **provision** (`hubDb` omitted): a clean, non-racy gate run BEFORE firing --
- * the box already sits in brokkr-live in INVENTORY and the provision saga
+ * the box already sits in Hydra OS Live in INVENTORY and the provision saga
  * deploys in-place, so it must have a connected agent first.
  *
  * **reprovision** (`hubDb` passed): run AFTER firing to confirm the saga
- * re-enters brokkr-live for its redeploy. But that brokkr-live window is
+ * re-enters Hydra OS Live for its redeploy. But that Hydra OS Live window is
  * transient -- by the time we poll the saga may already be wiping/installing
  * or back on the customer OS, so requiring "agent active right now" would
- * flake. Treat any forward progress as success: brokkr-live agent active, the
+ * flake. Treat any forward progress as success: Hydra OS Live agent active, the
  * customer OS already reachable, or the hub already at PROVISIONED.
  */
 export async function awaitDiscoveryReady(
@@ -240,7 +240,7 @@ export async function awaitDiscoveryReady(
   const ip = dataIp;
   const live = new VMClient(ip, 'root');
 
-  step(`awaiting discovery ready on ${ip} (brokkr-live agent active)...`);
+  step(`awaiting discovery ready on ${ip} (Hydra OS Live agent active)...`);
   const ready = await pollUntil(
     async () => {
       try {
@@ -265,7 +265,7 @@ export async function awaitDiscoveryReady(
 
   expect(
     ready,
-    `device ${deviceId} never reached brokkr-live with an active agent (nor made any ` +
+    `device ${deviceId} never reached Hydra OS Live with an active agent (nor made any ` +
       `forward progress) within ${timeout}ms -- provision would boot the disk and hang ` +
       `on wait_for_agent_session`,
   ).toBe(true);
@@ -420,7 +420,7 @@ async function osReturnFailureSuffix(
 /**
  * Reboot the PROVISIONED device and require it back as the INSTALLED OS.
  *
- * A boot into brokkr-live (root SSH, no ubuntu) is a real failure -- it means
+ * A boot into Hydra OS Live (root SSH, no ubuntu) is a real failure -- it means
  * /api/chain routed to discovery because the device_record atom never advanced
  * to PROVISIONED. The device must already be in the installed OS going in; we
  * reboot via the hub and require it to return as the same OS with a changed
@@ -448,7 +448,7 @@ export async function powerCycle(
     preBoot,
     `device ${deviceId} is running '${preBoot}', not the installed OS, before power-cycle -- ` +
       `provisioning never booted the OS (device_record atom stuck pre-PROVISIONED -> ` +
-      `chain -> brokkr-live)${preBootSuffix}`,
+      `chain -> Hydra OS Live)${preBootSuffix}`,
   ).toBe('os');
 
   const osVm = new VMClient(ip, userForSlug(OS_SLUG));
@@ -479,7 +479,7 @@ export async function powerCycle(
 
   expect(
     probeResult.st,
-    `device ${deviceId} rebooted into brokkr-live, not the installed OS -- ` +
+    `device ${deviceId} rebooted into Hydra OS Live, not the installed OS -- ` +
       `device_record atom not re-published on PROVISIONED`,
   ).not.toBe('brokkr-live');
   const rebootSuffix =

@@ -138,15 +138,15 @@ erDiagram
     Device ||--o| PatchPanel : "deviceId"
 ```
 
-`Server` is the Device extension for `Device.role = 'Server'` — the compute hosts Brokkr rents to customers. Per-rental customer choices (selected OS, layers, cloud-init blocks, VPC IPs) live on `Deployment`. Other `DeviceRole` values (Bridge, Switch, Router, PDU, CDU, RackBrush, PatchPanel) get their own extension tables and intentionally do NOT share this table.
+`Server` is the Device extension for `Device.role = 'Server'` — the compute hosts Hydra OS rents to customers. Per-rental customer choices (selected OS, layers, cloud-init blocks, VPC IPs) live on `Deployment`. Other `DeviceRole` values (Bridge, Switch, Router, PDU, CDU, RackBrush, PatchPanel) get their own extension tables and intentionally do NOT share this table.
 
-`Cdu` is the extension for `Device.role = 'CDU'` — coolant distribution units feeding liquid-cooled racks. Its `airflow` column is a required `Airflow` enum (`FrontToRear | RearToFront | LeftToRight | RightToLeft | SideToRear | Passive | Mixed`, mirroring NetBox's native device airflow choices); it is NOT NULL with a `FrontToRear` default so machine-generated rows (the device-extension backfill) stay valid, while operator-facing create flows force an explicit choice.
+`Cdu` is the extension for `Device.role = 'CDU'` — coolant distribution units feeding liquid-cooled racks. Its `airflow` column is a required `Airflow` enum (`FrontToRear | RearToFront | LeftToRight | RightToLeft | SideToRear | Passive | Mixed`); it is NOT NULL with a `FrontToRear` default so machine-generated rows (the device-extension backfill) stay valid, while operator-facing create flows force an explicit choice.
 
 `RackBrush` is the extension for `Device.role = 'RackBrush'` — rack-mounted brush panels for cable pass-through. Passive hardware: no power status, no BMC, no network presence.
 
 `PatchPanel` is the extension for `Device.role = 'PatchPanel'` — rack-mounted patch panels terminating structured cabling. Passive hardware like RackBrush (no power status, no BMC, no network presence). Individual port positions are the role-agnostic `FrontPort`/`RearPort` rows.
 
-**Observed power status (per-role).** Every powered role extension (`Server`, `Bridge`, `Switch`, `Router`, `Pdu`, `Cdu`) carries its own nullable `powerStatus` enum — "is the box powered on right now", distinct from `Device.status` and `Server.lifecycleStatus`. `Server.powerStatus` (`ServerPowerStatus`) has five values (`On | Off | PoweringOn | PoweringOff | Rebooting`) to track in-flight power operations the bridge power-control saga drives; the other five roles (`BridgePowerStatus`, `SwitchPowerStatus`, `RouterPowerStatus`, `PduPowerStatus`, `CduPowerStatus`) are `On | Off` only. All are nullable — `NULL` means the power state has never been observed. (The legacy free-form `Device.powerStatus` String has been removed; all readers source from these role fields, mapping to the legacy display vocabulary at the consumer/NetBox boundary via `serverPowerStatusToLegacy`.)
+**Observed power status (per-role).** Every powered role extension (`Server`, `Bridge`, `Switch`, `Router`, `Pdu`, `Cdu`) carries its own nullable `powerStatus` enum — "is the box powered on right now", distinct from `Device.status` and `Server.lifecycleStatus`. `Server.powerStatus` (`ServerPowerStatus`) has five values (`On | Off | PoweringOn | PoweringOff | Rebooting`) to track in-flight power operations the bridge power-control saga drives; the other five roles (`BridgePowerStatus`, `SwitchPowerStatus`, `RouterPowerStatus`, `PduPowerStatus`, `CduPowerStatus`) are `On | Off` only. All are nullable — `NULL` means the power state has never been observed. (The legacy free-form `Device.powerStatus` String has been removed; all readers source from these role fields, mapping to the legacy display vocabulary at the consumer boundary via `serverPowerStatusToLegacy`.)
 
 ## Hardware Components
 
@@ -281,9 +281,9 @@ erDiagram
     Device ||--o| DeviceSolConfig : "deviceId"
 ```
 
-## Device Components (NetBox Modules)
+## Device Components
 
-Ported from Thor so the ETL can carry NetBox module bays, modules and module types. Classification: internal.
+Module bays, modules and module types of a device. Classification: internal.
 
 ```mermaid
 erDiagram
@@ -592,7 +592,7 @@ erDiagram
         string colocationId FK "nullable — optional site above the zone (SetNull)"
         enum eastWestNetworkType "ROCE | ETHERNET | INFINIBAND (nullable)"
         enum infinibandPartitionManager "NETRIS | BROKKR (nullable); the single P_Key writer for an INFINIBAND zone"
-        bool ufmEnabled "Brokkr-run InfiniBand UFM in this zone (default false)"
+        bool ufmEnabled "Hydra OS-run InfiniBand UFM in this zone (default false)"
     }
 
     Facility {
@@ -960,7 +960,7 @@ erDiagram
 
 ## Reference Data
 
-Brokkr-owned reference data, managed via admin CRUD. Brokkr is the source of truth; there is no external sync.
+Hydra OS-owned reference data, managed via admin CRUD. Hydra OS is the source of truth; there is no external sync.
 
 ```mermaid
 erDiagram
@@ -1038,7 +1038,7 @@ erDiagram
 
 `(rackId, position, face)` is unique. Postgres treats NULLs as distinct, so any number of unmounted devices share a rack face. A CHECK keeps 0U assignments (`heightU = 0`) unpositioned.
 
-`Rack.roleId` links the rack to the `DcimRackRole` catalog (NetBox `Rack.role`).
+`Rack.roleId` links the rack to the `DcimRackRole` catalog.
 
 ## Circuits
 
@@ -1231,7 +1231,7 @@ erDiagram
 
     ZoneStatus {
         uuid id PK
-        string zoneId UK "Brokkr Zone UUID (one row per zone)"
+        string zoneId UK "Hydra OS Zone UUID (one row per zone)"
         bool isOnline
         datetime lastHeartbeatAt
         datetime lastOfflineAt
@@ -1556,10 +1556,11 @@ erDiagram
 One inbox row per recipient user. Deduped by `(userId, idempotencyKey)`. Optional
 `organizationId` scopes a row to an org; null means unscoped (shown under any org filter).
 `visible` is false when the user had in-app delivery off; that row still dedupes the email
-and is omitted from the inbox. `emailSentAt` is claimed just before the email is sent and cleared if
+and is omitted from the inbox. `threadKey` groups the events of one server action, and `inboxHead`
+is false once a newer row in that thread replaced it. `emailSentAt` is claimed just before the email is sent and cleared if
 the send fails; a duplicate publish retries the email while it is still null. `NotificationPreference` is the user's
 global channel switches. A user with no row receives both channels. Classification:
-internal (`Notification.visible`, `Notification.emailSentAt` and `NotificationPreference`).
+internal (`Notification.visible`, `Notification.emailSentAt`, `Notification.threadKey`, `Notification.inboxHead` and `NotificationPreference`).
 
 ```mermaid
 erDiagram
@@ -1574,6 +1575,8 @@ erDiagram
         string href "nullable in-app path"
         datetime readAt "nullable"
         datetime createdAt
+        string threadKey "nullable; one server action"
+        boolean inboxHead "false once a newer thread row replaced it"
         boolean visible "false when in-app delivery was off"
         datetime emailSentAt "nullable; claimed before the send, cleared on failure"
     }

@@ -1,6 +1,6 @@
 import {
-  type BrokkrEventHandler,
-  type BrokkrEventName,
+  type HydraOsEventHandler,
+  type HydraOsEventName,
   PLUGIN_EVENT_BUS,
   type PluginEventBus,
 } from '@hydrahost/plugin-sdk';
@@ -12,13 +12,13 @@ import { ZoneAclProvisionerService } from '../zone-acl-provisioner.service';
 
 type ZoneEvent = 'zone.created' | 'zone.deactivated';
 
-function isZoneEvent(event: BrokkrEventName): event is ZoneEvent {
+function isZoneEvent(event: HydraOsEventName): event is ZoneEvent {
   return event === 'zone.created' || event === 'zone.deactivated';
 }
 
 function makeBus() {
   const unsubs: ReturnType<typeof vi.fn>[] = [];
-  const registered = new Map<ZoneEvent, BrokkrEventHandler<ZoneEvent>>();
+  const registered = new Map<ZoneEvent, HydraOsEventHandler<ZoneEvent>>();
   const on: PluginEventBus['on'] = vi.fn((event, handler) => {
     if (isZoneEvent(event)) registered.set(event, handler);
     const off = vi.fn();
@@ -27,7 +27,7 @@ function makeBus() {
   });
   const bus: PluginEventBus = { emit: vi.fn(), on, off: vi.fn() };
 
-  function handlerFor(event: ZoneEvent): BrokkrEventHandler<ZoneEvent> {
+  function handlerFor(event: ZoneEvent): HydraOsEventHandler<ZoneEvent> {
     const handler = registered.get(event);
     if (!handler) throw new Error(`no handler registered for ${event}`);
     return handler;

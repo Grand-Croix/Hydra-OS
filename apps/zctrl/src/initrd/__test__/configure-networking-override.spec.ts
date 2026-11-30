@@ -178,7 +178,7 @@ function renames(run: Run): string[] {
 }
 
 describe('configure_networking_override NIC naming', () => {
-  it('keeps the udev name when the Brokkr name is one of its altnames', () => {
+  it('keeps the udev name when the Hydra OS name is one of its altnames', () => {
     const run = boot(`ifname=enp5s0:${NIC_MAC} ifname=eno1:${PEER_MAC} ip=${IP_VALUE}`, [
       { name: 'ens2', mac: NIC_MAC, altnames: ['enp5s0'] },
       { name: 'eno1', mac: PEER_MAC },
@@ -195,7 +195,7 @@ describe('configure_networking_override NIC naming', () => {
     expect(run.ifnameMap).toContain('enp5s0 ens2');
   });
 
-  it('keeps the udev name when the Brokkr name is free', () => {
+  it('keeps the udev name when the Hydra OS name is free', () => {
     const run = boot(`ifname=enp5s0:${NIC_MAC} ip=${IP_VALUE}`, [{ name: 'eth0', mac: NIC_MAC }]);
 
     expect(renames(run)).toEqual([]);
@@ -204,7 +204,7 @@ describe('configure_networking_override NIC naming', () => {
     expect(run.ipconfigCalls).toEqual([`-t 2 -d ${ipValueOn('eth0')}`]);
   });
 
-  it('keeps the udev name when another netdev holds the Brokkr name', () => {
+  it('keeps the udev name when another netdev holds the Hydra OS name', () => {
     const run = boot(`ifname=enp5s0:${NIC_MAC} ip=${IP_VALUE}`, [
       { name: 'ens2', mac: NIC_MAC },
       { name: 'enp5s0', mac: PEER_MAC },
@@ -226,7 +226,7 @@ describe('configure_networking_override NIC naming', () => {
     expect(run.ipconfigCalls).toEqual([`-t 2 -d ${ipValueOn('ens2')}`]);
   });
 
-  it('leaves a NIC that already has the Brokkr name untouched', () => {
+  it('leaves a NIC that already has the Hydra OS name untouched', () => {
     const run = boot(`ifname=enp5s0:${NIC_MAC} ip=${IP_VALUE}`, [{ name: 'enp5s0', mac: NIC_MAC }]);
 
     expect(run.ipCalls).toEqual([]);

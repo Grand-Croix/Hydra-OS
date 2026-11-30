@@ -5,7 +5,7 @@ import { HostPluginGateBus } from '../host-plugin-gate-bus';
 import { seedGateAllowlist } from '../plugin-host.module';
 
 declare module '@hydrahost/plugin-sdk' {
-  interface BrokkrGateMap {
+  interface HydraOsGateMap {
     'test.gate': { value: number };
     'other.gate': { value: number };
   }

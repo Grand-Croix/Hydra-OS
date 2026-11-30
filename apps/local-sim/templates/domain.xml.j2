@@ -10,7 +10,7 @@
    Boot path: qemu direct-loads a per-VM iPXE EFI binary via <kernel>. iPXE
    DHCPs (or uses the static netplan baked into the discovery initrd),
    then HTTP-fetches kernel + 3-layer initrd (Ubuntu base,
-   brokkr-discovery-{Device.id}, brokkr-live) directly from bridge. No
+   brokkr-discovery-{Device.id}.img, brokkr-live.img) directly from bridge. No
    firmware-side PXE/TFTP — we short-circuit firmware-network-boot by
    pointing <kernel> at iPXE.
 
@@ -69,7 +69,7 @@
       <wwn>{{ disk_wwn }}</wwn>
     </disk>
 {% for d in extra_disks %}
-    {# Extra blank data disk (fleet builder). Discovery picks it up on brokkr-live
+    {# Extra blank data disk (fleet builder). Discovery picks it up on Hydra OS Live
        boot; SSD vs HDD via rotation_rate, same as the OS disk. #}
     <disk type='file' device='disk'>
       <driver name='qemu' type='raw' discard='unmap' detect_zeroes='unmap'/>
@@ -165,7 +165,7 @@
 {% endif %}
 {% for d in nvme_disks %}
     {# Emulated NVMe disk (fleet builder) — guest sees /dev/nvme0n1. Blank;
-       discovery picks it up on brokkr-live boot. #}
+       discovery picks it up on Hydra OS Live boot. #}
     <qemu:arg value='-drive'/>
     <qemu:arg value='file={{ d.path }},if=none,id={{ d.id }},format=raw,discard=unmap'/>
     <qemu:arg value='-device'/>

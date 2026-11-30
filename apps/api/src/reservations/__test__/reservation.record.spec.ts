@@ -31,7 +31,6 @@ describe('ReservationRecord', () => {
 
   const baseReservation = {
     id: 'res-1',
-    openmeterSubscriptionId: null,
     internalProvision: false,
     startDate: new Date('2026-01-01'),
     endDate: null,
@@ -92,7 +91,6 @@ describe('ReservationRecord', () => {
         reserverId: 'reserver-1',
         internalProvision: false,
         notes: null,
-        openmeterSubscriptionId: null,
         deviceIds: ['device-1'],
         price: 100,
         billingFrequency: 'MONTHLY',

@@ -1,7 +1,7 @@
 {
   "name": "@hydrahost/plugin-netris",
   "version": "0.1.0",
-  "description": "Brokkr SDN cluster plugin for Netris. Registers a Netris ClusterNetworkProvider so vpcCapable hosts in VPC zones get isolated east/west (VPC) networking — private/public IP allocation, NAT, and Netris VNET/server-cluster wiring — at provision time.",
+  "description": "Hydra OS SDN cluster plugin for Netris. Registers a Netris ClusterNetworkProvider so vpcCapable hosts in VPC zones get isolated east/west (VPC) networking — private/public IP allocation, NAT, and Netris VNET/server-cluster wiring — at provision time.",
   "license": "Apache-2.0",
   "private": true,
   "main": "./dist/cjs/plugin.js",

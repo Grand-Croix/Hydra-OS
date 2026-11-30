@@ -66,13 +66,13 @@ describe('DeviceSecretAccessService audit listing', () => {
 
   it('resolves user actor ids to emails and keeps the raw actor id', async () => {
     const rows = [auditRow({ id: 'e1', actorType: 'USER', actor: 'u1' })];
-    const { service, prisma } = makeHarness({ auditRows: rows, users: [{ id: 'u1', email: 'kent@example.com' }] });
+    const { service, prisma } = makeHarness({ auditRows: rows, users: [{ id: 'u1', email: 'operator@example.com' }] });
     const result = await service.listAuditEvents(DEVICE_ID, { page: 1 });
     expect(prisma.user.findMany).toHaveBeenCalledWith({
       where: { id: { in: ['u1'] } },
       select: { id: true, email: true },
     });
-    expect(result.data[0].actorDisplay).toBe('kent@example.com');
+    expect(result.data[0].actorDisplay).toBe('operator@example.com');
     expect(result.data[0].actor).toBe('u1');
   });
 

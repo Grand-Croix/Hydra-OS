@@ -2,7 +2,7 @@
   "name": "@hydrahost/plugin-rediscloud-zone-acl",
   "private": true,
   "version": "0.1.0",
-  "description": "Brokkr plugin that provisions per-zone RedisCloud ACL users, roles, and rules, reconciling them against the platform's active zones.",
+  "description": "Hydra OS plugin that provisions per-zone RedisCloud ACL users, roles, and rules, reconciling them against the platform's active zones.",
   "license": "Apache-2.0",
   "main": "./dist/cjs/plugin.js",
   "types": "./plugin.ts",

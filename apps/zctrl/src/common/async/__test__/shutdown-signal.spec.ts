@@ -2,7 +2,7 @@ import type { Queue } from 'bullmq';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { ConnectionRegistry } from '@repo/agent-channel-server';
-import { BrokkrLiveReadinessService } from '../../../brokkr-live/brokkr-live-readiness.service';
+import { HydraOsLiveReadinessService } from '../../../hydraos-live/hydraos-live-readiness.service';
 import { BullmqSupervisorService, type SupervisedWorker } from '../../../bullmq/bullmq-supervisor.service';
 import { getShutdownSignal, setShutdownSignal, ShutdownRequested } from '../shutdown-signal';
 
@@ -59,16 +59,16 @@ describe('shutdown signal holder', () => {
     expect(getShutdownSignal()).toBeUndefined();
   });
 
-  it('aborts an in-flight brokkr-live readiness wait when the supervisor requests shutdown', async () => {
+  it('aborts an in-flight Hydra OS Live readiness wait when the supervisor requests shutdown', async () => {
     const supervisor = new BullmqSupervisorService();
     supervisor.start(makeIdleWorker, makeIdleWorker, makeIdleQueue(), makeIdleQueue(), 3_600);
-    const service = new BrokkrLiveReadinessService('job-drain', new ConnectionRegistry(), silentLogger, {
+    const service = new HydraOsLiveReadinessService('job-drain', new ConnectionRegistry(), silentLogger, {
       initialDelaySeconds: 90,
       maxWaitSeconds: 600,
     });
 
     const startedAt = Date.now();
-    const waiting = service.waitForBrokkrLive('device-drain', { initialDelay: 90 });
+    const waiting = service.waitForHydraOsLive('device-drain', { initialDelay: 90 });
     supervisor.requestShutdown();
 
     await expect(waiting).rejects.toThrow(ShutdownRequested);

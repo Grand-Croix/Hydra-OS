@@ -8,7 +8,7 @@ slug: self-host/system-requirements
 
 import { BRAND_NAME } from '~/lib/branding';
 
-{BRAND_NAME} runs as two Compose units on ordinary Linux hosts. One central machine runs Brokkr (the hub), the control plane. One zone controller (the spoke) deployment runs per zone, next to the bare metal. Postgres and Redis are the only hard dependencies. Both ship inside the hub unit, so there is no external database, broker, or orchestrator to stand up first.
+{BRAND_NAME} runs as two Compose units on ordinary Linux hosts. One central machine runs Hydra OS (the hub), the control plane. One zone controller (the spoke) deployment runs per zone, next to the bare metal. Postgres and Redis are the only hard dependencies. Both ship inside the hub unit, so there is no external database, broker, or orchestrator to stand up first.
 
 Check the requirements below before starting the [installation](/installation-overview).
 
@@ -33,20 +33,20 @@ Keep three networks distinct:
 
 - **BMC network**: carries out-of-band traffic between the zone controller and the machines' BMCs. Keep it isolated from general traffic.
 - **Provisioning network**: the network machines PXE-boot on. Keep it isolated as well. The boot path defaults to plain HTTP, which is safe only on an isolated network. For verified HTTPS end-to-end, build the zone controller image with your own root CA. See [Docker Compose deployment](/self-host/docker-compose).
-- **Hub to zone controller link**: zone controllers reach Brokkr over two paths: the password-protected Redis bus and one enrollment call to the hub API. Redis is published beyond loopback so they can reach it. Route this link over a private network or VPN. Do not route it over the internet.
+- **Hub to zone controller link**: zone controllers reach Hydra OS over two paths: the password-protected Redis bus and one enrollment call to the hub API. Redis is published beyond loopback so they can reach it. Route this link over a private network or VPN. Do not route it over the internet.
 
 ### Ports
 
-| Where                                 | Port           | Purpose                                                                                                                                                 |
-| ------------------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Hub edge                              | `80, 443 TCP`  | nginx terminating TLS for the UI and API. These are the only ports to expose publicly.                                                                  |
-| Hub, private link                     | `6379 TCP`     | Redis bus for zone controllers. Private network or VPN only.                                                                                            |
-| Hub, internal network                 | `3000 TCP`     | Phone-home from provisioned machines (`PHONE_HOME_BASE_URL`). LAN only.                                                                                 |
-| Zone controller, provisioning network | `67, 4011 UDP` | DHCP and PXE                                                                                                                                            |
-| Zone controller, provisioning network | `69 UDP`       | TFTP (iPXE binaries)                                                                                                                                    |
-| Zone controller, provisioning network | `53 UDP + TCP` | DNS, when enabled for the zone in the hub                                                                                                               |
-| Zone controller, provisioning network | `8000 TCP`     | HTTP boot artifacts (kernel/initrd). The Compose unit sets it via `BRIDGE_PORT` (default `8000`). The app's bare `PORT` default is `8080`.              |
-| Zone controller, provisioning network | `9082 TCP`     | gRPC for the Brokkr Live Agent. Booted machines dial the zone controller back for registration and operations. Default `9082` via `GRPC_INTERNAL_PORT`. |
+| Where                                 | Port           | Purpose                                                                                                                                                   |
+| ------------------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hub edge                              | `80, 443 TCP`  | nginx terminating TLS for the UI and API. These are the only ports to expose publicly.                                                                    |
+| Hub, private link                     | `6379 TCP`     | Redis bus for zone controllers. Private network or VPN only.                                                                                              |
+| Hub, internal network                 | `3000 TCP`     | Phone-home from provisioned machines (`PHONE_HOME_BASE_URL`). LAN only.                                                                                   |
+| Zone controller, provisioning network | `67, 4011 UDP` | DHCP and PXE                                                                                                                                              |
+| Zone controller, provisioning network | `69 UDP`       | TFTP (iPXE binaries)                                                                                                                                      |
+| Zone controller, provisioning network | `53 UDP + TCP` | DNS, when enabled for the zone in the hub                                                                                                                 |
+| Zone controller, provisioning network | `8000 TCP`     | HTTP boot artifacts (kernel/initrd). The Compose unit sets it via `BRIDGE_PORT` (default `8000`). The app's bare `PORT` default is `8080`.                |
+| Zone controller, provisioning network | `9082 TCP`     | gRPC for the Hydra OS Live Agent. Booted machines dial the zone controller back for registration and operations. Default `9082` via `GRPC_INTERNAL_PORT`. |
 
 <Warning>Never forward the hub's `:3000`, `:5432`, or `:6379` to the internet.</Warning>
 

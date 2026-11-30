@@ -21,6 +21,8 @@ import {
   NomadStopResultSchema,
   NomadSubmitResultSchema,
   NomadValidateResultSchema,
+  NomadVarExistsRequestSchema,
+  NomadVarExistsResultSchema,
   NomadVarUpsertRequestSchema,
   NomadVarUpsertResultSchema,
 } from './schemas';
@@ -149,6 +151,18 @@ export const contractFragment = c.router(
         'Instance-operator only, and requires the nomad:manage permission.',
       metadata: { visibility: 'internal' as const },
     },
+    nomadVarExists: {
+      method: 'POST',
+      path: '/plugins/nomad/var-exists',
+      body: NomadVarExistsRequestSchema,
+      responses: { 200: NomadVarExistsResultSchema },
+      summary: 'Metadata-only existence check for a set of Nomad Variables',
+      description:
+        'Lists variable metadata under each requested path (GET /v1/vars?prefix=) and reports which paths ' +
+        'exist exactly. Variable Items are never read, so the response can never carry values. ' +
+        'Instance-operator only, and requires the nomad:inspect permission.',
+      metadata: { visibility: 'internal' as const },
+    },
     nomadStop: {
       method: 'POST',
       path: '/plugins/nomad/stop',
@@ -165,6 +179,7 @@ export const contractFragment = c.router(
 );
 
 export {
+  NOMAD_VAR_EXISTS_MAX_PATHS,
   NomadAllocsQuerySchema,
   NomadAllocsResultSchema,
   NomadAllocSummarySchema,
@@ -189,6 +204,8 @@ export {
   NomadStopResultSchema,
   NomadSubmitResultSchema,
   NomadValidateResultSchema,
+  NomadVarExistsRequestSchema,
+  NomadVarExistsResultSchema,
   NomadVarUpsertRequestSchema,
   NomadVarUpsertResultSchema,
 } from './schemas';

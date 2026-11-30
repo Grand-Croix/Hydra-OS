@@ -82,17 +82,17 @@ These specs pin the behavior: `src/lib/fleet-lane.spec.ts`, `src/features/config
 
 Vite proxies `/api` (including the `/api/fleet/shell` WebSocket for interactive VM consoles) to the lab API:
 
-- Target defaults to `http://127.0.0.1:${LAB_PORT:-3002}` (override via `LOCAL_BROKKR_API_PROXY_TARGET`).
+- Target defaults to `http://127.0.0.1:${LAB_PORT:-3002}` (override via `LOCAL_HYDRAOS_API_PROXY_TARGET`).
 - It uses `127.0.0.1`, not `localhost`: the lab API binds IPv4 loopback by default, so a `localhost` target that resolved to `::1` first would miss it and drop all `/api` + WS traffic.
 
 ## Environment
 
-| Env var                         | Purpose                                                      |
-| ------------------------------- | ------------------------------------------------------------ |
-| `LAB_WEB_PORT` / `PORT`         | Dev-server port (default `5175`; `LAB_WEB_PORT` wins).       |
-| `HOST`                          | Bind address (default `127.0.0.1`; set `0.0.0.0` to expose). |
-| `LAB_PORT`                      | Proxy target port for `/api` (default `3002`).               |
-| `LOCAL_BROKKR_API_PROXY_TARGET` | Full `/api` proxy target override.                           |
+| Env var                          | Purpose                                                      |
+| -------------------------------- | ------------------------------------------------------------ |
+| `LAB_WEB_PORT` / `PORT`          | Dev-server port (default `5175`; `LAB_WEB_PORT` wins).       |
+| `HOST`                           | Bind address (default `127.0.0.1`; set `0.0.0.0` to expose). |
+| `LAB_PORT`                       | Proxy target port for `/api` (default `3002`).               |
+| `LOCAL_HYDRAOS_API_PROXY_TARGET` | Full `/api` proxy target override.                           |
 
 ## Security posture
 

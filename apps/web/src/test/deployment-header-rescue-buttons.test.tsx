@@ -87,7 +87,7 @@ describe('deployment header rescue controls', () => {
   });
 
   it.each(['provisioning', 'deprovisioning'])('disables Exit Rescue Mode while %s', async (status) => {
-    await renderHeader(fixture(status, 'Brokkr Live'));
+    await renderHeader(fixture(status, 'Rescue Live'));
 
     expectDisabledButton('Exit Rescue Mode');
   });
@@ -110,7 +110,7 @@ describe('deployment header rescue controls', () => {
   it.each(['provisioned', 'failed', 'offline'])(
     'links Exit Rescue Mode to exit-rescue-mode when %s',
     async (status) => {
-      await renderHeader(fixture(status, 'Brokkr Live'));
+      await renderHeader(fixture(status, 'Rescue Live'));
 
       expect(screen.getByRole('link', { name: 'Exit Rescue Mode' })).toHaveAttribute(
         'href',

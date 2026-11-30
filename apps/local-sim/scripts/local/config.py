@@ -273,11 +273,11 @@ class BridgeSettings(BaseSettings):
             validation_alias="HUB_REPO_PATH",
         ),
     ]
-    """brokkr-app monorepo checkout — used to cpio-pack brokkr-live.img from apps/zctrl/boot/initrd-live.
+    """Hub checkout — used to cpio-pack brokkr-live.img from apps/zctrl/boot/initrd-live.
     Defaults to the checkout this file lives in (scripts/local/config.py → parents[4] is the repo root),
     so it's correct for any clone path; override with ``HUB_REPO_PATH``."""
 
-    persistent_storage: Annotated[Path, Field(default=Path("/tmp/brokkr-dev"))]
+    persistent_storage: Annotated[Path, Field(default=Path("/tmp/hydraos-dev"))]
     """Where local bridge serves initrd builds from (its
     PERSISTENT_STORAGE_PATH)."""
 
@@ -295,7 +295,7 @@ class BridgeSettings(BaseSettings):
 
     @computed_field
     @property
-    def brokkr_live_img(self) -> Path:
+    def hydraos_live_img(self) -> Path:
         return self.initrd_builds_dir / "brokkr-live.img"
 
     @computed_field
@@ -332,10 +332,11 @@ class SimSettings(BaseSettings):
 
     hydrahost_org_id: Annotated[str, Field(default="00000000-0000-0000-0000-000000000000")]
     """Static ``Organization.id`` the ``45-zone`` generator FK-references (created
-    by Hub's main.admin.ts bootstrap). Matches brokkr-app's
+    by Hub's main.admin.ts bootstrap). Matches the hub's
     ``HYDRAHOST_ORGANIZATION_ID`` so saga payloads reference an existing org."""
 
-    hydrahost_org_name: Annotated[str, Field(default="Brokkr Org")]
+    hydrahost_org_name: Annotated[str, Field(default="Hydra OS Org")]
+    """Mirrors ``OPERATOR_ORG_SEED_NAME`` in ``packages/utils/src/constants.ts``."""
 
     @computed_field
     @property
@@ -346,7 +347,7 @@ class SimSettings(BaseSettings):
 
     os_layers_manifest_index_url: Annotated[
         str,
-        Field(default="https://brokkr.assets.hydra.host/os-layers/releases/latest"),
+        Field(default="https://brokkr.assets.hydrahost.com/os-layers/releases/latest"),
     ]
     """JSON index pointing at the current OS-layers manifest. ``scripts/tasks/sql-seed-run.sh``
     resolves it with ``local.manifest_fetch --seed-info`` and imports the versioned manifest with

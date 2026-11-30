@@ -1,4 +1,4 @@
-# brokkr-lab MCP server
+# hydraos-lab MCP server
 
 MCP server exposing the **local dev stack control center** (`apps/local-lab`) to AI agents: stack lifecycle, sim fleet power/console/exec, test-scenario runs with structured results, Postgres/Redis/Thanos explorers, BullMQ queue inspection, hub debug views (lifecycle jobs, webhooks, device tokens, zone runtime), and build/layer/storage ops.
 
@@ -11,7 +11,7 @@ This is dev tooling. For the **product API** (deployments, servers, org, invento
 
 ## Register
 
-Registration is automatic. `devenv/modules/agent-tooling.nix` is tracked, so every checkout gets the `brokkr-lab` stdio entry in its generated `.mcp.json`, along with a pre-approved read-only tool surface. There is no manual add step, and the entry carries no `LAB_MCP_URL` — a pinned URL would defeat the slot resolution below.
+Registration is automatic. `devenv/modules/agent-tooling.nix` is tracked, so every checkout gets the `hydraos-lab` stdio entry in its generated `.mcp.json`, along with a pre-approved read-only tool surface. There is no manual add step, and the entry carries no `LAB_MCP_URL` — a pinned URL would defeat the slot resolution below.
 
 The registered command is `pnpm --filter local-lab-mcp dev` (tsx). Plain `node dist/index.js` is not a supported invocation — the workspace contract package ships untranspiled TS whose extensionless imports only the tsx/vitest loaders resolve.
 

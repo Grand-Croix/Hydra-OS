@@ -2,11 +2,11 @@ import { Module, type OnModuleInit, type Provider } from '@nestjs/common';
 
 import { ConnectionRegistry, Dispatcher } from '@repo/agent-channel-server';
 import { isRecord } from '@repo/utils';
-import { BrokkrLiveReadinessServiceFactory } from '../brokkr-live/brokkr-live-readiness.service';
-import { BrokkrLiveModule } from '../brokkr-live/brokkr-live.module';
-import { LiveCauseDiagnosticFactory } from '../brokkr-live/live-cause.diagnostic';
 import type { ResultsService } from '../bullmq/results.service';
 import { BULLMQ_RESULTS_SERVICE } from '../composition/composition-tokens';
+import { HydraOsLiveReadinessServiceFactory } from '../hydraos-live/hydraos-live-readiness.service';
+import { HydraOsLiveModule } from '../hydraos-live/hydraos-live.module';
+import { LiveCauseDiagnosticFactory } from '../hydraos-live/live-cause.diagnostic';
 
 import { ContextLogger } from '../logger/logger.service';
 import { OobModule } from '../oob/oob.module';
@@ -22,7 +22,7 @@ import {
 import { buildInventoryCollectionSaga } from './collection.workflow';
 import { CollectHardwareStep } from './steps/collect-hardware.step';
 import { ProbeSerialPortStep } from './steps/probe-serial-port.step';
-import { WaitForBrokkrLiveStep } from './steps/wait-for-brokkr-live.step';
+import { WaitForHydraOsLiveStep } from './steps/wait-for-hydraos-live.step';
 
 function coerceSolProbeResult(raw: Record<string, unknown>): SolProbeResult {
   const matchesRaw = raw['matches'];
@@ -84,16 +84,16 @@ const probeSerialPortStepProvider: Provider = {
 };
 
 @Module({
-  imports: [BrokkrLiveModule, OobModule],
+  imports: [HydraOsLiveModule, OobModule],
   providers: [
     {
-      provide: WaitForBrokkrLiveStep,
+      provide: WaitForHydraOsLiveStep,
       useFactory: (
-        factory: BrokkrLiveReadinessServiceFactory,
+        factory: HydraOsLiveReadinessServiceFactory,
         logger: ContextLogger,
         causes: LiveCauseDiagnosticFactory,
-      ) => new WaitForBrokkrLiveStep(factory, logger, causes, getPlanReader),
-      inject: [BrokkrLiveReadinessServiceFactory, ContextLogger, LiveCauseDiagnosticFactory],
+      ) => new WaitForHydraOsLiveStep(factory, logger, causes, getPlanReader),
+      inject: [HydraOsLiveReadinessServiceFactory, ContextLogger, LiveCauseDiagnosticFactory],
     },
     {
       provide: CollectHardwareStep,
@@ -107,11 +107,11 @@ const probeSerialPortStepProvider: Provider = {
     },
     probeSerialPortStepProvider,
   ],
-  exports: [WaitForBrokkrLiveStep, CollectHardwareStep, ProbeSerialPortStep],
+  exports: [WaitForHydraOsLiveStep, CollectHardwareStep, ProbeSerialPortStep],
 })
 export class CollectionModule implements OnModuleInit {
   constructor(
-    private readonly waitForBrokkrLive: WaitForBrokkrLiveStep,
+    private readonly waitForHydraOsLive: WaitForHydraOsLiveStep,
     private readonly collectHardware: CollectHardwareStep,
     private readonly probeSerialPort: ProbeSerialPortStep,
   ) {}
@@ -119,7 +119,7 @@ export class CollectionModule implements OnModuleInit {
   onModuleInit(): void {
     registerSagaDef(
       buildInventoryCollectionSaga({
-        waitForBrokkrLive: this.waitForBrokkrLive,
+        waitForHydraOsLive: this.waitForHydraOsLive,
         collectHardware: this.collectHardware,
         probeSerialPort: this.probeSerialPort,
       }),

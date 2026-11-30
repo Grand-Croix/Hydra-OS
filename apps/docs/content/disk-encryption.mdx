@@ -17,7 +17,7 @@ To encrypt a data volume, check **Encrypt** on the disk group in the provision f
 During installation:
 
 1. curtin formats the volume as LUKS2 using a random, single-use install key generated for that one run. The key exists only in the installer's storage configuration and is discarded. {BRAND_NAME} does not persist it.
-2. The Brokkr Live Agent installs three helper scripts into the deployed OS at `/usr/local/bin`: `luks-rekey`, `luks-unlock`, and `luks-lock`.
+2. The Hydra OS Live Agent installs three helper scripts into the deployed OS at `/usr/local/bin`: `luks-rekey`, `luks-unlock`, and `luks-lock`.
 3. You take ownership by running `luks-rekey`, which writes a fresh LUKS2 header keyed to your own passphrase.
 
 Until you run `luks-rekey`, the volume is sealed under the discarded install key and cannot be mounted. It holds no data at that point, so nothing is at risk. The volume is unusable until you claim it.
@@ -88,12 +88,12 @@ sudo luks-lock
 
 This unmounts each volume and closes its LUKS container.
 
-## Why the Brokkr Live Agent renders the scripts
+## Why the Hydra OS Live Agent renders the scripts
 
-The [Brokkr Live Agent](/infrastructure/host-agent) renders the three helper scripts on the device from its own built-in templates. The zone controller sends only validated volume parameters: device paths, mapper names, and mountpoints. It never sends script bodies, so a compromised zone controller cannot inject shell code through these scripts. The Brokkr Live Agent writes each script atomically with mode `0755`. A template error aborts the install before anything is written.
+The [Hydra OS Live Agent](/infrastructure/host-agent) renders the three helper scripts on the device from its own built-in templates. The zone controller sends only validated volume parameters: device paths, mapper names, and mountpoints. It never sends script bodies, so a compromised zone controller cannot inject shell code through these scripts. The Hydra OS Live Agent writes each script atomically with mode `0755`. A template error aborts the install before anything is written.
 
 ## Encrypted spare disks survive reprovision
 
-A preserved encrypted volume survives an OS reinstall with its passphrase and data unchanged. When you [preserve a data disk](/deployments/preserving-data-disks) that carries a LUKS container, whether on a whole disk or on a RAID array, the Brokkr Live Agent detects the container and records its LUKS header UUID. It then wires the new OS to receive the volume with a crypttab entry that carries `noauto,nofail` and an fstab entry addressed by the container's dm-uuid. Preserved volumes get distinct `pcrypt-N` mapper names, so they can never collide with newly provisioned `crypt-N` volumes.
+A preserved encrypted volume survives an OS reinstall with its passphrase and data unchanged. When you [preserve a data disk](/deployments/preserving-data-disks) that carries a LUKS container, whether on a whole disk or on a RAID array, the Hydra OS Live Agent detects the container and records its LUKS header UUID. It then wires the new OS to receive the volume with a crypttab entry that carries `noauto,nofail` and an fstab entry addressed by the container's dm-uuid. Preserved volumes get distinct `pcrypt-N` mapper names, so they can never collide with newly provisioned `crypt-N` volumes.
 
 After the reprovision completes, run `luks-unlock` with your existing passphrase to reattach them. `luks-rekey` never targets preserved volumes. They are excluded from its volume list, and its device resolution refuses any array whose header UUID is recorded as preserved. Taking ownership of new volumes therefore cannot reformat the volumes that carry your data.

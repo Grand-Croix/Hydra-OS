@@ -3,6 +3,7 @@ import { createPrismaClient } from '@repo/database';
 import { assertSsoAccountCreationAllowed, createSsoProvisionUserAdapter } from '@repo/sso';
 import { APIError } from 'better-auth/api';
 import { describe, expect, it, vi } from 'vitest';
+import { runAccountCreateBeforeHook } from '../before-hooks';
 import { createAuthClient } from '../index';
 
 const providerFixture = (overrides: Partial<SsoProvider> = {}): SsoProvider => ({
@@ -474,12 +475,15 @@ describe('createAuthClient account gate wiring', () => {
   });
 
   it('refuses a credential account when the request context resolves an unverified owner', async () => {
-    const auth = createAuthClient({ prismaClient: buildPrisma({}) });
-    const authContext = await auth.$context;
     const findUserById = vi.fn(async () => ({ emailVerified: false }));
-    const context = { context: { ...authContext, internalAdapter: { ...authContext.internalAdapter, findUserById } } };
-    const before = auth.options.databaseHooks?.account?.create?.before;
-    await expect(before?.({ ...accountFixture, providerId: 'credential' }, context)).rejects.toMatchObject({
+    const context = { context: { internalAdapter: { findUserById } } };
+    await expect(
+      runAccountCreateBeforeHook(
+        { prismaClient: buildPrisma({}), verificationOptional: false },
+        { ...accountFixture, providerId: 'credential' },
+        context,
+      ),
+    ).rejects.toMatchObject({
       status: 'FORBIDDEN',
     });
     expect(findUserById).toHaveBeenCalledWith('user-1');

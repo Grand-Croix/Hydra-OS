@@ -6,7 +6,7 @@ import { TsRestHandler, tsRestHandler } from '@ts-rest/nest';
 import { contractFragment } from '../contract';
 
 import { ZctrlSetupKeyService } from './bridge-setup-key.service';
-import { BrokkrStateReader } from './brokkr-state.reader';
+import { HydraOsStateReader } from './hydraos-state.reader';
 import { JitGrantService } from './jit-grant.service';
 import { TopologyReconcilerService } from './netbird-topology-reconciler.service';
 import { ReconcileAllRunner } from './reconcile-all.runner';
@@ -22,7 +22,7 @@ export class NetbirdZoneAccessController {
     private readonly reconciler: Pick<TopologyReconcilerService, 'reconcileZone' | 'planZone' | 'listLedger'>,
     @Inject(ZctrlSetupKeyService) private readonly zctrlSetupKeys: Pick<ZctrlSetupKeyService, 'mint'>,
     @Inject(ReconcileAllRunner) private readonly reconcileAllRunner: Pick<ReconcileAllRunner, 'reconcileAllRequested'>,
-    @Inject(BrokkrStateReader) private readonly state: Pick<BrokkrStateReader, 'listManagedZones'>,
+    @Inject(HydraOsStateReader) private readonly state: Pick<HydraOsStateReader, 'listManagedZones'>,
     @Inject(PLUGIN_REQUEST_CONTEXT) private readonly ctx: PluginRequestContext,
     @Inject(PLUGIN_OPERATOR_ADMIN_ORG) private readonly adminOrganizationId: string,
   ) {}

@@ -10,7 +10,7 @@ const T = {
     '^constants\\.ts$',
     '\\.schema\\.ts$',
     '^common/(error-utils|ipv6-utils|bmc\\.types|async/(run-exclusive|abortable)|redis/redis-(keys|handle-label)|middleware/client-ip)\\.ts$',
-    '^saga-framework/(truthiness|dispatch-payload|brokkr-live-skip|state\\.service|(saga|plan|state)\\.types)\\.ts$',
+    '^saga-framework/(truthiness|dispatch-payload|hydraos-live-skip|state\\.service|(saga|plan|state)\\.types)\\.ts$',
     '^bullmq/(results\\.payloads|redact|saga-payload-validate|job-id|seal-outbound-payload|zctrl-local-sig|saga-payload-schema-registry\\.provider)\\.ts$',
     '^device-record/(identifier-kinds|atom/atom-envelope)\\.ts$',
     '^agent/(dispatch/(dispatch-envelope|protobuf-codec|grpc\\.exceptions)|result-publisher/result-publisher\\.keys|upgrade/upgrade-payload)\\.ts$',
@@ -31,7 +31,7 @@ const T = {
     '^' + S + '/',
     '/steps/',
     '\\.workflow\\.ts$',
-    '^(oob/oob|lifecycle-deploy/lifecycle-deploy|brokkr-live/brokkr-live|sync/sync)\\.module\\.ts$',
+    '^(oob/oob|lifecycle-deploy/lifecycle-deploy|hydraos-live/hydraos-live|sync/sync)\\.module\\.ts$',
     '^boot-watch/boot-watch\\.module\\.ts$',
   ],
   svc: [
@@ -50,7 +50,7 @@ const T = {
     '^agent/servicer/peer-parse\\.ts$',
   ],
   features: [
-    '^(agent|auth|auto-collection|boot-watch|zctrl-network|brokkr-live|bullmq|crons|device-record|devices|download|initrd|ipxe|job-logs|leader-election|lifecycle-deploy|monitoring|oob|plugin-host|serial-port-probe|sync|vrrp|zone-crypto)/',
+    '^(agent|auth|auto-collection|boot-watch|zctrl-network|hydraos-live|bullmq|crons|device-record|devices|download|initrd|ipxe|job-logs|leader-election|lifecycle-deploy|monitoring|oob|plugin-host|serial-port-probe|sync|vrrp|zone-crypto)/',
   ],
 };
 

@@ -65,6 +65,7 @@
   },
   "devDependencies": {
     "@repo/eslint-config": "workspace:*",
+    "@repo/typescript-config": "workspace:*",
     "@repo/vite-config": "workspace:*",
     "@tanstack/devtools-vite": "0.5.0",
     "@tanstack/router-cli": "^1.158.0",

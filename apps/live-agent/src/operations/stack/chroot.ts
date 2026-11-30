@@ -126,7 +126,7 @@ export async function executeChroot(
   opts: { deviceId: string; hooks: ChrootHooks },
 ): Promise<StepResult> {
   const warnings: string[] = [];
-  // mountChroot mkdir -p's under the target, so an unmounted path would litter the brokkr-live root.
+  // mountChroot mkdir -p's under the target, so an unmounted path would litter the Hydra OS Live root.
   if (!(await isMountpoint(target)) || !(await exists(join(target, 'usr', 'bin', 'env')))) {
     return setupFailed('chroot_unavailable', warnings);
   }

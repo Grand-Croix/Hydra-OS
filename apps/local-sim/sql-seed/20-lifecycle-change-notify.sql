@@ -2,7 +2,7 @@
 -- record a real-time DB-change timeline (the Postgres analog of Redis keyspace
 -- notifications). Channel: sim_lifecycle. Payload: compact JSON of the changed
 -- lifecycle columns. Sim-only — applied on top of the hub schema via
--- stack:sql-seed, never part of brokkr-app's own migrations. Idempotent.
+-- stack:sql-seed, never part of the hub's own migrations. Idempotent.
 
 -- CREATE OR REPLACE FUNCTION races on pg_proc_proname_args_nsp_index when two
 -- seed runs overlap, and trigger creation deadlocks against concurrent seed writes.

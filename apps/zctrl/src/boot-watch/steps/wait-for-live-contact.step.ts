@@ -1,14 +1,14 @@
 import { BOOT_CODE, BOOT_STEP_BUDGET_MS } from '@repo/utils';
 
-import { formatLiveCause, type LiveCause } from '../../brokkr-live/brokkr-live-readiness.service';
+import { ShutdownRequested } from '../../common/async/shutdown-signal';
+import { getErrorMessage } from '../../common/error-utils';
+import { formatLiveCause, type LiveCause } from '../../hydraos-live/hydraos-live-readiness.service';
 import {
   decideLiveCause,
   type LiveCauseTarget,
   type LiveEvidence,
   type LiveEvidenceMemo,
-} from '../../brokkr-live/live-cause.diagnostic';
-import { ShutdownRequested } from '../../common/async/shutdown-signal';
-import { getErrorMessage } from '../../common/error-utils';
+} from '../../hydraos-live/live-cause.diagnostic';
 import { PlanCancelled } from '../../saga-framework/saga-runner.service';
 import type { SagaContext } from '../../saga-framework/saga.types';
 import type { BootMarkerReader } from '../boot-marker-reader';

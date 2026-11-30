@@ -7,7 +7,7 @@ import { InventoryListingSchema } from '../inventory';
 describe('BaseLayerSchema', () => {
   const validBase = {
     id: 'layer-123',
-    slug: 'ubuntu-noble-vanilla',
+    slug: 'ubuntu-24.04',
     name: 'Ubuntu Noble',
     family: 'base',
   };
@@ -76,8 +76,8 @@ describe('AppliedLayerSchema', () => {
     expect(AppliedLayerSchema.safeParse(component).success).toBe(true);
   });
 
-  it.each(['BASE', 'LEGACY'])('accepts the base-OS %s kind', (kind) => {
-    expect(AppliedLayerSchema.safeParse({ ...component, kind }).success).toBe(true);
+  it('accepts the base-OS kind', () => {
+    expect(AppliedLayerSchema.safeParse({ ...component, kind: 'BASE' }).success).toBe(true);
   });
 
   it.each(['INTERNAL', 'LIVE'])('rejects the platform-only %s kind', (kind) => {

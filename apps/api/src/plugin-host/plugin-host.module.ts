@@ -1,6 +1,7 @@
 import { buildPluginConfigProviders } from '@hydrahost/plugin-runtime';
 import {
   PLUGIN_AUTH_CLIENT,
+  PLUGIN_DEVICE_FACTS,
   PLUGIN_ENABLED_IDS,
   PLUGIN_IDENTITY_BINDER,
   PLUGIN_REQUEST_CONTEXT,
@@ -13,6 +14,7 @@ import { AuthClientModule } from '../auth/auth-client.module';
 import { ContextModule } from '../common/context/context.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { HostPluginAuthClient } from './host-plugin-auth-client';
+import { HostPluginDeviceFacts } from './host-plugin-device-facts';
 import { HostPluginGateBus } from './host-plugin-gate-bus';
 import { HostPluginGateBusModule } from './host-plugin-gate-bus.module';
 import { HostPluginIdentityBinder } from './host-plugin-identity-binder';
@@ -52,6 +54,8 @@ export function seedGateAllowlist(
     { provide: PLUGIN_IDENTITY_BINDER, useExisting: HostPluginIdentityBinder },
     HostPluginAuthClient,
     { provide: PLUGIN_AUTH_CLIENT, useExisting: HostPluginAuthClient },
+    HostPluginDeviceFacts,
+    { provide: PLUGIN_DEVICE_FACTS, useExisting: HostPluginDeviceFacts },
     { provide: PLUGIN_ENABLED_IDS, useValue: enabledPluginIds },
     { provide: PLUGIN_ROUTE_TABLE, useValue: hubPluginRouteTable },
     {
@@ -66,6 +70,7 @@ export function seedGateAllowlist(
     PLUGIN_REQUEST_CONTEXT,
     PLUGIN_IDENTITY_BINDER,
     PLUGIN_AUTH_CLIENT,
+    PLUGIN_DEVICE_FACTS,
     PLUGIN_ENABLED_IDS,
     PLUGIN_ROUTE_TABLE,
     PluginEventBusModule,

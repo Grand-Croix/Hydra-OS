@@ -15,7 +15,7 @@ import {
   useRecentLeaves,
 } from '../lib/nav';
 import { AnimatedSidebarLogo } from './logos/animated-sidebar-logo';
-import { Logo } from './logos/logo';
+import { HydraOsLogo } from './logos/hydra-os-logo';
 import {
   NavAccordion,
   NavDragHandle,
@@ -91,7 +91,7 @@ export function AppSidebar({
   );
 
   const dashboardActive = dashboard ? isLeafActive(pathname, dashboard) : false;
-  const BrandLogo = getUiBrandLogo() ?? Logo;
+  const BrandLogo = getUiBrandLogo() ?? HydraOsLogo;
 
   return (
     <Sidebar collapsible="offcanvas">

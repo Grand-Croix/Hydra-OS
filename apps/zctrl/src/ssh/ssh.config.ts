@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { getBrokkrEnv, isLocalSimulationEnabled } from '../redfish/redfish.config.js';
+import { getHydraOsEnv, isLocalSimulationEnabled } from '../redfish/redfish.config.js';
 
 export class SSHConfigError extends Error {
   constructor(message: string) {
@@ -56,7 +56,7 @@ const STRICT_HOST_KEY_OPTIONAL_ENVIRONMENTS: ReadonlySet<string> = new Set(['loc
 
 function validateStrictHostKeyChecking(strict: boolean, env: NodeJS.ProcessEnv): void {
   if (strict) return;
-  const environment = (getBrokkrEnv(env) || 'prod').trim().toLowerCase();
+  const environment = (getHydraOsEnv(env) || 'prod').trim().toLowerCase();
   if (isLocalSimulationEnabled(env) || STRICT_HOST_KEY_OPTIONAL_ENVIRONMENTS.has(environment)) return;
   throw new SSHConfigError(
     `SSH_STRICT_HOST_KEY_CHECKING=false is only permitted when LOCAL_SIMULATION_ENABLED=true or the resolved ` +

@@ -35,13 +35,13 @@ Demand organizations rent capacity. Supply organizations provide it. Read [Renti
 - **Fleet onboarding.** Create zones and enroll zone controllers, then run discovery to inventory your hardware. Devices record their supplier organization, so ownership stays explicit as hardware moves through the platform. Read [Create and enroll a zone](/zones/create-and-enroll), [Inventory and discovery](/infrastructure/inventory-and-discovery), and [Your first servers](/get-started/first-servers).
 - **Branded storefront (in development).** The data model reserves one storefront per supply organization: a unique slug, a logo, and a custom stylesheet. There is no way to attach or display a storefront yet.
 - **Listings and direct offers.** List capacity on the market through the selling flow, or send a reservation invite. A reservation invite is a direct offer addressed to a customer's email address. It carries a price, a billing frequency, an expiry date, and the specific servers on offer. When the customer accepts, the invite becomes a reservation. Read [Selling capacity](/deployments/selling-capacity).
-- **Revenue operations.** Reservations, deployments, and the full device lifecycle live in your organization. Wire [webhooks](/brokkr-api-webhooks) and organization API keys into your billing and CRM systems. Read [Deployment lifecycle](/deployments/lifecycle).
+- **Revenue operations.** Reservations, deployments, and the full device lifecycle live in your organization. Wire [webhooks](/api-webhooks) and organization API keys into your billing and CRM systems. Read [Deployment lifecycle](/deployments/lifecycle).
 
 ## How supply organizations are created
 
 New users create their organization in the onboarding flow.
 
-<Note>Onboarding requires multi-factor authentication. Enable it before you start. Read [MFA](/brokkr-mfa).</Note>
+<Note>Onboarding requires multi-factor authentication. Enable it before you start. Read [MFA](/mfa).</Note>
 
 1. Sign in. If you have pending invitations, onboarding lists them. Accept one to join an existing organization under its assigned role. Decline to continue with onboarding.
 2. Under **Create Your Organization**, enter an organization name (up to 100 characters).
@@ -65,4 +65,4 @@ Supply partnerships start with the operator of the instance you want to sell on.
 
 Internal builds add a demand-side lead-capture path through the `hubspot-leads` or `salesforce-leads` plugin. The open-source tree does not ship either plugin, so an open-source hub has no lead-capture form. See [Installing plugins](/extend/installing-plugins).
 
-If you are evaluating whether to run your own instance instead, start with the [{BRAND_NAME} overview](/brokkr-overview) and the [quickstart](/get-started/quickstart). Then read [Organizations and tenancy](/organizations/orgs-and-tenancy) and [RBAC](/organizations/rbac) to plan how your team and your customers share the platform.
+If you are evaluating whether to run your own instance instead, start with the [{BRAND_NAME} overview](/overview) and the [quickstart](/get-started/quickstart). Then read [Organizations and tenancy](/organizations/orgs-and-tenancy) and [RBAC](/organizations/rbac) to plan how your team and your customers share the platform.

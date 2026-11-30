@@ -36,7 +36,7 @@ describe('stack-wipe-images wipes only the claimed slot', () => {
   it('rm -rf s the spoke-paths storage derivation, never a hard-coded path', () => {
     const block = wipeImagesScriptSource();
     expect(block).toContain('rm -rf "${spokeStorage}"');
-    expect(block).not.toContain('/tmp/brokkr-dev');
+    expect(block).not.toContain('/tmp/hydraos-dev');
   });
 
   it('binds spokeStorage from spoke-paths.nix for this stack slot', () => {
@@ -45,7 +45,7 @@ describe('stack-wipe-images wipes only the claimed slot', () => {
 
   it('keeps spoke-paths.nix the single source of the per-slot storage root', () => {
     const src = readFileSync(SPOKE_PATHS_NIX, 'utf8');
-    expect(src).toContain('storage = if slot == 0 then "/tmp/brokkr-dev"');
-    expect(src).toContain('"/tmp/brokkr-dev-s${toString slot}"');
+    expect(src).toContain('storage = if slot == 0 then "/tmp/hydraos-dev"');
+    expect(src).toContain('"/tmp/hydraos-dev-s${toString slot}"');
   });
 });

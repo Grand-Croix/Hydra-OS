@@ -22,7 +22,7 @@ const manifest = {
   id: 'lifecycle-quick',
   version: '1.0.0',
   title: 'Lifecycle: quick',
-  author: 'brokkr',
+  author: 'hydraos',
   authoredOn: { commit: '99491f302', date: '2026-10-17' },
 };
 
@@ -53,7 +53,7 @@ describe('scenario manifest', () => {
   });
 
   it('rejects an author handle that starts or ends with a dash, so a fork id stays valid', () => {
-    for (const author of ['-brokkr', 'brokkr-', '-'])
+    for (const author of ['-hydraos', 'hydraos-', '-'])
       expect(ScenarioManifestSchema.safeParse({ ...manifest, author }).success).toBe(false);
     expect(ScenarioManifestSchema.safeParse({ ...manifest, author: 'b-mars' }).success).toBe(true);
   });

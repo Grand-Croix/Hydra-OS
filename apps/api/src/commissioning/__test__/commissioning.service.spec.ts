@@ -1179,7 +1179,6 @@ describe('CommissioningService commissionDevices (mutation/saga/secret)', () => 
           deviceId: DEVICE_ID,
           deploymentId: null,
           organizationId: null,
-          device: null,
           durationMs: null,
           aborted: false,
           reason: 'dispatch_failed',
@@ -1505,7 +1504,7 @@ describe('CommissioningService retryCommissioningStep (in-place step retry)', ()
       job_class: sagaName,
       status: 'failed',
       created_at: createdAt,
-      steps: [{ step_name: 'wait_for_brokkr_live', operation: 'Wait for Brokkr Live OS', status: 'failed' }],
+      steps: [{ step_name: 'wait_for_brokkr_live', operation: 'Wait for Hydra OS Live', status: 'failed' }],
     });
   }
 

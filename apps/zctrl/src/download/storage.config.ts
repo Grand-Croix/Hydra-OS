@@ -26,7 +26,7 @@ export function getPersistentStoragePath(subpath = ''): string {
 }
 
 export interface StorageConfig {
-  brokkrLiveHttpsDir: string;
+  hydraOsLiveHttpsDir: string;
   initrdBuildsDir: string;
 }
 
@@ -35,7 +35,7 @@ let storageCache: StorageConfig | undefined;
 export function getStorageConfig(): StorageConfig {
   if (storageCache === undefined) {
     storageCache = {
-      brokkrLiveHttpsDir: getPersistentStoragePath('brokkr-live'),
+      hydraOsLiveHttpsDir: getPersistentStoragePath('brokkr-live'),
       initrdBuildsDir: getPersistentStoragePath('initrd-builds'),
     };
   }

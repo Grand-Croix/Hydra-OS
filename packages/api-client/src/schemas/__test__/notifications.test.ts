@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ListNotificationsQuerySchema, NotificationSchema } from '../notifications';
+import { ListNotificationsQuerySchema, NotificationListSchema, NotificationSchema } from '../notifications';
 
 const BASE = {
   id: 'notif-1',
@@ -30,20 +30,51 @@ describe('NotificationSchema', () => {
   });
 });
 
-describe('ListNotificationsQuerySchema — limit', () => {
-  it('accepts a valid limit', () => {
-    expect(ListNotificationsQuerySchema.parse({ limit: '20' }).limit).toBe(20);
+describe('NotificationListSchema', () => {
+  const meta = { page: 1, pageSize: 20, totalItems: 1, totalPages: 1 };
+
+  it('parses the shared paginated envelope', () => {
+    const result = NotificationListSchema.parse({ data: [BASE], meta });
+    expect(result.data[0].createdAt).toBeInstanceOf(Date);
+    expect(result.meta).toEqual(meta);
   });
 
-  it('rejects limit = 0', () => {
-    expect(ListNotificationsQuerySchema.safeParse({ limit: '0' }).success).toBe(false);
+  it('parses an empty page', () => {
+    expect(NotificationListSchema.parse({ data: [], meta: { ...meta, totalItems: 0, totalPages: 0 } }).data).toEqual(
+      [],
+    );
   });
 
-  it('rejects limit > 50', () => {
-    expect(ListNotificationsQuerySchema.safeParse({ limit: '51' }).success).toBe(false);
+  it('rejects the old bare array', () => {
+    expect(NotificationListSchema.safeParse([BASE]).success).toBe(false);
   });
 
-  it('allows limit to be omitted', () => {
-    expect(ListNotificationsQuerySchema.safeParse({}).success).toBe(true);
+  it('rejects an envelope without meta', () => {
+    expect(NotificationListSchema.safeParse({ data: [BASE] }).success).toBe(false);
+  });
+});
+
+describe('ListNotificationsQuerySchema', () => {
+  it('defaults to the first page', () => {
+    expect(ListNotificationsQuerySchema.parse({}).page).toBe(1);
+  });
+
+  it('coerces page and pageSize from the query string', () => {
+    expect(ListNotificationsQuerySchema.parse({ page: '2', pageSize: '20' })).toMatchObject({ page: 2, pageSize: 20 });
+  });
+
+  it('rejects page 0 and a pageSize over 100', () => {
+    expect(ListNotificationsQuerySchema.safeParse({ page: '0' }).success).toBe(false);
+    expect(ListNotificationsQuerySchema.safeParse({ pageSize: '101' }).success).toBe(false);
+  });
+
+  it('keeps the organization filter', () => {
+    expect(ListNotificationsQuerySchema.parse({ organizationId: 'org-1' }).organizationId).toBe('org-1');
+  });
+
+  it('drops the removed limit and cursor params', () => {
+    const parsed = ListNotificationsQuerySchema.parse({ limit: '5', cursor: 'n1' });
+    expect(parsed).not.toHaveProperty('limit');
+    expect(parsed).not.toHaveProperty('cursor');
   });
 });

@@ -1,20 +1,20 @@
 // Proves 0003 applies through the plugin migrator and that the service's zone_site SQL matches the table.
 // Needs DATABASE_URL on a disposable, Prisma-migrated Postgres; each test drops plugin_netris and its migration rows.
-import { join } from 'path';
-
 import { PluginMigrator } from '@hydrahost/plugin-runtime';
 import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { netrisManifest } from '../../plugin';
-import { NetrisVpcService } from '../netris-vpc.service';
+import { recordNetrisId, storedNetrisId } from '../netris-id-mapping';
+import { ZONE_SITE_MAPPING } from '../netris-vpc.service';
+import { migrationsDir, migrationVersions } from './migration-versions';
 
 const connectionString = process.env.DATABASE_URL;
 if (connectionString === undefined || connectionString === '') {
   throw new Error('DATABASE_URL is required for the netris migration integration test');
 }
 
-const manifest = { ...netrisManifest, migrationsDir: join(__dirname, '..', '..', 'database', 'migrations') };
+const manifest = { ...netrisManifest, migrationsDir };
 const quiet = { log: () => undefined, warn: () => undefined };
 
 let pg: Client;
@@ -29,12 +29,9 @@ function serviceOverPg() {
     $queryRawUnsafe: async (sql: string, ...values: unknown[]) => (await pg.query(sql, values)).rows,
     $executeRawUnsafe: async (sql: string, ...values: unknown[]) => (await pg.query(sql, values)).rowCount ?? 0,
   };
-  const service = Reflect.construct(NetrisVpcService, [db, {}, {}]);
   return {
-    stored: (zoneId: string): Promise<number | null> =>
-      Reflect.get(service, 'storedNetrisSiteId').call(service, zoneId),
-    record: (zoneId: string, netrisSiteId: number): Promise<void> =>
-      Reflect.get(service, 'recordNetrisSiteId').call(service, zoneId, netrisSiteId),
+    stored: (zoneId: string) => storedNetrisId(db, ZONE_SITE_MAPPING, [zoneId]),
+    record: (zoneId: string, netrisSiteId: number) => recordNetrisId(db, ZONE_SITE_MAPPING, [zoneId], netrisSiteId),
   };
 }
 
@@ -51,7 +48,7 @@ beforeEach(reset);
 afterEach(reset);
 
 describe('0003 zone_site', () => {
-  it('applies 0001 to 0003 once and skips them on a second boot', async () => {
+  it('applies every migration once and skips them on a second boot', async () => {
     const migrator = new PluginMigrator(connectionString, quiet);
 
     await migrator.applyAll([manifest]);
@@ -61,7 +58,7 @@ describe('0003 zone_site', () => {
       'SELECT version FROM _brokkr_plugin_migrations WHERE plugin_id = $1 ORDER BY version',
       [manifest.id],
     );
-    expect(applied.rows.map((row) => row.version)).toEqual(['0001', '0002', '0003']);
+    expect(applied.rows.map((row) => row.version)).toEqual(migrationVersions());
     expect((await pg.query("SELECT to_regclass('plugin_netris.zone_site') AS t")).rows[0]?.t).toBe(
       'plugin_netris.zone_site',
     );

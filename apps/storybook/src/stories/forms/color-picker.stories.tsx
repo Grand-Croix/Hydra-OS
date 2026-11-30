@@ -20,7 +20,7 @@ const meta = {
   parameters: {
     docs: {
       description: {
-        component: `Saturation/brightness canvas, hue slider, eyedropper (Chromium), editable hex, and NetBox's ${COLOR_PALETTE.length} palette colors as presets. The value is bare lowercase hex ("f44336"), the form NetBox stores and imports; a leading "#" is tolerated on input. Empty string means no color. No alpha: every color column in the schema is a 6-digit hex.`,
+        component: `Saturation/brightness canvas, hue slider, eyedropper (Chromium), editable hex, and ${COLOR_PALETTE.length} palette colors as presets. The value is bare lowercase hex ("f44336"), the stored form; a leading "#" is tolerated on input. Empty string means no color. No alpha: every color column in the schema is a 6-digit hex.`,
       },
     },
   },

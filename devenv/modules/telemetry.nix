@@ -409,9 +409,9 @@ let
   # Grafana wants a provisioning ROOT containing datasources/ + dashboards/ subdirs.
   grafanaProvisioning = pkgs.runCommand "grafana-provisioning" { } ''
     mkdir -p $out/datasources $out/dashboards $out/plugins $out/notifiers $out/alerting
-    cp ${grafanaDatasources} $out/datasources/brokkr.yaml
-    cp ${grafanaDashboards} $out/dashboards/brokkr.yaml
-    cp ${grafanaAlerting} $out/alerting/brokkr.yaml
+    cp ${grafanaDatasources} $out/datasources/hydraos.yaml
+    cp ${grafanaDashboards} $out/dashboards/hydraos.yaml
+    cp ${grafanaAlerting} $out/alerting/hydraos.yaml
   '';
 in
 {

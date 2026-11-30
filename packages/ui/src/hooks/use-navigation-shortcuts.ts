@@ -57,7 +57,7 @@ export const navigationShortcuts: Record<string, NavigationShortcut> = {
     key: '/',
     cmd: true,
     shift: true,
-    route: '/docs/brokkr-overview',
+    route: '/docs/overview',
     display: '\u21e7\u2318/',
   },
 

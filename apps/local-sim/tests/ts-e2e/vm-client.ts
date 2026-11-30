@@ -25,7 +25,7 @@ function emitSshEvent(user: string, ip: string, cmd: string, result: RunResult):
 /**
  * Returns the part before the first `-`, or `'ubuntu'` if the slug is empty.
  *
- * brokkr-live (discovery) takes `root`; the installed customer OS takes
+ * Hydra OS Live (discovery) takes `root`; the installed customer OS takes
  * `ubuntu` (the deploy cloud-init writes the key there, not to root).
  */
 export function userForSlug(slug: string): string {

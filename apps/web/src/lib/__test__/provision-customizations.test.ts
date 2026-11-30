@@ -17,8 +17,8 @@ function group(slug: string, selectionType: CustomizationLayer['selectionType'])
 describe('emptyCustomizations', () => {
   it('builds an empty value per catalog group slug, including tee', () => {
     const catalog = {
-      'ubuntu-noble': [group('gpuDriver', 'SINGLE_SELECT'), group('miscSoftware', 'MULTI_SELECT')],
-      'ubuntu-jammy': [group('tee', 'SINGLE_SELECT')],
+      'ubuntu-24.04': [group('gpuDriver', 'SINGLE_SELECT'), group('miscSoftware', 'MULTI_SELECT')],
+      'ubuntu-22.04': [group('tee', 'SINGLE_SELECT')],
     };
     expect(emptyCustomizations(catalog)).toEqual({ gpuDriver: '', miscSoftware: [], tee: '' });
   });
@@ -29,10 +29,10 @@ describe('emptyCustomizations', () => {
 });
 
 describe('osCandidateForMode', () => {
-  const baseLayers = [{ slug: 'ubuntu-noble' }, { slug: 'ubuntu-jammy' }];
+  const baseLayers = [{ slug: 'ubuntu-24.04' }, { slug: 'ubuntu-22.04' }];
 
   it('picks the first base layer slug', () => {
-    expect(osCandidateForMode(baseLayers)).toBe('ubuntu-noble');
+    expect(osCandidateForMode(baseLayers)).toBe('ubuntu-24.04');
   });
 
   it('returns "" when the list is empty', () => {
@@ -42,7 +42,7 @@ describe('osCandidateForMode', () => {
 
 describe('resolveOperatingSystemSlug', () => {
   it('returns a well-formed candidate unchanged', () => {
-    expect(resolveOperatingSystemSlug('ubuntu-noble-vanilla', DEFAULT_OPERATING_SYSTEM)).toBe('ubuntu-noble-vanilla');
+    expect(resolveOperatingSystemSlug('ubuntu-24.04', DEFAULT_OPERATING_SYSTEM)).toBe('ubuntu-24.04');
   });
 
   it('falls back when the candidate is empty or malformed', () => {
@@ -51,8 +51,8 @@ describe('resolveOperatingSystemSlug', () => {
   });
 
   it('default-OS resolution mirrors the form: first base layer slug, fallback when empty', () => {
-    const baseLayers = [{ slug: 'ubuntu-noble' }];
-    expect(resolveOperatingSystemSlug(osCandidateForMode(baseLayers), DEFAULT_OPERATING_SYSTEM)).toBe('ubuntu-noble');
+    const baseLayers = [{ slug: 'ubuntu-24.04' }];
+    expect(resolveOperatingSystemSlug(osCandidateForMode(baseLayers), DEFAULT_OPERATING_SYSTEM)).toBe('ubuntu-24.04');
     expect(resolveOperatingSystemSlug(osCandidateForMode([]), DEFAULT_OPERATING_SYSTEM)).toBe(DEFAULT_OPERATING_SYSTEM);
   });
 });
@@ -85,7 +85,7 @@ describe('shouldShowTeeCheckbox', () => {
   });
 
   it('returns false when the OS is not iPXE-Custom', () => {
-    expect(shouldShowTeeCheckbox('ubuntu-noble-vanilla', true)).toBe(false);
+    expect(shouldShowTeeCheckbox('ubuntu-24.04', true)).toBe(false);
   });
 
   it('returns false when the device is not TEE-capable', () => {
@@ -93,7 +93,7 @@ describe('shouldShowTeeCheckbox', () => {
   });
 
   it('returns false when neither condition is met', () => {
-    expect(shouldShowTeeCheckbox('ubuntu-noble-vanilla', false)).toBe(false);
+    expect(shouldShowTeeCheckbox('ubuntu-24.04', false)).toBe(false);
   });
 });
 
@@ -103,7 +103,7 @@ describe('reprovisionTeeDefault', () => {
   });
 
   it('returns false when OS is not iPXE-Custom', () => {
-    expect(reprovisionTeeDefault('ubuntu-noble-vanilla', true, true)).toBe(false);
+    expect(reprovisionTeeDefault('ubuntu-24.04', true, true)).toBe(false);
   });
 
   it('returns false when device is not TEE-capable', () => {

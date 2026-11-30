@@ -132,6 +132,17 @@ export class NomadController {
     });
   }
 
+  @TsRestHandler(contractFragment.nomadVarExists)
+  varExists() {
+    return tsRestHandler(contractFragment.nomadVarExists, async ({ body }) => {
+      this.ctx.requirePermission('nomad', 'inspect');
+      return {
+        status: 200 as const,
+        body: await this.jobs.varExists(body),
+      };
+    });
+  }
+
   @TsRestHandler(contractFragment.nomadStop)
   stop() {
     return tsRestHandler(contractFragment.nomadStop, async ({ body }) => {

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const docs = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (path) => readFileSync(join(docs, path), 'utf8');
 
-const PAGE = 'content/brokkr-api-authentication.mdx';
+const PAGE = 'content/api-authentication.mdx';
 const SERVICE = '../api/src/organizations/api-keys/organization-api-keys.service.ts';
 const SERVICE_USER_EVENTS = '../api/src/organizations/service-users/organization-service-users.events.ts';
 

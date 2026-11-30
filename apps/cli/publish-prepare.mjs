@@ -31,7 +31,7 @@ const hasOptionalDependencies = Object.keys(optionalDependencies).length > 0;
 const publishedPkg = {
   name: '@hydrahost/brokkr-cli',
   version: sourcePkg.version,
-  description: 'The Brokkr CLI and MCP server for managing Hydrahost infrastructure.',
+  description: 'The Hydra OS CLI and MCP server for managing Hydrahost infrastructure.',
   license: 'Apache-2.0',
   author: 'Hydrahost, Inc.',
   homepage: 'https://brokkr.hydrahost.com',

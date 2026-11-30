@@ -1,10 +1,10 @@
 import { Module, type OnModuleInit } from '@nestjs/common';
 
-import { BrokkrLiveModule } from '../brokkr-live/brokkr-live.module';
-import { BrokkrLiveServiceFactory } from '../brokkr-live/brokkr-live.service';
 import { getBullmqConfig } from '../bullmq/bullmq.config';
 import { BullmqQueueService } from '../bullmq/queue.service';
 import { RedisService } from '../common/redis/redis.service';
+import { HydraOsLiveModule } from '../hydraos-live/hydraos-live.module';
+import { HydraOsLiveServiceFactory } from '../hydraos-live/hydraos-live.service';
 import {
   createDeviceHealthService,
   type IcmpServiceFactory as DeviceHealthIcmpFactory,
@@ -75,13 +75,13 @@ function isBackoffRecord(value: unknown): value is { type: string; delay: number
 }
 
 @Module({
-  imports: [BrokkrLiveModule, MonitoringIcmpModule],
+  imports: [HydraOsLiveModule, MonitoringIcmpModule],
   providers: [
     {
       provide: CheckDeviceHealthStep,
       useFactory: (
         icmpFactory: IcmpModuleFactory,
-        brokkrLiveFactory: BrokkrLiveServiceFactory,
+        hydraOsLiveFactory: HydraOsLiveServiceFactory,
         redisService: RedisService,
         bullmqQueueService: BullmqQueueService,
       ) =>
@@ -89,7 +89,7 @@ function isBackoffRecord(value: unknown): value is { type: string; delay: number
           create: async (jobId: string) => {
             const svc = await createDeviceHealthService(jobId, {
               icmpFactory: adaptIcmpFactory(icmpFactory),
-              brokkrLiveFactory,
+              hydraOsLiveFactory,
               resultsRedis: { get: async () => redisService.connection },
               resultsQueue: adaptResultsQueueProvider(bullmqQueueService),
               jobStorage: { getBullmqPrefix: () => getBullmqConfig().bullmqPrefix },
@@ -110,7 +110,7 @@ function isBackoffRecord(value: unknown): value is { type: string; delay: number
             };
           },
         }),
-      inject: [ICMP_SERVICE_FACTORY, BrokkrLiveServiceFactory, RedisService, BullmqQueueService],
+      inject: [ICMP_SERVICE_FACTORY, HydraOsLiveServiceFactory, RedisService, BullmqQueueService],
     },
   ],
   exports: [CheckDeviceHealthStep],

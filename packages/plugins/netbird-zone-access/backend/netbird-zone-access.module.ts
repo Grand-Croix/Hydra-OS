@@ -6,8 +6,8 @@ import { type FactoryProvider, Module } from '@nestjs/common';
 import type { NetbirdZoneAccessConfig } from '../schemas';
 import { ZctrlSetupKeyRepository } from './bridge-setup-key.repository';
 import { ZctrlSetupKeyService } from './bridge-setup-key.service';
-import { BrokkrStateReader } from './brokkr-state.reader';
 import { GrantRepository } from './grant.repository';
+import { HydraOsStateReader } from './hydraos-state.reader';
 import { JitGrantService } from './jit-grant.service';
 import { NetbirdApiClient } from './netbird-api.client';
 import { LedgerRepository } from './netbird-ledger.repository';
@@ -30,7 +30,7 @@ export const NETBIRD_OPERATOR_ADMIN_ORG_PROVIDER: FactoryProvider<string> = {
   controllers: [NetbirdZoneAccessController],
   providers: [
     NetbirdApiClient,
-    BrokkrStateReader,
+    HydraOsStateReader,
     LedgerRepository,
     NetworkResourceRepository,
     ZctrlSetupKeyRepository,

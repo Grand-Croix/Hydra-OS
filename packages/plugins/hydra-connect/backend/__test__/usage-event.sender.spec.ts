@@ -1,8 +1,8 @@
 // UsageEventSender: subscribes to every hub event while on and to none while off, and posts each event's picked
-// properties, the device included, never the payload, as one CloudEvent; a refused or failed send is dropped. Fetch is stubbed.
-import type { BrokkrEventMap } from '@hydrahost/plugin-sdk';
+// properties plus the device the host reads, never the payload, as one CloudEvent. Fetch and the device read are stubbed.
+import type { HydraOsEventMap, PluginDeviceFacts } from '@hydrahost/plugin-sdk';
 import { IngestEventsBodySchema } from '@repo/hydra-connect-client';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ConnectClient } from '../connect.client';
 import type { InstanceRow } from '../instance.repository';
@@ -19,12 +19,12 @@ import {
   type FetchMock,
 } from './connector-fakes';
 import { fakeEventBus } from './event-bus-fake';
-import { DEVICE } from './usage-fixtures';
+import { DEVICE, USAGE_FIXTURES } from './usage-fixtures';
 
 const EVENTS = '/api/v1/events';
 const ingestOk = { status: 200, body: { accepted: 1, duplicates: 0 } };
 
-const provisionFailed: BrokkrEventMap['provision.failed'] = {
+const provisionFailed: HydraOsEventMap['provision.failed'] = {
   jobId: 'job-1',
   jobType: 'Provision',
   deviceId: 'device-1',
@@ -33,15 +33,21 @@ const provisionFailed: BrokkrEventMap['provision.failed'] = {
   reason: 'bridge_failed',
   error: 'disk /dev/sda on host gpu-17.acme.internal failed SMART',
   customerNotified: true,
-  device: DEVICE,
+};
+
+const memberRemoved: HydraOsEventMap['member.removed'] = {
+  organizationId: 'org-1',
+  userId: 'user-1',
+  email: 'person@example.test',
 };
 
 function build(row: InstanceRow | null = instanceRow(), enabled = true) {
   const config = configWith({ enabled });
   const { bus, events, off, fire } = fakeEventBus();
   const instances = fakeInstances(row);
-  const sender = new UsageEventSender(bus, new ConnectClient(config), instances, config);
-  return { sender, bus, events, off, fire, instances };
+  const deviceFacts = { read: vi.fn<PluginDeviceFacts['read']>().mockResolvedValue(DEVICE) };
+  const sender = new UsageEventSender(bus, new ConnectClient(config), instances, config, deviceFacts);
+  return { sender, bus, events, off, fire, instances, deviceFacts };
 }
 
 const sentEvents = (fetchMock: FetchMock) =>
@@ -123,6 +129,39 @@ describe('UsageEventSender', () => {
     expect(instances.state.row?.lastEventSentAt).toBeInstanceOf(Date);
   });
 
+  it('sends the event with a null device when the device read fails', async () => {
+    const fetchMock = stubHydraConnect({ [EVENTS]: [ingestOk] });
+    const { sender, fire, deviceFacts } = build();
+    deviceFacts.read.mockRejectedValue(new Error('connection lost'));
+    sender.onApplicationBootstrap();
+
+    await fire('provision.failed', provisionFailed);
+
+    expect(sentEvents(fetchMock)[0]?.data).toMatchObject({ deviceId: 'device-1', device: null });
+  });
+
+  it('reads no device for an event that names none, and sends a null device', async () => {
+    const fetchMock = stubHydraConnect({ [EVENTS]: [ingestOk] });
+    const { sender, fire, deviceFacts } = build();
+    sender.onApplicationBootstrap();
+
+    await fire('lifecycle.completed', { ...USAGE_FIXTURES['lifecycle.completed'], deviceId: null });
+
+    expect(deviceFacts.read).not.toHaveBeenCalled();
+    expect(sentEvents(fetchMock)[0]?.data).toMatchObject({ deviceId: null, device: null });
+  });
+
+  it('reads no device for an event whose schema has none', async () => {
+    const fetchMock = stubHydraConnect({ [EVENTS]: [ingestOk] });
+    const { sender, fire, deviceFacts } = build();
+    sender.onApplicationBootstrap();
+
+    await fire('member.removed', memberRemoved);
+
+    expect(deviceFacts.read).not.toHaveBeenCalled();
+    expect(sentEvents(fetchMock)[0]?.data).toEqual({ organizationId: 'org-1' });
+  });
+
   it('drops an event Hydra Connect refuses or never receives, without failing the emitter or retrying', async () => {
     const fetchMock = stubHydraConnect({ [EVENTS]: [{ status: 503 }, new Error('connection refused')] });
     const { sender, fire, instances } = build();
@@ -137,11 +176,12 @@ describe('UsageEventSender', () => {
 
   it('drops events before the hub has registered', async () => {
     const fetchMock = stubHydraConnect({});
-    const { sender, fire } = build(null);
+    const { sender, fire, deviceFacts } = build(null);
     sender.onApplicationBootstrap();
 
     await fire('provision.failed', provisionFailed);
 
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(deviceFacts.read).not.toHaveBeenCalled();
   });
 });

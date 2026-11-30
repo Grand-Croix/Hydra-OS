@@ -1,26 +1,27 @@
-import { Logo, LogoMark } from '@repo/ui/logo';
+import { HydraOsLogo } from '@repo/ui/hydra-os-logo';
+import { LogoMark } from '@repo/ui/logo';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 
 const meta = {
   title: 'Branding/Logo',
-  component: Logo,
+  component: HydraOsLogo,
   parameters: {
     docs: {
       description: {
         component:
-          'Brokkr wordmark SVG. All paths fill with `currentColor`; the built-in ' +
+          'Hydra OS wordmark SVG, the default brand logo. All paths fill with `currentColor`; the built-in ' +
           '`.logo-colored` class (base layer) sets `color: var(--color-accent)`, so a text ' +
           'color utility passed via `className` overrides it.',
       },
     },
   },
-} satisfies Meta<typeof Logo>;
+} satisfies Meta<typeof HydraOsLogo>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {
-  render: () => <Logo className="h-10 w-auto" />,
+  render: () => <HydraOsLogo className="h-10 w-auto" />,
 };
 
 export const Sizes: Story = {
@@ -28,15 +29,15 @@ export const Sizes: Story = {
     <div className="flex flex-col items-start gap-6">
       <div className="flex items-center gap-4">
         <span className="text-text-muted w-12 font-mono text-xs">h-6</span>
-        <Logo className="h-6 w-auto" />
+        <HydraOsLogo className="h-6 w-auto" />
       </div>
       <div className="flex items-center gap-4">
         <span className="text-text-muted w-12 font-mono text-xs">h-10</span>
-        <Logo className="h-10 w-auto" />
+        <HydraOsLogo className="h-10 w-auto" />
       </div>
       <div className="flex items-center gap-4">
         <span className="text-text-muted w-12 font-mono text-xs">h-16</span>
-        <Logo className="h-16 w-auto" />
+        <HydraOsLogo className="h-16 w-auto" />
       </div>
     </div>
   ),
@@ -47,15 +48,15 @@ export const ColoredVsCurrentColor: Story = {
     <div className="flex flex-col items-start gap-6">
       <div className="flex items-center gap-4">
         <span className="text-text-muted w-32 font-mono text-xs">.logo-colored</span>
-        <Logo className="h-10 w-auto" />
+        <HydraOsLogo className="h-10 w-auto" />
       </div>
       <div className="flex items-center gap-4">
         <span className="text-text-muted w-32 font-mono text-xs">text-text-primary</span>
-        <Logo className="text-text-primary h-10 w-auto" />
+        <HydraOsLogo className="text-text-primary h-10 w-auto" />
       </div>
       <div className="flex items-center gap-4">
         <span className="text-text-muted w-32 font-mono text-xs">text-text-muted</span>
-        <Logo className="text-text-muted h-10 w-auto" />
+        <HydraOsLogo className="text-text-muted h-10 w-auto" />
       </div>
     </div>
   ),

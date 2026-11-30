@@ -47,7 +47,7 @@ const INVENTORY_JOB_TYPE = 'InventoryCollection';
 const JOB_CLOCK_SLACK_MS = 5_000;
 // newest first, and the job a discover waits on is minutes old at most
 const JOB_SCAN_LIMIT = 25;
-// the collection saga's step that waits for the node to network-boot into brokkr-live
+// the collection saga's step that waits for the node to network-boot into Hydra OS Live
 const BROKKR_LIVE_STEP = 'wait_for_brokkr_live';
 
 type InventoryWait =
@@ -93,8 +93,8 @@ function describeSignature(sig: DiskSignature): string {
 export class FleetResetService {
   private readonly log = new Logger(FleetResetService.name);
   private discoverDeadlineMs = 420_000;
-  // long enough that a slow TCG boot still reaches brokkr-live before readiness is consulted
-  private brokkrLiveStallMs = 120_000;
+  // long enough that a slow TCG boot still reaches Hydra OS Live before readiness is consulted
+  private hydraOsLiveStallMs = 120_000;
 
   constructor(
     private readonly runner: RunnerService,
@@ -144,7 +144,7 @@ export class FleetResetService {
         );
         this.runner.emit(
           run,
-          `[discover] the node must be powered on + in brokkr-live so the agent can answer collection\r\n`,
+          `[discover] the node must be powered on + in Hydra OS Live so the agent can answer collection\r\n`,
         );
 
         const sinceMs = Date.now();
@@ -166,7 +166,7 @@ export class FleetResetService {
         if (wait.kind === 'blocked') {
           this.runner.emit(
             run,
-            `[discover] FAILED: InventoryCollection job ${wait.job.id} waits for brokkr-live behind ${wait.finding.code}: ${wait.finding.detail}\r\n`,
+            `[discover] FAILED: InventoryCollection job ${wait.job.id} waits for Hydra OS Live behind ${wait.finding.code}: ${wait.finding.detail}\r\n`,
           );
           this.runner.finalize(run, 1);
           return;
@@ -176,7 +176,7 @@ export class FleetResetService {
         if (!job) {
           this.runner.emit(
             run,
-            `[discover] FAILED: no InventoryCollection lifecycle job seen for ${nodeName} within ${seconds}s -- check the spoke logs (the node must be powered on in brokkr-live)\r\n`,
+            `[discover] FAILED: no InventoryCollection lifecycle job seen for ${nodeName} within ${seconds}s -- check the spoke logs (the node must be powered on in Hydra OS Live)\r\n`,
           );
           this.runner.finalize(run, 1);
           return;
@@ -235,7 +235,7 @@ export class FleetResetService {
     }
   }
 
-  /** Settles on a terminal job or the last seen (null when none) at the deadline; blocks early on a brokkr-live stall readiness explains. */
+  /** Settles on a terminal job or the last seen (null when none) at the deadline; blocks early on a Hydra OS Live stall readiness explains. */
   private async awaitInventoryJob(
     run: RunState,
     nodeName: string,
@@ -266,7 +266,7 @@ export class FleetResetService {
         continue;
       }
       stalledSince ??= Date.now();
-      if (Date.now() - stalledSince < this.brokkrLiveStallMs) continue;
+      if (Date.now() - stalledSince < this.hydraOsLiveStallMs) continue;
       const finding = await this.blockingBootFinding(nodeName);
       if (finding) return { kind: 'blocked', job, finding };
     }
@@ -300,7 +300,7 @@ export class FleetResetService {
     }
   }
 
-  /** Ordering: discover affected devices → power-cycle them (clears stale brokkr-live) → reset Postgres → reset Redis → commit Postgres only after Redis succeeds. */
+  /** Ordering: discover affected devices → power-cycle them (clears stale Hydra OS Live) → reset Postgres → reset Redis → commit Postgres only after Redis succeeds. */
   reset(name: string): string {
     const node = this.rosterNode(name);
     seededDeviceId(node, 'reset or discover');
@@ -375,7 +375,7 @@ export class FleetResetService {
       }
 
       for (const cycleNode of cycleNodes) {
-        this.runner.emit(run, `[reset] power-cycle ${cycleNode.name} (clears stale brokkr-live session)\r\n`);
+        this.runner.emit(run, `[reset] power-cycle ${cycleNode.name} (clears stale Hydra OS Live session)\r\n`);
         const cycle: Record<NodeKind, () => Promise<number>> = {
           vm: () => this.power.powerCycleRedfish(cycleNode.name),
           baremetal: async () => {

@@ -16,7 +16,7 @@ describe('saveSession', () => {
   const originalUserProfile = process.env.USERPROFILE;
 
   beforeEach(() => {
-    home = mkdtempSync(join(tmpdir(), 'brokkr-store-'));
+    home = mkdtempSync(join(tmpdir(), 'hydraos-store-'));
   });
 
   afterEach(() => {

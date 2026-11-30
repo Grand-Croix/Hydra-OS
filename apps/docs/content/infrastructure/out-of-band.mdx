@@ -12,7 +12,7 @@ import { BRAND_NAME } from '~/lib/branding';
 
 ## How commands reach the hardware
 
-Brokkr, the hub, enqueues power and Redfish work as **sagas** (named multi-step jobs) to the zone controller in each zone. The zone controller talks to BMCs directly over IPMI (RMCP+) and Redfish HTTPS. BMC credentials travel sealed inside the saga payload and are opened only inside the executing step. A malformed or unopenable credential fails the step before anything reaches the hardware. See [Secrets and device tokens](/security/secrets-and-device-tokens).
+Hydra OS, the hub, enqueues power and Redfish work as **sagas** (named multi-step jobs) to the zone controller in each zone. The zone controller talks to BMCs directly over IPMI (RMCP+) and Redfish HTTPS. BMC credentials travel sealed inside the saga payload and are opened only inside the executing step. A malformed or unopenable credential fails the step before anything reaches the hardware. See [Secrets and device tokens](/security/secrets-and-device-tokens).
 
 ## The IPMI stack
 

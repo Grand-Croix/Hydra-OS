@@ -1,10 +1,10 @@
 # @hydrahost/plugin-webvm-terminal
 
-A browser Linux terminal for BOSS, powered by [WebVM](https://webvm.io) / [CheerpX](https://cheerpx.io). Adds a **Linux Terminal** entry to the app sidebar that boots a full Debian VM entirely in the browser, in a popup window. The VM ships with a `brokkr` shell command that runs the Brokkr CLI in the browser and forwards its API calls to the host, using the session of the logged-in user.
+A browser Linux terminal for BOSS, powered by [WebVM](https://webvm.io) / [CheerpX](https://cheerpx.io). Adds a **Linux Terminal** entry to the app sidebar that boots a full Debian VM entirely in the browser, in a popup window. The VM ships with a `brokkr` shell command that runs the Hydra OS CLI in the browser and forwards its API calls to the host, using the session of the logged-in user.
 
 ## Why a popup window
 
-CheerpX needs `SharedArrayBuffer`, which browsers only expose to **cross-origin-isolated** documents (served with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy`). Applying those headers app-wide breaks third-party payment iframes (e.g. Stripe Elements), so the host serves a dedicated `/webvm-terminal` document — the _only_ path carrying COOP/COEP — and the sidebar entry opens it in a popup window (its own top-level browsing context group, so isolation there never affects the main app). Clicking the sidebar entry again focuses the already-running window instead of reloading it, which would destroy the booted VM.
+CheerpX needs `SharedArrayBuffer`, which browsers only expose to **cross-origin-isolated** documents (served with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy`). Applying those headers app-wide breaks embedded third-party iframes, so the host serves a dedicated `/webvm-terminal` document — the _only_ path carrying COOP/COEP — and the sidebar entry opens it in a popup window (its own top-level browsing context group, so isolation there never affects the main app). Clicking the sidebar entry again focuses the already-running window instead of reloading it, which would destroy the booted VM.
 
 ## What the plugin contains
 

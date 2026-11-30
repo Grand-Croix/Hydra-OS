@@ -157,7 +157,7 @@ describe('ZctrlResultsConsumer — system sagas reach the lifecycle engine', () 
         { provide: RenderRequestDispatcher, useValue: { dispatch: vi.fn() } },
         {
           provide: DeviceTokensService,
-          useValue: { revokeBrokkrLiveTokensForDevice: vi.fn().mockResolvedValue(undefined) },
+          useValue: { revokeHydraOsLiveTokensForDevice: vi.fn().mockResolvedValue(undefined) },
         },
         { provide: RedisPubSubService, useValue: { publish: vi.fn().mockResolvedValue(undefined) } },
         {

@@ -3,7 +3,7 @@ import type { AppRouter } from '@ts-rest/core';
 import type { z } from 'zod';
 
 import type { ContractDeclarations } from './contracts';
-import type { BrokkrGateName } from './gates';
+import type { HydraOsGateName } from './gates';
 import type { PluginPathAlias } from './path-alias';
 import type { PluginCspContribution } from './plugin-csp';
 import type { PluginDocument } from './plugin-document';
@@ -32,7 +32,7 @@ export interface PluginManifest<TConfigSchema extends z.ZodTypeAny | undefined =
 
   configSchema?: TConfigSchema;
 
-  allowedGates?: readonly BrokkrGateName[];
+  allowedGates?: readonly HydraOsGateName[];
 
   /** Catalog keys this plugin owns. Merged for every loaded plugin, including disabled ones. */
   permissions?: readonly PluginPermissionDefinition[];

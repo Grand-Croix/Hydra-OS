@@ -1,16 +1,6 @@
 import { canonicalMac, uuidVariants, type TrailPxeOutcome } from '@repo/utils';
 
 import {
-  listChainMarkers,
-  readJson,
-  readLiveEvidence,
-  type BootMarkerStore,
-  type LiveCauseTarget,
-  type LiveEvidence,
-  type LiveEvidenceMemo,
-  type RecordedBoot,
-} from '../brokkr-live/live-cause.diagnostic';
-import {
   dhcpPxeDecisionHashSchema,
   discoveryPendingHashSchema,
   ipxeChainMarkerSchema,
@@ -33,8 +23,18 @@ import type { RedisService } from '../common/redis/redis.service';
 import { atomEnvelopeOkSchema } from '../device-record/atom/atom-envelope';
 import { deviceRecordSchema, isPlaceholder } from '../device-record/device-record.schema';
 import { lookupKey } from '../device-record/device-record.service';
+import {
+  listChainMarkers,
+  readJson,
+  readLiveEvidence,
+  type BootMarkerStore,
+  type LiveCauseTarget,
+  type LiveEvidence,
+  type LiveEvidenceMemo,
+  type RecordedBoot,
+} from '../hydraos-live/live-cause.diagnostic';
 
-export type { BootMarkerStore, RecordedBoot } from '../brokkr-live/live-cause.diagnostic';
+export type { BootMarkerStore, RecordedBoot } from '../hydraos-live/live-cause.diagnostic';
 
 export type BootMarkerStoreWithWrite = BootMarkerStore & Pick<RedisService, 'hset'>;
 

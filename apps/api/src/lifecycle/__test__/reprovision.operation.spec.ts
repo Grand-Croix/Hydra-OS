@@ -98,16 +98,6 @@ describe('ReprovisionOperation', () => {
       });
     });
 
-    it('rejects a LEGACY OS layer (legacy bundles are no longer installable)', async () => {
-      repo.fetchReprovisionableDevice.mockResolvedValue({
-        device: { server: { deployments: [{ customer: { id: 'org-1' } }] }, storageDrives: [] },
-        sshKeys: [{ id: 'key-1', key: 'k' }],
-        baseLayer: { id: 'layer-1', slug: 'ubuntu-22', kind: LayerKind.LEGACY },
-      });
-
-      await expect(operation.assembleContext(input)).rejects.toBeInstanceOf(BadRequestException);
-    });
-
     it('throws when the device is missing', async () => {
       repo.fetchReprovisionableDevice.mockResolvedValue({ device: null, sshKeys: [], baseLayer: null });
       await expect(operation.assembleContext(input)).rejects.toBeInstanceOf(NotFoundException);

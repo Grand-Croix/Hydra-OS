@@ -29,16 +29,16 @@ The devenv stack injects most of these from `modules/ports.nix` and the hub/spok
 | `LAB_MODE`              | `loopback`, `direct` or `fronted` — the network posture the capability model reads. Unset reads as `loopback`. An unrecognized value reads as `fronted` (fail-closed).        |
 | `LAB_API_TOKEN`         | Bearer/`x-lab-token` reaching the `admin` capability. The devenv mints it and injects it into the SPA. Unset ⇒ fail-closed (a caller needing a token is denied).              |
 | `LAB_HOST_TOKEN`        | The second token, reaching `host-exec`. Never injected into any bundle. Must differ from `LAB_API_TOKEN`, or every token is refused — see below.                              |
-| `LAB_API_TOKEN_FILE`    | Path the api token is read from when `LAB_API_TOKEN` is unset or empty. The devenv exports it so the `brokkr-lab` MCP client resolves a token with no manual paste.           |
+| `LAB_API_TOKEN_FILE`    | Path the api token is read from when `LAB_API_TOKEN` is unset or empty. The devenv exports it so the `hydraos-lab` MCP client resolves a token with no manual paste.          |
 | `LAB_CORS_ORIGINS`      | Comma-separated CORS allowlist (defaults to the lab-web dev origins).                                                                                                         |
 | `LAB_WEB_PORT` / `PORT` | Used to derive the default CORS allowlist origin and the lab-web port mutations may originate from.                                                                           |
 | `LAB_TRUST_PROXY`       | `1` ⇒ trust the lab-web proxy's `x-forwarded-for` (the devenv sets it).                                                                                                       |
-| `LOCAL_BROKKR_ROOT`     | Sim engine root (defaults to `../local-sim`).                                                                                                                                 |
+| `LOCAL_HYDRAOS_ROOT`    | Sim engine root (defaults to `../local-sim`).                                                                                                                                 |
 | `VRRP_SIM_STATE_DIR`    | Where the VRRP sim's `ip` shim writes per-bridge binding state (defaults to `$DEVENV_STATE/vrrp-sim`). Absent ⇒ VIP bind state is reported as unobservable, never as unbound. |
 | `DEVENV_ROOT`           | Devenv root (defaults relative to the sim root).                                                                                                                              |
 | `HUB_REPO_PATH`         | Hub checkout — required for build ops; surfaced in the env-override view.                                                                                                     |
 | `LOCAL_STATE`           | State dir holding the run ledger (`lab/test-tracking.db`), per-run logs (`lab/runs/`) and `lab/lab.pid`.                                                                      |
-| `LOCAL_BROKKR_ALLURE`   | Results root for the per-run captured log slices (`<runId>-results/`).                                                                                                        |
+| `LOCAL_HYDRAOS_ALLURE`  | Results root for the per-run captured log slices (`<runId>-results/`).                                                                                                        |
 
 (Many more — `HUB_DATABASE_URL`, `BRIDGE_REDIS_URL`, `PC_API_TOKEN`/`PC_SOCKET_PATH`, port-map vars, etc. — are read for specific ops; see `src/ports.ts` and `src/services/`.)
 
@@ -185,7 +185,7 @@ Five consumers reach this API over loopback with no token today. Each one needs 
 | Consumer                            | Where it is                                          |
 | ----------------------------------- | ---------------------------------------------------- |
 | The process-compose readiness probe | `devenv.nix`, an `http.get` that sends no headers    |
-| The `brokkr-lab` MCP server         | `apps/local-lab-mcp`, registered from tracked devenv |
+| The `hydraos-lab` MCP server        | `apps/local-lab-mcp`, registered from tracked devenv |
 | `task sim:commissioning:add`        | `Taskfile.yml`, which POSTs to `/api/stack/runs`     |
 | The spoke-HA test harness           | `apps/local-sim/tests/ts-e2e/spoke-ha.ts`            |
 | The documented `curl` recipes       | `apps/local-sim/README.md`                           |

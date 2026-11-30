@@ -1,11 +1,11 @@
 import { Injectable } from '@nestjs/common';
 
-import { waitForBrokkrLiveOrThrow } from '../../brokkr-live/brokkr-live-wait';
-import type { LiveCauseDiagnosticFactoryLike } from '../../brokkr-live/live-cause.diagnostic';
+import { waitForHydraOsLiveOrThrow } from '../../hydraos-live/hydraos-live-wait';
+import type { LiveCauseDiagnosticFactoryLike } from '../../hydraos-live/live-cause.diagnostic';
 import type { PlanReader } from '../../saga-framework/plan-manager-holder';
 import type { SagaContext } from '../../saga-framework/saga.types';
 
-import type { BrokkrLiveReadinessServiceFactoryLike, StepLoggerLike } from './power-management-service.types';
+import type { HydraOsLiveReadinessServiceFactoryLike, StepLoggerLike } from './power-management-service.types';
 
 type SkipResult = { skipped: true; reason: string };
 type ReadyResult = { os_ready: true };
@@ -13,7 +13,7 @@ type ReadyResult = { os_ready: true };
 @Injectable()
 export class PcWaitForOsStep {
   constructor(
-    private readonly factory: BrokkrLiveReadinessServiceFactoryLike,
+    private readonly factory: HydraOsLiveReadinessServiceFactoryLike,
     private readonly logger: StepLoggerLike,
     private readonly causes: LiveCauseDiagnosticFactoryLike,
     private readonly plans: () => PlanReader | null,
@@ -28,11 +28,11 @@ export class PcWaitForOsStep {
     }
 
     const jobId = ctx.jobId;
-    await this.logger.info('Waiting for Brokkr Live OS', { jobId });
+    await this.logger.info('Waiting for Hydra OS Live', { jobId });
 
-    await waitForBrokkrLiveOrThrow(this.factory, this.causes, this.plans, this.logger, ctx);
+    await waitForHydraOsLiveOrThrow(this.factory, this.causes, this.plans, this.logger, ctx);
 
-    await this.logger.info('Brokkr Live OS ready', { jobId });
+    await this.logger.info('Hydra OS Live ready', { jobId });
     return { os_ready: true };
   }
 }

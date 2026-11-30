@@ -38,8 +38,16 @@ const tableOf = (call: unknown[]): string =>
     )
     .map((fragment) => fragment.strings.join(''))[0];
 
+// The cutoff rides inside the predicate fragment that pruneInBatches interpolates.
 const cutoffOf = (call: unknown[]): Date | undefined =>
-  call.slice(1).find((value): value is Date => value instanceof Date);
+  call
+    .slice(1)
+    .flatMap((value) =>
+      typeof value === 'object' && value !== null && 'values' in value
+        ? (value as { values: unknown[] }).values
+        : [value],
+    )
+    .find((value): value is Date => value instanceof Date);
 
 async function cutoffFor(days: string | undefined): Promise<Date | undefined> {
   const executeRaw = vi.fn().mockResolvedValue(0);

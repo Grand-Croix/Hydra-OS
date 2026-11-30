@@ -7,7 +7,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { createLabContext } from './client.js';
 import { registerAllTools } from './tools/index.js';
 
-const server = new McpServer({ name: 'brokkr-lab', version: '0.0.0-dev' });
+const server = new McpServer({ name: 'hydraos-lab', version: '0.0.0-dev' });
 
 registerAllTools(server, createLabContext(), {
   allowDestructive: process.env.LAB_MCP_ALLOW_DESTRUCTIVE === '1',

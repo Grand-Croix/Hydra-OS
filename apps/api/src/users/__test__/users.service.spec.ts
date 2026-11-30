@@ -402,7 +402,6 @@ describe('UsersService.getAuthenticatedUser', () => {
     banReason: null,
     banExpires: null,
     phoneNumber: '+15550001111',
-    stripeCustomerId: 'cus_123',
   };
 
   beforeEach(async () => {
@@ -442,7 +441,6 @@ describe('UsersService.getAuthenticatedUser', () => {
       banExpires: null,
     });
     expect(result).not.toHaveProperty('phoneNumber');
-    expect(result).not.toHaveProperty('stripeCustomerId');
   });
 
   it('falls back to createdAt when updatedAt is null (pre-@updatedAt rows)', async () => {

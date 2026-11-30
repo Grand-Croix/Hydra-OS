@@ -1,4 +1,4 @@
-# Generic Brokkr bridge-services–equivalent job. Public-safe: no Hydra registry,
+# Generic Hydra OS bridge-services–equivalent job. Public-safe: no Hydra registry,
 # Vault, or PKI. Operators supply images and placement via Nomad variables.
 # Job label is literal (HCL forbids interpolation in block labels); set Job.ID via
 # the plugin request `variables.job_name` after parse.
@@ -22,22 +22,12 @@ variable "node_pool" {
 
 variable "zone_id" {
   type        = string
-  description = "Brokkr zone identifier passed into bridge tasks (required)."
+  description = "Hydra OS zone identifier passed into bridge tasks (required)."
 }
 
 variable "bridge_api_image" {
   type        = string
   description = "Full docker image ref for the zone controller API (required)."
-}
-
-variable "bind_image" {
-  type        = string
-  description = "Full docker image ref for bind9/DNS (required)."
-}
-
-variable "kea_image" {
-  type        = string
-  description = "Full docker image ref for kea-dhcp (required)."
 }
 
 variable "priority" {
@@ -60,58 +50,6 @@ job "bridge-services" {
     healthy_deadline  = "5m"
     progress_deadline = "10m"
     auto_revert       = true
-  }
-
-  group "dns" {
-    network {
-      mode = "host"
-      port "dns" {
-        static = 53
-      }
-    }
-
-    restart {
-      attempts = 10
-      delay    = "30s"
-      interval = "5m"
-      mode     = "delay"
-    }
-
-    service {
-      name     = "bind9"
-      provider = "nomad"
-      tags     = ["bind9", "dns", var.datacenter]
-      port     = "dns"
-      address  = "${attr.unique.network.ip-address}"
-
-      check {
-        type     = "tcp"
-        name     = "bind9-dns-health"
-        interval = "10s"
-        timeout  = "3s"
-      }
-    }
-
-    task "bind9" {
-      driver = "docker"
-
-      config {
-        image        = var.bind_image
-        network_mode = "host"
-        cap_add      = ["net_bind_service"]
-      }
-
-      env {
-        BROKKR_ZONE_ID = var.zone_id
-      }
-
-      resources {
-        cpu    = 2000
-        memory = 2048
-      }
-
-      kill_timeout = "15s"
-    }
   }
 
   group "zone" {
@@ -164,61 +102,6 @@ job "bridge-services" {
       resources {
         cpu    = 2000
         memory = 4096
-      }
-
-      kill_timeout = "15s"
-    }
-  }
-
-  group "dhcp" {
-    network {
-      mode = "host"
-      port "kea-api" {
-        static = 11111
-      }
-    }
-
-    restart {
-      attempts = 10
-      delay    = "30s"
-      interval = "5m"
-      mode     = "delay"
-    }
-
-    service {
-      name     = "kea-dhcp"
-      port     = "kea-api"
-      address  = "${attr.unique.network.ip-address}"
-      provider = "nomad"
-      tags     = ["kea", "dhcp", var.datacenter]
-
-      check {
-        type     = "tcp"
-        name     = "kea-dhcp-api-health"
-        interval = "10s"
-        timeout  = "3s"
-        port     = 11111
-      }
-    }
-
-    task "kea-dhcp4" {
-      driver = "docker"
-
-      config {
-        image        = var.kea_image
-        network_mode = "host"
-        privileged   = true
-        cap_add      = ["net_raw", "net_admin", "net_bind_service"]
-      }
-
-      env {
-        BROKKR_ZONE_ID = var.zone_id
-        KEA_API_PORT   = "11111"
-      }
-
-      resources {
-        cpu    = 1000
-        memory = 1024
       }
 
       kill_timeout = "15s"

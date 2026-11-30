@@ -92,7 +92,7 @@ field to the lists in `netplan-corpus-capture.core.ts` if needed.
 template isn't the usual one for its role and zone (`vlan-bond`: a FLAT device carrying VLANs; `vpc-variant`: a
 second VPC template). Features: `bond` / `ns-bond` (a VPC north-south bond), `vlan`, `wildcard`, `l3route`,
 `priority` (a gateway routing priority), `plus500` (a non-primary route), `dhcp-nics` (a zone controller with no address).
-`server-flat-provisioned-brokkr-onboarded-01` was onboarded through brokkr and has no reference render; its expected
+`server-flat-provisioned-hydraos-onboarded-01` was onboarded through Hydra OS and has no reference render; its expected
 netplan was checked against the host's discovery data.
 
 ## Coverage: the runbook rules
@@ -106,7 +106,7 @@ resolvers different from the fallback.
 | Addressing            | an IP resolves within its own VRF                                     | `bridge-flat-dhcp-nics-01`, `bridge-flat-tmpl-vlan-bond-bond-vlan-plus500-01`, `bridge-flat-vlan-l3route-priority-plus500-01` (+26 more)                                 |
 | Addressing            | a gateway equal to the host gives no default route                    | `bridge-vpc-ib-04`, `bridge-vpc-roce-01`                                                                                                                                 |
 | Interfaces            | NICs match by MAC                                                     | `bridge-flat-dhcp-nics-01`, `bridge-flat-tmpl-vlan-bond-bond-vlan-plus500-01`, `bridge-flat-vlan-l3route-priority-plus500-01` (+26 more)                                 |
-| Interfaces            | an interface without a MAC is left out                                | `bridge-vpc-ib-04`, `server-flat-provisioned-bond-01`, `server-flat-provisioned-brokkr-onboarded-01` (+11 more)                                                          |
+| Interfaces            | an interface without a MAC is left out                                | `bridge-vpc-ib-04`, `server-flat-provisioned-bond-01`, `server-flat-provisioned-hydraos-onboarded-01` (+11 more)                                                          |
 | Interfaces            | `wt0`, `ipmi` and BOND-type interfaces are skipped                    | `bridge-flat-dhcp-nics-01`, `bridge-flat-tmpl-vlan-bond-bond-vlan-plus500-01`, `bridge-flat-vlan-l3route-priority-plus500-01` (+28 more)                                 |
 | Unaddressed NICs      | a VLAN parent gets `dhcp4: false`                                     | `bridge-flat-vlan-l3route-priority-plus500-01`, `bridge-flat-vlan-l3route-priority-plus500-02`, `server-flat-tmpl-vlan-bond-provisioned-vlan-01` (+1 more)               |
 | Unaddressed NICs      | a zone controller's enabled NIC DHCPs as optional                     | `bridge-flat-dhcp-nics-01`, `bridge-flat-vlan-l3route-priority-plus500-01`, `bridge-flat-vlan-l3route-priority-plus500-02`                                               |
@@ -121,7 +121,7 @@ resolvers different from the fallback.
 | Nothing addressed     | a zone controller brings up each enabled NIC by MAC                   | `bridge-flat-dhcp-nics-01`                                                                                                                                               |
 | VLANs                 | a tagged VLAN on a bond                                               | `bridge-flat-tmpl-vlan-bond-bond-vlan-plus500-01`, `server-flat-tmpl-vlan-bond-provisioned-bond-vlan-01`, `server-flat-tmpl-vlan-bond-provisioned-bond-vlan-02`          |
 | VLANs                 | a tagged VLAN on a NIC                                                | `bridge-flat-vlan-l3route-priority-plus500-01`, `bridge-flat-vlan-l3route-priority-plus500-02`, `server-flat-tmpl-vlan-bond-provisioned-vlan-01` (+1 more)               |
-| VLANs                 | `tagServers`/`tagBridges` false keeps the address on the parent       | `server-flat-provisioned-09`, `server-flat-provisioned-brokkr-onboarded-01`                                                                                              |
+| VLANs                 | `tagServers`/`tagBridges` false keeps the address on the parent       | `server-flat-provisioned-09`, `server-flat-provisioned-hydraos-onboarded-01`                                                                                              |
 | Bonds                 | `north-south` tags pick the members                                   | `server-flat-tmpl-vlan-bond-provisioned-bond-vlan-01`, `server-flat-tmpl-vlan-bond-provisioned-bond-vlan-02`, `server-vpc-ib-provisioned-ns-bond-01` (+8 more)           |
 | Bonds                 | LAG members                                                           | `synthetic-server-flat-lag-bond`                                                                                                                                         |
 | Bonds                 | enabled, connected NICs of the anchor's type                          | `bridge-flat-tmpl-vlan-bond-bond-vlan-plus500-01`, `server-flat-provisioned-bond-01`                                                                                     |
@@ -184,7 +184,7 @@ resolvers different from the fallback.
 | `server-flat-provisioned-07`                            | Server in a FLAT zone; lifecycle PROVISIONED; template flat                                                                                             |
 | `server-flat-provisioned-09`                            | Server in a FLAT zone; lifecycle PROVISIONED; template flat                                                                                             |
 | `server-flat-provisioned-bond-01`                       | Server in a FLAT zone; lifecycle PROVISIONED; template flat; bonds 2-members+addressed+mac                                                              |
-| `server-flat-provisioned-brokkr-onboarded-01`           | Server in a FLAT zone; lifecycle PROVISIONED; no template; onboarded through brokkr. Its expected netplan was checked against the host's discovery data |
+| `server-flat-provisioned-hydraos-onboarded-01`           | Server in a FLAT zone; lifecycle PROVISIONED; no template; onboarded through Hydra OS. Its expected netplan was checked against the host's discovery data |
 | `server-flat-tmpl-vlan-bond-provisioned-bond-vlan-01`   | Server in a FLAT zone; lifecycle PROVISIONED; template vlan-bond; bonds 2-members+unaddressed+carries-vlan+mac; VLANs on-bond-addressed                 |
 | `server-flat-tmpl-vlan-bond-provisioned-bond-vlan-02`   | Server in a FLAT zone; lifecycle PROVISIONED; template vlan-bond; bonds 2-members+unaddressed+carries-vlan+mac; VLANs on-bond-addressed                 |
 | `server-flat-tmpl-vlan-bond-provisioned-vlan-01`        | Server in a FLAT zone; lifecycle PROVISIONED; template vlan-bond; VLANs on-nic-addressed                                                                |

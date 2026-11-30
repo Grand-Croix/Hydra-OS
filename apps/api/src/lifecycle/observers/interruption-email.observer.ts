@@ -1,4 +1,4 @@
-import { HOST_PLUGIN_ID, PLUGIN_EVENT_BUS, type BrokkrEventMap, type PluginEventBus } from '@hydrahost/plugin-sdk';
+import { HOST_PLUGIN_ID, PLUGIN_EVENT_BUS, type HydraOsEventMap, type PluginEventBus } from '@hydrahost/plugin-sdk';
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import '@repo/lifecycle';
 import { BRAND_NAME } from 'src/common/branding';
@@ -33,7 +33,7 @@ export class InterruptionEmailObserver implements OnModuleInit, OnModuleDestroy 
     this.unsubscribers.length = 0;
   }
 
-  private async handleScheduled(event: BrokkrEventMap['deployment.interruption.scheduled']): Promise<void> {
+  private async handleScheduled(event: HydraOsEventMap['deployment.interruption.scheduled']): Promise<void> {
     try {
       if (!event.organizationId) return;
 
@@ -55,6 +55,7 @@ export class InterruptionEmailObserver implements OnModuleInit, OnModuleDestroy 
         title: 'Deployment interruption notice',
         body: `A deployment will be deleted from your ${BRAND_NAME} account in approximately ${delayLabel}. Deployment: ${aggregate.nickname}.`,
         href: `/deployments/${event.deploymentId}`,
+        threadKey: `interruption:${event.deploymentId}`,
         channels: { inApp: true, email: true },
       });
     } catch (error) {
@@ -62,7 +63,7 @@ export class InterruptionEmailObserver implements OnModuleInit, OnModuleDestroy 
     }
   }
 
-  private async handleCompleted(event: BrokkrEventMap['deployment.interruption.completed']): Promise<void> {
+  private async handleCompleted(event: HydraOsEventMap['deployment.interruption.completed']): Promise<void> {
     try {
       const aggregate = await DeploymentRecord.findAggregateUnscoped({ where: { id: event.deploymentId } });
       if (!aggregate?.deployer?.id) return;
@@ -75,6 +76,7 @@ export class InterruptionEmailObserver implements OnModuleInit, OnModuleDestroy 
         title: 'Deployment interruption complete',
         body: `Your deployment has been interrupted. Deployment: ${aggregate.nickname}.`,
         href: `/deployments/${event.deploymentId}`,
+        threadKey: `interruption:${event.deploymentId}`,
         channels: { inApp: true, email: true },
       });
     } catch (error) {
@@ -82,7 +84,7 @@ export class InterruptionEmailObserver implements OnModuleInit, OnModuleDestroy 
     }
   }
 
-  private async handleQueued(event: BrokkrEventMap['deployment.interruption.queued']): Promise<void> {
+  private async handleQueued(event: HydraOsEventMap['deployment.interruption.queued']): Promise<void> {
     try {
       const members = await this.memberships.getMembersForAnOrganization(event.incomingOrgId);
       const userIds = [...new Set(members.map((m) => m.user.id))];
@@ -97,6 +99,7 @@ export class InterruptionEmailObserver implements OnModuleInit, OnModuleDestroy 
         organizationId: event.incomingOrgId,
         title: 'Interruption request queued',
         body: `Your interruption request has been issued. Provisioning of ${event.deploymentName} (device ${event.deviceId}) will begin in approximately ${delayLabel}.`,
+        threadKey: `interruption:${event.incomingOrgId}:${event.deviceId}`,
         channels: { inApp: true, email: true },
       });
     } catch (error) {

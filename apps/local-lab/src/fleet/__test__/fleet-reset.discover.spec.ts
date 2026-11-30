@@ -88,7 +88,7 @@ function readinessReport(code: string, detail: string): FleetVerifyReport {
   };
 }
 
-function brokkrLiveStep(): NonNullable<LifecycleJobRow['latestStep']> {
+function hydraOsLiveStep(): NonNullable<LifecycleJobRow['latestStep']> {
   return {
     id: 'evt-1',
     sagaName: 'collect_inventory',
@@ -294,17 +294,17 @@ describe('FleetResetService.discoverNative', () => {
     expect(list).not.toHaveBeenCalled();
   });
 
-  it('fails before the deadline naming the boot-readiness finding when the job waits for brokkr-live behind a dead boot chain', async () => {
+  it('fails before the deadline naming the boot-readiness finding when the job waits for Hydra OS Live behind a dead boot chain', async () => {
     wireHub(SSD2);
     const { svc, runner, run, readiness } = makeService(
       500,
       VM_ROSTER,
       scriptPages((now) => [
-        job({ id: 'job-fresh', phase: 'RUNNING', createdAtMs: now, latestStep: brokkrLiveStep() }),
+        job({ id: 'job-fresh', phase: 'RUNNING', createdAtMs: now, latestStep: hydraOsLiveStep() }),
       ]),
       { readiness: readinessReport('PXE-105', 'PXE-105 error: bridge-1 is not answering on its PXE port') },
     );
-    Object.assign(svc, { brokkrLiveStallMs: 0 });
+    Object.assign(svc, { hydraOsLiveStallMs: 0 });
 
     svc.discoverNative(VM_ROSTER[0]);
 
@@ -321,11 +321,11 @@ describe('FleetResetService.discoverNative', () => {
       20,
       VM_ROSTER,
       scriptPages((now) => [
-        job({ id: 'job-fresh', phase: 'RUNNING', createdAtMs: now, latestStep: brokkrLiveStep() }),
+        job({ id: 'job-fresh', phase: 'RUNNING', createdAtMs: now, latestStep: hydraOsLiveStep() }),
       ]),
       { readiness: readinessReport('PXE-107', 'PXE-107 warn: the hub could not be read') },
     );
-    Object.assign(svc, { brokkrLiveStallMs: 0 });
+    Object.assign(svc, { hydraOsLiveStallMs: 0 });
 
     svc.discoverNative(VM_ROSTER[0]);
 

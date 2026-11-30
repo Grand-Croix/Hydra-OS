@@ -530,7 +530,7 @@ export function ConfigFleetPage() {
           <p className="text-text-dim max-w-3xl text-[11px]">
             Per-VM hardware. Saving writes your personal <span className="font-mono">stack.local.nix</span> (gitignored;
             leaves the committed defaults alone). The fleet row in the apply panel at the top of /config applies it.
-            Extra disks are blank — discovery picks them up on brokkr-live boot.
+            Extra disks are blank — discovery picks them up on Hydra OS Live boot.
           </p>
           <div className="border-border-dim bg-bg-secondary flex flex-wrap items-center gap-3 rounded-md border px-3 py-2">
             <span className="text-text-muted text-[11px]">Default BMC creds</span>

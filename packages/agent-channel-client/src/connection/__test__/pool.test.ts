@@ -30,7 +30,7 @@ function makeConfig(overrides: Partial<AgentConfig> = {}): AgentConfig {
       keepalive_without_calls: true,
       rpc_deadline_ms: 10_000,
       log_level: 'info',
-      collection_snapshot_path: '/tmp/brokkr-test-snapshots',
+      collection_snapshot_path: '/tmp/hydraos-test-snapshots',
     },
     telemetry: { traces_enabled: false },
     ...overrides,

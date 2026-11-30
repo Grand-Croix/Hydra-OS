@@ -1,4 +1,4 @@
-import type { Notification } from '@repo/api-client';
+import { NOTIFICATION_EVENTS_PATH, type Notification } from '@repo/api-client';
 import { Badge } from '@repo/ui/components/badge';
 import { Button } from '@repo/ui/components/button';
 import {
@@ -13,28 +13,37 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { formatDistanceToNow } from 'date-fns';
 import { Bell } from 'lucide-react';
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 
 import { tsr } from '~/lib/api';
-
-const UNREAD_POLL_MS = 30_000;
 
 function NotificationsBell({ organizationId }: { organizationId?: string }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const orgQuery = organizationId ? { organizationId } : {};
+  const [page, setPage] = useState(1);
+  const [older, setOlder] = useState<Notification[]>([]);
 
   const unreadQuery = tsr.getNotificationUnreadCount.useQuery({
     queryKey: ['notifications', 'unread-count', organizationId ?? null],
     queryData: { query: orgQuery },
-    refetchInterval: UNREAD_POLL_MS,
   });
 
   const listQuery = tsr.listNotifications.useQuery({
-    queryKey: ['notifications', 'list', organizationId ?? null],
-    queryData: { query: { ...orgQuery, limit: 20 } },
+    queryKey: ['notifications', 'list', organizationId ?? null, page],
+    queryData: { query: { ...orgQuery, page, pageSize: 20 } },
     enabled: open,
   });
+
+  useEffect(() => {
+    const source = new EventSource(NOTIFICATION_EVENTS_PATH);
+    source.onmessage = () => {
+      setPage(1);
+      setOlder([]);
+      void queryClient.invalidateQueries({ queryKey: ['notifications'] });
+    };
+    return () => source.close();
+  }, [queryClient]);
 
   const markRead = tsr.markNotificationRead.useMutation({
     onSuccess: async () => {
@@ -50,13 +59,26 @@ function NotificationsBell({ organizationId }: { organizationId?: string }) {
   });
 
   const unreadCount = unreadQuery.data?.status === 200 ? unreadQuery.data.body.count : 0;
-  const notifications = listQuery.data?.status === 200 ? listQuery.data.body : [];
+  const pageRows = listQuery.data?.status === 200 ? listQuery.data.body.data : [];
+  const totalPages = listQuery.data?.status === 200 ? listQuery.data.body.meta.totalPages : 0;
+  const hasMore = page < totalPages;
+  const notifications = page > 1 ? [...older, ...pageRows] : pageRows;
   const hasUnread = unreadCount > 0;
   const canMarkAll = hasUnread || notifications.some((notification) => !notification.readAt);
   const badgeLabel = unreadCount > 9 ? '9+' : String(unreadCount);
 
   const onOpenChange = (next: boolean) => {
     setOpen(next);
+    if (next) {
+      setPage(1);
+      setOlder([]);
+    }
+  };
+
+  const loadMore = () => {
+    if (!hasMore) return;
+    setOlder(notifications);
+    setPage(page + 1);
   };
 
   const handleClick = (notification: Notification) => {
@@ -106,7 +128,7 @@ function NotificationsBell({ organizationId }: { organizationId?: string }) {
           ) : null}
         </div>
         <DropdownMenuSeparator />
-        {listQuery.isPending ? (
+        {listQuery.isPending && notifications.length === 0 ? (
           <div className="text-muted-foreground px-2 py-6 text-center text-sm">Loading…</div>
         ) : notifications.length === 0 ? (
           <div className="text-muted-foreground px-2 py-6 text-center text-sm">No notifications</div>
@@ -154,6 +176,16 @@ function NotificationsBell({ organizationId }: { organizationId?: string }) {
                 </Fragment>
               );
             })}
+            {hasMore ? (
+              <DropdownMenuItem
+                closeOnClick={false}
+                className="text-muted-foreground justify-center text-xs"
+                disabled={listQuery.isFetching}
+                onClick={loadMore}
+              >
+                Load more
+              </DropdownMenuItem>
+            ) : null}
           </div>
         )}
       </DropdownMenuContent>

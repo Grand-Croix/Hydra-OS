@@ -1,7 +1,7 @@
 {
   "plugins": [
     {
-      "package": "@example/brokkr-plugin-foo",
+      "package": "@example/hydraos-plugin-foo",
       "enabled": true,
       "settings": {}
     }

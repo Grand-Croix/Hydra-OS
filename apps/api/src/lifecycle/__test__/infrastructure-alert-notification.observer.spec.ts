@@ -69,6 +69,7 @@ describe('InfrastructureAlertNotificationObserver', () => {
       title: 'Device failed',
       body: 'Device host-1 reported a failure while deployed.',
       href: '/deployments/dep-1',
+      threadKey: 'device:device-1',
       channels: { inApp: true, email: true },
     });
   });
@@ -137,6 +138,7 @@ describe('InfrastructureAlertNotificationObserver', () => {
       title: 'Zone offline',
       body: `Zone iad-1 is offline. Last heartbeat ${lastHeartbeatAt.toISOString()} (120s ago). 10 devices, 3 active rentals.`,
       href: '/dcim/zones/zone-1',
+      threadKey: 'zone:zone-1',
       channels: { inApp: true, email: true },
     });
   });
@@ -208,6 +210,7 @@ describe('InfrastructureAlertNotificationObserver', () => {
       title: 'Zone controller offline',
       body: `Zone controller zctrl-1 in zone iad-1 is offline. Last seen ${lastSeenAt.toISOString()} (90s ago).`,
       href: '/dcim/zones/zone-1',
+      threadKey: 'bridge:zctrl-device',
       channels: { inApp: true, email: true },
     });
   });
@@ -252,6 +255,7 @@ describe('InfrastructureAlertNotificationObserver', () => {
       title: 'InfiniBand partition update failed',
       body: 'Host gpu-0001 could not leave InfiniBand partition 0x100 for deployment dep-1 (remove_unsupported): this UFM cannot remove host gpu-0001 from partition 0x100',
       href: '/dcim/zones/zone-1',
+      threadKey: 'fabric:dep-1',
       channels: { inApp: true, email: true },
     });
   });

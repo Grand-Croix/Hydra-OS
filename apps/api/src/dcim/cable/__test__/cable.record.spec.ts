@@ -119,7 +119,7 @@ describe('CableRecord', () => {
       );
     });
 
-    it('lands an interface on a circuit side, as NetBox allows', () => {
+    it('lands an interface on a circuit side', () => {
       expect(() =>
         CableRecord.validateTerminations([
           { cableSide: CableSide.A, terminationType: CableTerminationType.INTERFACE, terminationId: 'if-1' },

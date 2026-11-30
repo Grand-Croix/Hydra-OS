@@ -91,7 +91,7 @@ export class DeviceContextService {
   }
 
   // The BMC address gate of resolve() without its credential lookup: inventory collection never dials the
-  // BMC, but it waits for Brokkr Live, and brokkr can only boot a device into Live through its BMC.
+  // BMC, but it waits for Hydra OS Live, and the hub can only boot a device into Live through its BMC.
   async resolveBmcZoneContext(deviceId: string): Promise<DeviceZoneContext> {
     const device = await this.prisma.device.findUnique({
       where: { id: deviceId, deletedAt: null },

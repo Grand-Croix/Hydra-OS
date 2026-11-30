@@ -32,7 +32,7 @@ describe('pendingDiagnosticLevel (admin: support has not looked yet)', () => {
     expect(pendingDiagnosticLevel([report('fail', VIEWED)])).toBeNull();
   });
 
-  it('ignores platform-collected diagnostics that are not brokkr-support reports', () => {
+  it('ignores platform-collected diagnostics that are not support playbook reports', () => {
     expect(
       pendingDiagnosticLevel([
         { data: { verdict_level: 'fail', errors: ['ecc'] }, acknowledgedAt: null, completedAt: null },

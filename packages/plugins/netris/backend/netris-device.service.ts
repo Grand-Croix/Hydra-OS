@@ -9,6 +9,7 @@ import type { NetrisConfig } from '../schemas';
 import { DefaultHostConfigMissingException } from './default-host-config-missing.exception';
 import { NetrisClient } from './netris-client';
 import { NetrisClusterBatcher } from './netris-cluster-batcher';
+import { resolveByStoredNetrisId, type NetrisIdMapping } from './netris-id-mapping';
 import { NetrisVpcService, netrisZoneSuffix, type NetrisVpcRow } from './netris-vpc.service';
 import { SagaExecutor } from './saga-executor';
 
@@ -57,6 +58,11 @@ const ClusterTemplateSchema = z
   })
   .passthrough();
 const StoredServerClusterSchema = z.object({ netrisServerClusterId: z.number() });
+export const ZONE_SERVER_CLUSTER_TEMPLATE_MAPPING: NetrisIdMapping = {
+  table: 'plugin_netris.zone_server_cluster_template',
+  keyColumns: ['zone_id', 'network_type'],
+  idColumn: 'netris_template_id',
+};
 
 const ServerClusterSchema = z
   .object({
@@ -84,7 +90,8 @@ interface NetrisClusterAdd {
   kind: 'add';
   ctx: AssignContext;
   netrisServerId: number;
-  templateName: string;
+  networkType: string;
+  uuidSuffix: string | null;
 }
 type NetrisClusterChange = NetrisClusterAdd | { kind: 'remove'; netrisServerId: number };
 
@@ -330,9 +337,9 @@ export class NetrisDeviceService {
       await mark('unassign_from_vnet');
     }
     if (!done.has('remove_from_cluster')) {
-      if (await this.brokkrManagesInfinibandPartitions(zoneId)) {
+      if (await this.hydraOsManagesInfinibandPartitions(zoneId)) {
         this.logger.log(
-          `Zone ${zoneId} manages InfiniBand partitions through brokkr; skipping Netris cluster removal for deployment ${deploymentId}`,
+          `Zone ${zoneId} manages InfiniBand partitions through Hydra OS; skipping Netris cluster removal for deployment ${deploymentId}`,
         );
       } else {
         const netrisServerId = await this.resolveNetrisServerId(deviceId);
@@ -527,9 +534,9 @@ export class NetrisDeviceService {
     await this.netris.updateServer(netrisServerId, { ...hardware, tags: updatedTags });
   }
 
-  // In a brokkr-managed zone the ufm plugin writes the P_Key; a Netris server cluster here would let the
+  // In a Hydra OS-managed zone the ufm plugin writes the P_Key; a Netris server cluster here would let the
   // Netris UFM agent write a second one for the same host.
-  private async brokkrManagesInfinibandPartitions(zoneId: string): Promise<boolean> {
+  private async hydraOsManagesInfinibandPartitions(zoneId: string): Promise<boolean> {
     const zone = await this.db.zone.findUnique({ where: { id: zoneId }, select: { infinibandPartitionManager: true } });
     return zone?.infinibandPartitionManager === ZoneInfinibandPartitionManager.BROKKR;
   }
@@ -542,15 +549,14 @@ export class NetrisDeviceService {
     if (!zone) throw new Error(`Zone ${ctx.zoneId} not found`);
     if (zone.infinibandPartitionManager === ZoneInfinibandPartitionManager.BROKKR) {
       this.logger.log(
-        `Zone ${ctx.zoneId} manages InfiniBand partitions through brokkr; not assigning Netris server ${netrisServerId} to a server cluster`,
+        `Zone ${ctx.zoneId} manages InfiniBand partitions through Hydra OS; not assigning Netris server ${netrisServerId} to a server cluster`,
       );
       return;
     }
-    const uuidSuffix = netrisZoneSuffix(ctx.zoneId, zone.uuidSuffix);
-    const eastWest = (zone.eastWestNetworkType ?? ZoneEastWestNetworkType.ETHERNET).toLowerCase();
+    const networkType = (zone.eastWestNetworkType ?? ZoneEastWestNetworkType.ETHERNET).toLowerCase();
     await this.clusterBatcher.submit(
       netrisClusterLockKey(ctx.clusterId),
-      { kind: 'add', ctx, netrisServerId, templateName: `${eastWest}-${uuidSuffix}` },
+      { kind: 'add', ctx, netrisServerId, networkType, uuidSuffix: zone.uuidSuffix },
       (changes) => this.applyNetrisClusterChanges(ctx.clusterId, changes),
     );
   }
@@ -656,23 +662,16 @@ export class NetrisDeviceService {
   private async loadNetrisClusterAddContext(adds: NetrisClusterAdd[]) {
     const [first] = adds;
     if (!first) return null;
-    const { ctx, templateName } = first;
+    const { ctx } = first;
     const site = await this.vpcService.resolveNetrisSite(ctx.zoneId);
 
-    const [templatesResponse, tenantsResponse, vpcsResponse, hardwareResponses] = await Promise.all([
-      this.netris.getServerClusterTemplates(),
+    const [template, tenantsResponse, vpcsResponse, hardwareResponses] = await Promise.all([
+      this.resolveNetrisClusterTemplate(first),
       this.netris.getTenants(),
       this.netris.getVpcs(),
       Promise.all(adds.map((add) => this.netris.getHardwareById(add.netrisServerId))),
     ]);
 
-    const template = z
-      .array(ClusterTemplateSchema)
-      .parse(templatesResponse.data)
-      .find((t) => t.name === templateName);
-    if (!template) {
-      throw new Error(`Netris server cluster template "${templateName}" not found for zone ${ctx.zoneId}`);
-    }
     const admin = tenantsResponse.data.find((t) => t.name === 'Admin');
     if (!admin) throw new Error('Netris "Admin" tenant not found');
     const servers = new Map<number, { id: number; name: string; shared: boolean }>();
@@ -697,6 +696,22 @@ export class NetrisDeviceService {
       },
       servers,
     };
+  }
+
+  private async resolveNetrisClusterTemplate({ ctx: { zoneId }, networkType, uuidSuffix }: NetrisClusterAdd) {
+    const { template } = await resolveByStoredNetrisId(this.db, ZONE_SERVER_CLUSTER_TEMPLATE_MAPPING, {
+      key: [zoneId, networkType],
+      kind: 'server cluster template',
+      owner: `zone ${zoneId} (${networkType})`,
+      list: async () =>
+        z
+          .array(ClusterTemplateSchema)
+          .parse((await this.netris.getServerClusterTemplates()).data)
+          .map((template) => ({ id: template.id, name: template.name, template })),
+      fallbackName: () => `${networkType}-${netrisZoneSuffix(zoneId, uuidSuffix)}`,
+      logger: this.logger,
+    });
+    return template;
   }
 
   private async storedNetrisClusterId(clusterId: string): Promise<number | null> {

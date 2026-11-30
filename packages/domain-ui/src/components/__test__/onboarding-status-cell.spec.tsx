@@ -14,8 +14,8 @@ const failing: OnboardingRowState[] = [
   enrich({ kind: 'failed', code: 'PXE-110', message: 'The zone controller heard the machine and refused it.' }),
   enrich({ kind: 'failed', code: null, message: 'Wait for a DHCP request: no DHCP request in 180 s' }),
   enrich({ kind: 'gaveUp', message: 'iPXE gave up' }),
-  { kind: 'commissionFailed', code: 'PXE-117', operation: 'Wait for Brokkr Live OS', error: null },
-  { kind: 'commissionFailed', code: null, operation: 'Wait for Brokkr Live OS', error: 'no phone-home in 30 minutes' },
+  { kind: 'commissionFailed', code: 'PXE-117', operation: 'Wait for Hydra OS Live', error: null },
+  { kind: 'commissionFailed', code: null, operation: 'Wait for Hydra OS Live', error: 'no phone-home in 30 minutes' },
   { kind: 'commissionFailed', code: null, operation: null, error: null },
 ];
 
@@ -61,7 +61,7 @@ describe('rowStatus', () => {
       { kind: 'detected', scannedAt: new Date(NOW - 120_000).toISOString() },
       { kind: 'enriched', discoveredAt: new Date(NOW - 3_600_000).toISOString() },
       { kind: 'ready', validatedAt: new Date(NOW).toISOString() },
-      { kind: 'stalled', operation: 'Wait for Brokkr Live OS' },
+      { kind: 'stalled', operation: 'Wait for Hydra OS Live' },
       { kind: 'noServer' },
       { kind: 'done' },
       enrich({ kind: 'unknown', message: 'Status unreadable for 3 polls', stillRunning: true }),
@@ -84,8 +84,8 @@ describe('rowStatus', () => {
     expect(rowStatus(enrich({ kind: 'starting' }), NOW).line).toBe(
       'Asking the zone controller to reboot into discovery',
     );
-    expect(rowStatus({ kind: 'stalled', operation: 'Wait for Brokkr Live OS' }, NOW).line).toBe(
-      'Past the Wait for Brokkr Live OS deadline with no step activity',
+    expect(rowStatus({ kind: 'stalled', operation: 'Wait for Hydra OS Live' }, NOW).line).toBe(
+      'Past the Wait for Hydra OS Live deadline with no step activity',
     );
     expect(rowStatus({ kind: 'noServer' }, NOW)).toMatchObject({
       label: 'Unknown',
@@ -153,7 +153,7 @@ describe('OnboardingStatusCell', () => {
         state={{
           kind: 'commissioning',
           phase: 'RUNNING',
-          operation: 'Wait for Brokkr Live OS',
+          operation: 'Wait for Hydra OS Live',
           deadlineAtMs: DEADLINE,
           budgetMs: 1_800_000,
           doneSteps: 8,
@@ -162,7 +162,7 @@ describe('OnboardingStatusCell', () => {
       />,
     );
     expect(screen.getByText('Commissioning')).toBeInTheDocument();
-    expect(screen.getByText(/Wait for Brokkr Live OS ·/)).toHaveTextContent(/left of 30m 0s$/);
+    expect(screen.getByText(/Wait for Hydra OS Live ·/)).toHaveTextContent(/left of 30m 0s$/);
     expect(container.querySelector('time')?.getAttribute('datetime')).toBe(new Date(DEADLINE).toISOString());
   });
 

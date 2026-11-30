@@ -21,7 +21,7 @@ const manifestOf = (id: string) =>
     `id: ${id}`,
     'version: 1.0.0',
     'title: Unit',
-    'author: brokkr',
+    'author: hydraos',
     'authoredOn: { commit: abc, date: 2026-10-17 }',
   ].join('\n');
 
@@ -115,8 +115,8 @@ describe('ScenarioLibraryService', () => {
     const file = await packed('${{ true }}');
     await expect(library.importFile(file)).rejects.toBeInstanceOf(ScenarioCollision);
     const forked = await library.importFile(file, { fork: true });
-    expect(forked.item.entry.id).toBe('unit-brokkr');
-    expect(library.get({ id: 'unit-brokkr' }).entry.root).toBe('user');
+    expect(forked.item.entry.id).toBe('unit-hydraos');
+    expect(library.get({ id: 'unit-hydraos' }).entry.root).toBe('user');
   });
 
   it('carries both sides of a collision, with each digest, author and authored-on date', async () => {
@@ -135,8 +135,8 @@ describe('ScenarioLibraryService', () => {
     expect(collision).toEqual({
       id: 'unit',
       version: '1.0.0',
-      existing: { contentDigest: existing, author: 'brokkr', authoredOn },
-      incoming: { contentDigest: incoming, author: 'brokkr', authoredOn },
+      existing: { contentDigest: existing, author: 'hydraos', authoredOn },
+      incoming: { contentDigest: incoming, author: 'hydraos', authoredOn },
     });
     expect(incoming).not.toBe(existing);
   });
@@ -150,7 +150,7 @@ describe('ScenarioLibraryService', () => {
         `id: ${long}`,
         'version: 1.0.0',
         `title: ${title}`,
-        'author: brokkr',
+        'author: hydraos',
         'authoredOn: { commit: abc, date: 2026-10-17 }',
       ].join('\n');
     writeMinimalBundle(join(builtin, long), { 'scenario.yaml': manifest('Long') });
@@ -162,7 +162,7 @@ describe('ScenarioLibraryService', () => {
 
     const forked = await library.importFile(file, { fork: true });
 
-    expect(forked.item.entry.id).toBe(`a${'b'.repeat(55)}-brokkr`);
+    expect(forked.item.entry.id).toBe(`a${'b'.repeat(54)}-hydraos`);
   });
 
   it('duplicates a built-in into the user library under a new id', async () => {
@@ -182,15 +182,15 @@ describe('ScenarioLibraryService', () => {
 
   it('exports a user bundle as its stored bytes, which import into another library under the same digest', async () => {
     const entry = await library.importBundle(await packed('${{ true }}'), { fork: true });
-    const exported = await library.exportFile({ id: 'unit-brokkr' });
-    expect(exported).toMatchObject({ fileName: 'unit-brokkr-1.0.0.tgz', digest: entry.digest });
+    const exported = await library.exportFile({ id: 'unit-hydraos' });
+    expect(exported).toMatchObject({ fileName: 'unit-hydraos-1.0.0.tgz', digest: entry.digest });
     expect(exported.bytes.equals(readFileSync(join(user, `${entry.digest}.tgz`)))).toBe(true);
     const file = join(tmp(), exported.fileName);
     writeFileSync(file, exported.bytes);
     const other = new ScenarioLibraryService({ builtin: tmp(), vendor: [], user: tmp() }, source);
     await expect(other.importFile(file)).resolves.toMatchObject({
       created: true,
-      item: { entry: { id: 'unit-brokkr', digest: entry.digest, root: 'user' } },
+      item: { entry: { id: 'unit-hydraos', digest: entry.digest, root: 'user' } },
     });
   });
 
@@ -229,17 +229,17 @@ describe('ScenarioLibraryService', () => {
       ['user', 'user'],
     ]);
     const entry = await library.importBundle(await packed('${{ 1 == 1 }}'), { fork: true });
-    expect(entry).toMatchObject({ id: 'unit-brokkr', version: '1.0.0', rootId: 'user' });
-    expect(library.find('unit-brokkr', '1.0.0')).toEqual(entry);
+    expect(entry).toMatchObject({ id: 'unit-hydraos', version: '1.0.0', rootId: 'user' });
+    expect(library.find('unit-hydraos', '1.0.0')).toEqual(entry);
     expect(library.byDigest(entry.digest)).toEqual(entry);
-    expect(library.find('unit-brokkr', '9.9.9')).toBeNull();
+    expect(library.find('unit-hydraos', '9.9.9')).toBeNull();
   });
 
   it('sees an import another service instance made, without a reload', async () => {
     const other = new ScenarioLibraryService({ builtin, vendor: [], user }, source);
-    expect(other.find('unit-brokkr', '1.0.0')).toBeNull();
+    expect(other.find('unit-hydraos', '1.0.0')).toBeNull();
     await library.importFile(await packed('${{ true }}'), { fork: true });
-    expect(other.find('unit-brokkr', '1.0.0')).toMatchObject({ rootId: 'user' });
+    expect(other.find('unit-hydraos', '1.0.0')).toMatchObject({ rootId: 'user' });
   });
 
   it('stores one entry and refuses the other when two instances import one id and version at once', async () => {
@@ -276,7 +276,7 @@ describe('ScenarioLibraryService', () => {
         'id: later',
         'version: 1.0.0',
         'title: Later',
-        'author: brokkr',
+        'author: hydraos',
         'authoredOn: { commit: abc, date: 2026-10-17 }',
       ].join('\n'),
     });

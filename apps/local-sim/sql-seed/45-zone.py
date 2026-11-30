@@ -51,7 +51,7 @@ def _zone_details_sql(zone_id: str, zone_index: int) -> str:
     timezone, "zoneId", "createdAt", "updatedAt"
 ) VALUES
     ({q(primary_id)}, 'PRIMARY'::"ZoneAddressType",
-     '100 Brokkr Way, Austin, TX 78701, United States', '100 Brokkr Way', 'Suite 400',
+     '100 Hydra OS Way, Austin, TX 78701, United States', '100 Hydra OS Way', 'Suite 400',
      'Austin', 'TX', '78701', 'United States', 'US', 30.2672, -97.7431,
      'America/Chicago', {q(zone_id)}, NOW(), NOW()),
     ({q(shipping_id)}, 'SHIPPING'::"ZoneAddressType",

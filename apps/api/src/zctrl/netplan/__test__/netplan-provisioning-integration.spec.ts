@@ -118,7 +118,7 @@ describe('Netplan provisioning integration', () => {
       plaintext: 'test-os-token',
       material: {
         deployment_os_token: 'test-os-token',
-        endpoint: 'https://brokkr.example/api/v1/bmc/phone-home',
+        endpoint: 'https://hydraos.example/api/v1/bmc/phone-home',
         exp: 1_900_000_000,
       },
       reused: false,
@@ -187,7 +187,7 @@ describe('Netplan provisioning integration', () => {
           useValue: {
             mintForCtx: vi.fn().mockResolvedValue({
               brokkr_live_token: 'test-live-token',
-              endpoint: 'https://brokkr.example/api/v1/bmc/phone-home',
+              endpoint: 'https://hydraos.example/api/v1/bmc/phone-home',
               exp: 1_900_000_000,
             }),
             writeAtomForCtx: vi.fn().mockResolvedValue(undefined),
@@ -202,7 +202,7 @@ describe('Netplan provisioning integration', () => {
           provide: DeviceTokensService,
           useValue: {
             issueDeploymentOsToken: mockIssueDeploymentOsToken,
-            revokeBrokkrLiveTokensForDevice: vi.fn().mockResolvedValue(undefined),
+            revokeHydraOsLiveTokensForDevice: vi.fn().mockResolvedValue(undefined),
           },
         },
 
@@ -254,7 +254,7 @@ describe('Netplan provisioning integration', () => {
       const [, , , vpcPayload] = mockEnqueueSagaJob.mock.calls[0];
       expect(vpcPayload.lifecycle_data.server_token).toEqual({
         deployment_os_token: 'test-os-token',
-        endpoint: 'https://brokkr.example/api/v1/bmc/phone-home',
+        endpoint: 'https://hydraos.example/api/v1/bmc/phone-home',
         exp: 1_900_000_000,
       });
 

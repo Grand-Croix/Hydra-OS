@@ -28,7 +28,7 @@
  *   (ids `spoke`, `spoke-1`, ...; `running` / `ready` / `pid`).
  * - `POST /api/services/control` `{id, action}` cleanly stops/restarts exactly
  *   one spoke.
- * - Each spoke's stdout is captured to `{LOCAL_BROKKR_LOGS}/{id}.log`; the spoke
+ * - Each spoke's stdout is captured to `{LOCAL_HYDRAOS_LOGS}/{id}.log`; the spoke
  *   logs `Starting saga '<name>' for plan <plan_id> (lock acquired: device:<id>)`
  *   when a worker begins running a device's saga, so the log is the authoritative
  *   "which spoke is working this device" signal.
@@ -169,17 +169,17 @@ export async function awaitSpokeState(
 /**
  * Where the control center writes per-service console logs.
  *
- * Mirrors `ServicesService`: `LOCAL_BROKKR_LOGS` or `{tmpdir}/brokkr-local/logs`.
+ * Mirrors `ServicesService`: `LOCAL_HYDRAOS_LOGS` or `{tmpdir}/brokkr-local/logs`.
  * The spoke logs land at `{dir}/{id}.log`.
  */
 /**
  * Resolve a spoke's console log. The spoke runs as a process-compose process, so
  * its stdout is at `/tmp/devenv-<hash>/processes/logs/<id>.stdout.log` (newest
- * devenv dir wins -- stale ones may linger). `LOCAL_BROKKR_LOGS` (the legacy
+ * devenv dir wins -- stale ones may linger). `LOCAL_HYDRAOS_LOGS` (the legacy
  * `<id>.log` layout) is honored first when set.
  */
 export function spokeLogPath(spokeId: string): string {
-  const override = process.env.LOCAL_BROKKR_LOGS;
+  const override = process.env.LOCAL_HYDRAOS_LOGS || process.env.LOCAL_BROKKR_LOGS;
   if (override) {
     const legacy = path.join(override, `${spokeId}.log`);
     if (fs.existsSync(legacy)) return legacy;

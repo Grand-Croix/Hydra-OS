@@ -56,23 +56,27 @@ interchangeable.
 
 | Component             | Product name            | Architectural name |
 | --------------------- | ----------------------- | ------------------ |
-| Central control plane | **Brokkr**              | hub                |
+| Central control plane | **Hydra OS**            | hub                |
 | Zone service          | **the zone controller** | spoke              |
-| Device-side service   | **Brokkr Live Agent**   | agent              |
+| Device-side service   | **Hydra OS Live Agent** | agent              |
 
-- Use the product name when naming the component as an actor: "Brokkr
+- Use the product name when naming the component as an actor: "Hydra OS
   publishes the DHCP configuration", "the zone controller serves TFTP", "the
-  Brokkr Live Agent wipes the disks".
+  Hydra OS Live Agent wipes the disks".
 - Use the architectural name when describing topology or roles: "a
   hub-and-spoke architecture", "the zone controller is the zone's spoke", "one
   hub, many spokes".
 - Pair them once per page at first mention when the page discusses
-  architecture: "Brokkr (the hub)", "the zone controller (the spoke)".
-- Product names keep their own capitals: "Brokkr" and "Brokkr Live Agent" are
+  architecture: "Hydra OS (the hub)", "the zone controller (the spoke)".
+- Product names keep their own capitals: "Hydra OS" and "Hydra OS Live Agent" are
   capitalized, "zone controller" is lowercase inside a sentence. Architectural
   names are lowercase.
 - Code identifiers, image names, and env vars stay as written in code
-  (`hydrahost/hydra-os-hub`, `BRIDGE_HOSTNAME`).
+  (`hydrahost/hydra-os-hub`, `BRIDGE_HOSTNAME`). Technical names from before
+  the rename keep `brokkr` because readers type them: the `brokkr` and
+  `brokkr-mcp` commands, `@hydrahost/brokkr-cli`, `BROKKR_*` env vars, paths
+  such as `/opt/brokkr` and `~/.config/brokkr`, the `brokkr.lan` boot domain,
+  and image, chart and job names. Write them in code font.
 
 ### General rules
 
@@ -104,10 +108,13 @@ description: One-line summary shown on cards and under search
 section: self-host # key from SECTIONS in the manifest
 order: 2 # position within the section
 slug: deploy-hub # optional; defaults to the content-relative path
+redirectFrom: [old-slug] # optional; old slugs that redirect here after a rename
 ---
 ```
 
 Adding a page is adding an `.mdx` file: no route, sidebar, or manifest change.
+Renaming a slug keeps the old one in `redirectFrom`, so links from outside the
+docs keep working.
 A new section must be added to `SECTIONS` in the manifest.
 
 ## Structure

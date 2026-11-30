@@ -9,8 +9,8 @@ function AboutPage() {
       <div style={{ lineHeight: 1.6 }}>
         <h2 style={{ fontSize: '1.125rem', fontWeight: 600, margin: 0, marginBottom: '0.75rem' }}>About this plugin</h2>
         <p style={{ opacity: 0.7, fontSize: '0.9375rem' }}>
-          <code>@hydrahost/plugin-hello-world</code> is the reference plugin for Brokkr's plugin system. It exercises
-          every layer of the contract:
+          <code>@hydrahost/plugin-hello-world</code> is the reference plugin for the Hydra OS plugin system. It
+          exercises every layer of the contract:
         </p>
         <ul style={{ opacity: 0.7, fontSize: '0.9375rem', paddingLeft: '1.5rem' }}>
           <li>

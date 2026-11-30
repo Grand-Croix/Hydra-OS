@@ -1,4 +1,4 @@
-import type { BrokkrEventHandler, BrokkrEventMap, BrokkrEventName, PluginEventBus } from '@hydrahost/plugin-sdk';
+import type { HydraOsEventHandler, HydraOsEventMap, HydraOsEventName, PluginEventBus } from '@hydrahost/plugin-sdk';
 import { Logger } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -6,14 +6,14 @@ import { NetbirdZoneAccessEventSubscribers, type ZoneReconciler } from '../netbi
 import { ACTIVE_ZONE_ID, DELETED_ZONE_ID, planModeHarness } from './plan-mode.harness';
 
 class FakeEventBus implements PluginEventBus {
-  private readonly handlers = new Map<BrokkrEventName, Array<(payload: unknown) => void | Promise<void>>>();
+  private readonly handlers = new Map<HydraOsEventName, Array<(payload: unknown) => void | Promise<void>>>();
 
-  async emit<E extends BrokkrEventName>(event: E, payload: BrokkrEventMap[E]): Promise<void> {
+  async emit<E extends HydraOsEventName>(event: E, payload: HydraOsEventMap[E]): Promise<void> {
     await Promise.all((this.handlers.get(event) ?? []).map((invoke) => invoke(payload)));
   }
 
-  on<E extends BrokkrEventName>(event: E, handler: BrokkrEventHandler<E>): () => void {
-    const invoke = (payload: unknown): void | Promise<void> => handler(payload as BrokkrEventMap[E]);
+  on<E extends HydraOsEventName>(event: E, handler: HydraOsEventHandler<E>): () => void {
+    const invoke = (payload: unknown): void | Promise<void> => handler(payload as HydraOsEventMap[E]);
     const list = this.handlers.get(event) ?? [];
     list.push(invoke);
     this.handlers.set(event, list);

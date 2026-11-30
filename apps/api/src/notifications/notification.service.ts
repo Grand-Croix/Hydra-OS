@@ -11,14 +11,15 @@ import {
   type NotificationUnreadCountQuery,
 } from '@repo/api-client';
 import { Prisma, UserKind } from '@repo/database';
-import { AuthType } from 'src/auth/identity-context';
+import { paginateQuery, type PaginatedResult } from '@repo/database/pagination';
+import { isSessionIdentity } from 'src/auth/identity-context';
 import { ContextService } from 'src/common/context/context.service';
 import { getErrorMessage } from 'src/common/error-utils';
 import { EmailService } from 'src/email/email.service';
+import { RedisPubSubService } from 'src/events/redis-pubsub.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 
-const DEFAULT_LIST_LIMIT = 20;
-const MAX_LIST_LIMIT = 50;
+import { notificationsPaginationConfig } from './notifications.pagination';
 
 // ts-rest does not strip responses; project to NotificationSchema so visible and emailSentAt stay server-side.
 const NOTIFICATION_SELECT = {
@@ -42,6 +43,7 @@ export class NotificationService {
     private readonly prisma: PrismaClient,
     private readonly contextService: ContextService,
     private readonly email: EmailService,
+    private readonly redisPubSub: RedisPubSubService,
   ) {}
 
   async publish(input: PluginNotificationPublishInput): Promise<void> {
@@ -53,18 +55,33 @@ export class NotificationService {
     }
 
     const preferences = await this.preferencesFor(userIds);
+    let organizationName: string | undefined;
+    let organizationLoaded = false;
+    const resolveOrganizationName = async (): Promise<string | undefined> => {
+      if (!organizationLoaded) {
+        organizationName = await this.organizationNameFor(input.organizationId);
+        organizationLoaded = true;
+      }
+      return organizationName;
+    };
+
     for (const userId of userIds) {
       const saved = preferences.get(userId) ?? DEFAULT_NOTIFICATION_PREFERENCES;
       const deliverInApp = input.channels.inApp && saved.inApp;
       const deliverEmail = input.channels.email && saved.email;
       if (!deliverInApp && !deliverEmail) continue;
 
-      const createdId = await this.tryCreate(userId, input, deliverInApp);
+      const created = await this.tryCreate(userId, input, deliverInApp);
+      const createdId = created?.id ?? null;
+      if (created && deliverInApp && input.threadKey) {
+        await this.supersedeThread(userId, input.threadKey, created);
+      }
+      if (createdId && deliverInApp) this.ping(userId);
       if (!deliverEmail) continue;
       // A duplicate publish re-attempts the email only while the first send has not succeeded.
       const pendingId = createdId ?? (await this.unsentEmailNotificationId(userId, input.idempotencyKey));
       if (pendingId) {
-        await this.sendEmailBestEffort(pendingId, userId, input);
+        await this.sendEmailBestEffort(pendingId, userId, input, resolveOrganizationName);
       }
     }
   }
@@ -89,13 +106,11 @@ export class NotificationService {
     return row;
   }
 
-  async list(query: ListNotificationsQuery): Promise<Notification[]> {
+  async list(query: ListNotificationsQuery): Promise<PaginatedResult<Notification>> {
     const userId = this.requireSessionUserId();
-    const limit = Math.min(query.limit ?? DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT);
-    return this.prisma.notification.findMany({
-      where: this.scopedWhere(userId, query.organizationId),
-      orderBy: { createdAt: 'desc' },
-      take: limit,
+    const { organizationId, ...pagination } = query;
+    return paginateQuery<Notification>(this.prisma.notification, pagination, notificationsPaginationConfig, {
+      where: this.scopedWhere(userId, organizationId),
       select: NOTIFICATION_SELECT,
     });
   }
@@ -122,11 +137,13 @@ export class NotificationService {
     }
     const { visible: _visible, ...existing } = found;
     if (existing.readAt) return existing;
-    return this.prisma.notification.update({
+    const updated = await this.prisma.notification.update({
       where: { id },
       data: { readAt: new Date() },
       select: NOTIFICATION_SELECT,
     });
+    this.ping(userId);
+    return updated;
   }
 
   async markAllRead(query: MarkAllNotificationsReadQuery): Promise<MarkAllNotificationsReadResponse> {
@@ -138,18 +155,50 @@ export class NotificationService {
       },
       data: { readAt: new Date() },
     });
+    if (result.count > 0) this.ping(userId);
     return { count: result.count };
   }
 
   private scopedWhere(userId: string, organizationId: string | undefined) {
     if (!organizationId) {
-      return { userId, visible: true };
+      return { userId, visible: true, inboxHead: true };
     }
     return {
       userId,
       visible: true,
+      inboxHead: true,
       OR: [{ organizationId }, { organizationId: null }],
     };
+  }
+
+  // Older rows in the thread leave the inbox so the badge matches the one row the bell shows. Only rows strictly older
+  // than the new head (in list order) are demoted, so concurrent publishes on one thread cannot demote each other.
+  private async supersedeThread(
+    userId: string,
+    threadKey: string,
+    head: { id: string; createdAt: Date },
+  ): Promise<void> {
+    const where = {
+      userId,
+      threadKey,
+      inboxHead: true,
+      visible: true,
+      OR: [{ createdAt: { lt: head.createdAt } }, { createdAt: head.createdAt, id: { lt: head.id } }],
+    };
+    await this.prisma.notification.updateMany({
+      where: { ...where, readAt: null },
+      data: { inboxHead: false, readAt: new Date() },
+    });
+    await this.prisma.notification.updateMany({
+      where: { ...where, readAt: { not: null } },
+      data: { inboxHead: false },
+    });
+  }
+
+  private ping(userId: string): void {
+    void this.redisPubSub.publishNotificationPing(userId).catch((error: unknown) => {
+      this.logger.warn(`Failed to publish notification ping: ${getErrorMessage(error)}`);
+    });
   }
 
   private async preferencesFor(userIds: string[]) {
@@ -161,18 +210,18 @@ export class NotificationService {
   }
 
   private requireSessionUserId(): string {
-    if (this.contextService.identity?.authType !== AuthType.Session) {
+    if (!isSessionIdentity(this.contextService.identity)) {
       throw new ForbiddenException('Notifications require an interactive session');
     }
     return this.contextService.userId;
   }
 
-  /** Returns the new row's id, or null when (userId, idempotencyKey) already exists. */
+  /** Returns the new row's id and createdAt, or null when (userId, idempotencyKey) already exists. */
   private async tryCreate(
     userId: string,
     input: PluginNotificationPublishInput,
     visible: boolean,
-  ): Promise<string | null> {
+  ): Promise<{ id: string; createdAt: Date } | null> {
     try {
       const row = await this.prisma.notification.create({
         data: {
@@ -184,11 +233,14 @@ export class NotificationService {
           body: input.body,
           href: input.href,
           visible,
+          inboxHead: visible,
+          ...(input.threadKey ? { threadKey: input.threadKey } : {}),
         },
       });
-      return row.id;
+      return { id: row.id, createdAt: row.createdAt };
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        this.logger.debug(`Skipped duplicate notification ${input.idempotencyKey} for user ${userId}`);
         return null;
       }
       throw error;
@@ -208,6 +260,7 @@ export class NotificationService {
     notificationId: string,
     userId: string,
     input: PluginNotificationPublishInput,
+    resolveOrganizationName: () => Promise<string | undefined>,
   ): Promise<void> {
     const claimedAt = new Date();
     try {
@@ -227,16 +280,28 @@ export class NotificationService {
         select: { email: true, kind: true },
       });
       if (!user?.email || user.kind !== UserKind.Human) return;
+      const organizationName = await resolveOrganizationName();
       await this.email.send.inAppNotification({
         email: user.email,
         title: input.title,
         body: input.body,
+        type: input.type,
+        ...(organizationName ? { organizationName } : {}),
         href: input.href,
       });
     } catch (error) {
       this.logger.warn(`Failed to send notification email ${notificationId}: ${getErrorMessage(error)}`);
       await this.releaseEmailClaim(notificationId, claimedAt);
     }
+  }
+
+  private async organizationNameFor(organizationId: string | undefined): Promise<string | undefined> {
+    if (!organizationId) return undefined;
+    const organization = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { name: true, deletedAt: true },
+    });
+    return organization && !organization.deletedAt ? organization.name : undefined;
   }
 
   private async releaseEmailClaim(notificationId: string, claimedAt: Date): Promise<void> {

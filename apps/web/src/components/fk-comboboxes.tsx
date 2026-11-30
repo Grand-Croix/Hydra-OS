@@ -595,7 +595,7 @@ export function CircuitCombobox<T extends FieldValues>({ label = 'Circuit', ...p
   );
 }
 
-/** The sides of one circuit that can take a cable; a side on a provider network cannot (NetBox). */
+/** The sides of one circuit that can take a cable; a side on a provider network cannot. */
 export function CircuitSideCombobox<T extends FieldValues>({
   control,
   name,

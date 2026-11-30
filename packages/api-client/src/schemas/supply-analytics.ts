@@ -24,7 +24,7 @@ export const RentalInvoiceSchema = z.object({
   onBrokkr: z
     .union([z.string(), z.number(), z.boolean()])
     .nullable()
-    .describe('Whether this invoice is managed through Brokkr'),
+    .describe('Whether this invoice is managed through Hydra OS'),
   productId: z.string().nullable().describe('Identifier for the associated product'),
   productType: z.string().nullable().describe('Type of product (e.g., GPU, CPU, storage)'),
   productModel: z.string().nullable().describe('Model name of the product'),

@@ -11,7 +11,7 @@ const meta = {
     docs: {
       description: {
         component:
-          'Toast notifications via sonner. Render one <Toaster /> near the app root, then fire toasts from anywhere with the `toast` function imported from sonner. The Toaster reads the brokkr theme through useTheme to pick sonner light/dark styling.',
+          'Toast notifications via sonner. Render one <Toaster /> near the app root, then fire toasts from anywhere with the `toast` function imported from sonner. The Toaster reads the Hydra OS theme through useTheme to pick sonner light/dark styling.',
       },
     },
   },

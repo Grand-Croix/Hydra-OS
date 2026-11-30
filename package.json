@@ -1,8 +1,8 @@
 {
-  "name": "brokkr",
+  "name": "hydraos",
   "version": "0.0.0",
   "private": true,
-  "description": "Brokkr — Hydra Host's bare-metal orchestration monorepo (hub + spoke + CLI + web).",
+  "description": "Hydra OS — Hydra Host's bare-metal orchestration monorepo (hub + spoke + CLI + web).",
   "author": "Hydra Host",
   "license": "Apache-2.0",
   "scripts": {
@@ -32,8 +32,11 @@
     "licenses:third-party": "node scripts/generate-third-party-licenses.mjs",
     "lint:coverage": "node scripts/check-lint-coverage.mjs",
     "lint:plugin-schemas": "node scripts/check-plugin-schema-ownership.mjs",
+    "lint:tsconfig-buckets": "node scripts/check-tsconfig-buckets.mjs",
     "licenses:check": "node scripts/generate-third-party-licenses.mjs --check",
-    "licenses:test": "node --test scripts/generate-third-party-licenses.test.mjs"
+    "licenses:test": "node --test scripts/generate-third-party-licenses.test.mjs",
+    "rebrand:check": "node scripts/check-rebrand.mjs",
+    "rebrand:test": "node --test scripts/check-rebrand.test.mjs"
   },
   "devDependencies": {
     "@bufbuild/buf": "^1.68.4",
@@ -49,7 +52,8 @@
     "pg": "^8.21.0",
     "prettier": "^3.2.5",
     "tsx": "^4.21.0",
-    "turbo": "2.7.5"
+    "turbo": "2.7.5",
+    "typescript": "^5.9.3"
   },
   "packageManager": "pnpm@11.21.0",
   "engines": {

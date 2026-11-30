@@ -22,7 +22,7 @@ export const RackRoleNameSchema = z
 
 export const RACK_ROLE_COLOR_MESSAGE = 'Color must be a 6-digit hex value, e.g. 3366ff or #3366ff';
 
-// Stored bare (no '#'), matching the NetBox-sourced rows and the hub color picker.
+// Stored bare (no '#'), matching the existing rows and the hub color picker.
 export const RackRoleColorSchema = z
   .string()
   .trim()

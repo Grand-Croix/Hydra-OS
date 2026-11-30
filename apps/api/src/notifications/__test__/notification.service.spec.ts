@@ -5,6 +5,7 @@ import { Prisma, UserKind } from '@repo/database';
 import { AuthType } from 'src/auth/identity-context';
 import { ContextService } from 'src/common/context/context.service';
 import { EmailService } from 'src/email/email.service';
+import { RedisPubSubService } from 'src/events/redis-pubsub.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -35,6 +36,9 @@ describe('NotificationService', () => {
     user: {
       findUnique: vi.fn(),
     },
+    organization: {
+      findUnique: vi.fn().mockResolvedValue(null),
+    },
     notificationPreference: {
       findMany: vi.fn().mockResolvedValue([]),
       findUnique: vi.fn(),
@@ -53,11 +57,21 @@ describe('NotificationService', () => {
     },
   };
 
+  const mockPubSub = {
+    publishNotificationPing: vi.fn().mockResolvedValue(undefined),
+  };
+
+  // The ping is fire-and-forget; let its promise chain settle before asserting on it.
+  const flushPing = () => new Promise((resolve) => setImmediate(resolve));
+
   beforeEach(async () => {
     vi.clearAllMocks();
     mockContext.identity = { authType: AuthType.Session };
     mockContext.userId = USER_ID;
     mockPrisma.notification.updateMany.mockResolvedValue({ count: 1 });
+    mockPrisma.notificationPreference.findMany.mockResolvedValue([]);
+    mockPrisma.organization.findUnique.mockResolvedValue(null);
+    mockPubSub.publishNotificationPing.mockResolvedValue(undefined);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -65,6 +79,7 @@ describe('NotificationService', () => {
         { provide: PrismaClient, useValue: mockPrisma },
         { provide: ContextService, useValue: mockContext },
         { provide: EmailService, useValue: mockEmail },
+        { provide: RedisPubSubService, useValue: mockPubSub },
       ],
     }).compile();
 
@@ -74,6 +89,7 @@ describe('NotificationService', () => {
   it('inserts an in-app row and sends email on publish', async () => {
     mockPrisma.notification.create.mockResolvedValue({ id: 'n1' });
     mockPrisma.user.findUnique.mockResolvedValue({ email: 'user@example.com', kind: UserKind.Human });
+    mockPrisma.organization.findUnique.mockResolvedValue({ name: 'Acme Corp', deletedAt: null });
 
     await service.publish({
       type: 'provision.approval.requested',
@@ -98,6 +114,8 @@ describe('NotificationService', () => {
       email: 'user@example.com',
       title: 'Title',
       body: 'Body',
+      type: 'provision.approval.requested',
+      organizationName: 'Acme Corp',
       href: '/plugins/operator-hub/provision-approvals',
     });
     expect(mockPrisma.notification.updateMany).toHaveBeenCalledTimes(1);
@@ -108,6 +126,152 @@ describe('NotificationService', () => {
     expect(mockPrisma.notification.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
       mockEmail.send.inAppNotification.mock.invocationCallOrder[0],
     );
+  });
+
+  it('drops the previous inbox row when a newer event shares the thread', async () => {
+    const createdAt = new Date('2026-11-27T16:00:00.000Z');
+    mockPrisma.notification.create.mockResolvedValue({ id: 'n2', createdAt });
+    mockPrisma.user.findUnique.mockResolvedValue({ email: 'user@example.com', kind: UserKind.Human });
+
+    await service.publish({
+      type: 'provision.completed',
+      idempotencyKey: 'provision-completed:job-1',
+      threadKey: 'provision:dep-1',
+      userIds: [USER_ID],
+      title: 'Provisioning complete',
+      body: 'Done',
+      channels: { inApp: true, email: true },
+    });
+    await flushPing();
+
+    const olderHeads = {
+      userId: USER_ID,
+      threadKey: 'provision:dep-1',
+      inboxHead: true,
+      visible: true,
+      OR: [{ createdAt: { lt: createdAt } }, { createdAt, id: { lt: 'n2' } }],
+    };
+    expect(mockPrisma.notification.updateMany).toHaveBeenNthCalledWith(1, {
+      where: { ...olderHeads, readAt: null },
+      data: { inboxHead: false, readAt: expect.any(Date) },
+    });
+    // Already-read heads leave the inbox without their readAt being stamped again.
+    expect(mockPrisma.notification.updateMany).toHaveBeenNthCalledWith(2, {
+      where: { ...olderHeads, readAt: { not: null } },
+      data: { inboxHead: false },
+    });
+    expect(mockPubSub.publishNotificationPing).toHaveBeenCalledExactlyOnceWith(USER_ID);
+  });
+
+  it('does not supersede anything when the publish has no thread key', async () => {
+    mockPrisma.notification.create.mockResolvedValue({ id: 'n1', createdAt: new Date() });
+
+    await service.publish({
+      type: 'provision.completed',
+      idempotencyKey: 'provision-completed:job-1',
+      userIds: [USER_ID],
+      title: 'Provisioning complete',
+      body: 'Done',
+      channels: { inApp: true, email: false },
+    });
+
+    expect(mockPrisma.notification.updateMany).not.toHaveBeenCalled();
+  });
+
+  describe('unread badge ping', () => {
+    const inAppPublish = {
+      type: 'provision.completed',
+      idempotencyKey: 'provision-completed:job-1',
+      userIds: [USER_ID],
+      title: 'Provisioning complete',
+      body: 'Done',
+      channels: { inApp: true, email: false },
+    };
+
+    it('pings the recipient after an in-app publish', async () => {
+      mockPrisma.notification.create.mockResolvedValue({ id: 'n1', createdAt: new Date() });
+
+      await service.publish(inAppPublish);
+      await flushPing();
+
+      expect(mockPubSub.publishNotificationPing).toHaveBeenCalledExactlyOnceWith(USER_ID);
+    });
+
+    it('does not ping on a duplicate publish', async () => {
+      mockPrisma.notification.create.mockRejectedValue(knownRequestError('P2002'));
+
+      await service.publish(inAppPublish);
+      await flushPing();
+
+      expect(mockPubSub.publishNotificationPing).not.toHaveBeenCalled();
+    });
+
+    it('does not ping when the recipient turned in-app off', async () => {
+      mockPrisma.notificationPreference.findMany.mockResolvedValue([{ userId: USER_ID, inApp: false, email: true }]);
+      mockPrisma.notification.create.mockResolvedValue({ id: 'n1', createdAt: new Date() });
+      mockPrisma.user.findUnique.mockResolvedValue({ email: 'user@example.com', kind: UserKind.Human });
+
+      await service.publish({ ...inAppPublish, channels: { inApp: true, email: true } });
+      await flushPing();
+
+      expect(mockPrisma.notification.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ visible: false }),
+      });
+      expect(mockPubSub.publishNotificationPing).not.toHaveBeenCalled();
+    });
+
+    it('pings after marking an unread row read', async () => {
+      mockPrisma.notification.findUnique.mockResolvedValue({ id: 'n1', userId: USER_ID, readAt: null, visible: true });
+      mockPrisma.notification.update.mockResolvedValue({ id: 'n1', userId: USER_ID, readAt: new Date() });
+
+      await service.markRead('n1');
+      await flushPing();
+
+      expect(mockPubSub.publishNotificationPing).toHaveBeenCalledExactlyOnceWith(USER_ID);
+    });
+
+    it('does not ping when the row was already read', async () => {
+      mockPrisma.notification.findUnique.mockResolvedValue({
+        id: 'n1',
+        userId: USER_ID,
+        readAt: new Date('2026-11-01T00:00:00.000Z'),
+        visible: true,
+      });
+
+      await service.markRead('n1');
+      await flushPing();
+
+      expect(mockPubSub.publishNotificationPing).not.toHaveBeenCalled();
+    });
+
+    it('pings after mark-all-read changes rows', async () => {
+      mockPrisma.notification.updateMany.mockResolvedValue({ count: 3 });
+
+      await service.markAllRead({});
+      await flushPing();
+
+      expect(mockPubSub.publishNotificationPing).toHaveBeenCalledExactlyOnceWith(USER_ID);
+    });
+
+    it('does not ping when mark-all-read changes nothing', async () => {
+      mockPrisma.notification.updateMany.mockResolvedValue({ count: 0 });
+
+      await service.markAllRead({});
+      await flushPing();
+
+      expect(mockPubSub.publishNotificationPing).not.toHaveBeenCalled();
+    });
+
+    it('logs and swallows a failed ping', async () => {
+      const warn = vi.spyOn(service['logger'], 'warn').mockImplementation(() => undefined);
+      mockPubSub.publishNotificationPing.mockRejectedValue(new Error('redis down'));
+      mockPrisma.notification.create.mockResolvedValue({ id: 'n1', createdAt: new Date() });
+
+      await expect(service.publish(inAppPublish)).resolves.toBeUndefined();
+      await flushPing();
+
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('Failed to publish notification ping'));
+    });
   });
 
   it('sends nothing when another publish already claimed the email', async () => {
@@ -234,61 +398,85 @@ describe('NotificationService', () => {
   it('forbids API-key auth from listing notifications', async () => {
     mockContext.identity = { authType: AuthType.ApiKey };
 
-    await expect(service.list({})).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.list({ page: 1 })).rejects.toBeInstanceOf(ForbiddenException);
     expect(mockPrisma.notification.findMany).not.toHaveBeenCalled();
   });
 
-  it('lists notifications for the session user without an org filter', async () => {
+  it('lists one newest-first page of inbox heads for the session user through paginateQuery', async () => {
     mockPrisma.notification.findMany.mockResolvedValue([{ id: 'n1' }]);
+    mockPrisma.notification.count.mockResolvedValue(1);
 
-    const result = await service.list({});
+    const result = await service.list({ page: 1 });
 
-    expect(result).toEqual([{ id: 'n1' }]);
+    expect(result).toEqual({ data: [{ id: 'n1' }], meta: { page: 1, pageSize: 20, totalItems: 1, totalPages: 1 } });
     expect(mockPrisma.notification.findMany).toHaveBeenCalledWith({
-      where: { userId: USER_ID, visible: true },
-      orderBy: { createdAt: 'desc' },
-      take: 20,
+      where: { userId: USER_ID, visible: true, inboxHead: true },
       select: expect.any(Object),
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: 0,
+      take: 20,
     });
+    expect(mockPrisma.notification.count).toHaveBeenCalledWith({
+      where: { userId: USER_ID, visible: true, inboxHead: true },
+    });
+  });
+
+  it('offsets later pages and reports how many pages remain', async () => {
+    mockPrisma.notification.findMany.mockResolvedValue([{ id: 'n6' }]);
+    mockPrisma.notification.count.mockResolvedValue(11);
+
+    const result = await service.list({ page: 3, pageSize: 5 });
+
+    expect(result.meta).toEqual({ page: 3, pageSize: 5, totalItems: 11, totalPages: 3 });
+    expect(mockPrisma.notification.findMany).toHaveBeenCalledWith(expect.objectContaining({ skip: 10, take: 5 }));
+  });
+
+  it('keeps the unique id tie-breaker after a caller sort on createdAt', async () => {
+    mockPrisma.notification.findMany.mockResolvedValue([]);
+    mockPrisma.notification.count.mockResolvedValue(0);
+
+    await service.list({ page: 1, sort: 'createdAt:asc' });
+
+    expect(mockPrisma.notification.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ orderBy: [{ createdAt: 'asc' }, { id: 'desc' }] }),
+    );
+  });
+
+  it('searches title and body inside the session user scope', async () => {
+    mockPrisma.notification.findMany.mockResolvedValue([]);
+    mockPrisma.notification.count.mockResolvedValue(0);
+
+    await service.list({ page: 1, search: 'provision' });
+
+    const [{ where }] = mockPrisma.notification.findMany.mock.calls[0] as [{ where: Record<string, unknown> }];
+    expect(where).toMatchObject({ userId: USER_ID, visible: true, inboxHead: true });
+    expect(JSON.stringify(where.AND)).toContain('"title"');
+    expect(JSON.stringify(where.AND)).toContain('"body"');
   });
 
   it('selects exactly the NotificationSchema fields, so visible and emailSentAt stay server-side', async () => {
     mockPrisma.notification.findMany.mockResolvedValue([]);
+    mockPrisma.notification.count.mockResolvedValue(0);
 
-    await service.list({});
+    await service.list({ page: 1 });
 
     const [{ select }] = mockPrisma.notification.findMany.mock.calls[0] as [{ select: Record<string, boolean> }];
     expect(Object.keys(select).sort()).toEqual(Object.keys(NotificationSchema.shape).sort());
   });
 
-  it('lists notifications with org-scoped OR filter', async () => {
-    mockPrisma.notification.findMany.mockResolvedValue([{ id: 'n1' }]);
-
-    await service.list({ organizationId: 'org-1' });
-
-    expect(mockPrisma.notification.findMany).toHaveBeenCalledWith({
-      where: {
-        userId: USER_ID,
-        visible: true,
-        OR: [{ organizationId: 'org-1' }, { organizationId: null }],
-      },
-      orderBy: { createdAt: 'desc' },
-      take: 20,
-      select: expect.any(Object),
-    });
-  });
-
-  it('includes unscoped notifications when listing by organization', async () => {
+  it('lists org-scoped and unscoped rows when listing by organization', async () => {
     mockPrisma.notification.findMany.mockResolvedValue([{ id: 'n-unscoped', organizationId: null }]);
+    mockPrisma.notification.count.mockResolvedValue(1);
 
-    const result = await service.list({ organizationId: 'org-B' });
+    const result = await service.list({ page: 1, organizationId: 'org-B' });
 
-    expect(result).toEqual([{ id: 'n-unscoped', organizationId: null }]);
+    expect(result.data).toEqual([{ id: 'n-unscoped', organizationId: null }]);
     expect(mockPrisma.notification.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           userId: USER_ID,
           visible: true,
+          inboxHead: true,
           OR: [{ organizationId: 'org-B' }, { organizationId: null }],
         },
       }),
@@ -302,7 +490,7 @@ describe('NotificationService', () => {
 
     expect(result).toEqual({ count: 3 });
     expect(mockPrisma.notification.count).toHaveBeenCalledWith({
-      where: { userId: USER_ID, visible: true, readAt: null },
+      where: { userId: USER_ID, visible: true, inboxHead: true, readAt: null },
     });
   });
 
@@ -315,6 +503,7 @@ describe('NotificationService', () => {
       where: {
         userId: USER_ID,
         visible: true,
+        inboxHead: true,
         OR: [{ organizationId: 'org-1' }, { organizationId: null }],
         readAt: null,
       },
@@ -335,7 +524,7 @@ describe('NotificationService', () => {
 
     expect(result).toEqual({ count: 4 });
     expect(mockPrisma.notification.updateMany).toHaveBeenCalledWith({
-      where: { userId: USER_ID, visible: true, readAt: null },
+      where: { userId: USER_ID, visible: true, inboxHead: true, readAt: null },
       data: { readAt: expect.any(Date) },
     });
   });
@@ -349,6 +538,7 @@ describe('NotificationService', () => {
       where: {
         userId: USER_ID,
         visible: true,
+        inboxHead: true,
         OR: [{ organizationId: 'org-1' }, { organizationId: null }],
         readAt: null,
       },
@@ -586,6 +776,34 @@ describe('NotificationService', () => {
       update: { inApp: false, email: false },
       select: { inApp: true, email: true },
     });
+  });
+
+  it('looks up the organization name once across multiple recipients and omits deleted orgs', async () => {
+    mockPrisma.notification.create.mockResolvedValueOnce({ id: 'n1' }).mockResolvedValueOnce({ id: 'n2' });
+    mockPrisma.user.findUnique
+      .mockResolvedValueOnce({ email: 'one@example.com', kind: UserKind.Human })
+      .mockResolvedValueOnce({ email: 'two@example.com', kind: UserKind.Human });
+    mockPrisma.organization.findUnique.mockResolvedValue({ name: 'Acme Corp', deletedAt: null });
+
+    await service.publish({
+      type: 'deployment.interruption.scheduled',
+      idempotencyKey: 'interruption:dep-1',
+      userIds: [USER_ID, OTHER_USER_ID],
+      organizationId: 'org-1',
+      title: 'Interruption notice',
+      body: 'Scheduled soon',
+      channels: { inApp: true, email: true },
+    });
+
+    expect(mockPrisma.organization.findUnique).toHaveBeenCalledExactlyOnceWith({
+      where: { id: 'org-1' },
+      select: { name: true, deletedAt: true },
+    });
+    expect(mockEmail.send.inAppNotification).toHaveBeenCalledTimes(2);
+    expect(mockEmail.send.inAppNotification).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ email: 'two@example.com', organizationName: 'Acme Corp' }),
+    );
   });
 
   it('forbids API-key auth from reading or updating preferences', async () => {

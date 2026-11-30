@@ -143,12 +143,41 @@ describe('EmailService in-app notification links', () => {
       email: 'a@example.com',
       title: 'Approval needed',
       body: 'A request awaits approval.',
+      type: 'provision.approval.requested',
+      organizationName: 'Acme Corp',
       href: '/plugins/operator-hub/provision-approvals',
     });
     expect(send).toHaveBeenCalledOnce();
-    const html = String(send.mock.calls[0]?.[0]?.html ?? '');
+    const sent = send.mock.calls[0]?.[0];
+    const html = String(sent?.html ?? '');
+    const text = String(sent?.text ?? '');
     expect(html).toContain('http://localhost:5173/plugins/operator-hub/provision-approvals');
+    expect(html).toContain('http://localhost:5173/account/notifications');
+    expect(html).toContain('Acme Corp');
+    expect(html).toContain('#d97706');
     expect(html).not.toContain('http://localhost:3000/plugins/operator-hub/provision-approvals');
+    expect(html).not.toContain('The BoSS Team');
+    expect(text).toContain('A request awaits approval.');
+    expect(text).toContain('http://localhost:5173/plugins/operator-hub/provision-approvals');
+    expect(text).toContain('http://localhost:5173/account/notifications');
+  });
+
+  it.each([
+    ['deployment.fabric_failed', '#dc2626'],
+    ['provision.approval.rejected', '#dc2626'],
+    ['zone.alert', '#dc2626'],
+    ['deployment.interruption.scheduled', '#d97706'],
+    ['provision.completed', 'border-top:1px solid #e5e7eb'],
+  ])('renders the expected status accent for %s', async (type, expected) => {
+    const { service } = await buildService({ IS_LOCAL: 'false', BASE_URL: 'https://app.example.com' }, true);
+    await service.send.inAppNotification({
+      email: 'a@example.com',
+      title: 'Status update',
+      body: 'Body copy.',
+      type,
+    });
+    const html = String(send.mock.calls[0]?.[0]?.html ?? '');
+    expect(html).toContain(expected);
   });
 
   it('falls back to BASE_URL when WEB_BASE_URL is unset', async () => {

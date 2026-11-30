@@ -18,8 +18,11 @@ import {
   NomadStopResultSchema,
   NomadSubmitResultSchema,
   NomadValidateResultSchema,
+  NomadVarExistsRequestSchema,
+  NomadVarExistsResultSchema,
   NomadVarUpsertRequestSchema,
   NomadVarUpsertResultSchema,
+  NOMAD_VAR_EXISTS_MAX_PATHS,
 } from '../../schemas';
 
 describe('nomad contract schemas', () => {
@@ -236,11 +239,42 @@ describe('nomad contract schemas', () => {
     expect(() => NomadVarUpsertResultSchema.parse({ status: 'nope', path: 'x', error: null })).toThrow();
   });
 
+  it('var-exists request enforces the path grammar on every entry and bounds the batch', () => {
+    expect(() =>
+      NomadVarExistsRequestSchema.parse({
+        paths: ['brokkr-bridge/env', 'brokkr-bridge/gitlab-tokens/read-deploy'],
+        namespace: 'brokkr-bridge',
+      }),
+    ).not.toThrow();
+    expect(() => NomadVarExistsRequestSchema.parse({ paths: [] })).toThrow();
+    expect(() => NomadVarExistsRequestSchema.parse({ paths: ['ok/path', '/leading/slash'] })).toThrow();
+    expect(() => NomadVarExistsRequestSchema.parse({ paths: ['bad path'] })).toThrow();
+    expect(() =>
+      NomadVarExistsRequestSchema.parse({
+        paths: Array.from({ length: NOMAD_VAR_EXISTS_MAX_PATHS + 1 }, (_v, i) => `p/${i}`),
+      }),
+    ).toThrow();
+  });
+
+  it('var-exists result carries status + path lists and no value fields', () => {
+    const parsed = NomadVarExistsResultSchema.parse({
+      status: 'ok',
+      present: ['brokkr-bridge/env'],
+      missing: [],
+      error: null,
+    });
+    expect(Object.keys(parsed).sort()).toEqual(['error', 'missing', 'present', 'status']);
+    expect(() => NomadVarExistsResultSchema.parse({ status: 'ok', present: [], missing: [] })).toThrow();
+    expect(() =>
+      NomadVarExistsResultSchema.parse({ status: 'ok', present: [{ path: 'x', items: {} }], missing: [], error: null }),
+    ).toThrow();
+  });
+
   it('accepts job request with shipped id + variables', () => {
     expect(() =>
       NomadJobRequestSchema.parse({
         jobspecId: 'bridge-services',
-        variables: { job_name: 'x', datacenter: 'dc1', zone_id: 'z', bridge_api_image: 'i', bind_image: 'i', kea_image: 'i' },
+        variables: { job_name: 'x', datacenter: 'dc1', zone_id: 'z', bridge_api_image: 'i' },
       }),
     ).not.toThrow();
   });

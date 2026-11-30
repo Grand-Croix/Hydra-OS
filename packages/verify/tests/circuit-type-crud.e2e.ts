@@ -1,5 +1,5 @@
 // Proves: the instance operator can create, edit and delete a circuit type.
-// Setup: a fresh Admin of the operator org "Brokkr Org"; the type is uniquely named and removed afterwards.
+// Setup: a fresh Admin of the operator org "Hydra OS Org"; the type is uniquely named and removed afterwards.
 import { test } from '@e2e-dev/web';
 import { expect, secrets } from 'e2e';
 import { freshName, removeNamed, slugOf, withOrgMember } from '../support/circuits.js';

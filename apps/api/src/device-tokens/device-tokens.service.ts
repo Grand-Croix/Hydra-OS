@@ -24,14 +24,14 @@ import { PrismaClient } from 'src/prisma/prisma.client';
 import { displayIdFromHash, generateDeviceTokenPlaintext, hashDeviceToken } from './device-token.crypto';
 import { DeviceTokenRecord } from './device-token.record';
 import type {
-  BrokkrLiveTokenMaterial,
   DeploymentOsTokenMaterial,
   DeviceIdentityContext,
+  HydraOsLiveTokenMaterial,
   IssuedDeviceToken,
 } from './device-tokens.types';
 import { ServerTokenSchema } from './server-token-atom.schema';
 
-const DEFAULT_BROKKR_LIVE_TTL_SECONDS = 24 * 60 * 60;
+const DEFAULT_HYDRAOS_LIVE_TTL_SECONDS = 24 * 60 * 60;
 const LIVE_STATUSES: DeviceTokenStatus[] = [DeviceTokenStatus.ACTIVE, DeviceTokenStatus.PENDING];
 const SERVER_TOKEN_ATOM_TTL_SECONDS = 24 * 60 * 60;
 const LAST_USED_THROTTLE_SECONDS = 60;
@@ -57,7 +57,7 @@ type DeploymentOsIssueArgs = {
   issuedBy: string | null;
   revokeExistingReason: DeviceTokenRevocationReason;
 };
-type BrokkrLiveIssueArgs = {
+type HydraOsLiveIssueArgs = {
   context: typeof DeviceTokenContext.BROKKR_LIVE;
   deviceId: string;
   deploymentId: null;
@@ -66,7 +66,7 @@ type BrokkrLiveIssueArgs = {
   issuedBy: string | null;
   revokeExistingReason: DeviceTokenRevocationReason;
 };
-type IssueTokenArgs = DeploymentOsIssueArgs | BrokkrLiveIssueArgs;
+type IssueTokenArgs = DeploymentOsIssueArgs | HydraOsLiveIssueArgs;
 type RevokedPublishedAuthMaterial = {
   deviceId: string;
   context: DeviceTokenContext;
@@ -115,23 +115,23 @@ export class DeviceTokensService {
     });
   }
 
-  async issueBrokkrLiveToken(args: {
+  async issueHydraOsLiveToken(args: {
     deviceId: string;
     issuedBy?: string | null;
     revokeExistingReason?: DeviceTokenRevocationReason;
-  }): Promise<IssuedDeviceToken<BrokkrLiveTokenMaterial>> {
+  }): Promise<IssuedDeviceToken<HydraOsLiveTokenMaterial>> {
     return this.issueToken({
       context: DeviceTokenContext.BROKKR_LIVE,
       deviceId: args.deviceId,
       deploymentId: null,
       jobId: null,
-      expiresAt: this.expiresIn(this.getBrokkrLiveTtlSeconds()),
+      expiresAt: this.expiresIn(this.getHydraOsLiveTtlSeconds()),
       issuedBy: args.issuedBy ?? this.currentActor(),
       revokeExistingReason: args.revokeExistingReason ?? DeviceTokenRevocationReason.ROTATION,
     });
   }
 
-  async ensureLiveToken(deviceId: string): Promise<IssuedDeviceToken<BrokkrLiveTokenMaterial>> {
+  async ensureLiveToken(deviceId: string): Promise<IssuedDeviceToken<HydraOsLiveTokenMaterial>> {
     const existing = await DeviceTokenRecord.findActiveByContext({
       deviceId,
       context: DeviceTokenContext.BROKKR_LIVE,
@@ -147,12 +147,12 @@ export class DeviceTokensService {
       };
     }
 
-    const issued = await this.issueBrokkrLiveToken({ deviceId, issuedBy: 'system' });
+    const issued = await this.issueHydraOsLiveToken({ deviceId, issuedBy: 'system' });
     return { ...issued, reused: false };
   }
 
-  async rotateBrokkrLiveToken(deviceId: string): Promise<IssuedDeviceToken<BrokkrLiveTokenMaterial>> {
-    const issued = await this.issueBrokkrLiveToken({
+  async rotateHydraOsLiveToken(deviceId: string): Promise<IssuedDeviceToken<HydraOsLiveTokenMaterial>> {
+    const issued = await this.issueHydraOsLiveToken({
       deviceId,
       issuedBy: `device:${deviceId}`,
       revokeExistingReason: DeviceTokenRevocationReason.ROTATION,
@@ -160,9 +160,9 @@ export class DeviceTokensService {
     return { ...issued, reused: false };
   }
 
-  async publishBrokkrLiveTokenMaterial(args: {
+  async publishHydraOsLiveTokenMaterial(args: {
     deviceId: string;
-    material: BrokkrLiveTokenMaterial;
+    material: HydraOsLiveTokenMaterial;
     requestId?: string | null;
   }): Promise<void> {
     const device = await this.prisma.device.findUnique({
@@ -249,7 +249,7 @@ export class DeviceTokensService {
     await this.revokeLiveTokensForDeviceContext(deviceId, DeviceTokenContext.DEPLOYMENT_OS, reason, note);
   }
 
-  async revokeBrokkrLiveTokensForDevice(
+  async revokeHydraOsLiveTokensForDevice(
     deviceId: string,
     reason: DeviceTokenRevocationReason,
     note?: string | null,
@@ -398,7 +398,7 @@ export class DeviceTokensService {
     };
   }
 
-  toBrokkrLiveMaterial(plaintext: string, expiresAt: Date): BrokkrLiveTokenMaterial {
+  toHydraOsLiveMaterial(plaintext: string, expiresAt: Date): HydraOsLiveTokenMaterial {
     return {
       brokkr_live_token: plaintext,
       endpoint: this.getPhoneHomeEndpoint(),
@@ -407,10 +407,10 @@ export class DeviceTokensService {
   }
 
   private issueToken(args: DeploymentOsIssueArgs): Promise<IssuedDeviceToken<DeploymentOsTokenMaterial>>;
-  private issueToken(args: BrokkrLiveIssueArgs): Promise<IssuedDeviceToken<BrokkrLiveTokenMaterial>>;
+  private issueToken(args: HydraOsLiveIssueArgs): Promise<IssuedDeviceToken<HydraOsLiveTokenMaterial>>;
   private async issueToken(
     args: IssueTokenArgs,
-  ): Promise<IssuedDeviceToken<DeploymentOsTokenMaterial> | IssuedDeviceToken<BrokkrLiveTokenMaterial>> {
+  ): Promise<IssuedDeviceToken<DeploymentOsTokenMaterial> | IssuedDeviceToken<HydraOsLiveTokenMaterial>> {
     const plaintext = generateDeviceTokenPlaintext();
     const tokenHash = hashDeviceToken(plaintext, this.pepper);
     const displayId = displayIdFromHash(tokenHash);
@@ -472,7 +472,7 @@ export class DeviceTokensService {
           tokenId: record.id,
           displayId,
           plaintext,
-          material: this.toBrokkrLiveMaterial(plaintext, args.expiresAt),
+          material: this.toHydraOsLiveMaterial(plaintext, args.expiresAt),
           reused: false,
         },
       };
@@ -692,8 +692,8 @@ export class DeviceTokensService {
     return this.contextService.userId;
   }
 
-  private getBrokkrLiveTtlSeconds(): number {
-    return this.getTtlSeconds('DEVICE_TOKEN_BROKKR_LIVE_TTL_SECONDS', DEFAULT_BROKKR_LIVE_TTL_SECONDS);
+  private getHydraOsLiveTtlSeconds(): number {
+    return this.getTtlSeconds('DEVICE_TOKEN_BROKKR_LIVE_TTL_SECONDS', DEFAULT_HYDRAOS_LIVE_TTL_SECONDS);
   }
 
   private getTtlSeconds(envName: string, fallback: number): number {

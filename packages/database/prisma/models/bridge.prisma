@@ -11,6 +11,14 @@ enum BridgePowerStatus {
   Off
 }
 
+// How much the agent collects when a setup job fails. Mirrors the protocol's
+// failure_detail_level; `journal` also sends a scrubbed excerpt of an allowlisted unit.
+enum BridgeSetupFailureDetailLevel {
+  summary
+  stderr
+  journal
+}
+
 model Bridge {
   id String @id @default(uuid())
 
@@ -31,6 +39,9 @@ model Bridge {
 
   // Observed power state. Null = unknown (never reported by the bridge/BMC).
   powerStatus BridgePowerStatus?
+
+  // Operator-selected; sent on every setup dispatch, so a change applies to the next run or retry.
+  setupFailureDetailLevel BridgeSetupFailureDetailLevel @default(stderr)
 
   device   Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
   deviceId String @unique

@@ -1,5 +1,5 @@
 declare module '@hydrahost/plugin-sdk' {
-  interface BrokkrEventMap {
+  interface HydraOsEventMap {
     'zone.created': {
       id: string;
       name: string;

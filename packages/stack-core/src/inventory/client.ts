@@ -1,12 +1,12 @@
-// Inventory client — fetches real Device records from the brokkr-app API.
+// Inventory client — fetches real Device records from the hub API.
 //
 // The InventoryClient interface is the seam between the engine (which resolves
 // topology attributes for rentalId-bound hosts) and the backend that knows the
 // physical truth: IP addresses, GPU count/model, CPU count, RAM, etc.
 //
 // In production (plugin mode or standalone with BROKKR_INVENTORY_URL) this is
-// backed by BrokkrInventoryClient, which calls GET /inventory/:id on the
-// brokkr-app API. In tests or the sim path it is omitted (undefined) and the
+// backed by HydraOsInventoryClient, which calls GET /inventory/:id on the
+// hub API. In tests or the sim path it is omitted (undefined) and the
 // engine falls back to the synthetic attributes in topology.ts.
 
 import type { TopologyProperty } from '../core/schema.js';
@@ -33,7 +33,7 @@ export interface InventoryClient {
   fetchDevice(rentalId: string): Promise<DeviceAttrs | undefined>;
 }
 
-// ── Wire shape from brokkr-app GET /inventory/:id ────────────────────────────
+// ── Wire shape from hub GET /inventory/:id ────────────────────────────
 // Typed narrowly — only the fields the engine maps to TopologyProperty.
 //
 // Field-unit notes (verified against InventoryListingSchema + hardware-summary.projection.ts):
@@ -106,7 +106,7 @@ export function deviceToAttrs(device: InventoryDevice): DeviceAttrs {
 }
 
 /**
- * HTTP inventory client backed by the brokkr-app REST API.
+ * HTTP inventory client backed by the hub REST API.
  *
  * Constructor accepts the API base URL (e.g. "https://app.example.com") and an
  * optional bearer token for authenticated endpoints. The URL is trimmed of any
@@ -115,7 +115,7 @@ export function deviceToAttrs(device: InventoryDevice): DeviceAttrs {
  * Errors (network, non-2xx responses, JSON parse) are caught and logged to
  * stderr — the calling `refreshHostAttrs` step treats undefined as non-fatal.
  */
-export class BrokkrInventoryClient implements InventoryClient {
+export class HydraOsInventoryClient implements InventoryClient {
   private readonly base: string;
   private readonly authHeader: string | undefined;
 

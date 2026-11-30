@@ -242,7 +242,7 @@ message BundleRequest {
     ARTIFACT_UNIT = 2;
     // agent.yaml — the per-device config at /opt/brokkr/agent.yaml. Optional
     // part of an upgrade; the zone controller renders fresh bytes (including
-    // token, phone-home creds, sentry block, etc.) at dispatch time and
+    // token, phone-home creds, etc.) at dispatch time and
     // caches them in Redis keyed by sha256. The agent fetches by sha256 and
     // atomically swaps the file alongside the bundle. Replaces "schema-
     // changes to agent.yaml never reach in-flight devices on gRPC upgrade"

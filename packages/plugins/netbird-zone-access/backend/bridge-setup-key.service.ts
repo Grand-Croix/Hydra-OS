@@ -12,7 +12,7 @@ import {
 } from '../schemas';
 
 import { ZctrlSetupKeyRepository } from './bridge-setup-key.repository';
-import { BrokkrStateReader } from './brokkr-state.reader';
+import { HydraOsStateReader } from './hydraos-state.reader';
 import { NetbirdApiClient } from './netbird-api.client';
 import { LedgerRepository } from './netbird-ledger.repository';
 import { isPlanMode, NetbirdPlanModeException } from './netbird-mode';
@@ -40,7 +40,7 @@ export class ZctrlSetupKeyService {
     @Inject(LedgerRepository) private readonly ledger: Pick<LedgerRepository, 'get'>,
     @Inject(ZctrlSetupKeyRepository)
     private readonly keys: Pick<ZctrlSetupKeyRepository, 'insert' | 'listOlder' | 'delete'>,
-    @Inject(BrokkrStateReader) private readonly state: Pick<BrokkrStateReader, 'getZoneById' | 'getZoneZctrl'>,
+    @Inject(HydraOsStateReader) private readonly state: Pick<HydraOsStateReader, 'getZoneById' | 'getZoneZctrl'>,
     @Inject(NETBIRD_CONFIG_TOKEN) private readonly config: NetbirdZoneAccessConfig,
   ) {}
 

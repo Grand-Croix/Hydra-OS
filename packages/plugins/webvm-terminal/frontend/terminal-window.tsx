@@ -1,5 +1,5 @@
 import type { LoadingStep } from './linux-panel-types';
-import type { BrokkrCommandHandler } from './use-linux-vm';
+import type { HydraOsCommandHandler } from './use-linux-vm';
 import { useLinuxVM } from './use-linux-vm';
 
 // Tiny local class joiner so the plugin has no UI-library dependency.
@@ -9,7 +9,7 @@ function cx(...classes: Array<string | false | null | undefined>): string {
 
 interface TerminalWindowProps {
   className?: string;
-  onCommand?: BrokkrCommandHandler;
+  onCommand?: HydraOsCommandHandler;
   getBashCompletion?: () => Promise<string>;
 }
 

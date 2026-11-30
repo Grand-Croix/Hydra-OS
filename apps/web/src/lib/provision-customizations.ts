@@ -1,6 +1,6 @@
 import { isIpxeCustomOs, OperatingSystemSlugSchema } from '@repo/api-client';
 
-export const DEFAULT_OPERATING_SYSTEM = 'ubuntu-noble-vanilla';
+export const DEFAULT_OPERATING_SYSTEM = 'ubuntu-24.04';
 
 export const TEE_CHECKBOX_LABEL = 'Enable TEE';
 export const TEE_CHECKBOX_DESCRIPTION = 'Enable the hardware Trusted Execution Environment (TEE) for this device.';

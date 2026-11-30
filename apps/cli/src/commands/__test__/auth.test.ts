@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { Command } from 'commander';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const home = mkdtempSync(join(tmpdir(), 'brokkr-cli-home-'));
+const home = mkdtempSync(join(tmpdir(), 'hydraos-cli-home-'));
 vi.mock('node:os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:os')>();
   return { ...actual, homedir: () => home, default: { ...actual, homedir: () => home } };
@@ -127,10 +127,10 @@ function fakeApi(): typeof fetch {
   return vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url.endsWith('/auth/sign-in/email')) {
-      return Promise.resolve(json({ twoFactorRedirect: true }, { 'set-cookie': 'brokkr.session=pending; Path=/' }));
+      return Promise.resolve(json({ twoFactorRedirect: true }, { 'set-cookie': 'hydraos.session=pending; Path=/' }));
     }
     if (url.endsWith('/auth/two-factor/verify-totp')) {
-      return Promise.resolve(json({}, { 'set-cookie': 'brokkr.session=verified; Path=/' }));
+      return Promise.resolve(json({}, { 'set-cookie': 'hydraos.session=verified; Path=/' }));
     }
     if (url.includes('/auth/get-session')) {
       return Promise.resolve(json({ user: { id: 'u1', email: EMAIL } }));

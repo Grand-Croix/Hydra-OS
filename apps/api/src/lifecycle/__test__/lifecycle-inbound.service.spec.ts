@@ -33,7 +33,7 @@ import type { JobCompletedData } from 'src/zctrl/types/queue.types';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { LifecycleInboundService } from '../inbound/lifecycle-inbound.service';
 import { LifecycleService } from '../lifecycle.service';
-import { EVENT_DEVICE_ROW, JOB_BLOCKED_DETAIL, jobAt, jobBlockedResult, makeMockClient } from './test-helpers';
+import { JOB_BLOCKED_DETAIL, jobAt, jobBlockedResult, makeMockClient } from './test-helpers';
 
 const stepResult = (over: Partial<JobResultEnvelope> = {}): JobResultEnvelope => ({
   plan_id: 'job-1',
@@ -430,20 +430,6 @@ describe('LifecycleInboundService', () => {
     expect(appendEvent).not.toHaveBeenCalledWith(
       expect.objectContaining({ eventType: 'phone_home', status: 'running' }),
     );
-  });
-
-  it('puts the device it reads once on every outcome event of a completed provision', async () => {
-    const findUnique = vi.fn().mockResolvedValue(EVENT_DEVICE_ROW);
-    ActiveRecordRegistry.configureForTest({ ...makeMockClient(), device: { findUnique } }, null);
-    prisma.server.findUnique.mockResolvedValueOnce({ lifecycleStatus: ServerLifecycleStatus.PROVISIONED });
-    vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(jobAt(LifecycleJobPhase.RUNNING));
-
-    await service.applyJobCompleted(jobCompleted());
-
-    const device = expect.objectContaining({ serverId: 'server-1', gpuModel: 'NVIDIA H100 80GB HBM3' });
-    expect(eventBus.emit).toHaveBeenCalledWith('lifecycle.completed', expect.objectContaining({ device }));
-    expect(eventBus.emit).toHaveBeenCalledWith('provision.completed', expect.objectContaining({ device }));
-    expect(findUnique).toHaveBeenCalledTimes(1);
   });
 
   it('deprovision job.completed completes the job, sets device INVENTORY, emits deprovision.completed', async () => {

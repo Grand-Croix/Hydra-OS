@@ -309,18 +309,31 @@ describe('NetrisDeviceService VNET tag rewriting', () => {
   });
 });
 
-function serverClusterStore(initial: Record<string, number> = {}) {
+const TEMPLATE_TABLE = 'plugin_netris.zone_server_cluster_template';
+
+function serverClusterStore(initial: Record<string, number> = {}, initialTemplates: Record<string, number> = {}) {
   const rows = new Map(Object.entries(initial));
+  const templates = new Map(Object.entries(initialTemplates));
   return {
     rows,
-    $queryRawUnsafe: vi.fn(async (sql: string, clusterId: string) => {
+    templates,
+    $queryRawUnsafe: vi.fn(async (sql: string, ...values: unknown[]) => {
+      if (sql.includes(TEMPLATE_TABLE)) {
+        const id = templates.get(`${String(values[0])}:${String(values[1])}`);
+        return id === undefined ? [] : [{ netrisId: id }];
+      }
       if (!sql.includes('plugin_netris.server_cluster')) throw new Error(`unexpected query: ${sql}`);
-      const id = rows.get(clusterId);
+      const id = rows.get(String(values[0]));
       return id === undefined ? [] : [{ netrisServerClusterId: id }];
     }),
-    $executeRawUnsafe: vi.fn(async (sql: string, clusterId: string, netrisServerClusterId: number) => {
+    $executeRawUnsafe: vi.fn(async (sql: string, ...values: unknown[]) => {
+      if (sql.includes(TEMPLATE_TABLE)) {
+        const key = `${String(values[0])}:${String(values[1])}`;
+        if (!templates.has(key)) templates.set(key, Number(values[2]));
+        return 1;
+      }
       if (!sql.includes('plugin_netris.server_cluster')) throw new Error(`unexpected statement: ${sql}`);
-      rows.set(clusterId, netrisServerClusterId);
+      rows.set(String(values[0]), Number(values[1]));
       return 1;
     }),
   };
@@ -343,6 +356,7 @@ describe('NetrisDeviceService infiniband partition manager', () => {
   function makeAssignService(
     infinibandPartitionManager: string | null,
     zone: Record<string, unknown> | null = { eastWestNetworkType: 'INFINIBAND', uuidSuffix: 'abc12' },
+    storedTemplates: Record<string, number> = {},
   ) {
     const netris = {
       getServerClusterTemplates: vi.fn(),
@@ -355,7 +369,7 @@ describe('NetrisDeviceService infiniband partition manager', () => {
     };
     const vpcService = { resolveNetrisSite: vi.fn().mockResolvedValue({ id: 1, name: 'site-1' }) };
     const tx = { $executeRawUnsafe: vi.fn().mockResolvedValue(1) };
-    const store = serverClusterStore();
+    const store = serverClusterStore({}, storedTemplates);
     const db = {
       $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
       $queryRawUnsafe: store.$queryRawUnsafe,
@@ -365,7 +379,7 @@ describe('NetrisDeviceService infiniband partition manager', () => {
       },
     };
     const service = Reflect.construct(NetrisDeviceService, [db, {}, netris, vpcService]);
-    return { service, netris, vpcService };
+    return { service, netris, vpcService, store };
   }
 
   function stubNetrisLookups(netris: ReturnType<typeof makeAssignService>['netris'], templateName: string) {
@@ -381,18 +395,56 @@ describe('NetrisDeviceService infiniband partition manager', () => {
   const assign = (service: unknown) =>
     Reflect.get(Object(service), 'assignServerToNetrisCluster').call(service, ctx, 42);
 
-  it('finds the roce template by the zone uuidSuffix', async () => {
-    const { service, netris } = makeAssignService('NETRIS', { eastWestNetworkType: 'ROCE', uuidSuffix: 'abc12' });
+  it('finds the roce template by the zone uuidSuffix and stores its id', async () => {
+    const { service, netris, store } = makeAssignService('NETRIS', {
+      eastWestNetworkType: 'ROCE',
+      uuidSuffix: 'abc12',
+    });
     stubNetrisLookups(netris, 'roce-abc12');
 
     await expect(assign(service)).resolves.toBeUndefined();
+    expect(store.templates.get('zone-1:roce')).toBe(7);
   });
 
-  it('throws a named error when the zone has no uuidSuffix', async () => {
+  it('finds the template by its stored id whatever Netris names it, with no uuidSuffix', async () => {
+    const { service, netris } = makeAssignService(
+      'NETRIS',
+      { eastWestNetworkType: 'INFINIBAND', uuidSuffix: null },
+      { 'zone-1:infiniband': 7 },
+    );
+    stubNetrisLookups(netris, 'IB-legacy-template');
+    netris.getServerClusters.mockResolvedValueOnce({ data: [] });
+
+    await assign(service);
+
+    expect(netris.createServerCluster).toHaveBeenCalledWith(
+      expect.objectContaining({ srvClusterTemplate: { id: 7, name: 'IB-legacy-template' } }),
+    );
+  });
+
+  it('throws on a stored template id Netris no longer lists, with no fall-through to the name', async () => {
+    const { service, netris } = makeAssignService('NETRIS', undefined, { 'zone-1:infiniband': 8 });
+    stubNetrisLookups(netris, 'infiniband-abc12');
+
+    await expect(assign(service)).rejects.toThrow(
+      `Netris server cluster template 8 mapped to zone ${ctx.zoneId} (infiniband) not found`,
+    );
+  });
+
+  it('keeps a stored template id for another network type out of the lookup', async () => {
+    const { service, netris, store } = makeAssignService('NETRIS', undefined, { 'zone-1:roce': 8 });
+    stubNetrisLookups(netris, 'infiniband-abc12');
+
+    await assign(service);
+
+    expect(store.templates.get('zone-1:infiniband')).toBe(7);
+  });
+
+  it('throws a named error when an unmapped zone has no uuidSuffix', async () => {
     const { service, netris } = makeAssignService('NETRIS', { eastWestNetworkType: 'INFINIBAND', uuidSuffix: null });
+    stubNetrisLookups(netris, 'infiniband-abc12');
 
     await expect(assign(service)).rejects.toThrow('has no uuidSuffix; cannot derive its Netris names');
-    expect(netris.getServerClusterTemplates).not.toHaveBeenCalled();
   });
 
   it('names the zone when the template is missing', async () => {
@@ -400,7 +452,7 @@ describe('NetrisDeviceService infiniband partition manager', () => {
     stubNetrisLookups(netris, 'infiniband-other');
 
     await expect(assign(service)).rejects.toThrow(
-      `Netris server cluster template "infiniband-abc12" not found for zone ${ctx.zoneId}`,
+      `No Netris server cluster template "infiniband-abc12" for zone ${ctx.zoneId} (infiniband)`,
     );
   });
 
@@ -433,7 +485,7 @@ describe('NetrisDeviceService infiniband partition manager', () => {
     expect(vpcService.resolveNetrisSite).toHaveBeenCalledWith(ctx.zoneId);
   });
 
-  it('does not touch netris server clusters in a brokkr-managed zone', async () => {
+  it('does not touch netris server clusters in a Hydra OS-managed zone', async () => {
     const { service, netris, vpcService } = makeAssignService('BROKKR');
 
     await Reflect.get(service, 'assignServerToNetrisCluster').call(service, ctx, 42);
@@ -460,7 +512,7 @@ describe('NetrisDeviceService infiniband partition manager', () => {
     expect(netris.updateServerCluster).not.toHaveBeenCalled();
   });
 
-  it('skips netris cluster removal in a brokkr-managed zone but still checkpoints the step', async () => {
+  it('skips netris cluster removal in a Hydra OS-managed zone but still checkpoints the step', async () => {
     const checkpointed: string[] = [];
     const db = {
       $transaction: vi.fn(),
@@ -963,7 +1015,7 @@ describe('NetrisDeviceService Netris cluster membership writes', () => {
       getHardwareById: vi.fn(async (id: number) => ({ data: [{ name: `gpu-${id}` }] })),
     };
     const tx = { $executeRawUnsafe: vi.fn().mockResolvedValue(1) };
-    const store = serverClusterStore(options.storedIds);
+    const store = serverClusterStore(options.storedIds, { 'zone-1:infiniband': 7 });
     const db = {
       $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
       $queryRawUnsafe: store.$queryRawUnsafe,

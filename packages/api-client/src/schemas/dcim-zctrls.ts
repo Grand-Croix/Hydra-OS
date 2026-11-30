@@ -10,14 +10,14 @@ export const ZoneControllerTypeEnum = z
 export type ZoneControllerType = z.infer<typeof ZoneControllerTypeEnum>;
 
 export const ZoneControllerResponseSchema = z.object({
-  id: z.string().describe('Brokkr Device UUID of the zone controller'),
+  id: z.string().describe('Hydra OS Device UUID of the zone controller'),
   name: z.string().describe('Display name of the zone controller'),
   nickname: z.string().nullable().describe('Operator-supplied display nickname'),
   status: z.string().describe('Current operational status of the zone controller'),
   type: ZoneControllerTypeEnum.describe('Deployment model of the zone controller'),
   datacenter: z
     .object({
-      id: z.string().describe('Brokkr Zone UUID of the datacenter'),
+      id: z.string().describe('Hydra OS Zone UUID of the zone'),
       name: z.string().describe('Name of the datacenter'),
     })
     .describe('Datacenter the zone controller is located in'),

@@ -1,6 +1,6 @@
 import { cn } from './utils';
 
-// NetBox-sourced colors are bare hex ("9e9e9e"), which CSS rejects without the '#'.
+// Imported colors are bare hex ("9e9e9e"), which CSS rejects without the '#'.
 export function cssColor(color: string | null | undefined): string | undefined {
   if (!color) return undefined;
   return color.startsWith('#') ? color : `#${color}`;

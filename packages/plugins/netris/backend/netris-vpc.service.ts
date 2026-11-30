@@ -7,6 +7,7 @@ import { z } from 'zod';
 
 import type { NetrisConfig } from '../schemas';
 import { NetrisClient } from './netris-client';
+import { resolveByStoredNetrisId, type NetrisIdMapping } from './netris-id-mapping';
 import { driverAdapterUniqueViolationMessage } from './unique-violation';
 
 const NETRIS_CONFIG = getPluginConfigToken('netris');
@@ -23,7 +24,11 @@ export const NetrisVpcRowSchema = z.object({
 });
 export type NetrisVpcRow = z.infer<typeof NetrisVpcRowSchema>;
 
-const StoredZoneSiteSchema = z.object({ netrisSiteId: z.number() });
+export const ZONE_SITE_MAPPING: NetrisIdMapping = {
+  table: 'plugin_netris.zone_site',
+  keyColumns: ['zone_id'],
+  idColumn: 'netris_site_id',
+};
 
 const OrgVpcRowSchema = NetrisVpcRowSchema.extend({ sourceClusterId: z.string() });
 type OrgVpcRow = z.infer<typeof OrgVpcRowSchema>;
@@ -499,36 +504,14 @@ export class NetrisVpcService {
   }
 
   async resolveNetrisSite(zoneId: string): Promise<{ id: number; name: string }> {
-    const [storedId, sites] = await Promise.all([this.storedNetrisSiteId(zoneId), this.netris.getSites()]);
-    if (storedId !== null) {
-      const stored = sites.data.find((s) => s.id === storedId);
-      // No fall-through to the name: a stale id means the mapping is wrong, and a same-named site may be another one.
-      if (!stored) throw new Error(`Netris site ${storedId} mapped to zone ${zoneId} not found`);
-      return { id: stored.id, name: stored.name };
-    }
-    const siteName = `S-${await this.loadZoneUuidSuffix(zoneId)}`;
-    const site = sites.data.find((s) => s.name === siteName);
-    if (!site) throw new Error(`No Netris site "${siteName}" for zone ${zoneId}`);
-    await this.recordNetrisSiteId(zoneId, site.id);
-    this.logger.log(`Zone ${zoneId} maps to Netris site ${site.id} ("${site.name}"), matched by name`);
-    return { id: site.id, name: site.name };
-  }
-
-  private async storedNetrisSiteId(zoneId: string): Promise<number | null> {
-    const rows = await this.db.$queryRawUnsafe<unknown[]>(
-      'SELECT netris_site_id AS "netrisSiteId" FROM plugin_netris.zone_site WHERE zone_id = $1',
-      zoneId,
-    );
-    return z.array(StoredZoneSiteSchema).parse(rows)[0]?.netrisSiteId ?? null;
-  }
-
-  // DO NOTHING: a row written since the read (a backfill, a concurrent resolve) wins over the name match.
-  private async recordNetrisSiteId(zoneId: string, netrisSiteId: number): Promise<void> {
-    await this.db.$executeRawUnsafe(
-      'INSERT INTO plugin_netris.zone_site (zone_id, netris_site_id) VALUES ($1, $2) ON CONFLICT (zone_id) DO NOTHING',
-      zoneId,
-      netrisSiteId,
-    );
+    return resolveByStoredNetrisId(this.db, ZONE_SITE_MAPPING, {
+      key: [zoneId],
+      kind: 'site',
+      owner: `zone ${zoneId}`,
+      list: async () => (await this.netris.getSites()).data.map(({ id, name }) => ({ id, name })),
+      fallbackName: async () => `S-${await this.loadZoneUuidSuffix(zoneId)}`,
+      logger: this.logger,
+    });
   }
 
   private async loadZoneUuidSuffix(zoneId: string): Promise<string> {
@@ -538,7 +521,7 @@ export class NetrisVpcService {
   }
 }
 
-/** The server-cluster template name and the fallback site name derive from the zone's uuidSuffix. */
+/** The fallback site and server-cluster template names derive from the zone's uuidSuffix. */
 export function netrisZoneSuffix(zoneId: string, uuidSuffix: string | null): string {
   if (!uuidSuffix) throw new Error(`Zone ${zoneId} has no uuidSuffix; cannot derive its Netris names`);
   return uuidSuffix;

@@ -1,6 +1,6 @@
 import { Inject, Injectable, type OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { render } from '@react-email/components';
+import { render, toPlainText } from '@react-email/components';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { LoggerService } from 'src/logger/logger.service';
@@ -18,8 +18,6 @@ import { MagicPasswordLinkEmail } from './templates/MagicPasswordLinkEmail';
 import { ProvisioningStartedEmail } from './templates/ProvisioningStartedEmail';
 import { ReservationInvitationEmail } from './templates/ReservationInvitationEmail';
 import { SignUpCodeEmail } from './templates/SignUpCodeEmail';
-import { SupplierDeploymentProvisionSuccessEmail } from './templates/SupplierDeploymentProvisionSuccessEmail';
-import { SupplierDeviceInInventoryEmail } from './templates/SupplierDeviceInInventoryEmail';
 
 @Injectable()
 export class EmailService implements OnApplicationBootstrap {
@@ -59,7 +57,7 @@ export class EmailService implements OnApplicationBootstrap {
     return this.sender.enabled && !this.skipLocalDelivery;
   }
 
-  private async sendEmail(options: { subject: string; html: string; to: string | string[]; from?: string }) {
+  private async sendEmail(options: EmailMessage) {
     const skipForLocal = this.skipLocalDelivery;
     if (skipForLocal || !this.sender.enabled) {
       const recipients = Array.isArray(options.to) ? options.to.join(', ') : options.to;
@@ -310,81 +308,38 @@ export class EmailService implements OnApplicationBootstrap {
       });
     },
 
-    supplierDeviceInInventory: async ({
-      emails,
-      orgName,
-      deviceId,
-      primaryIp,
-    }: {
-      emails: string[];
-      orgName: string;
-      deviceId: string;
-      primaryIp: string;
-    }) => {
-      await this.sendEmail({
-        to: emails,
-        subject: 'New Server Available as Inventory',
-        html: await render(
-          SupplierDeviceInInventoryEmail({
-            orgName,
-            deviceId,
-            primaryIp,
-            baseUrl: this.baseUrl,
-          }),
-        ),
-      });
-    },
-
-    supplierDeviceProvisionSuccess: async ({
-      emails,
-      orgName,
-      deviceId,
-      primaryIp,
-      reservationType,
-    }: {
-      emails: string[];
-      orgName: string;
-      deviceId: string;
-      primaryIp: string;
-      reservationType: 'Customer Rental' | 'Self-Provisioned';
-    }) => {
-      await this.sendEmail({
-        to: emails,
-        subject: 'New Server Rental',
-        html: await render(
-          SupplierDeploymentProvisionSuccessEmail({
-            orgName,
-            deviceId,
-            reservationType,
-            primaryIp,
-            baseUrl: this.baseUrl,
-          }),
-        ),
-      });
-    },
-
     inAppNotification: async ({
       email,
       title,
       body,
+      type,
+      organizationName,
       href,
     }: {
       email: string;
       title: string;
       body: string;
+      type?: string;
+      organizationName?: string;
       href?: string;
     }) => {
-      const linkUrl = href ? `${this.baseUrl}${href.startsWith('/') ? href : `/${href}`}` : undefined;
+      const linkUrl = href && this.baseUrl ? `${this.baseUrl}${href.startsWith('/') ? href : `/${href}`}` : undefined;
+      const preferencesUrl = this.baseUrl ? `${this.baseUrl}/account/notifications` : undefined;
+      const html = await render(
+        InAppNotificationEmail({
+          title,
+          body,
+          type,
+          organizationName,
+          linkUrl,
+          preferencesUrl,
+        }),
+      );
       await this.sendEmail({
         to: email,
         subject: title,
-        html: await render(
-          InAppNotificationEmail({
-            title,
-            body,
-            linkUrl,
-          }),
-        ),
+        html,
+        text: toPlainText(html),
       });
     },
   };

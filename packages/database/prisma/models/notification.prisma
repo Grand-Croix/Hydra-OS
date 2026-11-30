@@ -9,6 +9,12 @@ model Notification {
   href           String?
   readAt         DateTime?
   createdAt      DateTime  @default(now())
+  // Same value across the events of one server action. The inbox shows only the newest row.
+  // classification: internal
+  threadKey      String?
+  // False once a newer row in the thread replaced this one. The row stays so the idempotency key still dedupes.
+  // classification: internal
+  inboxHead      Boolean   @default(true)
   // False for an email-only delivery. The row still dedupes on (userId, idempotencyKey) and stays out of the inbox.
   // classification: internal
   visible        Boolean   @default(true)
@@ -21,6 +27,8 @@ model Notification {
 
   @@unique([userId, idempotencyKey])
   @@index([userId, createdAt])
+  @@index([userId, inboxHead, createdAt])
+  @@index([userId, threadKey])
   @@index([organizationId])
 }
 

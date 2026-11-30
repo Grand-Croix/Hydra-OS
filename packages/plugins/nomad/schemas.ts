@@ -121,14 +121,18 @@ export const NomadStopResultSchema = z.object({
 });
 export type NomadStopResult = z.infer<typeof NomadStopResultSchema>;
 
+/** Nomad Variable path grammar shared by the var routes: slash-separated, no leading/trailing/empty segments. */
+const NomadVariablePathSchema = z
+  .string()
+  .min(1)
+  .regex(/^[A-Za-z0-9._~-]+(\/[A-Za-z0-9._~-]+)*$/, 'path must be slash-separated segments of [A-Za-z0-9._~-]');
+
 /** Body for POST /plugins/nomad/var-upsert. */
 export const NomadVarUpsertRequestSchema = z
   .object({
-    path: z
-      .string()
-      .min(1)
-      .regex(/^[A-Za-z0-9._~-]+(\/[A-Za-z0-9._~-]+)*$/, 'path must be slash-separated segments of [A-Za-z0-9._~-]')
-      .describe('Nomad Variable path to upsert (e.g. "brokkr-bridge/env"); no leading/trailing/empty segments'),
+    path: NomadVariablePathSchema.describe(
+      'Nomad Variable path to upsert (e.g. "brokkr-bridge/env"); no leading/trailing/empty segments',
+    ),
     items: z
       .record(z.string())
       .refine((items) => Object.keys(items).length > 0, 'items must contain at least one key')
@@ -152,6 +156,32 @@ export const NomadVarUpsertResultSchema = z.object({
   error: z.string().nullable().describe('Failure reason when status is error; never contains variable values'),
 });
 export type NomadVarUpsertResult = z.infer<typeof NomadVarUpsertResultSchema>;
+
+/** Upper bound on paths per var-exists call; keeps one request to a bounded fan-out of Nomad list calls. */
+export const NOMAD_VAR_EXISTS_MAX_PATHS = 64;
+
+/** Body for POST /plugins/nomad/var-exists. */
+export const NomadVarExistsRequestSchema = z
+  .object({
+    paths: z
+      .array(NomadVariablePathSchema)
+      .min(1)
+      .max(NOMAD_VAR_EXISTS_MAX_PATHS)
+      .describe('Nomad Variable paths to check for existence (exact match, same grammar as var-upsert)'),
+    namespace: z.string().min(1).optional().describe('Nomad namespace override for this request'),
+  })
+  .describe('Metadata-only existence check for a set of Nomad Variables; responses never carry values');
+export type NomadVarExistsRequest = z.infer<typeof NomadVarExistsRequestSchema>;
+
+export const NomadVarExistsResultSchema = z.object({
+  status: z
+    .enum(['ok', 'error'])
+    .describe('ok = every path was checked; error = see error (present/missing are empty)'),
+  present: z.array(z.string()).describe('Requested paths that exist in the namespace'),
+  missing: z.array(z.string()).describe('Requested paths that do not exist in the namespace'),
+  error: z.string().nullable().describe('Failure reason when status is error; never contains variable values'),
+});
+export type NomadVarExistsResult = z.infer<typeof NomadVarExistsResultSchema>;
 
 /** Query for GET /plugins/nomad/allocs. */
 export const NomadAllocsQuerySchema = z.object({

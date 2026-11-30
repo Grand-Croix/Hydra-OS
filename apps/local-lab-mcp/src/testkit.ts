@@ -80,7 +80,7 @@ export async function createTestServer(
   api: LabApiFetcher,
   options: { allowDestructive?: boolean; sseByPath?: Record<string, string>; registryDir?: string } = {},
 ) {
-  const server = new McpServer({ name: 'brokkr-lab-test', version: '0.0.0' });
+  const server = new McpServer({ name: 'hydraos-lab-test', version: '0.0.0' });
   // a registryDir exercises real slot resolution; without one the pinned url keeps tools targetless
   const ctx = createLabContext({
     ...(options.registryDir === undefined ? { baseUrl: 'http://lab.test' } : { registryDir: options.registryDir }),
@@ -89,7 +89,7 @@ export async function createTestServer(
   });
   registerAllTools(server, ctx, { allowDestructive: options.allowDestructive ?? false });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: 'brokkr-lab-test-client', version: '0.0.0' });
+  const client = new Client({ name: 'hydraos-lab-test-client', version: '0.0.0' });
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
   return { server, client, ctx };
 }

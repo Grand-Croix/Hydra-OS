@@ -417,7 +417,7 @@ describe('buildPhases', () => {
       sagaSteps: [
         mkStep({
           name: 'wait_for_brokkr_live',
-          operation: 'Wait for Brokkr Live OS',
+          operation: 'Wait for Hydra OS Live',
           status: 'running',
           startedAt: '2026-06-26T00:50:00.000Z',
           deadlineAtMs: NOW + 60_000,
@@ -427,7 +427,7 @@ describe('buildPhases', () => {
     const prep = buildPhases(item, 'InProgress').find((phase) => phase.key === 'commission');
     const wait = prep?.items.find((step) => step.name === 'wait_for_brokkr_live');
     expect(wait).toMatchObject({
-      label: 'Wait for Brokkr Live OS',
+      label: 'Wait for Hydra OS Live',
       status: 'running',
       startedAt: '2026-06-26T00:50:00.000Z',
       deadlineAtMs: NOW + 60_000,

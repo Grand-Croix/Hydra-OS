@@ -89,7 +89,7 @@ describe('ZctrlProvisionService', () => {
   let mockSetString: Mock;
   let mockIssueDeploymentOsToken: Mock;
   let mockRevokeToken: Mock;
-  let mockRevokeBrokkrLiveTokensForDevice: Mock;
+  let mockRevokeHydraOsLiveTokensForDevice: Mock;
   let mockTransaction: Mock;
   let mockDeploymentLayerDeleteMany: Mock;
   let mockDeploymentLayerCreateMany: Mock;
@@ -128,12 +128,12 @@ describe('ZctrlProvisionService', () => {
       plaintext: 'test-os-token',
       material: {
         deployment_os_token: 'test-os-token',
-        endpoint: 'https://brokkr.example/api/v1/bmc/phone-home',
+        endpoint: 'https://hydraos.example/api/v1/bmc/phone-home',
       },
       reused: false,
     });
     mockRevokeToken = vi.fn().mockResolvedValue(undefined);
-    mockRevokeBrokkrLiveTokensForDevice = vi.fn().mockResolvedValue(undefined);
+    mockRevokeHydraOsLiveTokensForDevice = vi.fn().mockResolvedValue(undefined);
     mockTransaction = vi.fn().mockResolvedValue([]);
     mockDeploymentLayerDeleteMany = vi.fn();
     mockDeploymentLayerCreateMany = vi.fn();
@@ -195,7 +195,7 @@ describe('ZctrlProvisionService', () => {
           useValue: {
             issueDeploymentOsToken: mockIssueDeploymentOsToken,
             revokeToken: mockRevokeToken,
-            revokeBrokkrLiveTokensForDevice: mockRevokeBrokkrLiveTokensForDevice,
+            revokeHydraOsLiveTokensForDevice: mockRevokeHydraOsLiveTokensForDevice,
           },
         },
         {
@@ -309,7 +309,7 @@ describe('ZctrlProvisionService', () => {
         plaintext: 'test-os-token-preissued',
         material: {
           deployment_os_token: 'test-os-token-preissued',
-          endpoint: 'https://brokkr.example/api/v1/bmc/phone-home',
+          endpoint: 'https://hydraos.example/api/v1/bmc/phone-home',
         },
         reused: false,
       }),
@@ -344,16 +344,16 @@ describe('ZctrlProvisionService', () => {
       note: expect.stringContaining('queue down'),
       actor: 'system',
     });
-    expect(mockRevokeBrokkrLiveTokensForDevice).toHaveBeenCalledOnce();
-    expect(mockRevokeBrokkrLiveTokensForDevice).toHaveBeenCalledWith(
+    expect(mockRevokeHydraOsLiveTokensForDevice).toHaveBeenCalledOnce();
+    expect(mockRevokeHydraOsLiveTokensForDevice).toHaveBeenCalledWith(
       DEVICE_UUID,
       DeviceTokenRevocationReason.REPROVISION,
-      `Custom-iPXE provisioning cleared stale Brokkr Live token material for job ${JOB_ID}`,
+      `Custom-iPXE provisioning cleared stale Hydra OS Live token material for job ${JOB_ID}`,
     );
   });
 
   it('aborts the custom-iPXE provision before the deploy atom and enqueue when the live-token revoke fails', async () => {
-    mockRevokeBrokkrLiveTokensForDevice.mockRejectedValueOnce(new Error('revoke failed'));
+    mockRevokeHydraOsLiveTokensForDevice.mockRejectedValueOnce(new Error('revoke failed'));
 
     await expect(
       service.provisionDevice(
@@ -394,7 +394,7 @@ describe('ZctrlProvisionService', () => {
 
     expect(mockEnqueueSagaJob).toHaveBeenCalledOnce();
     expect(mockRevokeToken).not.toHaveBeenCalled();
-    expect(mockRevokeBrokkrLiveTokensForDevice).toHaveBeenCalledOnce();
+    expect(mockRevokeHydraOsLiveTokensForDevice).toHaveBeenCalledOnce();
   });
 
   it('rejects a TEE request on a non-TEE-capable device before mutating any state', async () => {
@@ -457,7 +457,7 @@ describe('ZctrlProvisionService', () => {
         lifecycle_data: expect.objectContaining({
           server_token: {
             deployment_os_token: 'test-os-token',
-            endpoint: 'https://brokkr.example/api/v1/bmc/phone-home',
+            endpoint: 'https://hydraos.example/api/v1/bmc/phone-home',
           },
         }),
         platform: {
@@ -670,7 +670,7 @@ describe('ZctrlProvisionService', () => {
         lifecycle_data: expect.objectContaining({
           server_token: {
             deployment_os_token: 'test-os-token',
-            endpoint: 'https://brokkr.example/api/v1/bmc/phone-home',
+            endpoint: 'https://hydraos.example/api/v1/bmc/phone-home',
           },
         }),
       }),
@@ -703,14 +703,14 @@ describe('ZctrlProvisionService', () => {
     });
   });
 
-  it('revokes Brokkr Live tokens (no deploy atom write) on the standard OS-deploy path', async () => {
+  it('revokes Hydra OS Live tokens (no deploy atom write) on the standard OS-deploy path', async () => {
     await service.provisionDevice(DEVICE_UUID, JOB_ID, 'provisioning', LIFECYCLE_DATA, OS_SLUG);
 
     expect(mockWriteDeployAtomBestEffort).not.toHaveBeenCalled();
-    expect(mockRevokeBrokkrLiveTokensForDevice).toHaveBeenCalledWith(
+    expect(mockRevokeHydraOsLiveTokensForDevice).toHaveBeenCalledWith(
       DEVICE_UUID,
       DeviceTokenRevocationReason.REPROVISION,
-      `Non-iPXE provisioning cleared Brokkr Live token material for job ${JOB_ID}`,
+      `Non-iPXE provisioning cleared Hydra OS Live token material for job ${JOB_ID}`,
     );
   });
 
@@ -733,15 +733,15 @@ describe('ZctrlProvisionService', () => {
       expectedTokenCtx,
       {
         deployment_os_token: 'test-os-token',
-        endpoint: 'https://brokkr.example/api/v1/bmc/phone-home',
+        endpoint: 'https://hydraos.example/api/v1/bmc/phone-home',
       },
       { requestId: JOB_ID, opLabel: 'provisioning' },
     );
-    expect(mockRevokeBrokkrLiveTokensForDevice).toHaveBeenCalledOnce();
-    expect(mockRevokeBrokkrLiveTokensForDevice).toHaveBeenCalledWith(
+    expect(mockRevokeHydraOsLiveTokensForDevice).toHaveBeenCalledOnce();
+    expect(mockRevokeHydraOsLiveTokensForDevice).toHaveBeenCalledWith(
       DEVICE_UUID,
       DeviceTokenRevocationReason.REPROVISION,
-      `Custom-iPXE provisioning cleared stale Brokkr Live token material for job ${JOB_ID}`,
+      `Custom-iPXE provisioning cleared stale Hydra OS Live token material for job ${JOB_ID}`,
     );
   });
 

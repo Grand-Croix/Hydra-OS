@@ -146,7 +146,7 @@ def virsh(*args, check: bool = True, capture: bool = False) -> subprocess.Comple
 # Namespace tagging every sim domain (templates/domain.xml.j2) so teardown finds all
 # app-managed VMs by tag — including orphans removed from the config. The tag VALUE is
 # per-slot (managed_tag_for_slot) so one stack's sweep never matches a sibling's domains.
-BROKKR_DOMAIN_NS = "https://brokkr.local/sim/v1"
+HYDRAOS_DOMAIN_NS = "https://brokkr.local/sim/v1"
 
 
 class SlotConflictError(RuntimeError):
@@ -170,7 +170,7 @@ def _own_tag() -> str:
 
 
 def _domain_metadata(name: str) -> str:
-    return virsh("metadata", name, "--uri", BROKKR_DOMAIN_NS, capture=True, check=False).stdout
+    return virsh("metadata", name, "--uri", HYDRAOS_DOMAIN_NS, capture=True, check=False).stdout
 
 
 def _domain_tag(name: str) -> str | None:

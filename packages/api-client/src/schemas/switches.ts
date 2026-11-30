@@ -11,7 +11,7 @@ export type { SwitchPowerStatus };
 export const SWITCH_ROLES = ['leaf', 'spine', 'core', 'border', 'management', 'serial-console'] as const;
 export const SWITCH_FABRICS = ['east-west', 'north-south', 'oob', 'management'] as const;
 
-// The columns stay free text (NetBox has no enum for either), so reads pass legacy values through.
+// The columns stay free text, so reads pass legacy values through.
 const SwitchRoleSchema = z.enum(SWITCH_ROLES);
 const SwitchFabricSchema = z.enum(SWITCH_FABRICS);
 

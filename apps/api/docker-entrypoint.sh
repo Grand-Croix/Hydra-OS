@@ -69,7 +69,7 @@ fi
 # through verbatim, and an unreachable/odd document falls through to the seed's own error path.
 # The hop is bounded at 8s: a black-holed origin would otherwise block startup forever (a refused
 # connection does not), and 8s is generous against a ~300ms round trip plus a cold DNS+TLS setup.
-OS_LAYER_MANIFEST_URL="${OS_LAYER_MANIFEST_URL-https://brokkr.assets.hydra.host/os-layers/releases/latest}"
+OS_LAYER_MANIFEST_URL="${OS_LAYER_MANIFEST_URL-https://brokkr.assets.hydrahost.com/os-layers/releases/latest}"
 if [ -n "$OS_LAYER_MANIFEST_URL" ]; then
   resolved_manifest_url=$(node -e '
 const src = process.argv[1];

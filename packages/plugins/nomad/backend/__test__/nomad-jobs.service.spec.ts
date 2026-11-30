@@ -786,6 +786,59 @@ describe('NomadJobsService', () => {
     expect(result.error).toMatch(/permission denied|HTTP 403/i);
   });
 
+  it('varExists lists metadata per path and splits exact matches from missing ones', async () => {
+    const stored = ['brokkr-bridge/env', 'brokkr-bridge/env-archive', 'brokkr-bridge/gitlab-tokens/read-deploy'];
+    const fetchMock = stubJsonFetch((url, init) => {
+      if (init?.method !== 'GET' || !url.includes('/v1/vars?')) return { status: 500, body: 'unexpected call' };
+      const prefix = new URL(url).searchParams.get('prefix') ?? '';
+      return {
+        status: 200,
+        body: stored.filter((path) => path.startsWith(prefix)).map((path) => ({ Path: path, ModifyIndex: 1 })),
+      };
+    });
+
+    const service = new NomadJobsService(new NomadClient(config));
+    const result = await service.varExists({
+      paths: ['brokkr-bridge/env', 'brokkr-bridge/gitlab-tokens/write-deploy', 'brokkr-bridge/env'],
+      namespace: 'brokkr-bridge',
+    });
+
+    expect(result).toEqual({
+      status: 'ok',
+      present: ['brokkr-bridge/env'],
+      missing: ['brokkr-bridge/gitlab-tokens/write-deploy'],
+      error: null,
+    });
+    // Duplicates collapse to one list call; no /v1/var/:path read (Items) is ever issued.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const call of fetchMock.mock.calls as [string][]) {
+      expect(call[0]).toContain('/v1/vars?prefix=');
+      expect(call[0]).toContain('namespace=brokkr-bridge');
+    }
+  });
+
+  it('varExists does not treat a longer sibling path as the requested one', async () => {
+    stubJsonFetch(() => ({ status: 200, body: [{ Path: 'brokkr-bridge/env-archive', ModifyIndex: 1 }] }));
+
+    const service = new NomadJobsService(new NomadClient(config));
+    const result = await service.varExists({ paths: ['brokkr-bridge/env'] });
+
+    expect(result.present).toEqual([]);
+    expect(result.missing).toEqual(['brokkr-bridge/env']);
+  });
+
+  it('varExists returns a value-free status error on Nomad rejection instead of throwing', async () => {
+    stubJsonFetch(() => ({ status: 403, body: 'Permission denied' }));
+
+    const service = new NomadJobsService(new NomadClient(config));
+    const result = await service.varExists({ paths: ['brokkr-bridge/env'] });
+
+    expect(result.status).toBe('error');
+    expect(result.present).toEqual([]);
+    expect(result.missing).toEqual([]);
+    expect(result.error).toMatch(/permission denied|HTTP 403/i);
+  });
+
   it('stop returns status error on Nomad rejection', async () => {
     stubJsonFetch(() => ({ status: 500, body: 'permission denied' }));
 

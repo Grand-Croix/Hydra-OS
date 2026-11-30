@@ -1,5 +1,5 @@
 // Proves: a cable from a device port to a circuit termination, made through Create cable, shows on the circuit's Overview; a cabled side can't be deleted or moved onto a provider network, and a side on a provider network can't be cabled.
-// Setup: a fresh Admin of "Brokkr Org", a fresh circuit (A in the zone, Z on the seeded network) and two fresh interfaces on sim-tor-1, all removed afterwards.
+// Setup: a fresh Admin of "Hydra OS Org", a fresh circuit (A in the zone, Z on the seeded network) and two fresh interfaces on sim-tor-1, all removed afterwards.
 import { test } from '@e2e-dev/web';
 import { expect, secrets } from 'e2e';
 import {

@@ -1,11 +1,11 @@
-// The host awaits gates in priority order BEFORE the irreversible action; handlers must be idempotent (the host may retry a passed gate) and take no irreversible side effects. Declare gates by augmenting `BrokkrGateMap`.
+// The host awaits gates in priority order BEFORE the irreversible action; handlers must be idempotent (the host may retry a passed gate) and take no irreversible side effects. Declare gates by augmenting `HydraOsGateMap`.
 
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type
-export interface BrokkrGateMap {}
+export interface HydraOsGateMap {}
 
-export type BrokkrGateName = keyof BrokkrGateMap & string;
+export type HydraOsGateName = keyof HydraOsGateMap & string;
 
-export type BrokkrGateHandler<G extends BrokkrGateName> = (payload: BrokkrGateMap[G]) => void | Promise<void>;
+export type HydraOsGateHandler<G extends HydraOsGateName> = (payload: HydraOsGateMap[G]) => void | Promise<void>;
 
 export const PLUGIN_GATE_BUS = Symbol.for('@hydrahost/plugin-sdk/PLUGIN_GATE_BUS');
 
@@ -32,7 +32,7 @@ export class LifecycleGateDeferral extends Error {
 export class GateRegistrationDeniedError extends Error {
   constructor(
     public readonly pluginId: string,
-    public readonly gate: BrokkrGateName,
+    public readonly gate: HydraOsGateName,
   ) {
     super(`Plugin "${pluginId}" is not authorized to register for gate "${gate}"`);
     this.name = 'GateRegistrationDeniedError';
@@ -44,5 +44,5 @@ export interface GateRegisterOptions {
 }
 
 export interface PluginGateBus {
-  register<G extends BrokkrGateName>(gate: G, handler: BrokkrGateHandler<G>, opts?: GateRegisterOptions): () => void;
+  register<G extends HydraOsGateName>(gate: G, handler: HydraOsGateHandler<G>, opts?: GateRegisterOptions): () => void;
 }

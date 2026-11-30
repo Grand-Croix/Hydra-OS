@@ -56,9 +56,9 @@ import {
 } from '../agent/upgrade/agent-upgrade.service.js';
 import { renderAgentYaml } from '../agent/upgrade/agent-yaml-renderer.js';
 import type { AuthSubject } from '../auth/agent-token.service.js';
-import { buildAgentBundleConfig } from '../brokkr-live/agent-unit-render-startup.service.js';
 import type { RedisService } from '../common/redis/redis.service.js';
 import { sha256OfFile } from '../common/sha256.js';
+import { buildAgentBundleConfig } from '../hydraos-live/agent-unit-render-startup.service.js';
 import { getLeaderConfig } from '../leader-election/leader-election.config.js';
 import { logDebug, logError, logInfo, logWarning, type LogContext } from '../logger/logger.service.js';
 import { traceRelayEnabled } from '../telemetry/trace-relay-gate.js';

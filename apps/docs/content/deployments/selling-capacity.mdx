@@ -48,7 +48,7 @@ The invited customer sees the offer under their reservation invites, and the inv
 Interruptible deployments are spot-style capacity. The customer rents at the floor rate and accepts that another buyer can displace them after a grace period. The displacing request must itself be interruptible, and it must come from a different organization. A non-interruptible provision against the occupied host is rejected with a `400`. Because the displacing request is interruptible, the new rental is priced as interruptible and can be evicted in turn. When such a provision arrives, {BRAND_NAME} runs an eviction:
 
 1. **Claim the server.** {BRAND_NAME} creates an interruptible claim row in `Pending` status. A partial unique index (`WHERE status = 'Pending'`) allows at most one pending claim per server. A concurrent second buyer gets a `409 Conflict` ("host already has a pending interruptible claim") from the database index. Application-level locking is not involved. If the incoming provision later fails, the claim is deleted and the server is claimable again. On success the claim flips to `Complete`.
-2. **Start the notice clock.** The grace period comes from the outgoing deployment's notice period. Today this is always the 5-minute default. Honoring a notice window set on the invite in the eviction clock is in development. The deprovision is scheduled for `now + notice`. The outgoing customer is notified immediately by email and by the `DEPLOYMENT_INTERRUPTED` [webhook](/brokkr-api-webhooks). The notice period is their window to checkpoint and drain work.
+2. **Start the notice clock.** The grace period comes from the outgoing deployment's notice period. Today this is always the 5-minute default. Honoring a notice window set on the invite in the eviction clock is in development. The deprovision is scheduled for `now + notice`. The outgoing customer is notified immediately by email and by the `DEPLOYMENT_INTERRUPTED` [webhook](/api-webhooks). The notice period is their window to checkpoint and drain work.
 3. **Evict and hand over.** When the clock expires, the outgoing deployment is deprovisioned (see [deployment lifecycle](/deployments/lifecycle)), `DEPLOYMENT_INTERRUPTION_COMPLETED` fires, and the linked incoming provision starts on the freed server.
 
 Customers can list their own claims, pending or complete, to track deployments waiting on an eviction.
@@ -62,4 +62,4 @@ By default, evictions do not execute on their own. The eviction request lands in
 - [Renting servers](/deployments/renting) for the demand side of the marketplace
 - [Become a supply partner](/about/become-a-supply-partner)
 - [Roles and permissions](/organizations/rbac) for the permission model behind invite management
-- [Reservations API](/brokkr-api-reservations) and [webhooks API](/brokkr-api-webhooks)
+- [Reservations API](/api-reservations) and [webhooks API](/api-webhooks)

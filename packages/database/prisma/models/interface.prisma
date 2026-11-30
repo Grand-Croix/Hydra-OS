@@ -53,7 +53,7 @@ model Interface {
   maxSpeedGbps Int?
   pciDeviceId  String?
 
-  // NetBox module the port sits on (a NIC in a bay); null for onboard ports. Carried over from Thor by the ETL.
+  // The module the port sits on (a NIC in a bay); null for onboard ports.
   // classification: internal
   deviceComponent   DeviceComponent? @relation(fields: [deviceComponentId], references: [id], onDelete: SetNull)
   deviceComponentId String?

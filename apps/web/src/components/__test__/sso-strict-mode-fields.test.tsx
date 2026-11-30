@@ -61,7 +61,7 @@ function breakGlassOptionLabels() {
 const formValues: SsoSettingsFormValues = {
   issuer: 'https://idp.example.com',
   domain: 'example.com',
-  clientId: 'brokkr-sso',
+  clientId: 'hydraos-sso',
   clientSecret: '',
   enabled: true,
   required: true,

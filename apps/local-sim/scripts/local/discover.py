@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Force discovery on a fleet node and poll until its storageLayouts change.
 
-The node must be powered on and in brokkr-live so the agent can answer.
+The node must be powered on and in Hydra OS Live so the agent can answer.
 Usage: ``python -m local.discover <node-name-or-index> [--timeout SECS] [--json]``
 """
 
@@ -72,7 +72,7 @@ def main(argv: list[str]) -> None:
     if not job_id:
         raise SystemExit(f"error: collect-inventory returned 200 without a jobId: {body}")
     log.info(f"forced discovery on {node.name} ({device_id[-4:]}) — storageLayouts had {before[0]} disk(s)")
-    log.detail("the node must be powered on + in brokkr-live so the agent can answer collection")
+    log.detail("the node must be powered on + in Hydra OS Live so the agent can answer collection")
     log.success(f"inventory_collection enqueued (job {job_id}) — collecting hardware…")
 
     started = time.time()
@@ -105,7 +105,7 @@ def main(argv: list[str]) -> None:
     if not landed:
         log.warn(
             "no storageLayouts change within timeout — expected if the node's disks already match; "
-            "otherwise check the spoke logs (is the node in brokkr-live with the agent connected?)"
+            "otherwise check the spoke logs (is the node in Hydra OS Live with the agent connected?)"
         )
 
     if args.json:

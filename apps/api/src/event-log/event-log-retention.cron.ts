@@ -4,6 +4,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { Prisma } from '@repo/database';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
+import { pruneInBatches } from 'src/common/prune-in-batches';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 
@@ -22,11 +23,6 @@ export function resolveRetentionDays(configService: ConfigService): number {
 
 const EVENT_LOG_TABLE = Prisma.sql`"EventLog"`;
 const ACCESS_BUCKET_TABLE = Prisma.sql`"EventLogAccessBucket"`;
-
-interface PruneResult {
-  deleted: number;
-  remaining: number;
-}
 
 /** Each table gets its own BATCH_SIZE * MAX_BATCHES_PER_TABLE budget per tick, so the guarantee is
  *  monotonic progress — a backlog drains over successive nights, steady state holds the window. */
@@ -47,10 +43,10 @@ export class EventLogRetentionCron {
     const cutoff = new Date(Date.now() - this.retentionDays * 24 * 60 * 60 * 1000);
 
     try {
-      const events = await this.pruneInBatches(EVENT_LOG_TABLE, cutoff, () =>
+      const events = await this.pruneOlderThan(EVENT_LOG_TABLE, cutoff, () =>
         this.prisma.eventLog.count({ where: { createdAt: { lt: cutoff } } }),
       );
-      const buckets = await this.pruneInBatches(ACCESS_BUCKET_TABLE, cutoff, () =>
+      const buckets = await this.pruneOlderThan(ACCESS_BUCKET_TABLE, cutoff, () =>
         this.prisma.eventLogAccessBucket.count({ where: { createdAt: { lt: cutoff } } }),
       );
 
@@ -69,26 +65,13 @@ export class EventLogRetentionCron {
     }
   }
 
-  // Deliberate tier drop: batching bounds lock duration and table bloat, and hand-written SQL is
-  // what lets the schema test EXPLAIN the exact statement that ships on this destructive path.
-  private async pruneInBatches(
-    table: Prisma.Sql,
-    cutoff: Date,
-    countRemaining: () => Promise<number>,
-  ): Promise<PruneResult> {
-    let deleted = 0;
-
-    for (let batch = 0; batch < MAX_BATCHES_PER_TABLE; batch += 1) {
-      const removed = await this.prisma.$executeRaw`
-        DELETE FROM ${table}
-        WHERE id IN (SELECT id FROM ${table} WHERE "createdAt" < ${cutoff} LIMIT ${BATCH_SIZE})
-      `;
-      deleted += removed;
-      // Known limit of running unlocked: a concurrent replica taking part of the batch also reads as
-      // short, so this exits early and reports `remaining: 0` while expired rows are still there.
-      if (removed < BATCH_SIZE) return { deleted, remaining: 0 };
-    }
-
-    return { deleted, remaining: await countRemaining() };
+  private pruneOlderThan(table: Prisma.Sql, cutoff: Date, countRemaining: () => Promise<number>) {
+    return pruneInBatches(this.prisma, {
+      table,
+      predicate: Prisma.sql`"createdAt" < ${cutoff}`,
+      batchSize: BATCH_SIZE,
+      maxBatches: MAX_BATCHES_PER_TABLE,
+      countRemaining,
+    });
   }
 }

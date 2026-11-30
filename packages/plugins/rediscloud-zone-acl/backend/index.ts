@@ -1,4 +1,4 @@
-import './brokkr-events.types';
+import './hydraos-events.types';
 
 import { RedisCloudZoneAclModule } from './rediscloud-zone-acl.module';
 

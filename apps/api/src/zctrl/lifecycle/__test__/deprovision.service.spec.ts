@@ -11,7 +11,7 @@ const ZONE_ID = '1-1-1';
 
 const LIVE_ATOM = {
   brokkr_live_token: 'test-live-token',
-  endpoint: 'https://brokkr.example/api/v1/bmc/phone-home',
+  endpoint: 'https://hydraos.example/api/v1/bmc/phone-home',
   exp: 1_900_000_000,
 };
 

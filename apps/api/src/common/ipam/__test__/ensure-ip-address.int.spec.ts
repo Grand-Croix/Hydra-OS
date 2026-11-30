@@ -37,7 +37,7 @@ describe.skipIf(!process.env.DATABASE_URL).sequential('ensureIpAddress VRF scopi
     prisma.ipAddress.create({ data: { address, organizationId: orgId, vrfId, interfaceId } });
 
   beforeAll(async () => {
-    database = await createFreshDatabase('brokkr_ensure_ip');
+    database = await createFreshDatabase('hydraos_ensure_ip');
     prisma = createPrismaClient({ connectionString: database.url });
 
     orgId = (await prisma.organization.create({ data: { name: 'ensure-ip-org', tenantType: 'SupplyCustomer' } })).id;

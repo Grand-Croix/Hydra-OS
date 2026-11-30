@@ -1,5 +1,5 @@
 // Proves: an Admin creates a circuit with a provider and type, edits it and deletes it, and a duplicate circuit ID is rejected.
-// Setup: a fresh Admin of "Brokkr Org" using the seeded provider and circuit type; the circuit is uniquely named and removed afterwards.
+// Setup: a fresh Admin of "Hydra OS Org" using the seeded provider and circuit type; the circuit is uniquely named and removed afterwards.
 import { test } from '@e2e-dev/web';
 import { expect, secrets } from 'e2e';
 import { catalog, freshCid, pickOption, removeCircuitNamed, SEEDED, withOrgMember } from '../support/circuits.js';

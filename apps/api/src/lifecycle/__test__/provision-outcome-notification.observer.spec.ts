@@ -1,4 +1,4 @@
-import { PLUGIN_EVENT_BUS } from '@hydrahost/plugin-sdk';
+import { PLUGIN_EVENT_BUS, provisionThreadKey } from '@hydrahost/plugin-sdk';
 import { Test } from '@nestjs/testing';
 import { BillingFrequency, JobType } from '@repo/database';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
@@ -67,6 +67,7 @@ describe('ProvisionOutcomeNotificationObserver', () => {
       title: 'Provisioning complete',
       body: 'Provisioning of host-1 completed successfully.',
       href: '/deployments/dep-1',
+      threadKey: provisionThreadKey('dep-1'),
       channels: { inApp: true, email: true },
     });
   });
@@ -92,6 +93,7 @@ describe('ProvisionOutcomeNotificationObserver', () => {
       title: 'Provisioning failed',
       body: 'Provisioning of host-1 failed: zone controller timed out',
       href: '/deployments/dep-1',
+      threadKey: provisionThreadKey('dep-1'),
       channels: { inApp: true, email: true },
     });
   });
@@ -138,6 +140,7 @@ describe('ProvisionOutcomeNotificationObserver', () => {
       title: 'Provisioning started',
       body: 'Provisioning of host-1 has started.',
       href: '/deployments/dep-1',
+      threadKey: provisionThreadKey('dep-1'),
       channels: { inApp: true, email: true },
     });
   });

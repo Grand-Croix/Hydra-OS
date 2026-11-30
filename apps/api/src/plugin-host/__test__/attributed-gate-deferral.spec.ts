@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { AttributedGateDeferral, deferringPlugin, HostPluginGateBus } from '../host-plugin-gate-bus';
 
 declare module '@hydrahost/plugin-sdk' {
-  interface BrokkrGateMap {
+  interface HydraOsGateMap {
     'attribution.gate': { value: number };
   }
 }

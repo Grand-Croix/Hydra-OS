@@ -4,7 +4,7 @@ import { z } from 'zod';
 export const renderRequestSchema = z
   .object({
     request_id: z.string().uuid().describe('Idempotency / correlation token chosen by the zone controller.'),
-    zone_id: z.string().uuid().describe('Brokkr Zone UUID — atom-key prefix the zone controller polls.'),
+    zone_id: z.string().uuid().describe('Hydra OS zone UUID — atom-key prefix the zone controller polls.'),
     bridge_id: z.string().describe('Identifier of the zone controller instance enqueueing this request.'),
     domain: z.enum(RENDER_DOMAINS).describe('Domain identifier. MR-specific variants validate params further.'),
     reason: z

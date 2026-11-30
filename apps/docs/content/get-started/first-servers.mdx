@@ -20,7 +20,7 @@ If you have no hardware, run the same flow against simulated BMCs in the [sim la
 
 ## Step 1: Scan the management subnet
 
-Open **Zones → your zone → Commission**. Pick a single management subnet or scan all of them, then click **Scan**. Brokkr starts one scan per subnet on the zone controller and polls the results every few seconds.
+Open **Zones → your zone → Commission**. Pick a single management subnet or scan all of them, then click **Scan**. Hydra OS starts one scan per subnet on the zone controller and polls the results every few seconds.
 
 The zone controller runs the probes locally:
 
@@ -39,24 +39,24 @@ Devices already commissioned in the zone are hidden. Devices mid-commissioning a
 
 A freshly scanned device is **Detected**. At this point the scan has a BMC IP, usually a MAC, and the capability badges. Enrichment fills in the hardware identity: NIC MAC and IP, serial numbers, and manufacturer.
 
-If a machine has already PXE-booted into the discovery OS, its facts merge into the scan results automatically. Otherwise, enter the BMC username and password and click **Enrich**. Brokkr seals the credentials for the zone controller and reboots the device into the discovery OS over PXE. The row shows **Enriching** until the facts arrive. A failed enrichment shows its error on the row.
+If a machine has already PXE-booted into the discovery OS, its facts merge into the scan results automatically. Otherwise, enter the BMC username and password and click **Enrich**. Hydra OS seals the credentials for the zone controller and reboots the device into the discovery OS over PXE. The row shows **Enriching** until the facts arrive. A failed enrichment shows its error on the row.
 
-<Note>Brokkr refuses the enrich request unless the zone is enrolled in zone-crypto.</Note>
+<Note>Hydra OS refuses the enrich request unless the zone is enrolled in zone-crypto.</Note>
 
 ## Step 3: Validate credentials
 
-Enter the BMC username and password and click **Validate**. Brokkr seals the credentials into a one-shot envelope and dispatches a power-status check through the zone controller. Plaintext credentials never enter the queue, and validation never stores them. A pass marks the device **Ready**.
+Enter the BMC username and password and click **Validate**. Hydra OS seals the credentials into a one-shot envelope and dispatches a power-status check through the zone controller. Plaintext credentials never enter the queue, and validation never stores them. A pass marks the device **Ready**.
 
 ## Step 4: Commission
 
-Click **Commission**. For each device, Brokkr:
+Click **Commission**. For each device, Hydra OS:
 
 1. Creates the device record, named from its BMC MAC.
 2. Registers the BMC interface and IP in IPAM, plus the NIC interface when known.
-3. Seals the BMC credentials as a versioned device secret. Brokkr seals on write and cannot decrypt the result. Only the zone's zone controller can decrypt it.
+3. Seals the BMC credentials as a versioned device secret. Hydra OS seals on write and cannot decrypt the result. Only the zone's zone controller can decrypt it.
 4. Enqueues the commissioning saga on the zone's zone controller.
 
-A BMC MAC that already exists in the zone is rejected as a duplicate. The device record and its sealed credentials are created in one transaction, so a sealing failure creates nothing. If enqueueing fails, Brokkr soft-deletes the just-created device. If that cleanup also fails, Brokkr logs a critical error and the device needs manual cleanup.
+A BMC MAC that already exists in the zone is rejected as a duplicate. The device record and its sealed credentials are created in one transaction, so a sealing failure creates nothing. If enqueueing fails, Hydra OS soft-deletes the just-created device. If that cleanup also fails, Hydra OS logs a critical error and the device needs manual cleanup.
 
 ## The commissioning saga
 

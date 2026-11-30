@@ -262,132 +262,130 @@ export function ManifestViewer() {
           </div>
 
           <div className="space-y-2">
-            {[...m.groups]
-              .sort((a, b) => (a.slug === 'legacy' ? 1 : 0) - (b.slug === 'legacy' ? 1 : 0))
-              .map((g) => {
-                const entries = grouped.get(g.slug);
-                if (!entries || entries.size === 0) return null;
-                const isCollapsed = collapsed[g.slug];
-                const rows = [...entries.values()].sort((a, b) => a.name.localeCompare(b.name));
-                return (
-                  <div key={g.slug} className="border-border-dim bg-text-dim/[0.02] rounded-lg border">
-                    <button
-                      onClick={() => setCollapsed((c) => ({ ...c, [g.slug]: !c[g.slug] }))}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-left"
-                    >
-                      <span className="text-text-dim text-xs">{isCollapsed ? '▸' : '▾'}</span>
-                      <span className="text-text-primary text-sm">{g.name}</span>
-                      <Chip>{g.selection_type === 'MULTI_SELECT' ? 'multi' : 'one'}</Chip>
-                      <span className="text-text-dim ml-auto text-[11px]">{rows.length}</span>
-                    </button>
-                    {!isCollapsed && (
-                      <div className="space-y-0.5 px-2 pb-2">
-                        {rows.map((a) => {
-                          const key = `${g.slug}/${a.name}`;
-                          const isOpen = open === key;
-                          const deps = [...a.reqByGroup.entries()]
-                            .filter(([, s]) => s.size)
-                            .map(([group, s]) => ({ group, layers: [...s].sort() }));
-                          const rb = [...(requiredBy.get(a.name) ?? [])].sort();
-                          const blobs = layers.filter((l) => l.group === g.slug && l.name === a.name);
-                          return (
-                            <div key={key} className="rounded-md">
-                              <button
-                                onClick={() => setOpen(isOpen ? null : key)}
-                                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs ${isOpen ? 'bg-hover-bg' : 'hover:bg-hover-bg'}`}
-                              >
-                                <span className={`h-1.5 w-1.5 rounded-full ${KIND_DOT[a.kind] ?? 'bg-text-dim'}`} />
-                                <span className="text-text-primary font-mono">{a.name}</span>
-                                {a.version && <span className="text-text-dim">{a.version}</span>}
-                                <span className="ml-auto flex items-center gap-1">
-                                  {[...a.arches].sort().map((x) => (
-                                    <Chip key={x}>{x}</Chip>
-                                  ))}
-                                  {[...a.distros].sort().map((x) => (
-                                    <Chip key={x}>{x}</Chip>
-                                  ))}
-                                  <span className="text-text-dim w-14 text-right">{fmtSize(a.size)}</span>
-                                  <span className="text-text-label w-3 text-center">{isOpen ? '−' : '+'}</span>
-                                </span>
-                              </button>
-                              {isOpen && (
-                                <div className="border-border-dim my-1 ml-5 space-y-1.5 border-l pl-3 text-[11px]">
-                                  {deps.map((r) => (
-                                    <div key={r.group} className="flex flex-wrap items-baseline gap-1.5">
-                                      <span className="text-status-warning/70">
-                                        requires {groupName[r.group]?.name ?? r.group}:
-                                      </span>
-                                      <span className="text-text-dim">{r.layers.length > 1 ? 'one of' : ''}</span>
-                                      {r.layers.map((dep) => (
-                                        <button
-                                          key={dep}
-                                          onClick={() => {
-                                            const tg = m.layers.find((l) => l.name === dep)?.group;
-                                            if (tg) setOpen(`${tg}/${dep}`);
-                                          }}
-                                          className="text-accent/80 hover:text-accent font-mono underline decoration-dotted"
-                                        >
-                                          {dep}
-                                        </button>
-                                      ))}
-                                    </div>
-                                  ))}
-                                  {rb.length > 0 && (
-                                    <div className="flex flex-wrap items-baseline gap-1.5">
-                                      <span className="text-status-online/70">required by:</span>
-                                      {rb.map((dep) => (
-                                        <span key={dep} className="text-text-muted font-mono">
-                                          {dep}
-                                        </span>
-                                      ))}
-                                    </div>
-                                  )}
-                                  <div className="space-y-0.5 pt-0.5">
-                                    <span className="text-text-dim">
-                                      builds ({blobs.length}) — prime/nuke the nginx cache:
+            {m.groups.map((g) => {
+              const entries = grouped.get(g.slug);
+              if (!entries || entries.size === 0) return null;
+              const isCollapsed = collapsed[g.slug];
+              const rows = [...entries.values()].sort((a, b) => a.name.localeCompare(b.name));
+              return (
+                <div key={g.slug} className="border-border-dim bg-text-dim/[0.02] rounded-lg border">
+                  <button
+                    onClick={() => setCollapsed((c) => ({ ...c, [g.slug]: !c[g.slug] }))}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left"
+                  >
+                    <span className="text-text-dim text-xs">{isCollapsed ? '▸' : '▾'}</span>
+                    <span className="text-text-primary text-sm">{g.name}</span>
+                    <Chip>{g.selection_type === 'MULTI_SELECT' ? 'multi' : 'one'}</Chip>
+                    <span className="text-text-dim ml-auto text-[11px]">{rows.length}</span>
+                  </button>
+                  {!isCollapsed && (
+                    <div className="space-y-0.5 px-2 pb-2">
+                      {rows.map((a) => {
+                        const key = `${g.slug}/${a.name}`;
+                        const isOpen = open === key;
+                        const deps = [...a.reqByGroup.entries()]
+                          .filter(([, s]) => s.size)
+                          .map(([group, s]) => ({ group, layers: [...s].sort() }));
+                        const rb = [...(requiredBy.get(a.name) ?? [])].sort();
+                        const blobs = layers.filter((l) => l.group === g.slug && l.name === a.name);
+                        return (
+                          <div key={key} className="rounded-md">
+                            <button
+                              onClick={() => setOpen(isOpen ? null : key)}
+                              className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs ${isOpen ? 'bg-hover-bg' : 'hover:bg-hover-bg'}`}
+                            >
+                              <span className={`h-1.5 w-1.5 rounded-full ${KIND_DOT[a.kind] ?? 'bg-text-dim'}`} />
+                              <span className="text-text-primary font-mono">{a.name}</span>
+                              {a.version && <span className="text-text-dim">{a.version}</span>}
+                              <span className="ml-auto flex items-center gap-1">
+                                {[...a.arches].sort().map((x) => (
+                                  <Chip key={x}>{x}</Chip>
+                                ))}
+                                {[...a.distros].sort().map((x) => (
+                                  <Chip key={x}>{x}</Chip>
+                                ))}
+                                <span className="text-text-dim w-14 text-right">{fmtSize(a.size)}</span>
+                                <span className="text-text-label w-3 text-center">{isOpen ? '−' : '+'}</span>
+                              </span>
+                            </button>
+                            {isOpen && (
+                              <div className="border-border-dim my-1 ml-5 space-y-1.5 border-l pl-3 text-[11px]">
+                                {deps.map((r) => (
+                                  <div key={r.group} className="flex flex-wrap items-baseline gap-1.5">
+                                    <span className="text-status-warning/70">
+                                      requires {groupName[r.group]?.name ?? r.group}:
                                     </span>
-                                    {blobs.map((b, bi) => {
-                                      const cached = cachedSet.has(b.sha256 ?? '');
-                                      const blobLabel =
-                                        `${a.name} · ${b.os_distro}-${b.os_codename ?? ''} ${b.arch}`.trim();
-                                      return (
-                                        <div key={b.sha256 ?? bi} className="flex items-center gap-2">
-                                          <button
-                                            disabled={!b.sha256}
-                                            onClick={() =>
-                                              b.sha256 && (cached ? doNuke(b.sha256) : doPrime(b.sha256, blobLabel))
-                                            }
-                                            className={`w-12 rounded border px-2 py-0.5 text-center text-[10px] disabled:opacity-40 ${
-                                              cached
-                                                ? 'border-status-offline/40 text-status-offline/80 hover:bg-status-offline/10'
-                                                : 'border-accent/40 text-accent/80 hover:bg-accent/10'
-                                            }`}
-                                          >
-                                            {cached ? 'nuke' : 'pull'}
-                                          </button>
-                                          <span className="text-text-muted font-mono">
-                                            {b.os_distro}-{b.os_codename ?? ''}
-                                          </span>
-                                          <Chip>{b.arch}</Chip>
-                                          {b.variant && <Chip>{b.variant}</Chip>}
-                                          <span className="text-text-dim">{fmtSize(b.size ?? 0)}</span>
-                                          <span className="text-text-label ml-auto font-mono" title={b.sha256}>
-                                            {(b.sha256 ?? '').slice(0, 10)}
-                                          </span>
-                                        </div>
-                                      );
-                                    })}
+                                    <span className="text-text-dim">{r.layers.length > 1 ? 'one of' : ''}</span>
+                                    {r.layers.map((dep) => (
+                                      <button
+                                        key={dep}
+                                        onClick={() => {
+                                          const tg = m.layers.find((l) => l.name === dep)?.group;
+                                          if (tg) setOpen(`${tg}/${dep}`);
+                                        }}
+                                        className="text-accent/80 hover:text-accent font-mono underline decoration-dotted"
+                                      >
+                                        {dep}
+                                      </button>
+                                    ))}
                                   </div>
+                                ))}
+                                {rb.length > 0 && (
+                                  <div className="flex flex-wrap items-baseline gap-1.5">
+                                    <span className="text-status-online/70">required by:</span>
+                                    {rb.map((dep) => (
+                                      <span key={dep} className="text-text-muted font-mono">
+                                        {dep}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                                <div className="space-y-0.5 pt-0.5">
+                                  <span className="text-text-dim">
+                                    builds ({blobs.length}) — prime/nuke the nginx cache:
+                                  </span>
+                                  {blobs.map((b, bi) => {
+                                    const cached = cachedSet.has(b.sha256 ?? '');
+                                    const blobLabel =
+                                      `${a.name} · ${b.os_distro}-${b.os_codename ?? ''} ${b.arch}`.trim();
+                                    return (
+                                      <div key={b.sha256 ?? bi} className="flex items-center gap-2">
+                                        <button
+                                          disabled={!b.sha256}
+                                          onClick={() =>
+                                            b.sha256 && (cached ? doNuke(b.sha256) : doPrime(b.sha256, blobLabel))
+                                          }
+                                          className={`w-12 rounded border px-2 py-0.5 text-center text-[10px] disabled:opacity-40 ${
+                                            cached
+                                              ? 'border-status-offline/40 text-status-offline/80 hover:bg-status-offline/10'
+                                              : 'border-accent/40 text-accent/80 hover:bg-accent/10'
+                                          }`}
+                                        >
+                                          {cached ? 'nuke' : 'pull'}
+                                        </button>
+                                        <span className="text-text-muted font-mono">
+                                          {b.os_distro}-{b.os_codename ?? ''}
+                                        </span>
+                                        <Chip>{b.arch}</Chip>
+                                        {b.variant && <Chip>{b.variant}</Chip>}
+                                        <span className="text-text-dim">{fmtSize(b.size ?? 0)}</span>
+                                        <span className="text-text-label ml-auto font-mono" title={b.sha256}>
+                                          {(b.sha256 ?? '').slice(0, 10)}
+                                        </span>
+                                      </div>
+                                    );
+                                  })}
                                 </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </>
       )}

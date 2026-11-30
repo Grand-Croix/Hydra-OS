@@ -61,7 +61,7 @@ def scratch_db():
         with psycopg.connect(dsn, autocommit=True) as conn:
             conn.execute(
                 'INSERT INTO "Organization" (id, name, "tenantType") VALUES (%s, %s, %s)',
-                (_ORG_ID, "Brokkr Org", "SupplyCustomer"),
+                (_ORG_ID, "Hydra OS Org", "SupplyCustomer"),
             )
         yield dsn
     finally:

@@ -72,7 +72,7 @@ model Deployment {
   customerId String
   customer   Organization @relation(fields: [customerId], references: [id])
 
-  // Base OS (kind=BASE or LEGACY) and the transient boot override
+  // Base OS (kind=BASE) and the transient boot override
   // (kind=LIVE, used for rescue/discovery), replacing the removed OperatingSystem FKs.
   baseLayerId   String?
   baseLayer     Layer?  @relation("deploymentBaseLayer", fields: [baseLayerId], references: [id], onDelete: Restrict)

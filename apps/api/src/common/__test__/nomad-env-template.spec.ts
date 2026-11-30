@@ -6,7 +6,7 @@ const VAULT_PATH = 'nomad/creds/brokkr';
 describe.skipIf(!hasTemplate('nomad.env.tpl'))('nomad.env.tpl', () => {
   const template = readTemplateIfPresent('nomad.env.tpl');
 
-  it('turns the nomad plugin on and renders its token from the brokkr nomad role', () => {
+  it('turns the nomad plugin on and renders its token from the nomad/creds/brokkr role', () => {
     expect(template).toContain('HYDRAOS_PLUGIN_NOMAD_ENABLED=true');
     expect(template).toContain(`secret "${VAULT_PATH}"`);
     expect(template).toContain('NOMAD_TOKEN={{ .Data.secret_id }}');

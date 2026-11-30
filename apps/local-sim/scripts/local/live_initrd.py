@@ -33,7 +33,7 @@ def _check_repo() -> None:
         raise LiveInitrdBuildError("`cpio` not on PATH.")
     repo = get_settings().bridge.api_repo
     if not repo.is_dir():
-        raise LiveInitrdBuildError(f"brokkr-app repo not found at {repo}. Set HUB_REPO_PATH to your checkout.")
+        raise LiveInitrdBuildError(f"hub repo not found at {repo}. Set HUB_REPO_PATH to your checkout.")
 
 
 def _stage_agent_unit(service_src: Path, dest: Path) -> None:
@@ -155,7 +155,7 @@ def build_live_initrd(force: bool = False) -> tuple[Path, bool]:
     _check_repo()
     s = get_settings()
     s.bridge.initrd_builds_dir.mkdir(parents=True, exist_ok=True)
-    output = s.bridge.brokkr_live_img
+    output = s.bridge.hydraos_live_img
 
     inputs = _live_inputs()
     if not inputs:

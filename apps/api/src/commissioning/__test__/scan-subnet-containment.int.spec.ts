@@ -33,7 +33,7 @@ describe('scan subnet override containment (real migrated Postgres)', () => {
   `;
 
   beforeAll(async () => {
-    database = await createFreshDatabase('brokkr_scan_containment');
+    database = await createFreshDatabase('hydraos_scan_containment');
     prisma = createPrismaClient({ connectionString: database.url });
 
     const org = await prisma.organization.create({ data: { name: 'scan-org', tenantType: 'SupplyCustomer' } });

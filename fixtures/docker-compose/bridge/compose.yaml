@@ -3,7 +3,7 @@
 # Connects back to the HUB machine's Redis bus (set REDIS_URL in .env) and
 # registers under this site's zone (BROKKR_ZONE_ID). It needs ONLY network
 # reachability to the hub's Redis - no Postgres, no hub HTTP. Crypto enrollment
-# is dormant and Vault is unused in sim mode.
+# is dormant in sim mode.
 #
 #   cp .env.example .env        # set REDIS_URL to the hub, and BROKKR_ZONE_ID
 #   docker compose up -d
@@ -47,7 +47,6 @@ services:
       BRIDGE_ORCHESTRATOR_ENABLED: 'true'
       # At-rest key for device secrets (AES-256). Set + keep stable in .env.
       BRIDGE_AT_REST_KEY: ${BRIDGE_AT_REST_KEY}
-      REDIS_ENABLED: 'true'
       # The hub's Redis has no TLS here, and the bridge refuses plaintext to a remote host without this.
       REDIS_ALLOW_PLAINTEXT: 'true'
       REDIS_URL: ${REDIS_URL}
@@ -67,23 +66,13 @@ services:
       # DISCOVERY_BASE_URL: https://assets.example.com/brokkr-live
       # OS_LAYER_URL: https://assets.example.com/os-layers/blobs
       # BROKKR_LIVE_VERSION: 1.0.4
-      MTLS_ENABLED: 'false'
-      VPN_ENABLED: 'false'
-      REGISTER_BRIDGE: 'false'
-      HA_ENABLED: 'false'
-      HEARTBEAT_ENABLED: 'true'
       ANALYTICS_ENABLED: 'false'
-      IPXE_BUILD_ENABLED: 'false'
-      CIFS_ENABLED: 'false'
       MONITORING_LOGS_ENABLED: 'false'
       # Self-hosted and managed bridges both run telegraf. The bridge pushes its owned-device set
       # to the telegraf-manager (below), which renders telegraf's input config; the telegraf agent
       # ships metrics to METRICS_REMOTE_WRITE_URL (Prometheus).
       TELEGRAF_ENABLED: 'true'
       TELEGRAF_MANAGER_URL: 'http://127.0.0.1:${TELEGRAF_MANAGER_PORT:-8090}'
-      DISABLE_STARTUP_COORDINATION: 'true'
-      IPXE_SKIP_BUILD_LOCKING: 'true'
-      JOB_STORAGE_BACKEND: redis
       LOG_LEVEL: debug
       LOG_FORMAT: console
       # --- DHCP ---

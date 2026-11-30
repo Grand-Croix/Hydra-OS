@@ -12,33 +12,33 @@ Every {BRAND_NAME} page uses one name per concept. This page defines those names
 
 ## Platform architecture
 
-Read [Components](/brokkr-components) and [High availability](/zones/high-availability).
+Read [Components](/components) and [High availability](/zones/high-availability).
 
-| Term                  | Meaning                                                                                                                                                                          |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Hub**               | The architectural role of Brokkr, the central control plane. Brokkr owns the database of record and issues every command. It never touches hardware directly.                    |
-| **Zone controller**   | The per-zone product that executes physical operations (PXE, IPMI/Redfish, DHCP/DNS/TFTP) for Brokkr. Architecturally, the spoke of the hub-and-spoke model.                     |
-| **Zone**              | A failure domain, usually one data center, served by one or more zone controllers. The entity name is zone (not data center).                                                    |
-| **Brokkr Live Agent** | The device-side executor (architecturally, the agent). It runs inside `brokkr-live` and holds outbound gRPC sessions to every zone controller in its zone.                       |
-| **`brokkr-live`**     | The ephemeral RAM-booted OS used for discovery, provisioning, and deprovision. It leaves nothing on disk. Rescue mode boots a separate rescue OS.                                |
-| **Config atom**       | A JSON value Brokkr writes at a zone-prefixed Redis key. Zone controllers poll these keys for configuration. The per-device **device record** atom decides what a machine boots. |
-| **Saga**              | A resumable multi-step workflow. Brokkr dispatches it and a zone controller executes it. Its plan state survives zone controller failover.                                       |
-| **Leader election**   | Redis TTL-key election among a zone's zone controllers. The leader answers DHCP and holds the VRRP VIP.                                                                          |
-| **VRRP VIP**          | The floating IP the leader zone controller binds. It gives boot clients one stable address across failover.                                                                      |
-| **Out-of-band (OOB)** | Hardware control through the BMC (IPMI, Redfish, SOL, power), independent of any installed OS.                                                                                   |
+| Term                    | Meaning                                                                                                                                                                            |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Hub**                 | The architectural role of Hydra OS, the central control plane. Hydra OS owns the database of record and issues every command. It never touches hardware directly.                  |
+| **Zone controller**     | The per-zone product that executes physical operations (PXE, IPMI/Redfish, DHCP/DNS/TFTP) for Hydra OS. Architecturally, the spoke of the hub-and-spoke model.                     |
+| **Zone**                | A failure domain, usually one data center, served by one or more zone controllers. The entity name is zone (not data center).                                                      |
+| **Hydra OS Live Agent** | The device-side executor (architecturally, the agent). It runs inside `brokkr-live` and holds outbound gRPC sessions to every zone controller in its zone.                         |
+| **`brokkr-live`**       | The ephemeral RAM-booted OS used for discovery, provisioning, and deprovision. It leaves nothing on disk. Rescue mode boots a separate rescue OS.                                  |
+| **Config atom**         | A JSON value Hydra OS writes at a zone-prefixed Redis key. Zone controllers poll these keys for configuration. The per-device **device record** atom decides what a machine boots. |
+| **Saga**                | A resumable multi-step workflow. Hydra OS dispatches it and a zone controller executes it. Its plan state survives zone controller failover.                                       |
+| **Leader election**     | Redis TTL-key election among a zone's zone controllers. The leader answers DHCP and holds the VRRP VIP.                                                                            |
+| **VRRP VIP**            | The floating IP the leader zone controller binds. It gives boot clients one stable address across failover.                                                                        |
+| **Out-of-band (OOB)**   | Hardware control through the BMC (IPMI, Redfish, SOL, power), independent of any installed OS.                                                                                     |
 
 ## Provisioning and boot
 
 Read [Network boot](/network/network-boot) and [Inventory and discovery](/infrastructure/inventory-and-discovery).
 
-| Term              | Meaning                                                                                                                     |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| **Chain**         | The iPXE hop to the zone controller's `/api/chain` endpoint, which renders the boot decision server-side.                   |
-| **ProxyDHCP**     | The DHCP mode where the zone controller supplies only PXE boot options alongside your existing DHCP server.                 |
-| **Commissioning** | The scan → enrich → validate → commission pipeline that discovers BMCs on a subnet and drives devices into inventory.       |
-| **Phone-home**    | The authenticated callback a booted OS makes to Brokkr. Only the call from the deployed OS moves a device to `provisioned`. |
-| **Operation**     | A named unit of device work (for example `storage.wipeDisks`) with a schema-validated input/output contract.                |
-| **Dial-back**     | The agent's outbound, long-lived gRPC stream to a zone controller. Devices never accept inbound connections.                |
+| Term              | Meaning                                                                                                                       |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| **Chain**         | The iPXE hop to the zone controller's `/api/chain` endpoint, which renders the boot decision server-side.                     |
+| **ProxyDHCP**     | The DHCP mode where the zone controller supplies only PXE boot options alongside your existing DHCP server.                   |
+| **Commissioning** | The scan → enrich → validate → commission pipeline that discovers BMCs on a subnet and drives devices into inventory.         |
+| **Phone-home**    | The authenticated callback a booted OS makes to Hydra OS. Only the call from the deployed OS moves a device to `provisioned`. |
+| **Operation**     | A named unit of device work (for example `storage.wipeDisks`) with a schema-validated input/output contract.                  |
+| **Dial-back**     | The agent's outbound, long-lived gRPC stream to a zone controller. Devices never accept inbound connections.                  |
 
 ## Lifecycle
 
@@ -59,17 +59,17 @@ Read [Deployment lifecycle](/deployments/lifecycle) and [Renting](/deployments/r
 
 Read [Layers](/os-builds/layers) and [Layer builds](/os-builds/layer-builds).
 
-| Term                | Meaning                                                                                                                                                                                                                                |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Layer**           | A sha256-addressed tarball of filesystem content and the atomic unit of OS composition. The docs never call a layer an image.                                                                                                          |
-| **Layer kind**      | `BASE` (a complete bootable root filesystem), `COMPONENT` (the diff of one install script against a pristine base), `LIVE` (rescue/discovery), or `LEGACY`. The schema also defines `INTERNAL`, a vestigial kind that nothing assigns. |
-| **Layer group**     | A provision-form selection grouping (`gpuDriver`, `mlFramework`, ...) with single- or multi-select semantics.                                                                                                                          |
-| **Layer build**     | An immutable, versioned import of the whole layer catalog from a manifest. Only `READY` builds serve artifacts.                                                                                                                        |
-| **Customizations**  | The user's per-group layer selections at provision time, applied as content-addressed overlays.                                                                                                                                        |
-| **Manifest**        | The pipeline-generated JSON that is the sole source of truth for the layer catalog.                                                                                                                                                    |
-| **Effective build** | The build a device provisions from: the zone's pin (in development), otherwise the platform default.                                                                                                                                   |
-| **System layers**   | Code-seeded entries: the rescue OS, the discovery OS, and the custom-iPXE bring-your-own-OS chainload.                                                                                                                                 |
-| **TEE**             | Trusted Execution Environment (GPU confidential computing). Capability (hardware support) is distinct from `teeEnabled` (live BMC state).                                                                                              |
+| Term                | Meaning                                                                                                                                                                                                                                  |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Layer**           | A sha256-addressed tarball of filesystem content and the atomic unit of OS composition. The docs never call a layer an image.                                                                                                            |
+| **Layer kind**      | `BASE` (a complete bootable root filesystem), `COMPONENT` (the diff of one install script against a pristine base), or `LIVE` (rescue/discovery). The schema also defines `INTERNAL` and `LEGACY`, vestigial kinds that nothing assigns. |
+| **Layer group**     | A provision-form selection grouping (`gpuDriver`, `mlFramework`, ...) with single- or multi-select semantics.                                                                                                                            |
+| **Layer build**     | An immutable, versioned import of the whole layer catalog from a manifest. Only `READY` builds serve artifacts.                                                                                                                          |
+| **Customizations**  | The user's per-group layer selections at provision time, applied as content-addressed overlays.                                                                                                                                          |
+| **Manifest**        | The pipeline-generated JSON that is the sole source of truth for the layer catalog.                                                                                                                                                      |
+| **Effective build** | The build a device provisions from: the zone's pin (in development), otherwise the platform default.                                                                                                                                     |
+| **System layers**   | Code-seeded entries: the rescue OS, the discovery OS, and the custom-iPXE bring-your-own-OS chainload.                                                                                                                                   |
+| **TEE**             | Trusted Execution Environment (GPU confidential computing). Capability (hardware support) is distinct from `teeEnabled` (live BMC state).                                                                                                |
 
 ## Storage
 
@@ -98,12 +98,12 @@ Read [IPAM](/network/ipam) and [DHCP and PXE](/network/dhcp-and-pxe).
 
 ## Security and crypto
 
-Read [Security](/brokkr-security) and [Secrets and device tokens](/security/secrets-and-device-tokens).
+Read [Security](/security) and [Secrets and device tokens](/security/secrets-and-device-tokens).
 
 | Term                   | Meaning                                                                                                                             |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | **Sealed envelope**    | The authenticated-encryption wire format (X25519 → HKDF-SHA256 → AES-256-GCM) for hub↔zone controller payloads and device secrets. |
-| **Hub key**            | Brokkr's single X25519 private key (`HYDRAOS_HUB_PRIVATE_KEY`). It roots all zone crypto.                                           |
+| **Hub key**            | Hydra OS's single X25519 private key (`HYDRAOS_HUB_PRIVATE_KEY`). It roots all zone crypto.                                         |
 | **Zone enrollment**    | The one-time handshake that registers a zone's public key. Re-enrollment increments the key generation and invalidates old secrets. |
 | **Registration token** | A single-use, 24-hour enrollment credential, shown exactly once and hashed at rest.                                                 |
 | **Device secret**      | A per-device BMC or console credential sealed to the zone's key. The hub stores ciphertext only.                                    |
@@ -130,6 +130,6 @@ Read [CLI](/api/cli), [AI agents and MCP](/api/ai-agents-and-mcp), and [Plugins]
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | **`brokkr`**     | The CLI binary. With no arguments it opens a TUI; otherwise it runs one-shot commands. Every command supports `--json`.                |
 | **`brokkr-mcp`** | The bundled MCP stdio server that exposes platform tools to AI agents.                                                                 |
-| **Contract**     | The single typed definition of every [hub API](/brokkr-api-overview) route, from which the server, clients, and OpenAPI docs derive.   |
+| **Contract**     | The single typed definition of every [hub API](/api-overview) route, from which the server, clients, and OpenAPI docs derive.          |
 | **Plugin**       | One npm package that extends any combination of the hub, the zone controller, and the host agent.                                      |
 | **Sim lab**      | The [zero-hardware evaluation environment](/get-started/sim-lab): simulated servers with emulated BMCs speaking real IPMI and Redfish. |

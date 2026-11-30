@@ -22,7 +22,7 @@ export function SidebarWordmark({ className, collapsed }: SidebarWordmarkProps) 
     <div className={cn('flex items-center gap-2.5', className)}>
       {iconSquare}
       <div className="flex min-w-0 flex-col leading-tight">
-        <span className="text-text-primary truncate text-sm font-bold">Brokkr Sim</span>
+        <span className="text-text-primary truncate text-sm font-bold">Hydra OS Sim</span>
         <span className="text-text-muted truncate text-[10px] font-medium tracking-wider uppercase">Self Host UI</span>
       </div>
     </div>

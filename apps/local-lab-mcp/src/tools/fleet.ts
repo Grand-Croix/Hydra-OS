@@ -71,14 +71,14 @@ export function registerFleetTools(server: McpServer, ctx: LabContext, options: 
 
   server.tool(
     'lab_fleet_exec',
-    "Run a one-shot SSH command on a fleet VM with the operator key. Default user 'root' reaches the brokkr-live discovery OS; pass 'ubuntu'/'debian' for a provisioned customer OS. Blocks until the command finishes.",
+    "Run a one-shot SSH command on a fleet VM with the operator key. Default user 'root' reaches the Hydra OS Live discovery OS; pass 'ubuntu'/'debian' for a provisioned customer OS. Blocks until the command finishes.",
     {
       name: z.string().min(1).describe('Fleet node name (e.g. cpu-1)'),
       command: z.string().min(1).describe('Shell command to run on the VM via SSH'),
       user: z
         .string()
         .optional()
-        .describe("SSH user; default 'root' (brokkr-live), 'ubuntu'/'debian' for the deployed OS"),
+        .describe("SSH user; default 'root' (Hydra OS Live), 'ubuntu'/'debian' for the deployed OS"),
       timeout_s: z.number().int().min(1).max(300).optional().describe('SSH timeout in seconds (default 30, max 300)'),
     },
     (args) =>

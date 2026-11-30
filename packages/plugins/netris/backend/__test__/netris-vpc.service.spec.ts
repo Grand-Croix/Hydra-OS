@@ -254,7 +254,7 @@ function makeService(opts: {
       }
       if (sql.includes('WHERE organization_id = $1 ORDER BY')) return opts.orgRows ?? [];
       if (sql.includes('FROM plugin_netris.zone_site')) {
-        return opts.storedSiteId === undefined ? [] : [{ netrisSiteId: opts.storedSiteId }];
+        return opts.storedSiteId === undefined ? [] : [{ netrisId: opts.storedSiteId }];
       }
       return loadResults.shift() ?? [];
     }),

@@ -2,7 +2,7 @@
   "name": "@hydrahost/bridge-plugin-hello-world",
   "private": true,
   "version": "0.1.0",
-  "description": "Reference Brokkr zone controller plugin. Demonstrates the zone controller manifest, configSchema, event subscriptions, and the namespaced plugin KV. Use as a starting point for new zone controller plugins.",
+  "description": "Reference Hydra OS zone controller plugin. Demonstrates the zone controller manifest, configSchema, event subscriptions, and the namespaced plugin KV. Use as a starting point for new zone controller plugins.",
   "license": "Apache-2.0",
   "main": "./dist/plugin.js",
   "types": "./plugin.ts",

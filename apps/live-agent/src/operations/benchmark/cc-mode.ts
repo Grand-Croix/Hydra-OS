@@ -24,7 +24,7 @@ type EnsureDiagnosticsResult = { ok: true } | { ok: false; reason: string };
 
 type CcModeResult = { cc_enabled: boolean; cc_check_error?: string; skip_benchmarks?: boolean };
 
-async function ensureBrokkrDiagnostics(): Promise<EnsureDiagnosticsResult> {
+async function ensureDiagnosticsPackage(): Promise<EnsureDiagnosticsResult> {
   const show = await run('python3', ['-m', 'pip', 'show', DIAGNOSTICS_PACKAGE], {
     timeout_ms: PIP_SHOW_TIMEOUT_MS,
   }).catch(() => null);
@@ -48,7 +48,7 @@ async function ensureBrokkrDiagnostics(): Promise<EnsureDiagnosticsResult> {
 
 export async function checkCcMode(): Promise<CcModeResult> {
   try {
-    const ensured = await ensureBrokkrDiagnostics();
+    const ensured = await ensureDiagnosticsPackage();
     if (!ensured.ok) {
       return {
         cc_enabled: false,

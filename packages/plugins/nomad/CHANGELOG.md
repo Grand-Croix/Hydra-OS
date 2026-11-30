@@ -11,6 +11,17 @@ All notable changes to `@hydrahost/plugin-nomad` are documented in this file.
   the operator-organization guard: `inspect` for validate, plan, status, logs, allocs, job and
   nodes, `run` for dispatch, and `manage` for submit, stop and variable upsert. Custom roles need
   the new keys to keep using these routes.
+- `POST /plugins/nomad/var-exists` — metadata-only existence check for up to
+  64 Nomad Variable paths. Each path is resolved with `GET /v1/vars?prefix=`
+  and matched exactly, so Variable Items are never read and the response
+  (`present` / `missing` path lists) can never carry values. Backs the
+  admin-api deploy preflight that refuses a zone deploy while a Variable the
+  job template reads is missing. `visibility: internal`, instance-operator
+  gated and requires `nomad:inspect`, HTTP 200 `status: "error"` body on Nomad failures. Needs the `list`
+  variable capability on the checked paths (`read` and `write` also include
+  it; `destroy` does not). Nomad omits paths the token cannot `list`, so they report as
+  `missing`. The README's ACL section now lists the variable capabilities for
+  `var-upsert` and `var-exists`.
 - `POST /plugins/nomad/submit` now registers the job with a Nomad `Submission`
   (`Source` = the HCL that was parsed, `Format: hcl2`, `Variables` = the JSON
   variables string sent to parse) so Nomad persists the spec: the UI "Job
@@ -21,37 +32,6 @@ All notable changes to `@hydrahost/plugin-nomad` are documented in this file.
   **Limitation:** when the admin-api telemetry gate drops the telegraf group
   (`telemetry_mode=none`), the deploy registers without a Submission, because
   the stored HCL would not reproduce the registered job.
-
-### Changed
-
-- The shipped `bridge-services` jobspec names the zone controller surface it runs:
-  the `api` group is now the `zone` group, its `bridge-api` task is now the
-  `controller` task, and the task's Nomad service registers as `controller` with
-  the health check `controller-health` (tags `["controller", "api", <datacenter>]`).
-  The `bridge-services` jobspec id, the `bridge_api_image` variable and the `api`
-  port label are unchanged, so a redeploy keeps the same `Job.ID`; the group, task,
-  service and check names change in Nomad.
-  **Upgrade from the earlier example jobspec:** Nomad sees group `api` as removed
-  and group `zone` as new. The job is a `system` job. One evaluation stops the
-  old allocation on every node that runs it and places the new allocation on every
-  eligible node.
-  `max_parallel = 1` in the `update` block limits updates of an existing group.
-  It does not stagger this remove-and-add change. The new allocation is not
-  chained to the old one, so Nomad does not wait for the old allocation to stop
-  before it starts the new one. Both use host networking and static port 80.
-  Plan a maintenance window for the whole zone. Run `nomad job plan` against your
-  Nomad version first. Do not rely on `max_parallel` or `auto_revert` to avoid
-  the interruption. The `dns` and `dhcp` groups do not change. The job id does
-  not change. The Nomad service `bridge-api` is now `controller`.
-  The tag `bridge-api` is now `controller`.
-  The check `bridge-api-health` is now `controller-health`.
-  Anything that looks the service up by name or by tag must change.
-- Replaced the plugin-local `InstanceOperatorGuard` with the shared
-  `PluginOperatorGuard` from `@hydrahost/plugin-sdk/nest`, wired to
-  `adminOrganizationId` via the `PLUGIN_OPERATOR_ADMIN_ORG` provider — same
-  behavior, one guard implementation across plugins.
-
-### Added
 
 - `adminOrganizationId` plugin setting (host env `HYDRAOS_OPERATOR_ORG_ID`): the
   operator guard now grants access to members of the configured admin
@@ -115,3 +95,39 @@ All notable changes to `@hydrahost/plugin-nomad` are documented in this file.
 - `SHIPPED_JOBSPEC_IDS` lives in `schemas.ts` (shared by contract + loader).
 - Live Nomad integration tests require explicit `NOMAD_LIVE_TEST=true`.
 - `scripts/smoke.sh` / `pnpm smoke`: hub health → validate → plan (optional submit + stop).
+
+### Changed
+
+- The shipped `bridge-services` jobspec names the zone controller surface it runs:
+  the `api` group is now the `zone` group, its `bridge-api` task is now the
+  `controller` task, and the task's Nomad service registers as `controller` with
+  the health check `controller-health` (tags `["controller", "api", <datacenter>]`).
+  The `bridge-services` jobspec id, the `bridge_api_image` variable and the `api`
+  port label are unchanged, so a redeploy keeps the same `Job.ID`; the group, task,
+  service and check names change in Nomad.
+  **Upgrade from the earlier example jobspec:** Nomad sees group `api` as removed
+  and group `zone` as new. The job is a `system` job. One evaluation stops the
+  old allocation on every node that runs it and places the new allocation on every
+  eligible node.
+  `max_parallel = 1` in the `update` block limits updates of an existing group.
+  It does not stagger this remove-and-add change. The new allocation is not
+  chained to the old one, so Nomad does not wait for the old allocation to stop
+  before it starts the new one. Both use host networking and static port 80.
+  Plan a maintenance window for the whole zone. Run `nomad job plan` against your
+  Nomad version first. Do not rely on `max_parallel` or `auto_revert` to avoid
+  the interruption. The job id does not change. The Nomad service `bridge-api` is now `controller`.
+  The tag `bridge-api` is now `controller`.
+  The check `bridge-api-health` is now `controller-health`.
+  Anything that looks the service up by name or by tag must change.
+- Replaced the plugin-local `InstanceOperatorGuard` with the shared
+  `PluginOperatorGuard` from `@hydrahost/plugin-sdk/nest`, wired to
+  `adminOrganizationId` via the `PLUGIN_OPERATOR_ADMIN_ORG` provider — same
+  behavior, one guard implementation across plugins.
+
+### Removed
+
+- The `dns` (bind9) and `dhcp` (kea-dhcp4) groups of the shipped `bridge-services` jobspec, and its
+  required `bind_image` and `kea_image` variables. The zone controller serves DNS and DHCP itself.
+  Stop passing both variables. A redeploy removes both groups from an existing `bridge-services`
+  job. The cluster no longer needs `privileged` Docker tasks, the `net_raw`, `net_admin` and
+  `net_bind_service` capabilities, or free host ports 53 and 11111 for this job.

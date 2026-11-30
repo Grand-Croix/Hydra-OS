@@ -7,7 +7,7 @@ trust surface the zone controller ships:
 | Consumer                        | What the build does with them                                                                                                                                                                                                      |
 | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | iPXE binaries (amd64/arm64/ISO) | Each file is passed to iPXE's `TRUST=` so chainloading over HTTPS validates your `:443` cert chain                                                                                                                                 |
-| brokkr-live initrd              | Installed into the initrd trust store (`/usr/local/share/ca-certificates/`, applied by the `init-bottom/trust` boot script) and merged into `/etc/ssl/certs/brokkr-ca.crt`, the `--cacert` bundle the early-boot rootfs fetch uses |
+| `brokkr-live` initrd            | Installed into the initrd trust store (`/usr/local/share/ca-certificates/`, applied by the `init-bottom/trust` boot script) and merged into `/etc/ssl/certs/brokkr-ca.crt`, the `--cacert` bundle the early-boot rootfs fetch uses |
 | Zone controller runtime image   | Installed into `/usr/local/share/ca-certificates/` + `update-ca-certificates`, so the zone controller process and its subprocess tools (curl, etc.) trust your CA                                                                  |
 
 The device-side agent needs no extra wiring: it reads the system bundle

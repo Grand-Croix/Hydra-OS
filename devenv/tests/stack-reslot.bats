@@ -49,7 +49,7 @@ seed_stack() {
   local slot=$1 suffix=""
   [ "$slot" = 0 ] || suffix="-s$slot"
   printf '%s' "$slot" >"$DEVENV_STATE/stack-slot-applied"
-  mkdir -p "$SANDBOX/tmp/brokkr-dev$suffix" "$SANDBOX/opt/brokkr/agent$suffix" \
+  mkdir -p "$SANDBOX/tmp/hydraos-dev$suffix" "$SANDBOX/opt/brokkr/agent$suffix" \
     "$HOME/.local/share/local$suffix"
   stack_registry_claim "$slot" "$PWD" "$SANDBOX/devenv-runtime" >/dev/null
 }
@@ -64,29 +64,29 @@ log_line() {
 @test "reslot removes the old slot's spoke storage, agent bundle and sim state roots" {
   seed_stack 7
   bash devenv/scripts/stack-reslot.sh
-  [ ! -e "$SANDBOX/tmp/brokkr-dev-s7" ]
+  [ ! -e "$SANDBOX/tmp/hydraos-dev-s7" ]
   [ ! -e "$SANDBOX/opt/brokkr/agent-s7" ]
   [ ! -e "$HOME/.local/share/local-s7" ]
 }
 
 @test "reslot off slot 0 removes the legacy unsuffixed roots and spares other slots" {
   seed_stack 0
-  mkdir -p "$SANDBOX/tmp/brokkr-dev-s1" "$SANDBOX/opt/brokkr/agent-s1" \
+  mkdir -p "$SANDBOX/tmp/hydraos-dev-s1" "$SANDBOX/opt/brokkr/agent-s1" \
     "$HOME/.local/share/local-s1"
   bash devenv/scripts/stack-reslot.sh
-  [ ! -e "$SANDBOX/tmp/brokkr-dev" ]
+  [ ! -e "$SANDBOX/tmp/hydraos-dev" ]
   [ ! -e "$SANDBOX/opt/brokkr/agent" ]
   [ ! -e "$HOME/.local/share/local" ]
-  [ -d "$SANDBOX/tmp/brokkr-dev-s1" ]
+  [ -d "$SANDBOX/tmp/hydraos-dev-s1" ]
   [ -d "$SANDBOX/opt/brokkr/agent-s1" ]
   [ -d "$HOME/.local/share/local-s1" ]
 }
 
 @test "reslot off a non-zero slot spares slot 0's legacy roots" {
   seed_stack 7
-  mkdir -p "$SANDBOX/tmp/brokkr-dev" "$SANDBOX/opt/brokkr/agent" "$HOME/.local/share/local"
+  mkdir -p "$SANDBOX/tmp/hydraos-dev" "$SANDBOX/opt/brokkr/agent" "$HOME/.local/share/local"
   bash devenv/scripts/stack-reslot.sh
-  [ -d "$SANDBOX/tmp/brokkr-dev" ]
+  [ -d "$SANDBOX/tmp/hydraos-dev" ]
   [ -d "$SANDBOX/opt/brokkr/agent" ]
   [ -d "$HOME/.local/share/local" ]
 }
@@ -97,7 +97,7 @@ log_line() {
   run log_line "local.fleet nuke LOCAL_STATE=$HOME/.local/share/local-s7 SIM_SLOT=7"
   [ "$status" -eq 0 ]
   nuke=$output
-  run log_line '^rm -rf /tmp/brokkr-dev-s7'
+  run log_line '^rm -rf /tmp/hydraos-dev-s7'
   [ "$status" -eq 0 ]
   purge=$output
   run log_line 'stacks/stack-7\.json'

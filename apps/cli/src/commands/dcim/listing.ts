@@ -25,13 +25,13 @@ export function registerListingCommand(parent: Command): void {
     .argument('[id]', 'Device ID')
     .option('--hourly-price <price>', 'On-demand hourly price in USD (e.g. 4.50)')
     .option('--floor-price <price>', 'Floor (minimum interruptible) hourly price in USD (e.g. 2.50)')
-    .option('--listed <value>', 'List in Brokkr Inventory: on or off')
+    .option('--listed <value>', 'List in Hydra OS Inventory: on or off')
     .option('--interruptible-only <value>', 'List as interruptible only: on or off')
     .option('--json', 'Output as JSON', false)
     .addHelpText(
       'after',
       `
-Modify the public listing of your server on Brokkr. Controls marketplace
+Modify the public listing of your server on Hydra OS. Controls marketplace
 visibility, on-demand pricing, and floor (interruptible) pricing.
 
 Price values are in USD per hour (e.g. 4.50 for $4.50/hr).
@@ -132,7 +132,7 @@ Examples:
 
           const listedValue = prompt(
             await p.select({
-              message: 'List in Brokkr Inventory',
+              message: 'List in Hydra OS Inventory',
               options: [
                 { value: true as const, label: 'Yes', hint: 'Visible on the marketplace' },
                 { value: false as const, label: 'No', hint: 'Hidden from the marketplace' },

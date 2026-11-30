@@ -14,6 +14,7 @@ import { DnsRecordsLookup } from '../dns-records-reader.js';
 import type { DnsRecordsAtomValue } from '../dns-records-reader.schema.js';
 import { dnsServeInterfaceIps } from '../dns-serve-interfaces.js';
 import {
+  BOOT_HOST_LABEL,
   buildOwnedNames,
   DnsServerService,
   resolveQuery,
@@ -1143,7 +1144,7 @@ describe('toDnsLabel', () => {
   it.each([
     ['ZCTRL-001', 'zctrl-001'],
     ['bridge_a.example.com', 'bridge-a'],
-    ['BROKKR', 'brokkr'],
+    ['HYDRA', 'hydra'],
     ['', ''],
     ['host.with.many.dots', 'host'],
   ])('sanitizes %s -> %s', (input, expected) => {
@@ -1160,8 +1161,8 @@ describe('buildOwnedNames', () => {
     expect(buildOwnedNames('zctrl-zone-9-57-16').has('zctrl-zone-9-57-16.lan')).toBe(true);
   });
 
-  it('skips the hostname when it would collide with brokkr', () => {
-    expect(buildOwnedNames('brokkr')).toEqual(new Set(['brokkr.lan']));
+  it('skips the hostname when it would collide with the boot host label', () => {
+    expect(buildOwnedNames(BOOT_HOST_LABEL)).toEqual(new Set(['brokkr.lan']));
   });
 
   it('handles an empty hostname (brokkr.lan only)', () => {
@@ -1188,8 +1189,8 @@ describe('buildOwnedNames', () => {
     );
   });
 
-  it('deduplicates when a hostname matches brokkr', () => {
-    expect(buildOwnedNames('host-1', 'lan', ['brokkr'])).toEqual(new Set(['brokkr.lan', 'host-1.lan']));
+  it('deduplicates when a hostname matches the boot host label', () => {
+    expect(buildOwnedNames('host-1', 'lan', [BOOT_HOST_LABEL])).toEqual(new Set(['brokkr.lan', 'host-1.lan']));
   });
 
   it('skips empty strings in hostnames', () => {
@@ -1953,7 +1954,7 @@ describe('resolveQuery records-atom integration', () => {
         {
           name: 'lan',
           type: 'FORWARD',
-          records: [{ name: 'brokkr', type: 'A', value: '10.99.99.99', ttl: null }],
+          records: [{ name: BOOT_HOST_LABEL, type: 'A', value: '10.99.99.99', ttl: null }],
         },
       ],
     });

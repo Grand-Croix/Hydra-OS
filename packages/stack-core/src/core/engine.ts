@@ -79,7 +79,7 @@ export interface StackEngineDeps {
   onRevokeStack?: (stackUid: string) => void;
   /**
    * Real inventory client: when set, the reconciler fetches Device records from
-   * the brokkr-app API at the start of each wave and patches topology attrs for
+   * the hub API at the start of each wave and patches topology attrs for
    * rentalId-bound hosts with real values (IP, GPU, CPU, RAM). Omit for sim/dev.
    */
   inventoryClient?: InventoryClient;
@@ -543,7 +543,7 @@ export class StackEngine {
 
   /**
    * Mint a dev bootstrap bundle (auth.json) for one host of a stack — the
-   * development substitute for brokkr-API provisioning. The bundle carries the
+   * development substitute for hub API provisioning. The bundle carries the
    * real root CA anchor + a JWT signed by the CA's key (RS256); in dev it is
    * delivered to an agent by cloud-init as its auth.json. The CA
    * is the single trust root for both the JWT and the mTLS endpoint.

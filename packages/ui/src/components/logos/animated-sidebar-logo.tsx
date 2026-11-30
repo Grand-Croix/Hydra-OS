@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { getUiBrandLogo, getUiBrandName } from '../../lib/brand';
 import { MatrixReveal } from '../matrix-reveal';
 import { cn } from '../utils';
-import { Logo } from './logo';
+import { HydraOsLogo } from './hydra-os-logo';
 import { useAsciiLogoLines } from './use-ascii-logo-lines';
 
 interface AnimatedSidebarLogoProps {
@@ -22,7 +22,7 @@ export function AnimatedSidebarLogo({ className, collapsed }: AnimatedSidebarLog
   const [matrixKey, setMatrixKey] = useState(0);
 
   const brandLogo = getUiBrandLogo();
-  const BrandLogo = brandLogo ?? Logo;
+  const BrandLogo = brandLogo ?? HydraOsLogo;
   const lines = useAsciiLogoLines(undefined);
 
   useEffect(() => {
@@ -69,7 +69,7 @@ export function AnimatedSidebarLogo({ className, collapsed }: AnimatedSidebarLog
   }, [phase, lines]);
 
   if (collapsed) {
-    return <span className="text-accent text-sm font-bold">{brandLogo ? getUiBrandName()[0] : 'B'}</span>;
+    return <span className="text-accent text-sm font-bold">{brandLogo ? getUiBrandName()[0] : 'H'}</span>;
   }
 
   if (phase === 'logo') {

@@ -19,7 +19,7 @@ export class DeviceTokensController {
   @TsRestHandler(contract.rotateBrokkrLiveDeviceToken)
   rotateBrokkrLiveDeviceToken() {
     return tsRestHandler(contract.rotateBrokkrLiveDeviceToken, async () => {
-      const body = await this.deviceTokenAppService.rotateBrokkrLiveTokenForCaller();
+      const body = await this.deviceTokenAppService.rotateHydraOsLiveTokenForCaller();
       return { status: 200 as const, body };
     });
   }

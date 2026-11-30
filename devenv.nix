@@ -6,7 +6,7 @@
   ...
 }:
 
-# Foundation devenv layer for the brokkr-app monorepo: the reproducible toolchain
+# Foundation devenv layer for the monorepo: the reproducible toolchain
 # (sim Python via the patched Nix overlay + the qemu/libvirt virt stack) and the
 # native datastores (postgres/redis/nginx). One source of truth for the patched
 # package set, so the legacy brew + .venv + patch-reapply loop is gone.
@@ -174,15 +174,15 @@ in
   # to recreate) does it purge THIS repo's node_modules and retry once — the global
   # content-addressed store is untouched, so the retry relinks fast. Runs in $PWD; callers
   # (hub:init/spoke:init/apps:init) cd into the target repo first.
-  scripts.brokkr-pnpm-install = {
+  scripts.hydraos-pnpm-install = {
     description = "pnpm install with self-heal: on a node_modules collision, purge THIS repo's node_modules and retry once.";
     packages = [
       pkgs.coreutils
       pkgs.findutils
       pkgs.gnugrep
     ];
-    # body in devenv/scripts/brokkr-pnpm-install.sh so the bats suite can drive it directly.
-    exec = ''exec bash "${repoRoot}/devenv/scripts/brokkr-pnpm-install.sh" "$@"'';
+    # body in devenv/scripts/hydraos-pnpm-install.sh so the bats suite can drive it directly.
+    exec = ''exec bash "${repoRoot}/devenv/scripts/hydraos-pnpm-install.sh" "$@"'';
   };
 
   packages = [
@@ -277,7 +277,7 @@ in
         "${builtins.getEnv "HOME"}/.local/share/local-s${toString config.stack.slot}"
     );
 
-    # Token POINTERS for stdio children of the devenv shell. The brokkr-lab MCP server is the reason:
+    # Token POINTERS for stdio children of the devenv shell. The hydraos-lab MCP server is the reason:
     # modules/agent-tooling.nix registers it with no `env` block (a pinned LAB_MCP_URL would defeat
     # the slot registry), and it is a child of the editor session, not of the lab process — so it
     # inherits nothing exported inside processes.lab.exec. Interpolated at eval time, like
@@ -291,7 +291,7 @@ in
     LAB_API_TOKEN_FILE = "${config.env.DEVENV_STATE}/lab/api-token";
     LAB_HOST_TOKEN_FILE = "${config.env.DEVENV_STATE}/lab/host-token";
 
-    # brokkr-app monorepo checkout — hub processes, bridge processes, and the sim engine
+    # hub checkout — hub processes, bridge processes, and the sim engine
     # all cd into this single path. SSOT: config.polyrepo.hub (./devenv/modules/polyrepo.nix).
     HUB_REPO_PATH = lib.mkOptionDefault (
       if config.polyrepo.hub.path == "" then repoRoot else expandHome config.polyrepo.hub.path
@@ -306,7 +306,7 @@ in
 
   # datastores run natively (no docker). Each exposes its CLI (psql/redis-cli)
   # into the shell. Sim Postgres is 18; CI and deploy stay on 16. A 16 datadir
-  # will not open — `task local:reset` once, then `task up`. The brokkr role is
+  # will not open — `task local:reset` once, then `task up`. The `brokkr` role is
   # SUPERUSER so Prisma migrate can create extensions.
   services.postgres = {
     enable = localStack;
@@ -613,7 +613,7 @@ in
       staticClients:
         - id: brokkr-local
           secret: brokkr-local-secret
-          name: Brokkr Local
+          name: Hydra OS Local
           redirectURIs:
             - http://${P.hosts.hubPublic}:${toString P.ports.hubApi.base}/api/v1/auth/sso/callback
             - http://${P.hosts.hubPublic}:${toString P.ports.hubWeb}/api/v1/auth/sso/callback
@@ -709,7 +709,7 @@ in
       # make load_fleet() fail and || true would silently skip the teardown, leaking fleet state.
       ( export PYTHONPATH="${repoRoot}/apps/local-sim/scripts''${PYTHONPATH:+:$PYTHONPATH}"
         cd "${repoRoot}/apps/local-sim" && python -m local.fleet nuke ) || true
-      # Sweep brokkr-owned stragglers: a leftover session virtqemud (fleet nuke's virsh auto-spawns a
+      # Sweep stack-owned stragglers: a leftover session virtqemud (fleet nuke's virsh auto-spawns a
       # transient `virtqemud --timeout=120` that the next `task up` would adopt until it idles out),
       # plus any orphaned dist/main / BMC daemons. Same shared reaper `task down` runs. --post-down:
       # the daemon exit was awaited above, so drop the ancestry exemption. Reap BEFORE stack-wipe-data
@@ -757,7 +757,7 @@ in
     exec = ''exec bash "${repoRoot}/devenv/scripts/stack-reslot.sh" "$@"'';
   };
 
-  # Reap brokkr-owned devenv-stack process orphans (an orphaned hub/spoke dist/main, a leftover
+  # Reap stack-owned devenv-stack process orphans (an orphaned hub/spoke dist/main, a leftover
   # session virtqemud) that survive `process-compose down`, so the next `task up` is clean. Thin
   # wrapper over devenv/lib/reap-stale.sh. The simulator FLEET plane
   # (ipmi_sim/sushy/domains) is the engine's job — torn down by `local.fleet down`/`nuke`, not here.
@@ -933,7 +933,7 @@ in
         . "${repoRoot}/devenv/lib/with-task-log.sh"
         begin_task_log "apps:init"
         cd "${repoRoot}"
-        brokkr-pnpm-install
+        hydraos-pnpm-install
         pnpm --filter @repo/local-lab-contract build
         pnpm --filter local-lab build
       '';
@@ -1042,7 +1042,7 @@ in
 
   # control center API (lab) — NestJS on :3002, run BUILT (node dist/main.js), never
   # `nest start --watch`: watch tree-kills the root-owned sudo grandchildren the
-  # supervisor spawns (EPERM crash). LOCAL_BROKKR_ROOT points it at the sim engine;
+  # supervisor spawns (EPERM crash). LOCAL_HYDRAOS_ROOT points it at the sim engine;
   # HUB_REPO_PATH/DEVENV_RUNTIME already inherit from the devenv env.
   # No static `GET /` in dev (ServeStatic mounts only under NODE_ENV=production), so the
   # probe hits /api/host — always mounted, though an uncached hit now spawns a bounded 2s git subprocess.
@@ -1064,7 +1064,7 @@ in
     };
     exec = ''
       cd "${repoRoot}/apps/local-lab"
-      export LOCAL_BROKKR_ROOT="${repoRoot}/apps/local-sim"
+      export LOCAL_HYDRAOS_ROOT="${repoRoot}/apps/local-sim"
       # bind host follows lan.mode; off-loopback callers are gated by the capability model below.
       export LAB_BIND_HOST=${lib.escapeShellArg P.bindHost};
       # lab-web proxies /api over loopback, so a LAN client would look like a loopback peer; trust the

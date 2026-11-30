@@ -2,6 +2,7 @@ import { DeviceRole, DeviceStatus, InterfaceType, Prisma } from '@repo/database'
 import { createDeviceTelemetrySyncMock } from '@repo/lifecycle/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ensureIpAddress } from '../../common/ipam/ensure-ip-address';
+import type { EventLogService } from '../../event-log/event-log.service';
 import type { LoggerService } from '../../logger/logger.service';
 import type { PrismaClient } from '../../prisma/prisma.client';
 import { ZctrlPresenceReconcilerService } from '../zctrl-presence-reconciler.service';
@@ -68,6 +69,7 @@ function buildService(
   hash: Record<string, string>,
   zones = [{ id: ZONE, organizationId: ORG }],
   dbIfaces: DbIface[] = [],
+  deviceMocks: Partial<Record<'findMany' | 'findFirst' | 'updateMany', ReturnType<typeof vi.fn>>> = {},
 ) {
   const scan = vi.fn().mockResolvedValue(['0', [KEY]]);
   const hgetall = vi.fn().mockResolvedValue(hash);
@@ -104,12 +106,34 @@ function buildService(
   const $transaction = vi.fn((cb: (t: typeof tx) => unknown) => cb(tx));
   const $executeRaw = vi.fn().mockResolvedValue(1);
 
-  const prisma = { device: { upsert }, zone: { findMany }, $transaction, $executeRaw } as unknown as PrismaClient;
+  const device = {
+    upsert,
+    findMany: deviceMocks.findMany ?? vi.fn().mockResolvedValue([]),
+    findFirst: deviceMocks.findFirst ?? vi.fn().mockResolvedValue(null),
+    updateMany: deviceMocks.updateMany ?? vi.fn().mockResolvedValue({ count: 1 }),
+  };
+  const prisma = { device, zone: { findMany }, $transaction, $executeRaw } as unknown as PrismaClient;
 
   const logger = { log: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() } as unknown as LoggerService;
 
-  const service = new ZctrlPresenceReconcilerService(prisma, redis, logger, createDeviceTelemetrySyncMock());
-  return { service, upsert, findMany, hgetall, logger, tx, $transaction, $executeRaw };
+  const telemetry = createDeviceTelemetrySyncMock();
+  const recordBestEffort = vi.fn().mockResolvedValue(undefined);
+  const eventLog = { recordBestEffort } as unknown as EventLogService;
+  const service = new ZctrlPresenceReconcilerService(prisma, redis, logger, telemetry, eventLog);
+  const markDirty = telemetry.markDirty;
+  return {
+    service,
+    upsert,
+    findMany,
+    hgetall,
+    logger,
+    tx,
+    $transaction,
+    $executeRaw,
+    device,
+    markDirty,
+    recordBestEffort,
+  };
 }
 
 const ifaceJson = (
@@ -181,7 +205,7 @@ describe('ZctrlPresenceReconcilerService', () => {
     expect(upsert).toHaveBeenCalledTimes(2);
   });
 
-  it('re-upserts when only the brokkr-live version changes', async () => {
+  it('re-upserts when only the Hydra OS Live version changes', async () => {
     const { service, upsert, hgetall } = buildService({
       instance_id: 'spoke-1',
       brokkr_worker_version: '1.2.3',
@@ -1532,6 +1556,381 @@ describe('ZctrlPresenceReconcilerService', () => {
       await service.handleCron();
 
       expect(tx.prefix.updateMany).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('zone controller hostname resolution', () => {
+    const DEVICE_A = 'f3a1c9d2-5b6e-4a7f-8c90-1d2e3f4b3c4d';
+    const HOSTNAME = 'bridge-9d79a-b3c4d';
+    const liveZctrl = { supplierId: ORG, zoneId: ZONE, role: DeviceRole.Bridge, deletedAt: null };
+    const operatorRow = { id: DEVICE_A, name: 'lab-demo-bridge-host' };
+    const interfaces = ifaceJson([eno1Live]);
+
+    const promoteWhere = { id: DEVICE_A, status: DeviceStatus.PLANNED, deletedAt: null };
+    const promoteData = { status: DeviceStatus.ACTIVE };
+    // Stands in for the database: the status-pinned promotion only matches a device that is PLANNED.
+    const updateManyFor = (status: DeviceStatus) =>
+      vi.fn(({ where }: { where: { status?: DeviceStatus } }) =>
+        Promise.resolve({ count: where.status === undefined || where.status === status ? 1 : 0 }),
+      );
+
+    const warnings = (logger: LoggerService) => (logger.warn as ReturnType<typeof vi.fn>).mock.calls.map(String);
+
+    it.each([
+      ['bare', HOSTNAME],
+      ['with a domain suffix', `${HOSTNAME}.example.test`],
+      ['in upper case', `${HOSTNAME.toUpperCase()}.EXAMPLE.TEST`],
+    ])('attaches presence %s to the operator device, renames it and promotes it', async (_label, instanceId) => {
+      const { service, upsert, device, tx, recordBestEffort } = buildService(
+        { instance_id: instanceId, interfaces_json: interfaces },
+        [{ id: ZONE, organizationId: ORG }],
+        [],
+        { findMany: vi.fn().mockResolvedValue([operatorRow]) },
+      );
+
+      await service.handleCron();
+
+      expect(device.findMany).toHaveBeenCalledWith({
+        where: { ...liveZctrl, id: { endsWith: 'b3c4d' } },
+        select: { id: true, name: true },
+        take: 2,
+      });
+      expect(device.updateMany).toHaveBeenCalledTimes(2);
+      expect(device.updateMany).toHaveBeenNthCalledWith(1, {
+        where: { id: DEVICE_A, ...liveZctrl, name: 'lab-demo-bridge-host' },
+        data: { name: instanceId },
+      });
+      expect(device.updateMany).toHaveBeenNthCalledWith(2, { where: promoteWhere, data: promoteData });
+      expect(recordBestEffort).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organizationId: ORG,
+          actionKey: 'bridge-device.promoted',
+          targetId: DEVICE_A,
+          metadata: expect.objectContaining({ from: DeviceStatus.PLANNED, to: DeviceStatus.ACTIVE }),
+        }),
+      );
+      // one upsert, keyed by the operator device: no second row for the same zone controller
+      expect(upsert).toHaveBeenCalledTimes(1);
+      expect(upsert.mock.calls[0][0].where).toEqual({ id: DEVICE_A });
+      expect(upsert.mock.calls[0][0].create).toMatchObject({ id: DEVICE_A, name: instanceId });
+      expect(tx.interface.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { deviceId: DEVICE_A, deletedAt: null } }),
+      );
+      expect(tx.interface.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ deviceId: DEVICE_A }) }),
+      );
+    });
+
+    it('keeps attaching to the same device on later ticks without another rename', async () => {
+      const findMany = vi.fn().mockResolvedValue([operatorRow]);
+      const { service, upsert, device, hgetall } = buildService({ instance_id: HOSTNAME }, undefined, [], {
+        findMany,
+      });
+
+      await service.handleCron();
+      hgetall.mockResolvedValueOnce({ instance_id: HOSTNAME, brokkr_worker_version: '2.0.0' });
+      await service.handleCron();
+
+      // the rename and the promotion run once, on the first attach
+      expect(device.updateMany).toHaveBeenCalledTimes(2);
+      expect(findMany).toHaveBeenCalledTimes(1);
+      expect(upsert).toHaveBeenCalledTimes(2);
+      expect(upsert.mock.calls.map((call) => call[0].where.id)).toEqual([DEVICE_A, DEVICE_A]);
+    });
+
+    it('finds the renamed device by name after a restart and does not rename it again', async () => {
+      const instanceId = `${HOSTNAME}.example.test`;
+      const { service, upsert, device } = buildService({ instance_id: instanceId }, undefined, [], {
+        findMany: vi.fn().mockResolvedValue([{ id: DEVICE_A, name: instanceId }]),
+        updateMany: updateManyFor(DeviceStatus.ACTIVE),
+      });
+
+      await service.handleCron();
+
+      expect(device.updateMany).toHaveBeenCalledTimes(1);
+      expect(device.updateMany).toHaveBeenCalledWith({ where: promoteWhere, data: promoteData });
+      expect(device.findFirst).not.toHaveBeenCalled();
+      expect(upsert.mock.calls[0][0].where).toEqual({ id: DEVICE_A });
+    });
+
+    it('attaches to the device when another replica already renamed it, without a second rename', async () => {
+      const findMany = vi.fn().mockResolvedValue([operatorRow]);
+      const { service, upsert, device, hgetall } = buildService({ instance_id: HOSTNAME }, undefined, [], {
+        findMany,
+        findFirst: vi.fn().mockResolvedValue({ id: DEVICE_A }),
+      });
+
+      await service.handleCron();
+      hgetall.mockResolvedValueOnce({ instance_id: HOSTNAME, brokkr_worker_version: '2.0.0' });
+      await service.handleCron();
+
+      expect(device.updateMany).toHaveBeenCalledTimes(1);
+      expect(device.updateMany).toHaveBeenCalledWith({ where: promoteWhere, data: promoteData });
+      expect(upsert.mock.calls.map((call) => call[0].where.id)).toEqual([DEVICE_A, DEVICE_A]);
+      expect(findMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('promotes a PLANNED device that already holds the name', async () => {
+      const { service, device, recordBestEffort } = buildService({ instance_id: HOSTNAME }, undefined, [], {
+        findMany: vi.fn().mockResolvedValue([{ id: DEVICE_A, name: HOSTNAME }]),
+        updateMany: updateManyFor(DeviceStatus.PLANNED),
+      });
+
+      await service.handleCron();
+
+      expect(device.updateMany).toHaveBeenCalledTimes(1);
+      expect(device.updateMany).toHaveBeenCalledWith({ where: promoteWhere, data: promoteData });
+      expect(recordBestEffort).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([DeviceStatus.MAINTENANCE, DeviceStatus.STAGED])(
+      'renames a %s device and attaches to it but never changes its status',
+      async (status) => {
+        const { service, upsert, device, recordBestEffort } = buildService({ instance_id: HOSTNAME }, undefined, [], {
+          findMany: vi.fn().mockResolvedValue([operatorRow]),
+          updateMany: updateManyFor(status),
+        });
+
+        await service.handleCron();
+
+        expect(device.updateMany).toHaveBeenNthCalledWith(1, {
+          where: { id: DEVICE_A, ...liveZctrl, name: 'lab-demo-bridge-host' },
+          data: { name: HOSTNAME },
+        });
+        // pinned to PLANNED, so this matches nothing for any other status
+        expect(device.updateMany).toHaveBeenNthCalledWith(2, { where: promoteWhere, data: promoteData });
+        expect(recordBestEffort).not.toHaveBeenCalled();
+        expect(upsert.mock.calls[0][0].where).toEqual({ id: DEVICE_A });
+        // the upsert update branch must not carry a status either
+        expect(upsert.mock.calls[0][0].update).not.toHaveProperty('status');
+      },
+    );
+
+    describe('interface sync on an operator device', () => {
+      // rows the operator built in the UI that presence never reports: netplan renders from them
+      const operatorIfaces = [
+        dbIface({
+          id: 'if-bond',
+          name: 'bond0',
+          type: InterfaceType.BOND,
+          ipAddresses: [{ id: 'ip-bond', address: '10.1.0.1/24', _count: noRefs }],
+        }),
+        dbIface({
+          id: 'if-vlan',
+          name: 'eno1.100',
+          type: InterfaceType.VIRTUAL,
+          ipAddresses: [{ id: 'ip-vlan', address: '10.100.0.1/24', _count: noRefs }],
+        }),
+        dbIface({
+          id: 'if-v6',
+          name: 'eno3',
+          macAddress: 'aa:bb:cc:dd:ee:03',
+          ipAddresses: [{ id: 'ip-v6', address: 'fd00::5/64', _count: noRefs }],
+        }),
+        eno1Db,
+      ];
+      const eno1Moved = { ...eno1Live, ip: '10.0.0.6' };
+
+      const tickTwice = async (
+        instanceId: string,
+        deviceMocks: Record<string, unknown> = {
+          findMany: vi.fn().mockResolvedValue(instanceId === HOSTNAME ? [operatorRow] : []),
+        },
+      ) => {
+        const built = buildService(
+          { instance_id: instanceId, interfaces_json: ifaceJson([eno1Live]) },
+          undefined,
+          operatorIfaces,
+          deviceMocks,
+        );
+        await built.service.handleCron();
+        // a changed signature forces the second sync; an unchanged one would be cached away
+        built.hgetall.mockResolvedValueOnce({ instance_id: instanceId, interfaces_json: ifaceJson([eno1Moved]) });
+        await built.service.handleCron();
+        return built;
+      };
+
+      // every resolve shape that attaches presence to the operator device
+      const attachShapes: Array<[string, Record<string, unknown>]> = [
+        ['first rename', { findMany: vi.fn().mockResolvedValue([operatorRow]) }],
+        ['already renamed (api restart)', { findMany: vi.fn().mockResolvedValue([{ id: DEVICE_A, name: HOSTNAME }]) }],
+        [
+          'renamed by another replica',
+          {
+            findMany: vi.fn().mockResolvedValue([operatorRow]),
+            findFirst: vi.fn().mockResolvedValue({ id: DEVICE_A }),
+          },
+        ],
+      ];
+
+      it.each(attachShapes)(
+        'adds and updates live NICs but never soft-deletes, renames or retires the rest: %s',
+        async (_label, deviceMocks) => {
+          const { tx, upsert } = await tickTwice(HOSTNAME, deviceMocks);
+
+          expect(upsert.mock.calls.every((call) => call[0].where.id === DEVICE_A)).toBe(true);
+          expect(upsert).toHaveBeenCalledTimes(2);
+          const teardowns = tx.interface.update.mock.calls.filter((call) => call[0].data.deletedAt !== undefined);
+          expect(teardowns).toEqual([]);
+          expect(tx.interface.update).not.toHaveBeenCalledWith(
+            expect.objectContaining({ data: expect.objectContaining({ name: expect.anything() }) }),
+          );
+          expect(tx.ipAddress.updateMany).not.toHaveBeenCalled();
+          // the live NIC is still reconciled, including its new address
+          expect(ensureIpAddress).toHaveBeenCalledWith(
+            tx,
+            expect.objectContaining({ address: '10.0.0.6/24', interfaceId: 'if-1', deviceId: DEVICE_A }),
+          );
+        },
+      );
+
+      it('creates a live NIC the device does not have yet', async () => {
+        const { service, tx } = buildService(
+          { instance_id: HOSTNAME, interfaces_json: ifaceJson([eno1Live, eth9Live]) },
+          undefined,
+          operatorIfaces,
+          { findMany: vi.fn().mockResolvedValue([operatorRow]) },
+        );
+
+        await service.handleCron();
+
+        expect(tx.interface.create).toHaveBeenCalledWith(
+          expect.objectContaining({ data: expect.objectContaining({ deviceId: DEVICE_A, name: 'eth9' }) }),
+        );
+      });
+
+      it('still tears the same rows down on a presence-created device', async () => {
+        const { tx } = await tickTwice('spoke-1');
+
+        expect(tx.interface.update).toHaveBeenCalledWith({
+          where: { id: 'if-bond' },
+          data: { enabled: false, deletedAt: expect.any(Date) },
+        });
+      });
+    });
+
+    it('is write-on-change: an unchanged presence hash skips the lookup and the upsert', async () => {
+      const findMany = vi.fn().mockResolvedValue([operatorRow]);
+      const { service, upsert } = buildService({ instance_id: HOSTNAME }, undefined, [], { findMany });
+
+      await service.handleCron();
+      await service.handleCron();
+      await service.handleCron();
+
+      expect(findMany).toHaveBeenCalledTimes(1);
+      expect(upsert).toHaveBeenCalledTimes(1);
+    });
+
+    describe('falls back to a presence-created row', () => {
+      // an unstable tick must not touch the presence row, the interface sync or telemetry
+      const expectNoWrites = (...writers: unknown[]) => {
+        for (const writer of writers) expect(writer).not.toHaveBeenCalled();
+      };
+
+      const expectPresenceRow = (upsert: ReturnType<typeof vi.fn>, instanceId: string) => {
+        const arg = upsert.mock.calls[0][0];
+        expect(arg.where.id).not.toBe(DEVICE_A);
+        expect(arg.create).toMatchObject({ id: arg.where.id, name: instanceId, status: DeviceStatus.ACTIVE });
+      };
+
+      it('on a zone suffix mismatch, without querying devices', async () => {
+        const instanceId = 'bridge-00000-b3c4d';
+        const { service, upsert, device } = buildService({ instance_id: instanceId });
+
+        await service.handleCron();
+
+        expect(device.findMany).not.toHaveBeenCalled();
+        expectPresenceRow(upsert, instanceId);
+      });
+
+      it('when no live zone controller in the zone ends with the device suffix', async () => {
+        const { service, upsert, device } = buildService({ instance_id: HOSTNAME });
+
+        await service.handleCron();
+
+        expect(device.updateMany).not.toHaveBeenCalled();
+        expectPresenceRow(upsert, HOSTNAME);
+      });
+
+      it('with a warning when two live zone controllers match the device suffix', async () => {
+        const { service, upsert, device, logger } = buildService({ instance_id: HOSTNAME }, undefined, [], {
+          findMany: vi.fn().mockResolvedValue([operatorRow, { id: 'aaaaaaaa-0000-4000-8000-0000000b3c4d', name: 'x' }]),
+        });
+
+        await service.handleCron();
+
+        expect(device.updateMany).not.toHaveBeenCalled();
+        expect(warnings(logger).join('\n')).toContain('more than one live zone controller');
+        expectPresenceRow(upsert, HOSTNAME);
+      });
+
+      it('when another live device already holds the hostname, without renaming', async () => {
+        const { service, upsert, device, logger } = buildService({ instance_id: HOSTNAME }, undefined, [], {
+          findMany: vi.fn().mockResolvedValue([operatorRow]),
+          findFirst: vi.fn().mockResolvedValue({ id: 'existing-holder' }),
+        });
+
+        await service.handleCron();
+
+        expect(device.findFirst).toHaveBeenCalledWith({
+          where: { supplierId: ORG, zoneId: ZONE, name: HOSTNAME, deletedAt: null },
+          select: { id: true },
+        });
+        expect(device.updateMany).not.toHaveBeenCalled();
+        expect(warnings(logger).join('\n')).toContain('already holds the name');
+        expectPresenceRow(upsert, HOSTNAME);
+      });
+
+      it('with a warning and no writes when the rename loses a race on the live-name unique index', async () => {
+        const conflict = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+          code: 'P2002',
+          clientVersion: 'test',
+        });
+        const { service, upsert, logger, $transaction, $executeRaw, markDirty } = buildService(
+          { instance_id: HOSTNAME, interfaces_json: interfaces },
+          undefined,
+          [],
+          { findMany: vi.fn().mockResolvedValue([operatorRow]), updateMany: vi.fn().mockRejectedValue(conflict) },
+        );
+
+        await service.handleCron();
+
+        expect(warnings(logger).join('\n')).toContain('could not take the name');
+        expectNoWrites(upsert, $transaction, $executeRaw, markDirty);
+      });
+
+      it('writes nothing on a conflict tick and resolves again on the next instead of caching', async () => {
+        const findMany = vi.fn().mockResolvedValue([operatorRow]);
+        const updateMany = vi.fn().mockResolvedValueOnce({ count: 0 }).mockResolvedValue({ count: 1 });
+        const { service, upsert, hgetall, $transaction, $executeRaw, markDirty } = buildService(
+          { instance_id: HOSTNAME, interfaces_json: interfaces },
+          undefined,
+          [],
+          { findMany, updateMany },
+        );
+
+        await service.handleCron();
+        expectNoWrites(upsert, $transaction, $executeRaw, markDirty);
+
+        hgetall.mockResolvedValueOnce({ instance_id: HOSTNAME, interfaces_json: interfaces });
+        await service.handleCron();
+
+        expect(findMany).toHaveBeenCalledTimes(2);
+        expect(upsert).toHaveBeenCalledTimes(1);
+        expect(upsert.mock.calls[0][0].where.id).toBe(DEVICE_A);
+      });
+
+      it.each(['spoke', 'spoke-1', 'bridge-496-218-125-742', `bridge-9d79a-b3c4d-extra`])(
+        'for the legacy instance id %s, without querying devices',
+        async (instanceId) => {
+          const { service, upsert, device } = buildService({ instance_id: instanceId });
+
+          await service.handleCron();
+
+          expect(device.findMany).not.toHaveBeenCalled();
+          expectPresenceRow(upsert, instanceId);
+        },
+      );
     });
   });
 });

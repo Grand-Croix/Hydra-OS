@@ -212,7 +212,7 @@ export default defineConfig(() => {
       // An operator-root brand lives outside the workspace, where dev serves only allowed folders.
       fs: { allow: [searchForWorkspaceRoot(__dirname), ...(brand === null ? [] : [brand.packageDir])] },
       // COOP/COEP are NOT set globally — cross-origin isolation breaks embedded third-party
-      // iframes (e.g. Stripe Elements); `webvmTerminalHeaders` sets them per-document instead.
+      // iframes; `webvmTerminalHeaders` sets them per-document instead.
       proxy: {
         '/api': {
           target: process.env.API_PROXY_TARGET || 'http://localhost:3000',

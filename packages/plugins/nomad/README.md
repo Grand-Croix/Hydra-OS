@@ -1,7 +1,7 @@
 # `@hydrahost/plugin-nomad`
 
-Public Brokkr plugin that drives a customer-supplied [Nomad](https://www.nomadproject.io/)
-cluster for Brokkr-oriented jobs (`validate` → `plan` → `submit` → `status` → `stop`),
+Public Hydra OS plugin that drives a customer-supplied [Nomad](https://www.nomadproject.io/)
+cluster for Hydra OS-oriented jobs (`validate` → `plan` → `submit` → `status` → `stop`),
 plus read/dispatch routes (`nodes`, `allocs`, `logs`, `dispatch`) so consumers never
 call Nomad directly.
 
@@ -44,6 +44,32 @@ cluster-level, not namespaced):
 ```hcl
 node {
   policy = "read"
+}
+```
+
+The Variable routes need a `variables` block in the namespace rule. Nomad's
+variable capabilities are `list`, `read`, `write`, and `destroy`; `read` and
+`write` both include `list`, and `destroy` does not.
+
+| Route        | Variable capability on the requested paths                  |
+| ------------ | ----------------------------------------------------------- |
+| `var-upsert` | `read` + `write` (pre-write compare and read-back verify)   |
+| `var-exists` | `list` (metadata only; `read` or `write` also satisfies it) |
+
+Nomad drops paths the token cannot `list` from list results without an error,
+so `var-exists` reports such a path as `missing`. Grant `list` alone on paths
+the hub only checks, so the token cannot decrypt them:
+
+```hcl
+namespace "brokkr-bridge" {
+  variables {
+    path "nomad/jobs/*" {
+      capabilities = ["read", "write"]
+    }
+    path "brokkr-bridge/env" {
+      capabilities = ["list"]
+    }
+  }
 }
 ```
 
@@ -105,11 +131,11 @@ pass. Ordinary tenant users cannot call validate, plan, submit, status, or stop.
 Every route except `GET /plugins/nomad/health` also requires a permission, so
 passing the guard is not enough. A caller whose role lacks the key gets a 403:
 
-| Permission      | Routes                                           |
-| --------------- | ------------------------------------------------ |
-| `nomad:inspect` | validate, plan, status, logs, allocs, job, nodes |
-| `nomad:run`     | dispatch                                         |
-| `nomad:manage`  | submit, stop, var-upsert                         |
+| Permission      | Routes                                                       |
+| --------------- | ------------------------------------------------------------ |
+| `nomad:inspect` | validate, plan, status, logs, allocs, job, nodes, var-exists |
+| `nomad:run`     | dispatch                                                     |
+| `nomad:manage`  | submit, stop, var-upsert                                     |
 
 Owner, Admin and the Operator system role hold all three. Member and custom
 roles do not unless they are granted the keys.
@@ -123,19 +149,21 @@ clients the token can place onto.
 
 Routes (under the host `API_PREFIX`, typically `/api/v1`):
 
-| Method | Path                      | Purpose                                         |
-| ------ | ------------------------- | ----------------------------------------------- |
-| `GET`  | `/plugins/nomad/health`   | Liveness stub (does not contact Nomad)          |
-| `POST` | `/plugins/nomad/validate` | Parse (if needed) + Nomad validate              |
-| `POST` | `/plugins/nomad/plan`     | Parse (if needed) + Nomad plan                  |
-| `POST` | `/plugins/nomad/submit`   | Parse (if needed) + register/update job         |
-| `GET`  | `/plugins/nomad/status`   | One-shot startup snapshot for a `jobId`         |
-| `POST` | `/plugins/nomad/stop`     | Stop/deregister a job (`purge` optional)        |
-| `GET`  | `/plugins/nomad/job`      | Read a registered job spec (deploy prefill)     |
-| `GET`  | `/plugins/nomad/nodes`    | List client nodes; `nodeId` reads one with meta |
-| `GET`  | `/plugins/nomad/allocs`   | List allocations for a `jobId` (child IDs ok)   |
-| `GET`  | `/plugins/nomad/logs`     | Single-shot task log tail for an `allocId`      |
-| `POST` | `/plugins/nomad/dispatch` | Dispatch an instance of a parameterized job     |
+| Method | Path                        | Purpose                                                   |
+| ------ | --------------------------- | --------------------------------------------------------- |
+| `GET`  | `/plugins/nomad/health`     | Liveness stub (does not contact Nomad)                    |
+| `POST` | `/plugins/nomad/validate`   | Parse (if needed) + Nomad validate                        |
+| `POST` | `/plugins/nomad/plan`       | Parse (if needed) + Nomad plan                            |
+| `POST` | `/plugins/nomad/submit`     | Parse (if needed) + register/update job                   |
+| `GET`  | `/plugins/nomad/status`     | One-shot startup snapshot for a `jobId`                   |
+| `POST` | `/plugins/nomad/stop`       | Stop/deregister a job (`purge` optional)                  |
+| `GET`  | `/plugins/nomad/job`        | Read a registered job spec (deploy prefill)               |
+| `GET`  | `/plugins/nomad/nodes`      | List client nodes; `nodeId` reads one with meta           |
+| `GET`  | `/plugins/nomad/allocs`     | List allocations for a `jobId` (child IDs ok)             |
+| `GET`  | `/plugins/nomad/logs`       | Single-shot task log tail for an `allocId`                |
+| `POST` | `/plugins/nomad/dispatch`   | Dispatch an instance of a parameterized job               |
+| `POST` | `/plugins/nomad/var-upsert` | Idempotently write one Nomad Variable (status only)       |
+| `POST` | `/plugins/nomad/var-exists` | Metadata-only existence check for a set of Variable paths |
 
 Validate / plan / submit bodies accept `job` (parsed JSON), `jobHCL`, or
 `jobspecId` (default `bridge-services`) plus optional `variables` / `namespace`.
@@ -187,7 +215,7 @@ may surface them; runtime auth remains instance-operator only either way.
 ## Managed job template
 
 Shipped under `jobspecs/`. The primary template is **`bridge-services.hcl`** —
-a public-safe, bridge-services–equivalent system job (dns / zone / dhcp groups)
+a public-safe, bridge-services–equivalent system job (a `zone` group)
 using native Nomad `variable` blocks. Load it from backend code via
 `loadJobspec('bridge-services')`.
 
@@ -203,10 +231,8 @@ unchanged and keeps the parsed job ID.
 | ------------------ | ------ | ---------------------- | ------------------------------------------------------------------------- |
 | `job_name`         | string | no (shipped path only) | Overrides Nomad `Job.ID` after parse for shipped jobspecs; not an HCL var |
 | `datacenter`       | string | yes                    | Target Nomad datacenter                                                   |
-| `zone_id`          | string | yes                    | Brokkr zone id injected into task env                                     |
+| `zone_id`          | string | yes                    | Hydra OS zone id injected into task env                                   |
 | `bridge_api_image` | string | yes                    | Image that honours `HOST`/`PORT` and serves `/api/health`                 |
-| `bind_image`       | string | yes                    | Full docker image ref for bind9                                           |
-| `kea_image`        | string | yes                    | Full docker image ref for kea-dhcp                                        |
 | `namespace`        | string | no (default `default`) | Nomad namespace                                                           |
 | `node_pool`        | string | no (default `default`) | Nomad node pool                                                           |
 | `priority`         | number | no (default `80`)      | Nomad job priority                                                        |
@@ -221,9 +247,7 @@ sidecar in v0.
 
 The shipped system job expects:
 
-- Docker driver with `privileged = true` allowed (`docker.privileged.enabled`)
-- `allow_caps` including `net_raw`, `net_admin`, `net_bind_service` for kea/bind
-- Free static host ports **53**, **80**, and **11111** on every eligible client
+- Free static host port **80** on every eligible client
 - `network_mode = "host"` on all tasks
 
 ## Adding another jobspec

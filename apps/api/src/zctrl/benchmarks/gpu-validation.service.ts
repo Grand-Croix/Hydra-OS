@@ -13,7 +13,7 @@ import { scratchAllowlist } from './scratch-allowlist';
 
 // The gpuval release the device runs; each suite release moves this pin forward.
 export const GPUVAL_RUNNER_TAG = 'v1.0.1';
-// A placeholder that does not resolve: the real prefix is in Vault, because the public tree must not name the org.
+// A placeholder that does not resolve: the real prefix comes from deployment config, because the public tree must not name the org.
 const DEFAULT_IMAGE_PREFIX = 'brokkr.lan:5000/inference-benchmarks/';
 
 export interface GpuValidationOptions {

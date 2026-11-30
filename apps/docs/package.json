@@ -4,7 +4,7 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "description": "Brokkr documentation site (MDX) — standalone Vite + React app. The local stack runs it as its `docs` process.",
+  "description": "Hydra OS documentation site (MDX) — standalone Vite + React app. The local stack runs it as its `docs` process.",
   "sideEffects": [
     "*.css",
     "./src/main.tsx"

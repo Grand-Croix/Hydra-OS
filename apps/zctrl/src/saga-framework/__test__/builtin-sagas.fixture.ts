@@ -33,7 +33,7 @@ export const BMC_RESET_SAGA = buildBmcResetSaga({
 });
 
 export const DEPROVISION_SAGA = buildDeprovisionSaga({
-  brokkrLiveCheck: stubSagaStep,
+  hydraOsLiveCheck: stubSagaStep,
   disableOsBoot: stubSagaStep,
   ensureSolEnabled: stubSagaStep,
   solActivation: stubSagaStep,
@@ -43,7 +43,7 @@ export const DEPROVISION_SAGA = buildDeprovisionSaga({
   pcVerifyBootDevice: stubSagaStep,
   pcPowerOn: stubSagaStep,
   pcVerifyPowerOn: stubSagaStep,
-  waitForBrokkrLive: stubSagaStep,
+  waitForHydraOsLive: stubSagaStep,
   wipeDisks: stubSagaStep,
   efiCleanup: stubSagaStep,
   collectHardware: stubSagaStep,
@@ -51,7 +51,7 @@ export const DEPROVISION_SAGA = buildDeprovisionSaga({
 
 export const PROVISION_SAGA = buildProvisionSaga({
   disarmCustomIpxeBoot: stubSagaStep,
-  brokkrLiveCheck: stubSagaStep,
+  hydraOsLiveCheck: stubSagaStep,
   pcPowerOff: stubSagaStep,
   pcVerifyPowerOff: stubSagaStep,
   pcSetBootDevice: stubSagaStep,
@@ -60,7 +60,7 @@ export const PROVISION_SAGA = buildProvisionSaga({
   pcVerifyPowerOn: stubSagaStep,
   waitForDhcpOffer: stubBootWait,
   waitForIpxeChain: stubBootWait,
-  waitForBrokkrLive: stubSagaStep,
+  waitForHydraOsLive: stubSagaStep,
   disableOsBoot: stubSagaStep,
   teeConfig: stubSagaStep,
   waitForAgentSession: stubSagaStep,
@@ -77,7 +77,7 @@ export const PROVISION_SAGA = buildProvisionSaga({
 export const COMMISSION_SAGA = buildCommissionSaga({
   validateIpmi: stubSagaStep,
   redfishStandardize: stubSagaStep,
-  brokkrLiveCheck: stubSagaStep,
+  hydraOsLiveCheck: stubSagaStep,
   disableOsBoot: stubSagaStep,
   pcPowerOff: stubSagaStep,
   pcVerifyPowerOff: stubSagaStep,
@@ -87,7 +87,7 @@ export const COMMISSION_SAGA = buildCommissionSaga({
   pcVerifyPowerOn: stubSagaStep,
   waitForDhcpOffer: stubBootWait,
   waitForIpxeChain: stubBootWait,
-  waitForBrokkrLive: stubSagaStep,
+  waitForHydraOsLive: stubSagaStep,
   waitForAgentSession: stubSagaStep,
   wipeDisks: stubSagaStep,
   collectHardware: stubSagaStep,
@@ -105,7 +105,7 @@ export const SOL_SAGA = buildSolSaga({
 export const NETWORK_SCAN_SAGA = buildNetworkScanSaga({ networkScan: stubSagaStep });
 
 export const INVENTORY_COLLECTION_SAGA = buildInventoryCollectionSaga({
-  waitForBrokkrLive: stubSagaStep,
+  waitForHydraOsLive: stubSagaStep,
   collectHardware: stubSagaStep,
   probeSerialPort: stubSagaStep,
 });

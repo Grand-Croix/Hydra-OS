@@ -26,13 +26,13 @@ AT_REST="${BRIDGE_AT_REST_KEY:-I1GOxiD9hSt9QvHUdylUSXKW/WHM6PF2dUCovWeSTXg=}"
 # self-enrolls its zone (S1 auth-DH) and BMC creds can seal — provision mode only. Committed
 # NON-SECRET local-dev constant (see devenv/modules/zone-crypto.nix hubPrivateKey).
 HUB_PRIVATE_KEY="${SIM_HUB_PRIVATE_KEY:-CLgn641z7sEoBORwcShY+RdjAUnrluM/y+dzOa3oEko=}"
-# SSH key the bridge bakes into brokkr-live + the ts-e2e probe uses to reach the VM.
+# SSH key the bridge bakes into Hydra OS Live + the ts-e2e probe uses to reach the VM.
 SIM_SSH_KEY="${SIM_SSH_KEY:-${HOME}/.ssh/id_ed25519}"
 # Discovery-image sync source (provision mode only): the full 'brokkr-live' set;
-# both flavors are published per arch under brokkr.assets.hydra.host.
+# both flavors are published per arch under brokkr.assets.hydrahost.com.
 LIVE_VERSION="${SIM_BROKKR_LIVE_VERSION:-1.1.8}"
-DISCOVERY_BASE_URL="${SIM_DISCOVERY_BASE_URL:-https://brokkr.assets.hydra.host/brokkr-live}"
-OS_LAYER_URL="${SIM_OS_LAYER_URL:-https://brokkr.assets.hydra.host/os-layers/blobs}"
+DISCOVERY_BASE_URL="${SIM_DISCOVERY_BASE_URL:-https://brokkr.assets.hydrahost.com/brokkr-live}"
+OS_LAYER_URL="${SIM_OS_LAYER_URL:-https://brokkr.assets.hydrahost.com/os-layers/blobs}"
 HUB_DIR="${REPO}/fixtures/docker-compose/hub"
 BRIDGE_DIR="${REPO}/fixtures/docker-compose/bridge"
 # docker-container buildx driver (not the `docker` driver) so the sim can push a registry mode=max
@@ -314,7 +314,7 @@ main() {
     printf '  stack.slot = %s;\n' "${SLOT}"
     echo '  stack.fleetNodeCount = 4;'
     if [ "${MODE}" = "provision" ]; then
-      # brokkr-live discovery copies the whole ISO into a RAM tmpfs; the amd64
+      # Hydra OS Live discovery copies the whole ISO into a RAM tmpfs; the amd64
       # full image (~5GB) blows past the 2GB node default, so give the first node headroom.
       printf '  fleet.zones."sim-zone".nodes."%s".memory_mb = %s;\n' "${FIRST_NODE}" "${SIM_NODE_MEMORY_MB:-12288}"
     fi
@@ -454,7 +454,7 @@ main() {
   fi
 
   if [ "${MODE}" = "provision" ]; then
-    # The bridge bind-mounts these to bake the pubkey into brokkr-live's authorized_keys; a
+    # The bridge bind-mounts these to bake the pubkey into Hydra OS Live's authorized_keys; a
     # missing path makes Docker create an empty dir at the mount point, so the initrd SSH bake
     # silently no-ops and provision fails late with opaque SSH/agent timeouts. Fail fast here.
     for f in "${SIM_SSH_KEY}" "${SIM_SSH_KEY}.pub"; do
@@ -499,7 +499,7 @@ EOF
     # The sim boots via iPXE direct-load + HTTP chain, never TFTP — and the TFTP server
     # binds a fixed 0.0.0.0:69, which collides across slots (the bridge exits on it).
     echo "      TFTP_ENABLED: 'false'"
-    # The shipped stack pins the manager to host port 8090; under host networking a second
+    # The shipped stack pins the manager to host port 18090; under host networking a second
     # slot's manager cannot bind it and both bridges would publish to the first slot's.
     if [ "${MODE}" = "provision" ]; then
       echo "      OS_LAYER_URL: '${OS_LAYER_URL}'"
@@ -512,7 +512,7 @@ EOF
       # DNS); the port it dials is GRPC_EXTERNAL_PORT (set above for every mode).
       echo "      GRPC_INSECURE: 'true'"
       echo "      BRIDGE_HOSTNAME: '${DATA_GW}'"
-      # The bridge bakes this key's pubkey into brokkr-live's authorized_keys (and uses
+      # The bridge bakes this key's pubkey into Hydra OS Live's authorized_keys (and uses
       # it to SSH into devices); the ts-e2e readiness probe SSHes with the same key.
       echo "      BRIDGE_SSH_PRIVKEY_PATH: '/brokkr-ssh/id_ed25519'"
       # zone-crypto S1: BROKKR_HUB_URL is the enrollment master switch + /enroll base

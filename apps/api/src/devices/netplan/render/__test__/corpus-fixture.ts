@@ -106,10 +106,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-// --- leak guard ------------------------------------------------------------------------------------------------
-//
-// Fixtures are committed, so nothing real may survive capture: addresses must sit in the fake ranges (or be a
-// renderer constant), MACs locally administered, UUIDs synthetic, and free text replaced or dropped.
+// Fixtures are committed, so nothing real may survive capture: fake address ranges, synthetic ids, no free text.
 
 const IPV4_PATTERN = /(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])/g;
 const MAC_PATTERN = /(?<![0-9a-f:])[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}(?![0-9a-f:])/gi;
@@ -119,7 +116,7 @@ const IPV6_PATTERN = /^[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?:\/\d{1,3})?$/i;
 const DOMAIN_PATTERN = /[a-z0-9-]+\.(?:host|com|net|org|io|cloud|ai|lan|local|internal)\b/i;
 // columns that carry free text or hardware identity; capture drops them
 const FORBIDDEN_KEY =
-  /serial|description|dnsName|email|nickname|location|site|region|lldp|sshKey|fingerprint|guid|uuid|assetTag|comments|^rd$|auth0|stripe|tenant/i;
+  /serial|description|dnsName|email|nickname|location|site|region|lldp|sshKey|fingerprint|guid|uuid|assetTag|comments|^rd$|stripe|tenant/i;
 const SYNTHETIC_NAME = /^(?:device|zone|vrf|vlan)-\d+$/;
 
 export function findCorpusLeaks(fixture: unknown): string[] {

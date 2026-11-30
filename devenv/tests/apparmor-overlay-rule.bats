@@ -35,6 +35,6 @@ setup() {
 }
 
 @test "a custom state root outside HOME is honoured" {
-  LOCAL_STATE=/srv/brokkr/state-s3 run _overlay_rule_glob
-  [ "$output" = '/srv/brokkr/state{,-s[0-9],-s[0-9][0-9]}/disks/overlays' ]
+  LOCAL_STATE=/srv/hydraos/state-s3 run _overlay_rule_glob
+  [ "$output" = '/srv/hydraos/state{,-s[0-9],-s[0-9][0-9]}/disks/overlays' ]
 }

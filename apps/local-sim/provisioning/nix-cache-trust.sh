@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-NIX_CACHE_URL=https://nix.cache.hydra.host
+NIX_CACHE_URL=https://nix.cache.hydrahost.com
 NIX_CACHE_PUBLIC_KEY=nix.cache.hydra.host-1:UvxojH6MMQVKvV/NujibzYvXB4t/8hR6na+qnqIoc30=
 
 nix_cmd() { nix --extra-experimental-features nix-command "$@"; }

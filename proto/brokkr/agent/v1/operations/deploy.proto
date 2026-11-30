@@ -364,8 +364,7 @@ message DeployRestoreHttpsLayerOutput {
 }
 
 // deploy.removeWhiteouts -- delete character-device files with major:minor 0:0
-// left behind by overlay tar extraction. HTTPS channel only; restic snapshots
-// don't produce whiteouts.
+// left behind by overlay tar extraction.
 message DeployRemoveWhiteoutsInput {
   // Filesystem tree to scan for overlay whiteout nodes.
   // Runtime constraint: must match ^/(target|mnt)(/.*)?$.

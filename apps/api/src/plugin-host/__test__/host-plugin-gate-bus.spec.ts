@@ -9,7 +9,7 @@ import type { ContextService } from '../../common/context/context.service';
 import { GateUnavailableError, HostPluginGateBus } from '../host-plugin-gate-bus';
 
 declare module '@hydrahost/plugin-sdk' {
-  interface BrokkrGateMap {
+  interface HydraOsGateMap {
     'test.gate': { value: number };
   }
 }

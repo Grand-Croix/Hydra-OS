@@ -32,7 +32,7 @@ const manifestWithLayers = (layers: string) =>
     'id: unit',
     'version: 1.0.0',
     'title: Unit',
-    'author: brokkr',
+    'author: hydraos',
     'authoredOn: { commit: abc, date: 2026-10-17 }',
     `baseline: { layers: [${layers}] }`,
   ].join('\n');
@@ -123,7 +123,7 @@ describe('validateBundle', () => {
           'id: unit',
           'version: 1.0.0',
           'title: Unit',
-          'author: brokkr',
+          'author: hydraos',
           'authoredOn: { commit: abc, date: 2026-10-17 }',
           'baseline: { layers: [knobs] }',
         ].join('\n'),

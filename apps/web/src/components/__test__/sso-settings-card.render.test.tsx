@@ -69,7 +69,7 @@ const provider = {
   issuer: 'https://idp.example.com',
   domain: 'example.com',
   exactDomain: false,
-  clientId: 'brokkr-sso',
+  clientId: 'hydraos-sso',
   enabled: true,
   required: false,
   rolesClaimName: null as string | null,
@@ -140,7 +140,7 @@ const IDENTITY_INPUT_LABELS = ['Issuer URL', 'Email Domain', 'Client ID', 'Clien
 function fillEmptyForm() {
   fireEvent.change(screen.getByLabelText('Issuer URL'), { target: { value: 'https://idp.example.com' } });
   fireEvent.change(screen.getByLabelText('Email Domain'), { target: { value: 'example.com' } });
-  fireEvent.change(screen.getByLabelText('Client ID'), { target: { value: 'brokkr-sso' } });
+  fireEvent.change(screen.getByLabelText('Client ID'), { target: { value: 'hydraos-sso' } });
   fireEvent.change(screen.getByLabelText('Client Secret'), { target: { value: 'super-secret' } });
 }
 
@@ -220,7 +220,7 @@ describe('SsoSettingsCard render', () => {
 
     expect(await screen.findByDisplayValue('https://idp.example.com')).toBeInTheDocument();
     expect(screen.getByDisplayValue('example.com')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('brokkr-sso')).toBeInTheDocument();
+    expect(screen.getByDisplayValue('hydraos-sso')).toBeInTheDocument();
     expect(screen.getByLabelText('Client Secret')).toHaveValue('');
     expect(screen.getByRole('button', { name: /remove sso provider/i })).toBeInTheDocument();
     expect(screen.getByText(`${window.location.origin}/api/v1/auth/sso/callback`)).toBeInTheDocument();
@@ -290,7 +290,7 @@ describe('SsoSettingsCard render', () => {
         body: {
           issuer: 'https://idp.example.com',
           domain: 'example.com',
-          clientId: 'brokkr-sso',
+          clientId: 'hydraos-sso',
           clientSecret: 'super-secret',
           enabled: false,
           required: false,
@@ -321,7 +321,7 @@ describe('SsoSettingsCard render', () => {
         body: {
           issuer: 'https://idp.example.com',
           domain: 'example.com',
-          clientId: 'brokkr-sso',
+          clientId: 'hydraos-sso',
           enabled: true,
           required: false,
           rolesClaimName: null,
@@ -1185,7 +1185,7 @@ describe('SsoSettingsCard render', () => {
             issuer: 'https://idp.example.com',
             domain: 'example.com',
             exactDomain: false,
-            clientId: 'brokkr-sso',
+            clientId: 'hydraos-sso',
             enabled: true,
             required: false,
             strict: false,
@@ -1216,7 +1216,7 @@ describe('SsoSettingsCard render', () => {
             issuer: 'https://idp.example.com',
             domain: 'example.com',
             exactDomain: false,
-            clientId: 'brokkr-sso',
+            clientId: 'hydraos-sso',
             enabled: false,
             required: false,
             strict: false,
@@ -1251,7 +1251,7 @@ describe('SsoSettingsCard render', () => {
             issuer: 'https://idp.example.com',
             domain: 'example.com',
             exactDomain: false,
-            clientId: 'brokkr-sso',
+            clientId: 'hydraos-sso',
             enabled: true,
             required: false,
             strict: false,
@@ -1292,7 +1292,7 @@ describe('SsoSettingsCard render', () => {
             issuer: 'https://idp.example.com',
             domain: 'example.com',
             exactDomain: false,
-            clientId: 'brokkr-sso',
+            clientId: 'hydraos-sso',
             enabled: false,
             required: false,
             strict: false,

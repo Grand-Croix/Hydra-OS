@@ -25,7 +25,6 @@ const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
 function familyForSlug(slug: string, kind: DbLayerKind): string {
   if (kind === 'LIVE') return 'image';
   if (kind === 'BASE') return 'base';
-  if (kind === 'LEGACY') return 'legacy';
   if (slug.startsWith('nvidia-driver-')) return 'driver';
   if (slug === 'mellanox-ofed') return 'driver';
   if (slug.startsWith('cuda-')) return 'runtime';

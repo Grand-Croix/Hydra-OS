@@ -2,12 +2,13 @@ import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 
+import { localEnv } from './common/local-env';
 import { assertSafeRunId } from './common/run-id';
 
-// the env var and on-disk dir name are legacy-frozen from the allure era (existing user env + state compat)
+// the on-disk dir and the env var's ALLURE suffix are legacy-frozen from the allure era (state compat)
 const HOME_RESULTS_ROOT = join(homedir(), '.local', 'share', 'local', 'state', 'allure-runs');
 
-export const RESULTS_ROOT = process.env.LOCAL_BROKKR_ALLURE || HOME_RESULTS_ROOT;
+export const RESULTS_ROOT = localEnv('ALLURE') ?? HOME_RESULTS_ROOT;
 
 // This root ignores LOCAL_STATE, which is what every spec stubs to isolate itself, so the HOME default
 // surviving a redirected LOCAL_STATE is how a sweep reaches a developer's real history.

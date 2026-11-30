@@ -6,9 +6,9 @@ import { Dispatcher } from '@repo/agent-channel-server';
 import {
   AGENT_UNIT_RENDER_STARTUP_LOGGER,
   AgentUnitRenderStartupService,
-} from '../brokkr-live/agent-unit-render-startup.service';
-import { BrokkrLiveReadinessServiceFactory } from '../brokkr-live/brokkr-live-readiness.service';
-import { BrokkrLiveServiceFactory } from '../brokkr-live/brokkr-live.service';
+} from '../hydraos-live/agent-unit-render-startup.service';
+import { HydraOsLiveReadinessServiceFactory } from '../hydraos-live/hydraos-live-readiness.service';
+import { HydraOsLiveServiceFactory } from '../hydraos-live/hydraos-live.service';
 import { RedisService } from '../common/redis/redis.service';
 import { GpuValidationModule } from '../gpu-validation/gpu-validation.module';
 import { CheckCcModeStep } from '../gpu-validation/steps/check-cc-mode.step';
@@ -40,11 +40,11 @@ import { ContextLogger } from '../logger/logger.service';
 })
 class GlobalLoggerStubModule {}
 
-import { BrokkrLiveCheckStep } from '../brokkr-live/steps/brokkr-live-check.step';
+import { HydraOsLiveCheckStep } from '../hydraos-live/steps/hydraos-live-check.step';
 import { CollectionModule } from '../collection/collection.module';
 import { CollectHardwareStep } from '../collection/steps/collect-hardware.step';
 import { ProbeSerialPortStep } from '../collection/steps/probe-serial-port.step';
-import { WaitForBrokkrLiveStep } from '../collection/steps/wait-for-brokkr-live.step';
+import { WaitForHydraOsLiveStep } from '../collection/steps/wait-for-hydraos-live.step';
 import { CommissionModule } from '../commission/commission.module';
 import { DeprovisionModule } from '../deprovision/deprovision.module';
 import { EfiCleanupStep } from '../deprovision/steps/efi-cleanup.step';
@@ -109,14 +109,14 @@ const OOB_STEPS = [
   RedfishCommandStep,
 ];
 
-const COLLECTION_STEPS = [WaitForBrokkrLiveStep, CollectHardwareStep, ProbeSerialPortStep];
-const BROKKR_LIVE_STEPS = [BrokkrLiveCheckStep];
+const COLLECTION_STEPS = [WaitForHydraOsLiveStep, CollectHardwareStep, ProbeSerialPortStep];
+const HYDRAOS_LIVE_STEPS = [HydraOsLiveCheckStep];
 const LIFECYCLE_STEPS = [WaitForAgentSessionStep, WipeDisksStep];
 
 const UPSTREAM_STUBS: ReadonlyArray<new (...args: never[]) => unknown> = [
   AgentUnitRenderStartupService,
-  BrokkrLiveReadinessServiceFactory,
-  BrokkrLiveServiceFactory,
+  HydraOsLiveReadinessServiceFactory,
+  HydraOsLiveServiceFactory,
   EfiBootServiceFactory,
   PowerManagementServiceFactory,
   SolProvisioningServiceFactory,
@@ -152,7 +152,7 @@ describe('saga module DI smoke', () => {
     await compileWithStubs(CommissionModule, [
       ...OOB_STEPS,
       ...COLLECTION_STEPS,
-      ...BROKKR_LIVE_STEPS,
+      ...HYDRAOS_LIVE_STEPS,
       ...LIFECYCLE_STEPS,
     ]);
   });
@@ -161,7 +161,7 @@ describe('saga module DI smoke', () => {
     await compileWithStubs(ProvisionModule, [
       ...OOB_STEPS,
       ...COLLECTION_STEPS,
-      ...BROKKR_LIVE_STEPS,
+      ...HYDRAOS_LIVE_STEPS,
       ...LIFECYCLE_STEPS,
       DeployOsStep,
       PrepareStorageStep,

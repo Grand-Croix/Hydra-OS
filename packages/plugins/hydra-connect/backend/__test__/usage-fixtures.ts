@@ -1,10 +1,10 @@
-import type { BrokkrEventMap, EventDevice } from '@hydrahost/plugin-sdk';
+import type { DeviceFacts, HydraOsEventMap } from '@hydrahost/plugin-sdk';
 
 import type { UsageEvent } from '../usage-events';
 
 export const NOW = new Date('2026-11-16T12:00:00.000Z');
 
-export const DEVICE: EventDevice = {
+export const DEVICE: DeviceFacts = {
   serverId: 'server-1',
   role: 'Server',
   serverRole: 'compute',
@@ -52,11 +52,10 @@ const outcome = {
   deviceId: 'device-1',
   deploymentId: 'deployment-1',
   organizationId: 'org-1',
-  device: DEVICE,
 } as const;
 
 // Every value that must not leave the hub has "secret", "example" or an address in it, so the leak check can find it.
-export const USAGE_FIXTURES: { [E in UsageEvent]: BrokkrEventMap[E] } = {
+export const USAGE_FIXTURES: { [E in UsageEvent]: HydraOsEventMap[E] } = {
   'organization.created': { id: 'org-1', name: 'Acme secret GPU', tenantType: 'SupplyCustomer' },
   'member.added': {
     organizationId: 'org-1',
@@ -86,7 +85,6 @@ export const USAGE_FIXTURES: { [E in UsageEvent]: BrokkrEventMap[E] } = {
     offlineSince: new Date('2026-11-16T11:55:00.000Z'),
     timeSinceLastSeenSeconds: 300,
     bridgeVersion: '2.3.1',
-    device: DEVICE,
   },
   'device.failed': {
     deviceId: 'device-1',
@@ -97,7 +95,6 @@ export const USAGE_FIXTURES: { [E in UsageEvent]: BrokkrEventMap[E] } = {
     errorSummary: 'secret SMART failure on gpu-secret-17',
     occurredAt: NOW,
     deployment,
-    device: DEVICE,
   },
   'device.diagnostics.failed': {
     deviceId: 'device-1',
@@ -106,9 +103,8 @@ export const USAGE_FIXTURES: { [E in UsageEvent]: BrokkrEventMap[E] } = {
     type: 'Gpu',
     errors: ['secret xid 79 on 0000:3b:00.0', 'secret ecc'],
     deployment,
-    device: DEVICE,
   },
-  'device.power_changed': { deviceId: 'device-1', from: 'PoweringOff', to: 'Off', source: 'bridge', device: DEVICE },
+  'device.power_changed': { deviceId: 'device-1', from: 'PoweringOff', to: 'Off', source: 'bridge' },
   'lifecycle.dispatched': {
     ...outcome,
     jobType: 'Commission',
@@ -166,7 +162,6 @@ export const USAGE_FIXTURES: { [E in UsageEvent]: BrokkrEventMap[E] } = {
     deviceName: 'gpu-secret-17',
     deviceClass: 'h100-sxm-8x',
     supplierOrganizationId: 'org-supplier-1',
-    device: DEVICE,
   },
   'lifecycle.completed': { ...outcome, jobType: 'Commission', durationMs: null },
   'lifecycle.failed': {
@@ -198,6 +193,5 @@ export const USAGE_FIXTURES: { [E in UsageEvent]: BrokkrEventMap[E] } = {
     deviceId: 'device-1',
     deploymentName: 'secret-training-run',
     delayMs: 900_000,
-    device: null,
   },
 };

@@ -658,7 +658,7 @@ def _stub_collect(monkeypatch, os_name: str, *, read_registry: bool = False) -> 
     monkeypatch.setattr(
         verify, "detached_data_plane_taps", lambda bridge, domains: reads.append(("taps", bridge, *domains)) or []
     )
-    monkeypatch.setattr(fleet_mod, "brokkr_tagged_domains", lambda: ["gpu-1"])
+    monkeypatch.setattr(fleet_mod, "hydraos_tagged_domains", lambda: ["gpu-1"])
     return reads
 
 

@@ -426,6 +426,38 @@ describe('NomadClient', () => {
     await expect(client.getVariable({ path: 'brokkr-bridge/env' })).rejects.toBeInstanceOf(NomadHttpError);
   });
 
+  it('listVariables reads /v1/vars metadata under a prefix and returns the stubs', async () => {
+    const fetchMock = stubJsonFetch(200, [
+      { Namespace: 'brokkr-bridge', Path: 'brokkr-bridge/env', CreateIndex: 1, ModifyIndex: 2 },
+      { Namespace: 'brokkr-bridge', Path: 'brokkr-bridge/env-archive', CreateIndex: 3, ModifyIndex: 3 },
+    ]);
+    const client = new NomadClient(config);
+
+    const stubs = await client.listVariables({ prefix: 'brokkr-bridge/env', namespace: 'brokkr-bridge' });
+
+    expect(stubs.map((stub) => stub.Path)).toEqual(['brokkr-bridge/env', 'brokkr-bridge/env-archive']);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://nomad.test:4646/v1/vars?prefix=brokkr-bridge%2Fenv&namespace=brokkr-bridge');
+    expect(init.method).toBe('GET');
+  });
+
+  it('listVariables returns an empty list when Nomad answers null or [] for an unknown prefix', async () => {
+    stubJsonFetch(200, null);
+    await expect(new NomadClient(config).listVariables({ prefix: 'nope/path' })).resolves.toEqual([]);
+
+    vi.unstubAllGlobals();
+    stubJsonFetch(200, []);
+    await expect(new NomadClient(config).listVariables({ prefix: 'nope/path' })).resolves.toEqual([]);
+  });
+
+  it('listVariables rethrows Nomad errors (no 404 special case on the list endpoint)', async () => {
+    stubJsonFetch(403, { message: 'Permission denied' });
+
+    await expect(new NomadClient(config).listVariables({ prefix: 'brokkr-bridge/env' })).rejects.toBeInstanceOf(
+      NomadHttpError,
+    );
+  });
+
   it('putVariable PUTs Items wholesale to /v1/var/:path', async () => {
     const fetchMock = stubJsonFetch(200, {
       Path: 'brokkr-bridge/env',

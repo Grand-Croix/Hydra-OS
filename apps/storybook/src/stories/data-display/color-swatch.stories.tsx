@@ -9,7 +9,7 @@ const meta = {
     docs: {
       description: {
         component:
-          'Color dot with its hex value for list cells and summary rows. Accepts bare hex (NetBox) or `#`-prefixed values; `compact` drops the text.',
+          'Color dot with its hex value for list cells and summary rows. Accepts bare hex or `#`-prefixed values; `compact` drops the text.',
       },
     },
   },

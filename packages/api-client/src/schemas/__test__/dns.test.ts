@@ -54,8 +54,8 @@ describe('ZoneDnsConfigSchema', () => {
   });
 
   it('accepts valid multi-label ownedDomain', () => {
-    expect(ZoneDnsConfigSchema.parse({ ...validZoneConfig, ownedDomain: 'brokkr.internal' }).ownedDomain).toBe(
-      'brokkr.internal',
+    expect(ZoneDnsConfigSchema.parse({ ...validZoneConfig, ownedDomain: 'hydraos.internal' }).ownedDomain).toBe(
+      'hydraos.internal',
     );
   });
 

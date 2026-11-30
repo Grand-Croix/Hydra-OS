@@ -71,7 +71,7 @@ export const AgentConfig = z.object({
         .optional()
         .describe(
           'Explicit CA bundle path. Leave unset to trust the system CA store ' +
-            '(/etc/ssl/certs/ca-certificates.crt), which the brokkr-live ISO populates with ' +
+            '(/etc/ssl/certs/ca-certificates.crt), which the Hydra OS Live ISO populates with ' +
             'the Hydra/Brokkr CAs at image-build time. Set explicitly only when the system ' +
             'store is unavailable or you want to pin a narrower bundle.',
         ),

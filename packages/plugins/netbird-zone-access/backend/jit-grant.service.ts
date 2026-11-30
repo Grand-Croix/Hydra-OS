@@ -7,8 +7,8 @@ import { getErrorMessage } from '@repo/utils';
 
 import { GrantResponseSchema, type GrantResponse, type GrantRow, type NetbirdZoneAccessConfig } from '../schemas';
 
-import { BrokkrStateReader } from './brokkr-state.reader';
 import { GrantRepository } from './grant.repository';
+import { HydraOsStateReader } from './hydraos-state.reader';
 import { NetbirdApiClient } from './netbird-api.client';
 import { LedgerRepository } from './netbird-ledger.repository';
 import { isPlanMode, NetbirdPlanModeException } from './netbird-mode';
@@ -33,7 +33,7 @@ export class JitGrantService {
     private readonly netbird: NetbirdApiClient,
     private readonly grants: GrantRepository,
     private readonly ledger: LedgerRepository,
-    private readonly state: BrokkrStateReader,
+    private readonly state: HydraOsStateReader,
     @Inject(NETBIRD_CONFIG_TOKEN) private readonly config: NetbirdZoneAccessConfig,
   ) {}
 

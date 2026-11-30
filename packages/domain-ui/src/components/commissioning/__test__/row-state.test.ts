@@ -175,7 +175,7 @@ describe('scannedRowState', () => {
 
 describe('bootCodeInText', () => {
   it('reads the first registry code out of a failed step error', () => {
-    expect(bootCodeInText('Brokkr Live OS did not become ready: PXE-117 (network): no default route')).toBe('PXE-117');
+    expect(bootCodeInText('Hydra OS Live did not become ready: PXE-117 (network): no default route')).toBe('PXE-117');
   });
   it('is null without a code or for a code this build does not know', () => {
     expect(bootCodeInText('timed out')).toBeNull();
@@ -192,7 +192,7 @@ describe('commissionRowState', () => {
         step({ status: 'complete', startedAt: '2026-09-22T13:00:00.000Z', completedAt: '2026-09-22T13:01:00.000Z' }),
         step({
           name: 'wait_for_brokkr_live',
-          operation: 'Wait for Brokkr Live OS',
+          operation: 'Wait for Hydra OS Live',
           status: 'running',
           startedAt: new Date(NOW - 800_000).toISOString(),
           deadlineAtMs: NOW + 1_000_000,
@@ -202,12 +202,12 @@ describe('commissionRowState', () => {
     expect(state).toMatchObject({
       kind: 'commissioning',
       phase: 'Server Prep',
-      operation: 'Wait for Brokkr Live OS',
+      operation: 'Wait for Hydra OS Live',
       deadlineAtMs: NOW + 1_000_000,
       budgetMs: 1_800_000,
       doneSteps: 1,
     });
-    expect(rowStatus(state, NOW)).toMatchObject({ label: 'Commissioning', line: 'Wait for Brokkr Live OS' });
+    expect(rowStatus(state, NOW)).toMatchObject({ label: 'Commissioning', line: 'Wait for Hydra OS Live' });
   });
 
   it('reads the phase and the step count while no wait step is running', () => {
@@ -227,15 +227,15 @@ describe('commissionRowState', () => {
       sagaSteps: [
         step({
           name: 'wait_for_brokkr_live',
-          operation: 'Wait for Brokkr Live OS',
+          operation: 'Wait for Hydra OS Live',
           status: 'running',
           startedAt: '2026-09-22T13:30:00.000Z',
           deadlineAtMs: NOW - 5_000,
         }),
       ],
     });
-    expect(state).toEqual({ kind: 'stalled', operation: 'Wait for Brokkr Live OS' });
-    expect(rowStatus(state, NOW).line).toBe('Past the Wait for Brokkr Live OS deadline with no step activity');
+    expect(state).toEqual({ kind: 'stalled', operation: 'Wait for Hydra OS Live' });
+    expect(rowStatus(state, NOW).line).toBe('Past the Wait for Hydra OS Live deadline with no step activity');
   });
 
   it('carries the code a failed wait step named, else the step name and its error', () => {
@@ -243,16 +243,16 @@ describe('commissionRowState', () => {
       sagaSteps: [
         step({
           name: 'wait_for_brokkr_live',
-          operation: 'Wait for Brokkr Live OS',
+          operation: 'Wait for Hydra OS Live',
           status: 'failed',
-          error: 'Brokkr Live OS did not become ready: PXE-117 (network): no default route',
+          error: 'Hydra OS Live did not become ready: PXE-117 (network): no default route',
         }),
       ],
     });
     expect(coded.state).toMatchObject({
       kind: 'commissionFailed',
       code: 'PXE-117',
-      operation: 'Wait for Brokkr Live OS',
+      operation: 'Wait for Hydra OS Live',
     });
     expect(rowStatus(coded.state, NOW).line).toBe(`PXE-117 ${BOOT_CODES['PXE-117'].title}`);
 

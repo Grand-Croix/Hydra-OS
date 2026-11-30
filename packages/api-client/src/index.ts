@@ -161,12 +161,12 @@ export {
   DeviceTokenRevocationReasonSchema,
   DeviceTokenSchema,
   DeviceTokenStatusSchema,
-  IssueBrokkrLiveDeviceTokenResponseSchema,
+  IssueHydraOsLiveDeviceTokenResponseSchema,
   type DeviceToken,
   type DeviceTokenContext,
   type DeviceTokenRevocationReason,
   type DeviceTokenStatus,
-  type IssueBrokkrLiveDeviceTokenResponse,
+  type IssueHydraOsLiveDeviceTokenResponse,
 } from './schemas/device-tokens';
 
 export {
@@ -363,7 +363,9 @@ export {
   ListNotificationsQuerySchema,
   MarkAllNotificationsReadQuerySchema,
   MarkAllNotificationsReadResponseSchema,
+  NOTIFICATION_EVENTS_PATH,
   NotificationIdParamsSchema,
+  NotificationListSchema,
   NotificationPreferencesSchema,
   NotificationSchema,
   NotificationUnreadCountQuerySchema,
@@ -373,6 +375,7 @@ export {
   type MarkAllNotificationsReadResponse,
   type Notification,
   type NotificationIdParams,
+  type NotificationList,
   type NotificationPreferences,
   type NotificationUnreadCount,
   type NotificationUnreadCountQuery,

@@ -197,35 +197,9 @@ describe('OsLayersResolverService', () => {
     ).rejects.toThrow(/is not a base layer/);
   });
 
-  it('rejects a LEGACY-kind layer as an OS slug', async () => {
-    mockLayerFindUnique.mockResolvedValueOnce(layer('ubuntu-focal-legacy', 'legacy', 'LEGACY'));
-
-    await expect(
-      service.resolve({
-        layerBuildId: LAYER_BUILD_ID,
-        operatingSystemSlug: 'ubuntu-focal-legacy',
-        customizationSlugs: [],
-        arch: 'amd64',
-      }),
-    ).rejects.toThrow(/is not a base layer/);
-  });
-
-  it('rejects a LEGACY-kind layer as an OS slug', async () => {
-    mockLayerFindUnique.mockResolvedValueOnce(layer('centos-legacy', 'legacy', 'LEGACY'));
-
-    await expect(
-      service.resolve({
-        layerBuildId: LAYER_BUILD_ID,
-        operatingSystemSlug: 'centos-legacy',
-        customizationSlugs: [],
-        arch: 'amd64',
-      }),
-    ).rejects.toThrow(/is not a base layer/);
-  });
-
   it('throws when a customization slug resolves to a non-COMPONENT layer', async () => {
     const baseLayer = layer('ubuntu-noble-vanilla', 'base', 'BASE');
-    const otherBase = layer('ubuntu-jammy-vanilla', 'legacy', 'LEGACY');
+    const otherBase = layer('ubuntu-jammy-vanilla', 'base', 'BASE');
 
     mockLayerFindUnique.mockResolvedValueOnce(baseLayer);
     mockArtifactFindFirst.mockResolvedValueOnce(artifact(baseLayer.id, 'ubuntu', 'noble', 'amd64', 1));

@@ -10,7 +10,6 @@ import {
 import { currentPowerChangeSource } from 'src/devices/device-status-effects/power-change-source';
 import { currentTransitionCause } from 'src/devices/device-status-effects/transition-cause';
 import { detectStatusTransition } from 'src/devices/device-status-effects/transitions';
-import { readEventDevice } from 'src/events/event-device';
 import { DEVICE_METADATA_UPDATED } from 'src/events/events.types';
 import type { RedisPubSubService } from 'src/events/redis-pubsub.service';
 import type { LoggerService } from 'src/logger/logger.service';
@@ -119,7 +118,6 @@ async function fanOut(before: BeforeRow | undefined, after: AfterRow, deps: Exte
         from: before.powerStatus,
         to: after.powerStatus,
         source: currentPowerChangeSource(),
-        device: await readEventDevice(after.id, deps.baseClient),
       });
     } catch (error) {
       deps.logger.warn(`Failed to emit device.power_changed for device ${after.id}: ${getErrorMessage(error)}`);

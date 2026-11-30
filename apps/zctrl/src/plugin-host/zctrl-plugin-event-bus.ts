@@ -1,8 +1,8 @@
 import {
   HOST_PLUGIN_ID,
-  type BrokkrEventHandler,
-  type BrokkrEventMap,
-  type BrokkrEventName,
+  type HydraOsEventHandler,
+  type HydraOsEventMap,
+  type HydraOsEventName,
   type PluginEventBus,
 } from '@hydrahost/plugin-sdk';
 
@@ -14,7 +14,7 @@ export interface ZctrlPluginEventBusLogger {
 }
 
 interface Registration {
-  handler(payload: BrokkrEventMap[BrokkrEventName]): void | Promise<void>;
+  handler(payload: HydraOsEventMap[HydraOsEventName]): void | Promise<void>;
   pluginId: string;
 }
 
@@ -23,11 +23,11 @@ function defaultBusLogger(): ZctrlPluginEventBusLogger {
 }
 
 export class HostZctrlPluginEventBus implements PluginEventBus {
-  private readonly registrations = new Map<BrokkrEventName, Set<Registration>>();
+  private readonly registrations = new Map<HydraOsEventName, Set<Registration>>();
 
   constructor(private readonly logger: ZctrlPluginEventBusLogger = defaultBusLogger()) {}
 
-  emit<E extends BrokkrEventName>(event: E, payload: BrokkrEventMap[E]): void {
+  emit<E extends HydraOsEventName>(event: E, payload: HydraOsEventMap[E]): void {
     const registrations = this.registrations.get(event);
     if (registrations === undefined) return;
     for (const registration of [...registrations]) {
@@ -42,7 +42,7 @@ export class HostZctrlPluginEventBus implements PluginEventBus {
     }
   }
 
-  on<E extends BrokkrEventName>(event: E, handler: BrokkrEventHandler<E>, opts?: { pluginId?: string }): () => void {
+  on<E extends HydraOsEventName>(event: E, handler: HydraOsEventHandler<E>, opts?: { pluginId?: string }): () => void {
     let registrations = this.registrations.get(event);
     if (registrations === undefined) {
       registrations = new Set();
@@ -58,7 +58,7 @@ export class HostZctrlPluginEventBus implements PluginEventBus {
     };
   }
 
-  off<E extends BrokkrEventName>(event: E, handler: BrokkrEventHandler<E>): void {
+  off<E extends HydraOsEventName>(event: E, handler: HydraOsEventHandler<E>): void {
     const registrations = this.registrations.get(event);
     if (registrations === undefined) return;
     for (const registration of registrations) {

@@ -49,10 +49,8 @@ export class TagAssignmentRepository {
     await this.prisma.tagAssignment.deleteMany({ where: { tagId, objectType, objectId } });
   }
 
-  /**
-   * Sets one object's full tag set in one transaction; returns the diff for the audit log.
-   * Assignments of tags outside `tagScope` are invisible to the caller and stay untouched.
-   */
+  /** Sets one object's full tag set in one transaction; returns the diff for the audit log.
+   * Assignments of tags outside `tagScope` are invisible to the caller and stay untouched. */
   async replaceForObject(
     objectType: TagObjectType,
     objectId: string,
@@ -201,7 +199,7 @@ export class TagAssignmentRepository {
   }
 }
 
-// AND-semantics subquery for a list's `tagId[]` filter (NetBox `?tag=a&tag=b`: carry every tag).
+// AND-semantics subquery for a list's `tagId[]` filter (carry every tag).
 // SQL because a popular tag covers tens of thousands of objects, past Prisma's IN-list bind limit.
 export function taggedObjectIds(objectType: TagObjectType, tagIds: string[]): Prisma.Sql {
   const unique = [...new Set(tagIds)];

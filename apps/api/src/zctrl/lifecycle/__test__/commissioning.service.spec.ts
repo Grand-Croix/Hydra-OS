@@ -116,12 +116,12 @@ describe('ZctrlCommissioningService.enqueueQualifyProvision', () => {
     vi.restoreAllMocks();
   });
 
-  it('rejects a LEGACY OS layer with BadRequestException', async () => {
+  it('rejects a non-BASE OS layer with BadRequestException', async () => {
     mockPrisma.device.findUnique.mockResolvedValueOnce(makeDevice());
     mockLayerFindUnique.mockResolvedValueOnce({
-      id: 'layer-legacy',
+      id: 'layer-component',
       slug: OS_SLUG,
-      kind: LayerKind.LEGACY,
+      kind: LayerKind.COMPONENT,
     });
 
     const error = await service.enqueueQualifyProvision(DEVICE_ID, JOB_ID).catch((e: unknown) => e);

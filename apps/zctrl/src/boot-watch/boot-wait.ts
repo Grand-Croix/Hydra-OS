@@ -1,12 +1,12 @@
 import { BOOT_CODE } from '@repo/utils';
 import { z } from 'zod';
 
-import { formatLiveCause, type LiveCause } from '../brokkr-live/brokkr-live-readiness.service';
-import { throwIfPlanEnded } from '../brokkr-live/brokkr-live-wait';
 import { sleep } from '../common/async/abortable';
 import { getShutdownSignal, ShutdownRequested } from '../common/async/shutdown-signal';
 import { getErrorMessage } from '../common/error-utils';
-import { requestedBootDevice, skipIfBrokkrLiveReady, type SkipResult } from '../oob/steps/power-control-context';
+import { formatLiveCause, type LiveCause } from '../hydraos-live/hydraos-live-readiness.service';
+import { throwIfPlanEnded } from '../hydraos-live/hydraos-live-wait';
+import { requestedBootDevice, skipIfHydraOsLiveReady, type SkipResult } from '../oob/steps/power-control-context';
 import type { StepLoggerLike } from '../oob/steps/power-management-service.types';
 import type { PlanReader } from '../saga-framework/plan-manager-holder';
 import { NonRetryableSagaError, PlanCancelled, type StepResultCarrier } from '../saga-framework/saga-runner.service';
@@ -283,7 +283,7 @@ function claimedIdentity(bmcIp: string, systemUuid: string | null, boot: Claimed
 }
 
 export function skipUnlessNetworkBooting(ctx: SagaContext): SkipResult | null {
-  const skip = skipIfBrokkrLiveReady(ctx);
+  const skip = skipIfHydraOsLiveReady(ctx);
   if (skip !== null) return skip;
   const bootDevice = requestedBootDevice(ctx);
   if (bootDevice !== 'pxe') {

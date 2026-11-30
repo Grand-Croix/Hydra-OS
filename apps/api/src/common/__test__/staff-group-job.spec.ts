@@ -37,6 +37,19 @@ const STAFF_TEMPLATE = [
   '      }',
 ].join('\n');
 
+// The one template of the app task that the staff task does not render: the staff group does not use the zone setup
+// records, so it does not hold the Redis credential key either (see zone-redis.env.tpl).
+const ZONE_REDIS_TEMPLATE = [
+  '      template {',
+  '        data        = file("nomad/zone-redis.env.tpl")',
+  '        destination = "secrets/zone-redis.env"',
+  '        env         = true',
+  '        change_mode = "restart"',
+  '      }',
+].join('\n');
+const APP_ONLY_TEMPLATE = 'zone-redis.env.tpl';
+const APP_ONLY_DESTINATION = 'secrets/zone-redis.env';
+
 describe.skipIf(!hasTemplate('hub.hcl'))('staff group of the hub job', () => {
   it('holds the group at one allocation in the job file', () => {
     expect(groupBody(job(), 'staff')).toMatch(/^group "staff" \{\n\s+count\s+= var\.resources\.staff\.count\n/);
@@ -61,19 +74,31 @@ describe.skipIf(!hasTemplate('hub.hcl'))('staff group of the hub job', () => {
     expect(staff).toContain('tag = "hydraos-staff"');
   });
 
-  it('renders each template of the app task, and one more', () => {
-    const app = templatesOf(groupBody(job(), 'app'));
+  it('renders each template of the app task, except the zone Redis key, and one more', () => {
+    const appAll = templatesOf(groupBody(job(), 'app'));
+    expect(appAll).toContain(APP_ONLY_TEMPLATE);
+    const app = appAll.filter((name) => name !== APP_ONLY_TEMPLATE);
     expect(app.length).toBeGreaterThan(0);
     expect(templatesOf(groupBody(job(), 'staff'))).toEqual([...app, 'staff.env.tpl'].sort());
-    const destinations = destinationsOf(groupBody(job(), 'app'));
+    const destinations = destinationsOf(groupBody(job(), 'app')).filter(
+      (destination) => destination !== APP_ONLY_DESTINATION,
+    );
     expect(destinations.length).toBeGreaterThan(app.length);
     expect(destinationsOf(groupBody(job(), 'staff'))).toEqual([...destinations, 'secrets/staff.env'].sort());
+  });
+
+  it('renders no zone setup template in the staff task', () => {
+    const staff = groupBody(job(), 'staff');
+    expect(staff).not.toContain('zone-redis.env');
+    expect(staff).not.toContain('zone-setup.env');
   });
 
   it('runs the task of the app group, but for its resources, its log tag and the staff template', () => {
     const app = taskBody('app');
     expect(app).toContain('image      = var.service_img');
+    expect(app).toContain(`${ZONE_REDIS_TEMPLATE}\n\n`);
     const expected = app
+      .replace(`${ZONE_REDIS_TEMPLATE}\n\n`, '')
       .replace(/var\.resources\.app\./g, 'var.resources.staff.')
       .replace('tag = "boss"', 'tag = "hydraos-staff"');
     expect(taskBody('staff')).toBe(`${expected}\n\n${STAFF_TEMPLATE}`);

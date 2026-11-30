@@ -34,22 +34,22 @@ export class DeviceTokenAppService {
     @Logger(DeviceTokenAppService.name) private readonly logger: LoggerService,
   ) {}
 
-  async rotateBrokkrLiveTokenForCaller() {
+  async rotateHydraOsLiveTokenForCaller() {
     const deviceIdentity = this.contextService.requireDeviceIdentity;
-    const issued = await this.deviceTokensService.rotateBrokkrLiveToken(deviceIdentity.deviceId);
+    const issued = await this.deviceTokensService.rotateHydraOsLiveToken(deviceIdentity.deviceId);
 
     if (!issued.plaintext || !issued.material) {
-      throw new InternalServerErrorException('Rotated Brokkr Live token plaintext is unavailable');
+      throw new InternalServerErrorException('Rotated Hydra OS Live token plaintext is unavailable');
     }
     try {
-      await this.deviceTokensService.publishBrokkrLiveTokenMaterial({
+      await this.deviceTokensService.publishHydraOsLiveTokenMaterial({
         deviceId: deviceIdentity.deviceId,
         material: issued.material,
         requestId: `rotate:${issued.tokenId}`,
       });
     } catch (error) {
       this.logger.warn(
-        `Failed to publish rotated Brokkr Live token for device ${deviceIdentity.deviceId}: ${getErrorMessage(error)}`,
+        `Failed to publish rotated Hydra OS Live token for device ${deviceIdentity.deviceId}: ${getErrorMessage(error)}`,
         `rotate:${issued.tokenId}`,
       );
     }

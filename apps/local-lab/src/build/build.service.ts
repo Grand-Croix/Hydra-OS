@@ -14,7 +14,7 @@ export class BuildService {
     private readonly repoBranch: RepoBranchService,
   ) {}
 
-  /** Run after edits under `agent/src/` — otherwise brokkr-live ships a stale main.js. */
+  /** Run after edits under `agent/src/` — otherwise Hydra OS Live ships a stale main.js. */
   buildAgent(): string {
     const run = this.runner.create({ section: 'build', opId: 'build-agent', label: 'agent + initrd' });
     void (async () => {

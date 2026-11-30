@@ -96,13 +96,13 @@ describe('renderUserData', () => {
     const out = renderUserData({
       hostname: 'lc-test',
       distro: 'ubuntu',
-      sshPubkeys: ['ssh-ed25519 AAA kent@hydra'],
+      sshPubkeys: ['ssh-ed25519 AAA owner@hydra'],
     });
     const parsed = yaml.load(out) as Record<string, unknown>;
     expect(parsed['hostname']).toBe('lc-test');
     const users = parsed['users'] as Array<Record<string, unknown>>;
     expect(users[0]!['name']).toBe('ubuntu');
-    expect(users[0]!['ssh_authorized_keys']).toEqual(['ssh-ed25519 AAA kent@hydra']);
+    expect(users[0]!['ssh_authorized_keys']).toEqual(['ssh-ed25519 AAA owner@hydra']);
     const bootcmd = parsed['bootcmd'] as string[];
     expect(bootcmd).toContain(
       "sh -c 'if [ -S /run/dbus/system_bus_socket ]; then netplan apply; else touch /run/brokkr-netplan-deferred; fi'",
@@ -115,7 +115,7 @@ describe('renderUserData', () => {
     const out = renderUserData({
       hostname: 'lc-test',
       distro: 'ubuntu',
-      sshPubkeys: ['ssh-ed25519 AAA kent@hydra'],
+      sshPubkeys: ['ssh-ed25519 AAA owner@hydra'],
       customUserData: { runcmd: ['echo customer'] },
     });
     const parsed = yaml.load(out) as Record<string, unknown>;

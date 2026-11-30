@@ -7,7 +7,6 @@ import { OsLayerEntry } from '../types/lifecycle.types';
 
 const FAMILY_STACK_ORDER: readonly string[] = [
   'base',
-  'legacy',
   'driver',
   'runtime',
   'platform',

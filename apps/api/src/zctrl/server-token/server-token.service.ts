@@ -34,12 +34,14 @@ export class ServerTokenService {
   ) {}
 
   async mintForCtx(ctx: DeviceZoneContext): Promise<ServerTokenAtom> {
-    const issued = await this.deviceTokens.issueBrokkrLiveToken({
+    const issued = await this.deviceTokens.issueHydraOsLiveToken({
       deviceId: ctx.device.id,
       issuedBy: 'system',
     });
     if (!issued.material) {
-      throw new InternalServerErrorException(`Brokkr Live token mint returned no material for device ${ctx.device.id}`);
+      throw new InternalServerErrorException(
+        `Hydra OS Live token mint returned no material for device ${ctx.device.id}`,
+      );
     }
 
     return {

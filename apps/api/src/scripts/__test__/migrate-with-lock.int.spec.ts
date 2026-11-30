@@ -20,7 +20,7 @@ describe.sequential('withMigrationLock (integration)', () => {
   }
 
   beforeAll(async () => {
-    database = await createFreshDatabase('brokkr_migrate_lock');
+    database = await createFreshDatabase('hydraos_migrate_lock');
   }, 180_000);
 
   afterEach(async () => {

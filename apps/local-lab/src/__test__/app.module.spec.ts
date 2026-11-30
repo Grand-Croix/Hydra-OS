@@ -14,20 +14,20 @@ import { AuditService } from '../audit/audit.service';
 import { AuditInterceptor } from '../common/audit.interceptor';
 import { LabAuthGuard } from '../common/lab-auth';
 import { HealthController } from '../health/health.controller';
+import { HubController } from '../hub/hub.controller';
 import { AuditStore } from '../ledger/audit-store';
 import { RunLedgerService } from '../ledger/run-ledger.service';
 import { QueuesController } from '../queues/queues.controller';
-import { HubController } from '../hub/hub.controller';
-import { RuntimeController } from '../runtime/runtime.controller';
-import { RunCapabilityGuard } from '../runs/run-capability.guard';
 import { RUN_SINK } from '../runner/run-sink';
 import { RunnerService } from '../runner/runner.service';
+import { RunCapabilityGuard } from '../runs/run-capability.guard';
 import { RunsController } from '../runs/runs.controller';
 import { RunsService } from '../runs/runs.service';
+import { RuntimeController } from '../runtime/runtime.controller';
 import { TestService } from '../test/test.service';
 
 vi.mock('../results-root', async (importOriginal) => {
-  vi.stubEnv('LOCAL_BROKKR_ALLURE', mkdtempSync(join(tmpdir(), 'lab-app-results-')));
+  vi.stubEnv('LOCAL_HYDRAOS_ALLURE', mkdtempSync(join(tmpdir(), 'lab-app-results-')));
   return importOriginal<typeof import('../results-root')>();
 });
 

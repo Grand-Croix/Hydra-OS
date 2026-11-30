@@ -5,9 +5,9 @@ import { CloudInitTemplatesModule } from 'src/cloud-init-templates/cloud-init-te
 import { DeviceSecretModule } from 'src/device-secret/device-secret.module';
 import { DeviceTestRunsModule } from 'src/device-test-runs/device-test-runs.module';
 import { DeviceTokensModule } from 'src/device-tokens/device-tokens.module';
-import { EmailModule } from 'src/email/email.module';
 import { InventoryModule } from 'src/inventory/inventory.module';
 import { LifecycleModule } from 'src/lifecycle/lifecycle.module';
+import { NotificationsModule } from 'src/notifications/notifications.module';
 import { OrganizationsModule } from 'src/organizations/organizations.module';
 import { PrismaModule } from 'src/prisma/prisma.module';
 import { ProvisionModule } from 'src/provision/provision.module';
@@ -27,6 +27,7 @@ import { NetplanModule } from './netplan/netplan.module';
 @Module({
   imports: [
     PrismaModule,
+    NotificationsModule,
     HttpModule,
     ConfigModule,
     forwardRef(() => InventoryModule),
@@ -43,7 +44,6 @@ import { NetplanModule } from './netplan/netplan.module';
     DeviceContextModule,
     NetplanModule,
     FirewallModule,
-    EmailModule,
     DeviceSecretModule,
     DeviceTokensModule,
   ],

@@ -44,12 +44,14 @@ const makeHarness = ({
   edgesRemoved = 0,
   interfaces = [],
   ipAddresses = [],
+  zone = null,
 }: {
   drivesRemoved?: number;
   gpusRemoved?: number;
   edgesRemoved?: number;
   interfaces?: IfaceRow[];
   ipAddresses?: IpRow[];
+  zone?: { organizationId: string; networkType: string } | null;
 } = {}) => {
   const storageDriveUpsert = vi.fn();
   const storageDriveDeleteMany = vi.fn().mockResolvedValue({ count: drivesRemoved });
@@ -103,7 +105,7 @@ const makeHarness = ({
     $queryRaw: queryRaw,
     device: {
       update: vi.fn(),
-      findUnique: vi.fn().mockResolvedValue({ supplierId: 'org-1', zoneId: 'zone-1', zone: null }),
+      findUnique: vi.fn().mockResolvedValue({ supplierId: 'org-1', zoneId: 'zone-1', zone }),
     },
     cpu: { upsert: vi.fn() },
     gpu: { upsert: gpuUpsert, deleteMany: gpuDeleteMany },
@@ -289,6 +291,26 @@ describe('applyMutations — Interface reconciliation', () => {
     );
     expect(harness.ifaceRows.map((row) => row.name)).toEqual(['eno1']);
     expect(silentLogger.warn).not.toHaveBeenCalled();
+  });
+
+  it('keeps the seeded name on a VPC row matched by MAC, confirming it rather than adopting the live name', async () => {
+    const harness = makeHarness({
+      interfaces: [{ id: 'if-1', name: 'eth0', macAddress: 'aa:bb:cc:dd:ee:01' }],
+      zone: { organizationId: 'org-1', networkType: 'VPC' },
+    });
+
+    await applyMutations(
+      harness.prisma,
+      DEVICE_ID,
+      { upserts: { interfaces: [{ name: 'eno1', macAddress: 'AA-BB-CC-DD-EE-01' }] } },
+      silentLogger,
+    );
+
+    expect(harness.interfaceCreate).not.toHaveBeenCalled();
+    expect(harness.interfaceUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'if-1' }, data: expect.objectContaining({ name: 'eth0' }) }),
+    );
+    expect(harness.ifaceRows.map((row) => row.name)).toEqual(['eth0']);
   });
 
   it('stores a second interface reporting an already-written MAC without one and reports the clash', async () => {

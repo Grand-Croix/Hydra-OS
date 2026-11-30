@@ -253,7 +253,7 @@ def collect_live_state(manifest: AppliedManifest) -> LiveState:
     ONE loopback read backs both the per-node alias membership test (a set lookup) and the stale
     host-state check, not a probe per node. Every read but the Linux NAT probe is sudo-free —
     observing a root ipmi_sim needs no privilege; ``iptables -C`` does, and runs under ``sudo -n``."""
-    from local.fleet import brokkr_tagged_domains
+    from local.fleet import hydraos_tagged_domains
 
     is_macos = host_os() == "macos"
     aliases = lo_aliases()
@@ -278,7 +278,7 @@ def collect_live_state(manifest: AppliedManifest) -> LiveState:
     return LiveState(
         nodes=nodes,
         virsh_error=virsh_error,
-        tagged_domains=brokkr_tagged_domains(),
+        tagged_domains=hydraos_tagged_domains(),
         bootptab_present=bootptab_section_present() if is_macos else None,
         data_bridge_present=data_plane_bridge_present(data_cidr) if probe_data_plane else None,
         data_bridge_nat_present=data_plane_nat_present(data_cidr) if probe_data_plane else None,

@@ -11,7 +11,7 @@ describe('Device.role write-once re-commission trigger (real migrated Postgres)'
   let client: pg.Client;
 
   beforeAll(async () => {
-    database = await createFreshDatabase('brokkr_recommission');
+    database = await createFreshDatabase('hydraos_recommission');
     client = new pg.Client({ connectionString: database.url });
     await client.connect();
   }, 180_000);

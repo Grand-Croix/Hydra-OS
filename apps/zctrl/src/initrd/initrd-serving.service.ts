@@ -116,7 +116,7 @@ export interface InitrdServingDeps {
   agentBootstrap?: boolean;
   resolveDeviceRecordByMac(mac: string, jobId: string): Promise<DeviceRecord | null>;
   getDeviceById(deviceId: string, jobId: string): Promise<Record<string, unknown> | null>;
-  buildBrokkrDiscoveryInitrd(
+  buildHydraOsDiscoveryInitrd(
     jobId: string,
     deviceId: string,
     deviceData: Record<string, unknown>,
@@ -204,7 +204,7 @@ export class InitrdServingService {
 
     const initrdType = parsed.initrdType;
 
-    // a cached layer built against one brokkr-live version must not be served after the version moves
+    // a cached layer built against one live OS version must not be served after the version moves
     const discoveryVersion = getSyncConfig().brokkrLiveVersion;
     let cacheKey: string;
     let lockKey: string;
@@ -329,7 +329,7 @@ export class InitrdServingService {
         deviceData = deviceRecord;
       }
 
-      await this.deps.buildBrokkrDiscoveryInitrd(this.jobId, deviceId, deviceData, buildName, clientIp, rescueKeys);
+      await this.deps.buildHydraOsDiscoveryInitrd(this.jobId, deviceId, deviceData, buildName, clientIp, rescueKeys);
 
       const built = await pathExists(outputFile);
       if (built) {

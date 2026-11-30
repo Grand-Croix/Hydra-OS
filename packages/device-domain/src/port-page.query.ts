@@ -85,7 +85,7 @@ export const REAR_PORT_TABLE: PortTable = {
   tagObjectType: TagObjectType.REAR_PORT,
 };
 
-/** The interface types NetBox's `kind=virtual` covers; drives the kind filter, the default order and the record rules. */
+/** The interface types `kind=virtual` covers; drives the kind filter, the default order and the record rules. */
 export const VIRTUAL_INTERFACE_TYPES: readonly InterfaceType[] = [InterfaceType.VIRTUAL, InterfaceType.BOND];
 
 const isVirtual = Prisma.sql`COALESCE(p."type"::text IN (${Prisma.join(VIRTUAL_INTERFACE_TYPES)}), false)`;

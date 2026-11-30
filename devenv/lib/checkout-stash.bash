@@ -22,7 +22,7 @@ _checkout_lock_path() {
   local root key
   root="$(repo_root)"
   key="$(printf '%s' "$root" | shasum | cut -c1-16)"
-  printf '%s/brokkr-bats-checkout-%s.lock' "${TMPDIR:-/tmp}" "$key"
+  printf '%s/hydraos-bats-checkout-%s.lock' "${TMPDIR:-/tmp}" "$key"
 }
 
 lock_checkout() {

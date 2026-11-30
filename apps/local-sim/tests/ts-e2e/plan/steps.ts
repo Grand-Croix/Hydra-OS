@@ -269,7 +269,7 @@ const verifyOsStep: Step<VerifyOsParams> = {
 
     step(`verify-os: settling on installed OS at ${ip} (expect ${distro ?? '?'} ${version ?? '?'})...`);
     // PROVISIONED implies phone-home fired, but the VM still has to reboot off
-    // brokkr-live into the installed disk and sshd may bind a beat later.
+    // Hydra OS Live into the installed disk and sshd may bind a beat later.
     const boot = await pollUntil(
       () => classifyBoot(ip, slug),
       (s) => s === 'os' || s === 'brokkr-live',
@@ -499,7 +499,7 @@ const rescueActivateStep: Step<RescueActivateParams> = {
     const res = await ctx.hubAdmin.rescueActivate(depId!, params.rescueOs);
     expect(res.status, `rescue activate rejected: ${JSON.stringify(res.body)}`).toBe(200);
 
-    // Rescue is a live OS -- root SSH works, ubuntu denied (like brokkr-live).
+    // Rescue is a live OS -- root SSH works, ubuntu denied (like Hydra OS Live).
     const boot = await pollUntil(
       () => classifyBoot(ip),
       (s) => s === 'brokkr-live',

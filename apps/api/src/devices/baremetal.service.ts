@@ -306,7 +306,7 @@ export class BaremetalService {
 
       const decommissionNote = `Device ${aggregate.id} decommissioned`;
       try {
-        await this.deviceTokensService.revokeBrokkrLiveTokensForDevice(
+        await this.deviceTokensService.revokeHydraOsLiveTokensForDevice(
           aggregate.id,
           DeviceTokenRevocationReason.MANUAL,
           decommissionNote,

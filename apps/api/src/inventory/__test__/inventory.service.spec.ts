@@ -354,7 +354,6 @@ describe('InventoryService.provisionDirectProvisionDevice customization validati
 
   const aggregate = {
     id: 'device-1',
-    netboxId: 123,
     gpus: [{ model: 'H100' }],
     server: {
       isListed: true,
@@ -507,7 +506,6 @@ describe('InventoryService catalog wiring', () => {
 
   const aggregate = {
     id: 'device-1',
-    netboxId: 123,
     server: {
       lifecycleStatus: 'INVENTORY',
       isListed: true,

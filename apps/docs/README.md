@@ -1,4 +1,4 @@
-# Brokkr docs content
+# Hydra OS docs content
 
 Every `.mdx` file under `content/` becomes a page at `/<slug>` in the docs
 app. There is nothing to register: the docs manifest

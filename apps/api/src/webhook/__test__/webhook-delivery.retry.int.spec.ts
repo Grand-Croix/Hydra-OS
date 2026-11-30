@@ -23,7 +23,7 @@ vi.mock('dns', () => ({
 }));
 
 const connectionString = process.env.DATABASE_URL;
-const ENDPOINT = 'https://hooks.example.com/brokkr';
+const ENDPOINT = 'https://hooks.example.com/hydraos';
 
 describe.skipIf(!connectionString)('manual webhook delivery retry (integration, live DB)', () => {
   let prisma: PrismaClient;

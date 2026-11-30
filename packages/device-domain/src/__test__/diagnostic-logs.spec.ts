@@ -29,7 +29,7 @@ describe('diagnostic logs', () => {
   const sql = (index = 0): string => queries[index]?.sql ?? '';
   const values = (index = 0): unknown[] => queries[index]?.values ?? [];
 
-  it('counts only open fail/warn brokkr-support reports on the active deployment', async () => {
+  it('counts only open fail/warn `brokkr-support` reports on the active deployment', async () => {
     await loadDiagnosticLogStates(['a'], 'sup-1');
     expect(sql()).toContain('dep."endDate" IS NULL');
     expect(sql()).toContain('dd."completedAt" IS NULL');

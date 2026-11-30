@@ -199,7 +199,7 @@ describe('stackEnv', () => {
 
     expect(ports.stackEnv()).toMatchObject({
       SIM_HUB_URL: 'http://127.0.0.1:20000',
-      LOCAL_BROKKR_URL: 'http://127.0.0.1:20002',
+      LOCAL_HYDRAOS_URL: 'http://127.0.0.1:20002',
       SIM_BRIDGE_URL: 'http://127.0.0.1:20010',
     });
   });
@@ -242,14 +242,14 @@ describe('stackEnv', () => {
     vi.stubEnv('STACK_SLOT', '0');
     const ports = await freshPorts();
 
-    expect(ports.stackEnv().BRIDGE_PERSISTENT_STORAGE).toBe('/tmp/brokkr-dev');
+    expect(ports.stackEnv().BRIDGE_PERSISTENT_STORAGE).toBe('/tmp/hydraos-dev');
   });
 
   it('hands the engine a slot-suffixed storage tree so it never builds into slot 0', async () => {
     vi.stubEnv('STACK_SLOT', '3');
     const ports = await freshPorts();
 
-    expect(ports.stackEnv().BRIDGE_PERSISTENT_STORAGE).toBe('/tmp/brokkr-dev-s3');
+    expect(ports.stackEnv().BRIDGE_PERSISTENT_STORAGE).toBe('/tmp/hydraos-dev-s3');
   });
 
   it('falls back to the engine state root and the devenv fleet file when the lab names neither', async () => {

@@ -13,7 +13,7 @@ import {
 } from './resolve-grants.js';
 
 declare module '@hydrahost/plugin-sdk' {
-  interface BrokkrGateMap {
+  interface HydraOsGateMap {
     'provision.authorize': { deviceId: string };
     'test.gate': { deviceId: string };
   }

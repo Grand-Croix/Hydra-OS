@@ -41,8 +41,6 @@ paths = [
 # matched against the secret VALUE — anchored so a real key merely containing these tokens isn't suppressed
 regexes = [
   '''(?i)^"?(example|placeholder|your[-_]?api[-_]?key|x{3,}|password)"?$''',
-  # base64 of "placeholder-not-for-real-use" (hub.env.example / helm values placeholder webhook secret)
-  '''^whsec_cGxhY2Vob2xkZXItbm90LWZvci1yZWFsLXVzZQ==$''',
   # fixtures/nomad/hub sample HCL placeholder (quoted literal "password")
   '''^"password"$''',
   # base64 of "not-a-real-key-just-for-linting=" (scripts/ci/helm-lint.sh synthetic key)

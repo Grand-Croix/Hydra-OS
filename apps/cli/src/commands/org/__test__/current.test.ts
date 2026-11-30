@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const API_URL = 'https://brokkr.test';
+const API_URL = 'https://hydraos.test';
 const ENV_KEY = 'brk_env_key';
 const KEY_ORG = { id: 'org-key', name: 'Hydra Host', tenantType: 'SupplyCustomer', role: null };
 const STALE_ORG = { id: 'org-stale', name: 'Stale Org', tenantType: 'DemandCustomer', role: 'Owner' };
@@ -31,7 +31,7 @@ describe('brokkr org current', () => {
   }
 
   beforeEach(() => {
-    home = mkdtempSync(join(tmpdir(), 'brokkr-org-current-'));
+    home = mkdtempSync(join(tmpdir(), 'hydraos-org-current-'));
     mkdirSync(join(home, '.config', 'brokkr'), { recursive: true });
     configFile('config.json', { activeEnv: 'spec', environments: { spec: { apiUrl: API_URL } } });
     vi.stubEnv('HOME', home);

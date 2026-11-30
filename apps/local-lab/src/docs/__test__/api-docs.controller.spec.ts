@@ -89,7 +89,7 @@ describe('ApiDocsController', () => {
     const body: unknown = await res.json();
     expect(body).toMatchObject({
       openapi: '3.0.2',
-      info: { title: 'Brokkr Local — Lab API' },
+      info: { title: 'Hydra OS Local — Lab API' },
       paths: { '/api/services': { get: {} } },
     });
   });

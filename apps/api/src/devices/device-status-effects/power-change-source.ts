@@ -1,7 +1,7 @@
-import type { BrokkrEventMap } from '@hydrahost/plugin-sdk';
+import type { HydraOsEventMap } from '@hydrahost/plugin-sdk';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-export type PowerChangeSource = BrokkrEventMap['device.power_changed']['source'];
+export type PowerChangeSource = HydraOsEventMap['device.power_changed']['source'];
 
 const sourceStorage = new AsyncLocalStorage<PowerChangeSource>();
 

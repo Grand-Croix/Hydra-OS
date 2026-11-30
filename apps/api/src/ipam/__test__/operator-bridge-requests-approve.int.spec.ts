@@ -155,7 +155,7 @@ describe.skipIf(!managedPluginPresent).sequential('operator-bridge-requests appr
   let zoneId: string;
 
   beforeAll(async () => {
-    database = await createFreshDatabase('brokkr_obr');
+    database = await createFreshDatabase('hydraos_obr');
     testDbUrl = database.url;
 
     await new PluginMigrator(testDbUrl).applyAll([manifestModule!.operatorBridgeRequestsManifest]);

@@ -49,7 +49,7 @@ Registration returns an install id (`bi_…`) and an API key. The hub stores bot
 
 ### Delivery
 
-The plugin sends each event to Hydra Connect as it fires, one event per request, from the replica that saw it. It stores nothing: an event Hydra Host does not accept, or cannot be reached for, is dropped and logged as a warning, and nothing is sent before the hub has registered. A hub with no outbound internet access therefore builds no backlog. The plugin reads no core table: core puts the device into each event, and the heartbeat carries only the Hydra OS version, the enabled plugins and the `sim` flag.
+The plugin sends each event to Hydra Connect as it fires, one event per request, from the replica that saw it. It stores nothing: an event Hydra Host does not accept, or cannot be reached for, is dropped and logged as a warning, and nothing is sent before the hub has registered. A hub with no outbound internet access therefore builds no backlog. The plugin reads no core table: core reads the device for it through `PLUGIN_DEVICE_FACTS` when it sends an event, and the heartbeat carries only the Hydra OS version, the enabled plugins and the `sim` flag.
 
 ## What Hydra Host can ask
 

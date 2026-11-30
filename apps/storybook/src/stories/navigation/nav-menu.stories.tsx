@@ -1,4 +1,3 @@
-import { Logo } from '@repo/ui/components/logos/logo';
 import {
   NavAccordion,
   NavDragHandle,
@@ -13,6 +12,7 @@ import {
   navPrimaryLinkClassName,
   navRowClassName,
 } from '@repo/ui/components/nav-menu';
+import { HydraOsLogo } from '@repo/ui/hydra-os-logo';
 import { cn } from '@repo/ui/utils';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import {
@@ -119,7 +119,7 @@ export const FullSidebar: Story = {
   render: () => (
     <div className="bg-sidebar text-sidebar-foreground border-sidebar-border flex h-[720px] w-64 flex-col border-r">
       <div className="border-sidebar-border flex h-16 shrink-0 items-center justify-center overflow-hidden border-b px-2">
-        <Logo className="h-12 w-auto" />
+        <HydraOsLogo className="h-12 w-auto" />
       </div>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         <a href="#" data-active className={navPrimaryLinkClassName}>

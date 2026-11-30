@@ -13,7 +13,7 @@ vi.mock('../../logger/sync-log.js', () => ({
 
 import { resetDiscoveryFileConfig } from '../../download/discovery.config.js';
 import { syncLogDebug, syncLogError, syncLogInfo, syncLogWarning } from '../../logger/sync-log.js';
-import { BrokkrLiveHTTPSSyncService, type FetchLike } from '../brokkr-live-https-sync.service.js';
+import { HydraOsLiveHTTPSSyncService, type FetchLike } from '../hydraos-live-https-sync.service.js';
 import { resetPersistentStorageConfig, resetStorageConfig, resetSyncConfig } from '../sync.config.js';
 import { logDebug, logError, logInfo, logWarning } from '../sync.logger.js';
 
@@ -47,7 +47,7 @@ describe('sync service logging', () => {
   let baseDir: string;
 
   beforeEach(async () => {
-    baseDir = await mkdtemp(join(tmpdir(), 'brokkr-sync-logger-'));
+    baseDir = await mkdtemp(join(tmpdir(), 'hydraos-sync-logger-'));
     process.env.PERSISTENT_STORAGE_PATH = baseDir;
     process.env.DISCOVERY_ARCHITECTURES = 'amd64';
     process.env.HTTPS_RETRY_ATTEMPTS = '1';
@@ -72,7 +72,7 @@ describe('sync service logging', () => {
   it('logs a failed manifest fetch through the process logger', async () => {
     const fetchFn: FetchLike = () => Promise.resolve(new Response('nope', { status: 503 }));
 
-    const synced = await new BrokkrLiveHTTPSSyncService('job-503', fetchFn).syncDiscoveryImages('full');
+    const synced = await new HydraOsLiveHTTPSSyncService('job-503', fetchFn).syncDiscoveryImages('full');
 
     expect(synced).toBe(0);
     expect(syncLogError).toHaveBeenCalledWith(

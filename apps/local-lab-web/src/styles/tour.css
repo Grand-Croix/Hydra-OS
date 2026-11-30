@@ -1,8 +1,8 @@
 /*
- * Theme for the driver.js guided tour (popoverClass="brokkr-tour").
+ * Theme for the driver.js guided tour (popoverClass="hydraos-tour").
  *
- * Everything is driven from the active brokkr skin's CSS custom properties
- * (declared in styles/brokkr-theme.css and overridden per `data-theme` on
+ * Everything is driven from the active Hydra OS skin's CSS custom properties
+ * (declared in styles/hydraos-theme.css and overridden per `data-theme` on
  * <html>), so the popover, buttons and spotlight automatically restyle when the
  * user switches skins.
  *
@@ -10,7 +10,7 @@
  */
 
 /* ---- Popover shell -------------------------------------------------------- */
-.driver-popover.brokkr-tour {
+.driver-popover.hydraos-tour {
   background-color: var(--color-bg-secondary);
   color: var(--color-text-primary);
   border: 1px solid var(--color-border-dim);
@@ -24,25 +24,25 @@
 }
 
 /* driver.js forces its own font stack on every descendant — re-assert ours. */
-.driver-popover.brokkr-tour,
-.driver-popover.brokkr-tour * {
+.driver-popover.hydraos-tour,
+.driver-popover.hydraos-tour * {
   font-family: var(--font-mono);
 }
 
-.driver-popover.brokkr-tour .driver-popover-title {
+.driver-popover.hydraos-tour .driver-popover-title {
   color: var(--color-accent);
   font-size: 0.9rem;
   font-weight: 700;
   letter-spacing: 0.01em;
 }
 
-.driver-popover.brokkr-tour .driver-popover-description {
+.driver-popover.hydraos-tour .driver-popover-description {
   color: var(--color-text-muted);
   font-size: 0.8125rem;
   line-height: 1.6;
 }
 
-.driver-popover.brokkr-tour .driver-popover-description b {
+.driver-popover.hydraos-tour .driver-popover-description b {
   color: var(--color-text-primary);
   font-weight: 700;
 }
@@ -51,7 +51,7 @@
 /* Two rows so nothing gets squeezed into wrapping: the buttons share the top row
  * (Skip left, Back/Next right) and the progress counter sits on its own line in
  * the lower-left. */
-.driver-popover.brokkr-tour .driver-popover-footer {
+.driver-popover.hydraos-tour .driver-popover-footer {
   margin-top: 16px;
   gap: 8px;
   flex-wrap: wrap;
@@ -59,13 +59,13 @@
 
 /* Buttons occupy the full-width top row; nav btns keep their default right
  * alignment (Back/Next) while the injected Skip is pushed left via margin. */
-.driver-popover.brokkr-tour .driver-popover-navigation-btns {
+.driver-popover.hydraos-tour .driver-popover-navigation-btns {
   order: 1;
   width: 100%;
 }
 
 /* Progress on its own line below the buttons, single-line, lower-left. */
-.driver-popover.brokkr-tour .driver-popover-progress-text {
+.driver-popover.hydraos-tour .driver-popover-progress-text {
   order: 2;
   width: 100%;
   white-space: nowrap;
@@ -76,7 +76,7 @@
 }
 
 /* ---- Buttons -------------------------------------------------------------- */
-.driver-popover.brokkr-tour .driver-popover-footer button {
+.driver-popover.hydraos-tour .driver-popover-footer button {
   text-shadow: none;
   background-color: transparent;
   color: var(--color-text-muted);
@@ -92,31 +92,31 @@
     border-color 0.15s ease;
 }
 
-.driver-popover.brokkr-tour .driver-popover-footer button:hover {
+.driver-popover.hydraos-tour .driver-popover-footer button:hover {
   background-color: var(--color-hover-bg);
   border-color: var(--color-accent);
   color: var(--color-accent);
 }
 
 /* Primary "Next" / "Done" — filled accent so the forward action stands out. */
-.driver-popover.brokkr-tour .driver-popover-next-btn {
+.driver-popover.hydraos-tour .driver-popover-next-btn {
   background-color: var(--color-accent);
   border-color: var(--color-accent);
   color: var(--color-primary-foreground);
 }
 
-.driver-popover.brokkr-tour .driver-popover-next-btn:hover {
+.driver-popover.hydraos-tour .driver-popover-next-btn:hover {
   background-color: var(--color-accent-glow);
   border-color: var(--color-accent-glow);
   color: var(--color-primary-foreground);
 }
 
-.driver-popover.brokkr-tour .driver-popover-footer .driver-popover-btn-disabled {
+.driver-popover.hydraos-tour .driver-popover-footer .driver-popover-btn-disabled {
   opacity: 0.4;
 }
 
 /* Injected "Skip tutorial" — the only early exit; muted, pushed to the left. */
-.driver-popover.brokkr-tour .brokkr-tour-skip {
+.driver-popover.hydraos-tour .hydraos-tour-skip {
   all: unset;
   margin-right: auto;
   cursor: pointer;
@@ -127,24 +127,24 @@
   transition: color 0.15s ease;
 }
 
-.driver-popover.brokkr-tour .brokkr-tour-skip:hover,
-.driver-popover.brokkr-tour .brokkr-tour-skip:focus-visible {
+.driver-popover.hydraos-tour .hydraos-tour-skip:hover,
+.driver-popover.hydraos-tour .hydraos-tour-skip:focus-visible {
   color: var(--color-status-offline);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
 /* ---- Arrow (recolor only the visible edge, keep the triangle shape) ------- */
-.driver-popover.brokkr-tour .driver-popover-arrow-side-left {
+.driver-popover.hydraos-tour .driver-popover-arrow-side-left {
   border-left-color: var(--color-bg-secondary);
 }
-.driver-popover.brokkr-tour .driver-popover-arrow-side-right {
+.driver-popover.hydraos-tour .driver-popover-arrow-side-right {
   border-right-color: var(--color-bg-secondary);
 }
-.driver-popover.brokkr-tour .driver-popover-arrow-side-top {
+.driver-popover.hydraos-tour .driver-popover-arrow-side-top {
   border-top-color: var(--color-bg-secondary);
 }
-.driver-popover.brokkr-tour .driver-popover-arrow-side-bottom {
+.driver-popover.hydraos-tour .driver-popover-arrow-side-bottom {
   border-bottom-color: var(--color-bg-secondary);
 }
 
@@ -200,7 +200,7 @@ body.tour-running header:has([data-tour-interactive].driver-active-element) {
 }
 
 /* ---- "Click again to exit" affordance ------------------------------------- */
-.brokkr-tour-exit-tip {
+.hydraos-tour-exit-tip {
   position: fixed;
   z-index: 1000000002; /* above the driver popover (1e9) */
   transform: translate(12px, 12px);
@@ -216,7 +216,7 @@ body.tour-running header:has([data-tour-interactive].driver-active-element) {
   box-shadow: 0 4px 18px #0009;
   pointer-events: auto;
 }
-.brokkr-tour-reopen-cue {
+.hydraos-tour-reopen-cue {
   position: fixed;
   z-index: 1000000002;
   transform: translateX(-50%);
@@ -227,13 +227,13 @@ body.tour-running header:has([data-tour-interactive].driver-active-element) {
   font-family: var(--font-mono);
   pointer-events: none;
 }
-.brokkr-tour-reopen-arrow {
+.hydraos-tour-reopen-arrow {
   color: var(--color-accent);
   font-size: 12px;
   line-height: 1;
-  animation: brokkr-tour-bob 1s ease-in-out infinite;
+  animation: hydraos-tour-bob 1s ease-in-out infinite;
 }
-.brokkr-tour-reopen-label {
+.hydraos-tour-reopen-label {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -246,7 +246,7 @@ body.tour-running header:has([data-tour-interactive].driver-active-element) {
   box-shadow: 0 2px 10px #0009;
   pointer-events: auto;
 }
-.brokkr-tour-reopen-x {
+.hydraos-tour-reopen-x {
   all: unset;
   cursor: pointer;
   width: 16px;
@@ -258,11 +258,11 @@ body.tour-running header:has([data-tour-interactive].driver-active-element) {
   color: var(--color-primary-foreground, #0b0a12);
   opacity: 0.7;
 }
-.brokkr-tour-reopen-x:hover {
+.hydraos-tour-reopen-x:hover {
   opacity: 1;
   background: #0003;
 }
-@keyframes brokkr-tour-bob {
+@keyframes hydraos-tour-bob {
   0%,
   100% {
     transform: translateY(0);
@@ -274,7 +274,7 @@ body.tour-running header:has([data-tour-interactive].driver-active-element) {
 
 /* ---- "Peek" — fade the tour out so the user can watch a result ------------ */
 .driver-overlay,
-.driver-popover.brokkr-tour {
+.driver-popover.hydraos-tour {
   transition:
     opacity 0.18s ease,
     transform 0.18s ease;
@@ -291,7 +291,7 @@ body.tour-peek .driver-overlay * {
   opacity: 0 !important;
   pointer-events: none !important;
 }
-body.tour-peek .driver-popover.brokkr-tour {
+body.tour-peek .driver-popover.hydraos-tour {
   /* position is set in JS (tucked just under the spotlighted control). Stays a
    * solid card (opaque bg, only a touch of transparency) so underlying buttons
    * don't bleed through — recessed via a slight scale to read as secondary. */
@@ -300,14 +300,14 @@ body.tour-peek .driver-popover.brokkr-tour {
   transform-origin: top left;
   cursor: pointer;
 }
-body.tour-peek .driver-popover.brokkr-tour:hover {
+body.tour-peek .driver-popover.hydraos-tour:hover {
   opacity: 1;
   transform: scale(1);
 }
-body.tour-peek .driver-popover.brokkr-tour .driver-popover-arrow {
+body.tour-peek .driver-popover.hydraos-tour .driver-popover-arrow {
   display: none !important;
 }
-body.tour-peek .driver-popover.brokkr-tour::before {
+body.tour-peek .driver-popover.hydraos-tour::before {
   content: '▸ click / Esc / Space to resume';
   display: block;
   margin-bottom: 6px;
@@ -318,7 +318,7 @@ body.tour-peek .driver-popover.brokkr-tour::before {
 }
 
 /* ---- Inline code in popover copy ------------------------------------------ */
-.driver-popover.brokkr-tour code {
+.driver-popover.hydraos-tour code {
   font-family: var(--font-mono);
   font-size: 0.85em;
   padding: 0.05em 0.35em;
@@ -329,7 +329,7 @@ body.tour-peek .driver-popover.brokkr-tour::before {
 
 /* ---- Inline wiki terms in popover copy ------------------------------------ */
 /* Hover shows the one-line brief (native title); click opens the wiki page. */
-.driver-popover.brokkr-tour .wiki-term {
+.driver-popover.hydraos-tour .wiki-term {
   color: var(--color-accent);
   text-decoration: underline dotted;
   text-underline-offset: 2px;
@@ -339,8 +339,8 @@ body.tour-peek .driver-popover.brokkr-tour::before {
     background-color 0.12s ease,
     text-decoration-color 0.12s ease;
 }
-.driver-popover.brokkr-tour .wiki-term:hover,
-.driver-popover.brokkr-tour .wiki-term:focus-visible {
+.driver-popover.hydraos-tour .wiki-term:hover,
+.driver-popover.hydraos-tour .wiki-term:focus-visible {
   text-decoration-style: solid;
   background: var(--color-hover-bg);
   outline: none;

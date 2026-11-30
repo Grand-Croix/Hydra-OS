@@ -5,7 +5,7 @@ export const DeviceRecordSchema = z
   .object({
     id: z
       .string()
-      .describe('Brokkr Device UUID for real devices; a deterministic placeholder UUIDv5 for unknown devices.'),
+      .describe('Hydra OS device UUID for real devices; a deterministic placeholder UUIDv5 for unknown devices.'),
     is_placeholder: z
       .boolean()
       .default(false)
@@ -35,7 +35,7 @@ export const DeviceRecordSchema = z
     live_os: z
       .enum(LIVE_OS_SLUGS)
       .describe(
-        'Live OS layer the zone controller boots for this device: brokkr-live (full image) or brokkr-live-light.',
+        'Live OS layer the zone controller boots for this device: `brokkr-live` (full image) or `brokkr-live-light`.',
       ),
     live_os_source: z
       .enum(LIVE_OS_SOURCES)

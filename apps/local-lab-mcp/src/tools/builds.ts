@@ -11,7 +11,7 @@ const { StorageVerifyStatusSchema, WipeableCategoryIdSchema } = labContractPkg;
 export function registerBuildTools(server: McpServer, ctx: LabContext, options: ToolOptions): void {
   server.tool(
     'lab_build_agent',
-    'Repack brokkr-live + bridge-agent.img from the current agent sources; run after any live-agent edit so the next provision picks it up. Only consumed by the next provision — in-flight deployments are unaffected.',
+    'Repack brokkr-live.img + bridge-agent.img from the current agent sources; run after any live-agent edit so the next provision picks it up. Only consumed by the next provision — in-flight deployments are unaffected.',
     { ...waitShape },
     (args) =>
       call(ctx, (client) =>
@@ -153,7 +153,7 @@ export function registerBuildTools(server: McpServer, ctx: LabContext, options: 
 
   server.tool(
     'lab_verify_storage',
-    `Compare upstream brokkr-live manifest sha256 values against the on-disk cache. One row per flavor, arch and file, with status ${StorageVerifyStatusSchema.options.join(' | ')}. Read-only.`,
+    `Compare upstream Hydra OS Live manifest sha256 values against the on-disk cache. One row per flavor, arch and file, with status ${StorageVerifyStatusSchema.options.join(' | ')}. Read-only.`,
     {},
     () =>
       call(ctx, async (client) => {

@@ -49,7 +49,7 @@
       "path": "lan.publicHost"
     },
     {
-      "value": "brokkr.assets.hydra.host",
+      "value": "brokkr.assets.hydrahost.com",
       "path": "osLayerCache.originHost"
     },
     {
@@ -61,7 +61,7 @@
       "path": "polyrepo.hub.path"
     },
     {
-      "value": "git@example.com:your-org/brokkr-app.git",
+      "value": "git@example.com:your-org/hydra-os.git",
       "path": "polyrepo.hub.url"
     },
     {
@@ -253,7 +253,7 @@
       "path": "stackDefaults.spoke.COLLECTION_WORKER_CONCURRENCY"
     },
     {
-      "value": "https://brokkr.assets.hydra.host/brokkr-live",
+      "value": "https://brokkr.assets.hydrahost.com/brokkr-live",
       "path": "stackDefaults.spoke.DISCOVERY_BASE_URL"
     },
     {
@@ -513,7 +513,7 @@
     {
       "description": "CDN asset origin host the OS-layer cache proxies to. Also the origin the spoke's DISCOVERY_BASE_URL derives from, so repointing it moves both the layer cache and discovery-image sync.",
       "path": "osLayerCache.originHost",
-      "default": "brokkr.assets.hydra.host",
+      "default": "brokkr.assets.hydrahost.com",
       "kind": "text",
       "group": "Boot/cache",
       "label": "Asset origin host",
@@ -543,7 +543,7 @@
       "pinEnv": null
     },
     {
-      "description": "Where the brokkr-app monorepo checkout lives \u2014 empty means this repo (devenv.nix resolves it to config.devenv.root). Override in devenv.local.nix or via HUB_REPO_PATH in .env/.envrc.local for a polyrepo layout.",
+      "description": "Where the hub checkout lives \u2014 empty means this repo (devenv.nix resolves it to config.devenv.root). Override in devenv.local.nix or via HUB_REPO_PATH in .env/.envrc.local for a polyrepo layout.",
       "path": "polyrepo.hub.path",
       "default": "",
       "kind": "text",
@@ -561,7 +561,7 @@
     {
       "description": "Clone URL `task setup` uses when the checkout is missing.",
       "path": "polyrepo.hub.url",
-      "default": "git@example.com:your-org/brokkr-app.git",
+      "default": "git@example.com:your-org/hydra-os.git",
       "kind": "text",
       "group": "Location",
       "label": "Hub clone URL",
@@ -1247,7 +1247,7 @@
       "pinEnv": null
     },
     {
-      "description": "Relaxes auth SSO + Entra link + CSRF/origin + password length + seeds the local brokkr Owner. ON in sim; toggle OFF to exercise the production auth path locally. Gated by HH_ENV \u2208 AUTH_BYPASS_ALLOWED_ENVS \u2014 never honored in prod.",
+      "description": "Relaxes auth SSO + Entra link + CSRF/origin + password length + seeds the local Owner. ON in sim; toggle OFF to exercise the production auth path locally. Gated by HH_ENV \u2208 AUTH_BYPASS_ALLOWED_ENVS \u2014 never honored in prod.",
       "path": "stackDefaults.hub.AUTH_BYPASS_ENABLED",
       "default": "true",
       "kind": "bool",
@@ -1399,12 +1399,12 @@
       "pinEnv": null
     },
     {
-      "description": "Selects which brokkr-live discovery build the bridge syncs, interpolated into the manifest URL and reported to the hub in the leader-election entry. A `latest-*` alias resolves through the manifest's own version pointer and re-checks every boot.",
+      "description": "Selects which Hydra OS Live discovery build the bridge syncs, interpolated into the manifest URL and reported to the hub in the leader-election entry. A `latest-*` alias resolves through the manifest's own version pointer and re-checks every boot.",
       "path": "stackDefaults.spoke.BROKKR_LIVE_VERSION",
       "default": "1.1.8",
       "kind": "text",
       "group": "Boot/cache",
-      "label": "brokkr-live (ISO) version",
+      "label": "Hydra OS Live (ISO) version",
       "danger": false,
       "choices": [],
       "editable": true,
@@ -1431,9 +1431,9 @@
       "pinEnv": null
     },
     {
-      "description": "Flavor-less root of the brokkr-live artifact tree the bridge syncs from. The full image a real machine boots lives at {base}/{version}/{arch}/ and the light image the simulated VMs boot at {base}-light/{version}/{arch}/; the bridge fetches each manifest.json and every file it lists (vmlinuz, initrd.img, the discovery ISO) into the dir the iPXE chain serves. Which flavors sync follows the planes (DISCOVERY_FLAVORS): light alone for the VM plane, light and full once the bare-metal plane is on.",
+      "description": "Flavor-less root of the Hydra OS Live artifact tree the bridge syncs from. The full image a real machine boots lives at {base}/{version}/{arch}/ and the light image the simulated VMs boot at {base}-light/{version}/{arch}/; the bridge fetches each manifest.json and every file it lists (vmlinuz, initrd.img, the discovery ISO) into the dir the iPXE chain serves. Which flavors sync follows the planes (DISCOVERY_FLAVORS): light alone for the VM plane, light and full once the bare-metal plane is on.",
       "path": "stackDefaults.spoke.DISCOVERY_BASE_URL",
-      "default": "https://brokkr.assets.hydra.host/brokkr-live",
+      "default": "https://brokkr.assets.hydrahost.com/brokkr-live",
       "kind": "text",
       "group": "Boot/cache",
       "label": "Discovery/ISO base URL",
@@ -2299,12 +2299,6 @@
         "HYDRAOS_OPERATOR_ORG_ID": [
           "devenv/modules/hub.nix"
         ],
-        "HYPERVISOR_DEVICE_TYPE_ID": [
-          "devenv/modules/hub.nix"
-        ],
-        "HYPERVISOR_ROLE_ID": [
-          "devenv/modules/hub.nix"
-        ],
         "MAILGUN_API_KEY": [
           "devenv/modules/hub.nix"
         ],
@@ -2315,12 +2309,6 @@
           "devenv/modules/hub.nix"
         ],
         "MAILGUN_FROM_ADDRESS": [
-          "devenv/modules/hub.nix"
-        ],
-        "OPENMETER_API_KEY": [
-          "devenv/modules/hub.nix"
-        ],
-        "OPENMETER_WEBHOOK_SECRET": [
           "devenv/modules/hub.nix"
         ],
         "OTEL_EXPORTER_OTLP_ENDPOINT": [
@@ -2344,9 +2332,6 @@
         "PGBOUNCER_CONNECTION_STRING": [
           "devenv/modules/hub.nix"
         ],
-        "PG_TOKEN": [
-          "devenv/modules/hub.nix"
-        ],
         "PYLON_ACCOUNT_ID": [
           "devenv/modules/hub.nix"
         ],
@@ -2356,9 +2341,6 @@
         "PYLON_BROKKR_HOST_TEMPLATE": [
           "devenv/modules/hub.nix"
         ],
-        "PYLON_NETBOX_HOST_TEMPLATE": [
-          "devenv/modules/hub.nix"
-        ],
         "PYLON_OPS_CONTACT_EMAIL": [
           "devenv/modules/hub.nix"
         ],
@@ -2366,9 +2348,6 @@
           "devenv/modules/hub.nix"
         ],
         "REDIS_URL": [
-          "devenv/modules/hub.nix"
-        ],
-        "RESEND_API_KEY": [
           "devenv/modules/hub.nix"
         ],
         "S3_ACCESS_KEY_ID": [
@@ -2411,24 +2390,6 @@
           "devenv/modules/hub.nix"
         ],
         "SMTP_USER": [
-          "devenv/modules/hub.nix"
-        ],
-        "STRIPE_ACCOUNT_WEBHOOK_SECRET": [
-          "devenv/modules/hub.nix"
-        ],
-        "STRIPE_API_SECRET": [
-          "devenv/modules/hub.nix"
-        ],
-        "STRIPE_CONNECT_WEBHOOK_SECRET": [
-          "devenv/modules/hub.nix"
-        ],
-        "STRIPE_PMC_ID": [
-          "devenv/modules/hub.nix"
-        ],
-        "STRIPE_WEBHOOK_SECRET": [
-          "devenv/modules/hub.nix"
-        ],
-        "VITE_STRIPE_PUBLISHABLE_KEY": [
           "devenv/modules/hub.nix"
         ],
         "HH_ENV": [
@@ -2474,9 +2435,6 @@
           "devenv/modules/hub.nix"
         ],
         "PHONE_HOME_BASE_URL": [
-          "devenv/modules/hub.nix"
-        ],
-        "ENABLE_BRIDGE_API_MTLS": [
           "devenv/modules/hub.nix"
         ],
         "HEARTBEAT_MONITOR_ENABLED": [
@@ -2540,9 +2498,6 @@
           "devenv/modules/spoke.nix"
         ],
         "TFTP_ENABLED": [
-          "devenv/modules/spoke.nix"
-        ],
-        "ASYNCSSH_LOG_LEVEL": [
           "devenv/modules/spoke.nix"
         ],
         "PERSISTENT_STORAGE_PATH": [
@@ -2621,9 +2576,6 @@
           "devenv/modules/spoke.nix"
         ],
         "TELEGRAF_ENABLED": [
-          "devenv/modules/spoke.nix"
-        ],
-        "TELEGRAF_POLL_INTERVAL": [
           "devenv/modules/spoke.nix"
         ],
         "TELEGRAF_HTTP_TIMEOUT": [

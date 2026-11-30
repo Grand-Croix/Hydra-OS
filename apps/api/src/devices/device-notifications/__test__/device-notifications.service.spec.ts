@@ -2,7 +2,7 @@ import { PLUGIN_EVENT_BUS } from '@hydrahost/plugin-sdk';
 import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { DeviceRole, JobType } from '@repo/database';
-import { EmailService } from 'src/email/email.service';
+import { NotificationService } from 'src/notifications/notification.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { StatusTransitionType } from '../../device-status-effects/transitions';
@@ -19,8 +19,7 @@ async function buildService(overrides?: {
   getFailureJob: ReturnType<typeof vi.fn>;
   loggerLog: ReturnType<typeof vi.fn>;
   getDeviceWithSupplierAndDeployment: ReturnType<typeof vi.fn>;
-  supplierDeviceInInventory: ReturnType<typeof vi.fn>;
-  supplierDeviceProvisionSuccess: ReturnType<typeof vi.fn>;
+  publish: ReturnType<typeof vi.fn>;
 }> {
   const deviceRow =
     overrides?.deviceRow === undefined
@@ -35,8 +34,7 @@ async function buildService(overrides?: {
   const getFailureJob = vi.fn().mockResolvedValue(overrides?.failureJob ?? null);
   const getDeviceWithSupplierAndDeployment = vi.fn().mockResolvedValue(deviceRow);
   const repo = { getDeviceWithSupplierAndDeployment, getFailureJob };
-  const supplierDeviceInInventory = vi.fn().mockResolvedValue(undefined);
-  const supplierDeviceProvisionSuccess = vi.fn().mockResolvedValue(undefined);
+  const publish = vi.fn().mockResolvedValue(undefined);
 
   const emit = vi.fn();
   const eventBus = { emit, on: vi.fn().mockReturnValue(() => {}), off: vi.fn() };
@@ -46,7 +44,7 @@ async function buildService(overrides?: {
   const module: TestingModule = await Test.createTestingModule({
     providers: [
       DeviceNotificationsService,
-      { provide: EmailService, useValue: { send: { supplierDeviceInInventory, supplierDeviceProvisionSuccess } } },
+      { provide: NotificationService, useValue: { publish } },
       { provide: DeviceNotificationsRepository, useValue: repo },
       {
         provide: ConfigService,
@@ -67,8 +65,7 @@ async function buildService(overrides?: {
     getFailureJob,
     loggerLog: loggerMocks.log,
     getDeviceWithSupplierAndDeployment,
-    supplierDeviceInInventory,
-    supplierDeviceProvisionSuccess,
+    publish,
   };
 }
 
@@ -213,10 +210,7 @@ describe('DeviceNotificationsService.handleDeviceFailure', () => {
 
     await service.handleDeviceFailure('device-1', CAUSED_BY_JOB_1);
 
-    expect(emit).toHaveBeenCalledWith(
-      'device.failed',
-      expect.objectContaining({ failureClass: 'provision_failed' }),
-    );
+    expect(emit).toHaveBeenCalledWith('device.failed', expect.objectContaining({ failureClass: 'provision_failed' }));
   });
 
   it('does not emit and logs the skip message for a null-role (commissioning) device', async () => {
@@ -253,7 +247,11 @@ describe('DeviceNotificationsService.handleDeviceFailure', () => {
 });
 
 describe('DeviceNotificationsService.handleStatusTransitionNotification on a lifecycle revert', () => {
-  const supplier = { id: 'supplier-1', name: 'Supplier', members: [{ user: { email: 'ops@supplier.test' } }] };
+  const supplier = {
+    id: 'supplier-1',
+    name: 'Supplier',
+    members: [{ user: { id: 'user-ops', email: 'ops@supplier.test' } }],
+  };
   const supplierRow = (deployments: unknown[]) => ({
     deviceId: 'device-1',
     primaryIp4: '10.0.0.5',
@@ -265,12 +263,28 @@ describe('DeviceNotificationsService.handleStatusTransitionNotification on a lif
     {
       transition: StatusTransitionType.InventorySuccess,
       deviceRow: supplierRow([]),
-      expectNotified: (built: Built) => expect(built.supplierDeviceInInventory).toHaveBeenCalledOnce(),
+      expectNotified: (built: Built) =>
+        expect(built.publish).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: 'supplier.device.inventory',
+            userIds: ['user-ops'],
+            threadKey: 'supplier-device:device-1',
+            channels: { inApp: true, email: true },
+          }),
+        ),
     },
     {
       transition: StatusTransitionType.ProvisionSuccess,
       deviceRow: supplierRow([{ id: 'dep-1', customerId: 'customer-1', lifecycleActions: [] }]),
-      expectNotified: (built: Built) => expect(built.supplierDeviceProvisionSuccess).toHaveBeenCalledOnce(),
+      expectNotified: (built: Built) =>
+        expect(built.publish).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: 'supplier.device.provisioned',
+            userIds: ['user-ops'],
+            threadKey: 'supplier-device:device-1',
+            channels: { inApp: true, email: true },
+          }),
+        ),
     },
     {
       transition: StatusTransitionType.FailedStatus,
@@ -292,8 +306,7 @@ describe('DeviceNotificationsService.handleStatusTransitionNotification on a lif
     });
 
     expect(built.getDeviceWithSupplierAndDeployment).not.toHaveBeenCalled();
-    expect(built.supplierDeviceInInventory).not.toHaveBeenCalled();
-    expect(built.supplierDeviceProvisionSuccess).not.toHaveBeenCalled();
+    expect(built.publish).not.toHaveBeenCalled();
     expect(built.emit).not.toHaveBeenCalled();
   });
 
@@ -303,5 +316,68 @@ describe('DeviceNotificationsService.handleStatusTransitionNotification on a lif
     await built.service.handleStatusTransitionNotification(transition, 'device-1', CAUSED_BY_JOB_1);
 
     expectNotified(built);
+  });
+});
+
+describe('DeviceNotificationsService.sendDeviceInInventoryEmail idempotency', () => {
+  const supplier = {
+    id: 'supplier-1',
+    name: 'Supplier',
+    members: [{ user: { id: 'user-ops', email: 'ops@supplier.test' } }],
+  };
+  const deviceRow = {
+    deviceId: 'device-1',
+    primaryIp4: '10.0.0.5',
+    primaryIp6: null,
+    device: { name: 'host-1', lastJobId: 'job-1', supplier, deployments: [] },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('keys each entry into inventory separately so a device that cycles back is notified again', async () => {
+    const built = await buildService({ deviceRow });
+    const secondEntry = new Date('2026-10-20T08:30:00.000Z');
+
+    await built.service.handleStatusTransitionNotification(StatusTransitionType.InventorySuccess, 'device-1', {
+      cause: null,
+      occurredAt: OCCURRED_AT,
+    });
+    await built.service.handleStatusTransitionNotification(StatusTransitionType.InventorySuccess, 'device-1', {
+      cause: null,
+      occurredAt: secondEntry,
+    });
+
+    expect(built.publish).toHaveBeenCalledTimes(2);
+    expect(built.publish.mock.calls.map(([input]) => input.idempotencyKey)).toEqual([
+      `supplier-inventory:device-1:${OCCURRED_AT.toISOString()}`,
+      `supplier-inventory:device-1:${secondEntry.toISOString()}`,
+    ]);
+  });
+
+  it('reuses the key when the same transition is retried', async () => {
+    const built = await buildService({ deviceRow });
+    const context = { cause: null, occurredAt: OCCURRED_AT };
+
+    await built.service.handleStatusTransitionNotification(StatusTransitionType.InventorySuccess, 'device-1', context);
+    await built.service.handleStatusTransitionNotification(StatusTransitionType.InventorySuccess, 'device-1', context);
+
+    const [first, second] = built.publish.mock.calls.map(([input]) => input.idempotencyKey);
+    expect(second).toBe(first);
+  });
+
+  it('prefers the cause job id over occurredAt', async () => {
+    const built = await buildService({ deviceRow });
+
+    await built.service.handleStatusTransitionNotification(
+      StatusTransitionType.InventorySuccess,
+      'device-1',
+      CAUSED_BY_JOB_1,
+    );
+
+    expect(built.publish).toHaveBeenCalledWith(
+      expect.objectContaining({ idempotencyKey: 'supplier-inventory:device-1:job-1' }),
+    );
   });
 });

@@ -109,8 +109,6 @@ describe('bridge-services jobspec', () => {
         `-var=datacenter=${BRIDGE_SERVICES_SAMPLE_VARIABLES.datacenter}`,
         `-var=zone_id=${BRIDGE_SERVICES_SAMPLE_VARIABLES.zone_id}`,
         `-var=bridge_api_image=${BRIDGE_SERVICES_SAMPLE_VARIABLES.bridge_api_image}`,
-        `-var=bind_image=${BRIDGE_SERVICES_SAMPLE_VARIABLES.bind_image}`,
-        `-var=kea_image=${BRIDGE_SERVICES_SAMPLE_VARIABLES.kea_image}`,
       ];
       const out = execFileSync('nomad', ['job', 'run', '-output', ...vars, path], {
         encoding: 'utf8',

@@ -28,7 +28,7 @@ describe('hasErrnoCode', () => {
     const { readFileSync } = await import('node:fs');
     let thrown: unknown;
     try {
-      readFileSync('/nonexistent/brokkr-golden-characterization');
+      readFileSync('/nonexistent/hydraos-golden-characterization');
     } catch (error) {
       thrown = error;
     }

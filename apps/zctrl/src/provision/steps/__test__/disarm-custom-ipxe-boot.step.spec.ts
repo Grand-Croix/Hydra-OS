@@ -37,7 +37,7 @@ describe('DisarmCustomIpxeBootStep', () => {
     await expect(step.execute(makeCtx())).resolves.toEqual({ disarmed: true });
   });
 
-  it('disarms even when Brokkr Live is already ready and Phase 1 will be skipped', async () => {
+  it('disarms even when Hydra OS Live is already ready and Phase 1 will be skipped', async () => {
     const { step, del } = makeStep();
 
     await expect(step.execute(makeCtx({ stepResults: { brokkr_live_check: { ready: true } } }))).resolves.toEqual({

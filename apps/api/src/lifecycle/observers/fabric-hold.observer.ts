@@ -1,11 +1,11 @@
-import { HOST_PLUGIN_ID, PLUGIN_EVENT_BUS, type BrokkrEventMap, type PluginEventBus } from '@hydrahost/plugin-sdk';
+import { HOST_PLUGIN_ID, PLUGIN_EVENT_BUS, type HydraOsEventMap, type PluginEventBus } from '@hydrahost/plugin-sdk';
 import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { JobType, LifecycleJobPhase } from '@repo/database';
 import { LifecycleJobRecord } from '@repo/lifecycle';
 import { sleep } from '@repo/utils';
 import { getErrorMessage } from 'src/common/error-utils';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
-import 'src/events/brokkr-events.types';
+import 'src/events/hydraos-events.types';
 
 import { ClusterNetworkService } from '../cluster-network.service';
 import { LifecycleService } from '../lifecycle.service';
@@ -38,7 +38,7 @@ export class FabricHoldObserver implements OnModuleInit, OnModuleDestroy {
     for (const off of this.unsubscribers.splice(0)) off();
   }
 
-  private async applied(event: BrokkrEventMap['deployment.fabric_applied']): Promise<void> {
+  private async applied(event: HydraOsEventMap['deployment.fabric_applied']): Promise<void> {
     try {
       const job = await this.heldProvision(event.deploymentId);
       if (job !== null && (await this.lifecycle.resumeDeferred(job.data.id))) return;
@@ -52,7 +52,7 @@ export class FabricHoldObserver implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async failed(event: BrokkrEventMap['deployment.fabric_failed']): Promise<void> {
+  private async failed(event: HydraOsEventMap['deployment.fabric_failed']): Promise<void> {
     if (event.operation !== 'apply') return;
     try {
       const job = await this.heldProvision(event.deploymentId);

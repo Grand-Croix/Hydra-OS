@@ -30,7 +30,7 @@ export class DiscoveryFileService {
   constructor(private readonly jobIdService: JobIdService) {}
 
   get discoveryDir(): string {
-    return getStorageConfig().brokkrLiveHttpsDir;
+    return getStorageConfig().hydraOsLiveHttpsDir;
   }
 
   async getFileSize(filePath: string): Promise<number | null> {

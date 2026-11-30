@@ -33,7 +33,7 @@ export async function evaluateDiscoveryImages(
           severity: spec.severity,
           message:
             `${spec.title}: flavor=${flavor} arch=${arch} is missing ${missing.join(', ')} under ${archDir}, and the ` +
-            `brokkr-live chain advertises those to booting devices, so a discovery boot 404s mid-chain. ${spec.remedy}`,
+            `the live OS chain advertises those to booting devices, so a discovery boot 404s mid-chain. ${spec.remedy}`,
         });
       }
     }

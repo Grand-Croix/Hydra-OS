@@ -177,7 +177,7 @@ export function buildLiveBootReadinessChecks(deps: BootReadinessLiveDeps): BootR
       run: () =>
         evaluateDiscoveryImages(
           {
-            discoveryDir: getStorageConfig().brokkrLiveHttpsDir,
+            discoveryDir: getStorageConfig().hydraOsLiveHttpsDir,
             flavors: getDiscoveryFileConfig().flavors,
             architectures: getDiscoveryFileConfig().architectures,
           },

@@ -324,7 +324,7 @@ async function fullImageFindings(
       labFinding(
         n.name,
         LAB_BOOT_CODES.noFullImage,
-        `No bridge serves a complete full-flavor brokkr-live image for ${arch}, which ${n.name} boots. Enable the bare-metal plane so the spoke syncs the full tree, then re-sync from the Storage page.`,
+        `No bridge serves a complete full-flavor Hydra OS Live image for ${arch}, which ${n.name} boots. Enable the bare-metal plane so the spoke syncs the full tree, then re-sync from the Storage page.`,
       ),
     ];
   });

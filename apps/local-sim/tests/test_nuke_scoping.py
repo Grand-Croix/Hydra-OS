@@ -40,8 +40,8 @@ def test_tagged_domains_scoped_to_own_tag(monkeypatch):
     }
     monkeypatch.setattr(fleet_mod, "virsh", _fake_virsh(domains))
     monkeypatch.setattr(process_utils, "virsh", _fake_virsh(domains))
-    assert fleet_mod.brokkr_tagged_domains("brokkr-local") == ["cpu-1"]
-    assert fleet_mod.brokkr_tagged_domains("brokkr-local-s2") == ["s2-cpu-1"]
+    assert fleet_mod.hydraos_tagged_domains("brokkr-local") == ["cpu-1"]
+    assert fleet_mod.hydraos_tagged_domains("brokkr-local-s2") == ["s2-cpu-1"]
 
 
 def test_tagged_domains_defaults_to_this_slots_tag(monkeypatch):
@@ -52,4 +52,4 @@ def test_tagged_domains_defaults_to_this_slots_tag(monkeypatch):
     monkeypatch.setattr(fleet_mod, "virsh", _fake_virsh(domains))
     monkeypatch.setattr(process_utils, "virsh", _fake_virsh(domains))
     monkeypatch.setattr(process_utils, "get_settings", lambda: SimpleNamespace(sim=SimpleNamespace(slot=2)))
-    assert fleet_mod.brokkr_tagged_domains() == ["s2-cpu-1"]
+    assert fleet_mod.hydraos_tagged_domains() == ["s2-cpu-1"]

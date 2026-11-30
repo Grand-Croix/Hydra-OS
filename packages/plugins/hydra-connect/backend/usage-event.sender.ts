@@ -1,15 +1,28 @@
 import { randomUUID } from 'node:crypto';
 
-import { PLUGIN_EVENT_BUS, type BrokkrEventMap, type PluginEventBus } from '@hydrahost/plugin-sdk';
+import {
+  PLUGIN_DEVICE_FACTS,
+  PLUGIN_EVENT_BUS,
+  type DeviceFacts,
+  type HydraOsEventMap,
+  type PluginDeviceFacts,
+  type PluginEventBus,
+} from '@hydrahost/plugin-sdk';
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from '@nestjs/common';
-import { hubEventSource, type HydraConnectEvent } from '@repo/hydra-connect-client';
+import { hubEventSource, USAGE_EVENT_PROPERTIES, type HydraConnectEvent } from '@repo/hydra-connect-client';
 import { getErrorMessage } from '@repo/utils';
 
 import type { HydraConnectConfig } from '../schemas';
 import { HYDRA_CONNECT_CONFIG } from './config.token';
 import { ConnectClient } from './connect.client';
 import { InstanceRepository, type InstanceStore } from './instance.repository';
-import { USAGE_EVENT_NAMES, usageProperties, type UsageEvent, type UsageProperties } from './usage-events';
+import {
+  USAGE_EVENT_NAMES,
+  usageProperties,
+  type UsageEvent,
+  type UsageProperties,
+  type UsageProperty,
+} from './usage-events';
 
 const PLUGIN_ID = 'hydra-connect';
 
@@ -43,6 +56,7 @@ export class UsageEventSender implements OnApplicationBootstrap, OnApplicationSh
     private readonly client: ConnectClient,
     @Inject(InstanceRepository) private readonly instances: InstanceStore,
     @Inject(HYDRA_CONNECT_CONFIG) private readonly config: HydraConnectConfig,
+    @Inject(PLUGIN_DEVICE_FACTS) private readonly deviceFacts: PluginDeviceFacts,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -58,13 +72,13 @@ export class UsageEventSender implements OnApplicationBootstrap, OnApplicationSh
   }
 
   // No outbox and no retry: an event Hydra Connect refuses or never receives is dropped and logged.
-  async send<E extends UsageEvent>(event: E, payload: BrokkrEventMap[E], now = new Date()): Promise<void> {
+  async send<E extends UsageEvent>(event: E, payload: HydraOsEventMap[E], now = new Date()): Promise<void> {
     try {
       const instance = await this.instances.find();
       if (!instance) return;
-      const body = {
-        events: [toHydraConnectEvent(event, usageProperties(event, payload, now), instance.instanceId, now)],
-      };
+      const data = usageProperties(event, payload, now);
+      if ('device' in USAGE_EVENT_PROPERTIES[event]) data.device = await this.readDevice(event, data.deviceId);
+      const body = { events: [toHydraConnectEvent(event, data, instance.instanceId, now)] };
       const reply = await this.client.post('/events', body, instance.apiKey);
       if (reply.status !== 200) {
         this.logger.warn(`Hydra Connect dropped ${event}: HTTP ${reply.status}`);
@@ -73,6 +87,16 @@ export class UsageEventSender implements OnApplicationBootstrap, OnApplicationSh
       await this.instances.recordEventsSent();
     } catch (error) {
       this.logger.warn(`Hydra Connect did not get ${event}: ${getErrorMessage(error)}`);
+    }
+  }
+
+  private async readDevice(event: UsageEvent, deviceId: UsageProperty | undefined): Promise<DeviceFacts | null> {
+    if (typeof deviceId !== 'string') return null;
+    try {
+      return await this.deviceFacts.read(deviceId);
+    } catch (error) {
+      this.logger.warn(`Hydra Connect sends ${event} without its device: ${getErrorMessage(error)}`);
+      return null;
     }
   }
 }

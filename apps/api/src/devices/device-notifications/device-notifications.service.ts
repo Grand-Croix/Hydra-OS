@@ -4,9 +4,8 @@ import { ConfigService } from '@nestjs/config';
 import { Deployment, DeploymentLifecycleActionType, DeviceRole, JobType } from '@repo/database';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
-import { EmailService } from 'src/email/email.service';
-import { readEventDevice } from 'src/events/event-device';
 import { LoggerService } from 'src/logger/logger.service';
+import { NotificationService } from 'src/notifications/notification.service';
 import type { TransitionCause } from '../device-status-effects/transition-cause';
 import { StatusTransitionType } from '../device-status-effects/transitions';
 import { DeviceNotificationsRepository } from './device-notifications.repository';
@@ -20,7 +19,7 @@ export class DeviceNotificationsService {
   private readonly hydraHostEnv: string;
 
   constructor(
-    private readonly emailService: EmailService,
+    private readonly notifications: NotificationService,
     private readonly deviceNotificationsRepo: DeviceNotificationsRepository,
     private readonly configService: ConfigService,
     @Inject(PLUGIN_EVENT_BUS)
@@ -46,7 +45,7 @@ export class DeviceNotificationsService {
 
     switch (statusTransition) {
       case StatusTransitionType.InventorySuccess:
-        return this.sendDeviceInInventoryEmail(deviceId);
+        return this.sendDeviceInInventoryEmail(deviceId, context);
       case StatusTransitionType.ProvisionSuccess:
         return this.sendDeviceProvisionSuccessEmail(deviceId);
       case StatusTransitionType.FailedStatus:
@@ -56,7 +55,7 @@ export class DeviceNotificationsService {
     }
   }
 
-  async sendDeviceInInventoryEmail(deviceId: string) {
+  async sendDeviceInInventoryEmail(deviceId: string, context: TransitionContext = { cause: null, occurredAt: null }) {
     const deviceAndSupplier = await this.deviceNotificationsRepo.getDeviceWithSupplierAndDeployment(deviceId);
 
     const supplier = deviceAndSupplier?.device.supplier;
@@ -66,14 +65,14 @@ export class DeviceNotificationsService {
       return;
     }
 
-    const emails = this.extractSupplierEmails(supplier);
     const primaryIp = this.getPrimaryIp(deviceAndSupplier);
+    const deviceName = deviceAndSupplier.device.name;
 
-    await this.emailService.send.supplierDeviceInInventory({
-      emails,
-      orgName: supplier.name,
-      deviceId: deviceAndSupplier.deviceId,
-      primaryIp,
+    await this.notifySupplierMembers(deviceAndSupplier, {
+      type: 'supplier.device.inventory',
+      idempotencyKey: this.inventoryIdempotencyKey(deviceAndSupplier.deviceId, context),
+      title: 'Device in inventory',
+      body: `${deviceName} (${primaryIp}) is in inventory for ${supplier.name}.`,
     });
   }
 
@@ -92,16 +91,14 @@ export class DeviceNotificationsService {
     }
 
     const reservationType = this.determineReservationType(deployment, supplier);
-    const emails = this.extractSupplierEmails(supplier);
-
     const primaryIp = this.getPrimaryIp(deviceAndSupplier);
+    const deviceName = deviceAndSupplier.device.name;
 
-    await this.emailService.send.supplierDeviceProvisionSuccess({
-      emails,
-      orgName: supplier.name,
-      deviceId: deviceAndSupplier.deviceId,
-      primaryIp,
-      reservationType,
+    await this.notifySupplierMembers(deviceAndSupplier, {
+      type: 'supplier.device.provisioned',
+      idempotencyKey: `supplier-provisioned:${deviceAndSupplier.deviceId}:${deployment.id}`,
+      title: 'Device provisioned',
+      body: `${deviceName} (${primaryIp}) finished provisioning for ${supplier.name}. Reservation: ${reservationType}.`,
     });
   }
 
@@ -159,7 +156,6 @@ export class DeviceNotificationsService {
               },
             }
           : null,
-        device: await readEventDevice(deviceId),
       });
 
       this.logger.log(`Emitted device.failed for device: ${deviceId}`);
@@ -205,8 +201,32 @@ export class DeviceNotificationsService {
     return deployment.customerId === supplier.id ? 'Self-Provisioned' : 'Customer Rental';
   }
 
-  private extractSupplierEmails(supplier: SupplierWithMembersAndUsers): string[] {
-    return supplier.members.map((membership) => membership.user.email);
+  private async notifySupplierMembers(
+    deviceAndSupplier: DeviceWithSupplierAndDeployment,
+    input: { type: string; idempotencyKey: string; title: string; body: string },
+  ): Promise<void> {
+    const supplier = deviceAndSupplier.device.supplier;
+    const userIds = [...new Set(supplier.members.map((membership) => membership.user.id).filter(Boolean))];
+    if (userIds.length === 0) return;
+    await this.notifications.publish({
+      ...input,
+      userIds,
+      organizationId: supplier.id,
+      threadKey: `supplier-device:${deviceAndSupplier.deviceId}`,
+      channels: { inApp: true, email: true },
+    });
+  }
+
+  // One key per entry into inventory: a device that cycles back is notified again, while a queue retry of the same
+  // transition reuses its key. Never fall back to Date.now(), which would mint a new key on every retry.
+  private inventoryIdempotencyKey(deviceId: string, { cause, occurredAt }: TransitionContext): string {
+    const occurrence = cause?.jobId ?? occurredAt?.toISOString();
+    if (occurrence) return `supplier-inventory:${deviceId}:${occurrence}`;
+    // Only jobs queued before cause/occurredAt existed reach this; they keep the per-device key.
+    this.logger.warn(
+      `Inventory transition for device ${deviceId} has no cause or occurredAt; using the per-device key`,
+    );
+    return `supplier-inventory:${deviceId}`;
   }
 
   private getPrimaryIp(deviceAndSupplier: DeviceWithSupplierAndDeployment): string {

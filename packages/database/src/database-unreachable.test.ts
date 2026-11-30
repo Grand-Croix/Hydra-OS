@@ -19,7 +19,7 @@ async function queryError(connectionString: string): Promise<Prisma.PrismaClient
 
 describe('DATABASE_UNREACHABLE_CODES', () => {
   it('classifies a refused connection (P1001) as unreachable', async () => {
-    const error = await queryError('postgresql://user:pass@127.0.0.1:1/brokkr');
+    const error = await queryError('postgresql://user:pass@127.0.0.1:1/hydraos');
     expect(error.code).toBe('P1001');
     expect(DATABASE_UNREACHABLE_CODES).toContain(error.code);
   }, 30_000);
@@ -38,7 +38,7 @@ describe('DATABASE_UNREACHABLE_CODES', () => {
     });
     let error: Prisma.PrismaClientKnownRequestError;
     try {
-      error = await queryError('postgresql://user:pass@db.example.test:5432/brokkr');
+      error = await queryError('postgresql://user:pass@db.example.test:5432/hydraos');
       expect(lookup).toHaveBeenCalled();
     } finally {
       lookup.mockRestore();

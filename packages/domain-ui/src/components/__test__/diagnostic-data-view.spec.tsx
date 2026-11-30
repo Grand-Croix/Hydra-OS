@@ -15,7 +15,7 @@ const report = [
   '| 0000:18:00.0 | 3 | down |',
 ].join('\n');
 
-const brokkrSupportPayload = {
+const supportPayload = {
   source: 'brokkr-support',
   playbook: 'fallen-gpu',
   hostname: 'gpu-node-07',
@@ -51,7 +51,7 @@ describe('DiagnosticDataView', () => {
   });
 
   it('copies the report markdown, not the raw json payload', async () => {
-    render(<DiagnosticDataView data={brokkrSupportPayload} />);
+    render(<DiagnosticDataView data={supportPayload} />);
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
@@ -63,7 +63,7 @@ describe('DiagnosticDataView', () => {
 
   it('downloads the report as a markdown file named after the playbook, host and collection time', async () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    render(<DiagnosticDataView data={brokkrSupportPayload} />);
+    render(<DiagnosticDataView data={supportPayload} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Download' }));
 
@@ -78,8 +78,8 @@ describe('DiagnosticDataView', () => {
     expect(blob && (await readBlob(blob))).toBe(report);
   });
 
-  it('renders a brokkr-support report as formatted markdown instead of a raw string field', () => {
-    render(<DiagnosticDataView data={brokkrSupportPayload} />);
+  it('renders a support playbook report as formatted markdown instead of a raw string field', () => {
+    render(<DiagnosticDataView data={supportPayload} />);
 
     expect(screen.getByRole('heading', { name: 'Verdict' })).toBeInTheDocument();
     const table = screen.getByRole('table');
@@ -92,7 +92,7 @@ describe('DiagnosticDataView', () => {
   it('never renders raw html from a customer-submitted report', () => {
     const { container } = render(
       <DiagnosticDataView
-        data={{ ...brokkrSupportPayload, report_markdown: '<img src="x" onerror="alert(1)"><script>alert(2)</script>' }}
+        data={{ ...supportPayload, report_markdown: '<img src="x" onerror="alert(1)"><script>alert(2)</script>' }}
       />,
     );
 
@@ -101,9 +101,9 @@ describe('DiagnosticDataView', () => {
   });
 
   it('keeps report_markdown as a plain field for payloads from other sources', () => {
-    render(<DiagnosticDataView data={{ source: 'gpu-burn', report_markdown: '## Not a brokkr-support report' }} />);
+    render(<DiagnosticDataView data={{ source: 'gpu-burn', report_markdown: '## Not a support report' }} />);
 
-    expect(screen.queryByRole('heading', { name: 'Not a brokkr-support report' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Not a support report' })).not.toBeInTheDocument();
     expect(screen.getByText('Report Markdown')).toBeInTheDocument();
   });
 });

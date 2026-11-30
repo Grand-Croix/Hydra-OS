@@ -1,5 +1,5 @@
 // Proves: the old Terminations page and its sub-paths land on the circuits list, and the sidebar no longer links to it.
-// Setup: a fresh Admin of the operator org "Brokkr Org".
+// Setup: a fresh Admin of the operator org "Hydra OS Org".
 import { test } from '@e2e-dev/web';
 import { expect, secrets } from 'e2e';
 import { SEEDED, withOrgMember } from '../support/circuits.js';

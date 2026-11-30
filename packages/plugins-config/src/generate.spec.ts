@@ -61,7 +61,7 @@ function nomadEntry(settings: Record<string, unknown>) {
 
 function frontendKey(id: string, rank?: number): PackageKey {
   return {
-    name: `@example/brokkr-plugin-${id}`,
+    name: `@example/hydraos-plugin-${id}`,
     meta: hydraosPackageMetaSchema.parse({ id, frontend: { kind: 'bundled', entry: './frontend-manifest' }, rank }),
     packageJson: '',
     installedIn: 'plugins-config',
@@ -147,7 +147,7 @@ describe('hydraosConfigJsonSchema', () => {
     const validate = validatorFor(nomadPackages());
     const config = {
       $schema: '/app/packages/plugins-config/dist/hydraos.config.schema.json',
-      plugins: [{ package: '@example/brokkr-plugin-foo', enabled: true, settings: { region: ['eu'] } }],
+      plugins: [{ package: '@example/hydraos-plugin-foo', enabled: true, settings: { region: ['eu'] } }],
     };
 
     expect(validate(config)).toBe(true);
@@ -185,7 +185,7 @@ describe('hydraosConfigJsonSchema', () => {
       throw new Error('a default ran');
     });
     const probe: DiscoveredPackage = {
-      name: '@example/brokkr-plugin-probe',
+      name: '@example/hydraos-plugin-probe',
       meta: hydraosPackageMetaSchema.parse({ id: 'probe', backend: '.' }),
       version: '0.0.0',
       installedIn: 'plugins-config',

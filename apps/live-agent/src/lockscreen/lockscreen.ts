@@ -204,7 +204,7 @@ export function getLockscreenContent(): string {
             • BMC IPv6           : ${bmc.ipv6 ?? 'Not configured'}
     ______________________________________________________________________________
 
-        Brokkr Information
+        Hydra OS Information
             • Live OS Version    : ${isoVersion}
             • Bridge API Version : ${getBridgeApiVersion()}
     ______________________________________________________________________________

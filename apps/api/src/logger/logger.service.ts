@@ -17,7 +17,7 @@ export class LoggerService extends ConsoleLogger implements NestJSLoggerService,
   private readonly logLevels: LogLevel[];
 
   constructor(private readonly contextService: ContextService) {
-    super('BrokkrLogger');
+    super('HydraOsLogger');
     this.logLevels = getLogLevels();
   }
 
@@ -74,6 +74,6 @@ export class LoggerService extends ConsoleLogger implements NestJSLoggerService,
   }
 
   async onModuleDestroy(): Promise<void> {
-    super.log('Logger module destroyed', this.context ?? 'BrokkrLogger');
+    super.log('Logger module destroyed', this.context ?? 'HydraOsLogger');
   }
 }

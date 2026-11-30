@@ -6,8 +6,8 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import type { FetchLike } from '../brokkr-live-https-sync.service.js';
-import { BrokkrLiveHTTPSSyncService, buildHttpsRequestAgent } from '../brokkr-live-https-sync.service.js';
+import type { FetchLike } from '../hydraos-live-https-sync.service.js';
+import { HydraOsLiveHTTPSSyncService, buildHttpsRequestAgent } from '../hydraos-live-https-sync.service.js';
 import { resetPersistentStorageConfig, resetStorageConfig, resetSyncConfig } from '../sync.config.js';
 
 function sha256Hex(data: string): string {
@@ -34,7 +34,7 @@ describe('HTTPS sync retry loop', () => {
   let baseDir: string;
 
   beforeEach(async () => {
-    baseDir = await mkdtemp(join(tmpdir(), 'brokkr-sync-retry-'));
+    baseDir = await mkdtemp(join(tmpdir(), 'hydraos-sync-retry-'));
     process.env.PERSISTENT_STORAGE_PATH = baseDir;
     process.env.HTTPS_RETRY_ATTEMPTS = '3';
     process.env.HTTPS_RETRY_DELAY = '0';
@@ -70,7 +70,7 @@ describe('HTTPS sync retry loop', () => {
       '/amd64/f.iso': () => new Response(isoContent, { status: 200 }),
     });
 
-    const service = new BrokkrLiveHTTPSSyncService('job-retry', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-retry', fetchFn);
     const synced = await service.syncDiscoveryImages('full');
 
     expect(synced).toBe(1);
@@ -88,7 +88,7 @@ describe('HTTPS sync retry loop', () => {
       },
     });
 
-    const service = new BrokkrLiveHTTPSSyncService('job-retry', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-retry', fetchFn);
     const synced = await service.syncDiscoveryImages('full');
 
     expect(synced).toBe(0);
@@ -104,7 +104,7 @@ describe('HTTPS sync retry loop', () => {
       },
     });
 
-    const service = new BrokkrLiveHTTPSSyncService('job-retry', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-retry', fetchFn);
     const synced = await service.syncDiscoveryImages('full');
 
     expect(synced).toBe(0);
@@ -120,7 +120,7 @@ describe('HTTPS sync retry loop', () => {
       },
     });
 
-    const service = new BrokkrLiveHTTPSSyncService('job-retry', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-retry', fetchFn);
     await expect(service.syncDiscoveryImages('full')).rejects.toThrow(/not a JSON object/);
 
     expect(manifestCalls).toBe(1);
@@ -141,7 +141,7 @@ describe('HTTPS sync retry loop', () => {
       },
     });
 
-    const service = new BrokkrLiveHTTPSSyncService('job-retry', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-retry', fetchFn);
     const synced = await service.syncDiscoveryImages('full');
 
     expect(synced).toBe(1);
@@ -163,7 +163,7 @@ describe('HTTPS sync retry loop', () => {
       },
     });
 
-    const service = new BrokkrLiveHTTPSSyncService('job-retry', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-retry', fetchFn);
     await expect(service.syncDiscoveryImages('full')).rejects.toThrow('socket hang up');
 
     expect(downloadCalls).toBe(3);
@@ -183,7 +183,7 @@ describe('HTTPS sync retry loop', () => {
       },
     });
 
-    const service = new BrokkrLiveHTTPSSyncService('job-retry', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-retry', fetchFn);
     await expect(service.syncDiscoveryImages('full')).rejects.toThrow(/expected_size must be a number/);
 
     expect(downloadCalls).toBe(1);
@@ -194,7 +194,7 @@ describe('HTTPS sync per-chunk read timeout', () => {
   let baseDir: string;
 
   beforeEach(async () => {
-    baseDir = await mkdtemp(join(tmpdir(), 'brokkr-sync-timeout-'));
+    baseDir = await mkdtemp(join(tmpdir(), 'hydraos-sync-timeout-'));
     process.env.PERSISTENT_STORAGE_PATH = baseDir;
     process.env.HTTPS_RETRY_ATTEMPTS = '1';
     process.env.HTTPS_RETRY_DELAY = '0';
@@ -234,7 +234,7 @@ describe('HTTPS sync per-chunk read timeout', () => {
       '/amd64/manifest.json': () => new Response(hangingBody, { status: 200 }),
     });
 
-    const service = new BrokkrLiveHTTPSSyncService('job-timeout', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-timeout', fetchFn);
     await expect(service.syncDiscoveryImages('full')).resolves.toBe(0);
 
     expect(cancelled).toBe(true);
@@ -247,7 +247,7 @@ describe('HTTPS sync download stall vs. overall timeout budgets', () => {
   let baseDir: string;
 
   beforeEach(async () => {
-    baseDir = await mkdtemp(join(tmpdir(), 'brokkr-sync-budget-'));
+    baseDir = await mkdtemp(join(tmpdir(), 'hydraos-sync-budget-'));
     process.env.PERSISTENT_STORAGE_PATH = baseDir;
     process.env.HTTPS_RETRY_ATTEMPTS = '1';
     process.env.HTTPS_RETRY_DELAY = '0';
@@ -312,7 +312,7 @@ describe('HTTPS sync download stall vs. overall timeout budgets', () => {
       '/amd64/f.iso': () => new Response(hangingBody, { status: 200 }),
     });
 
-    const service = new BrokkrLiveHTTPSSyncService('job-stall', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-stall', fetchFn);
     await expect(service.syncDiscoveryImages('full')).rejects.toThrow(/Read timeout after 0s/);
 
     expect(cancelled).toBe(true);
@@ -331,7 +331,7 @@ describe('HTTPS sync download stall vs. overall timeout budgets', () => {
       '/amd64/f.iso': () => new Response(isoContent, { status: 200 }),
     });
 
-    const service = new BrokkrLiveHTTPSSyncService('job-deadline', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-deadline', fetchFn);
     await expect(service.syncDiscoveryImages('full')).rejects.toThrow(/Download timeout after 0s/);
   });
 
@@ -348,7 +348,7 @@ describe('HTTPS sync download stall vs. overall timeout budgets', () => {
       '/amd64/f.iso': () => new Response(steadyBody(chunks, 20), { status: 200 }),
     });
 
-    const service = new BrokkrLiveHTTPSSyncService('job-steady', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-steady', fetchFn);
     const synced = await service.syncDiscoveryImages('full');
 
     expect(synced).toBe(1);

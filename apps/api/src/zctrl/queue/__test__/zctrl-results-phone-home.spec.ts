@@ -39,7 +39,7 @@ function makePhoneHomeJob(overrides: Record<string, unknown> = {}) {
   };
 }
 
-describe('ZctrlResultsConsumer — Brokkr Live phone-home zone correlation', () => {
+describe('ZctrlResultsConsumer — Hydra OS Live phone-home zone correlation', () => {
   let prisma: { device: { findUnique: Mock }; server: { updateMany: Mock; createMany: Mock } };
   let processResult: (job: unknown) => Promise<void>;
 
@@ -85,7 +85,7 @@ describe('ZctrlResultsConsumer — Brokkr Live phone-home zone correlation', () 
         { provide: RenderRequestDispatcher, useValue: { dispatch: vi.fn() } },
         {
           provide: DeviceTokensService,
-          useValue: { revokeBrokkrLiveTokensForDevice: vi.fn().mockResolvedValue(undefined) },
+          useValue: { revokeHydraOsLiveTokensForDevice: vi.fn().mockResolvedValue(undefined) },
         },
         { provide: RedisPubSubService, useValue: { publish: vi.fn().mockResolvedValue(undefined) } },
         {

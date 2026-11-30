@@ -10,7 +10,7 @@ import type { NetplanPhase } from '../netplan.service';
  *   isDiscovery      = the render is for the live (rescue/discovery) OS
  *   isDeprovisioning = lifecycle is DEPROVISIONING or INVENTORY, or isDiscovery
  *
- * Brokkr has no live "current platform" column, so `isDiscovery` comes from the
+ * Hydra OS has no live "current platform" column, so `isDiscovery` comes from the
  * render `phase`: `live` IS the in-rescue/discovery render.
  */
 export interface VpcLifecycle {

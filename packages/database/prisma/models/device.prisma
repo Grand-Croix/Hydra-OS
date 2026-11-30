@@ -74,7 +74,7 @@ model Device {
   systemUuid  String?
   productSku  String?
   assetTag    String?
-  // NetBox import writes Description, then Comments after a blank line.
+  // Imported rows hold Description, then Comments after a blank line.
   description String?
 
   // Firmware / boot mode (efi + efivars + kernel_params)
@@ -103,7 +103,7 @@ model Device {
   skuId         String?
   deviceModel   DeviceModel?  @relation(fields: [deviceModelId], references: [id], onDelete: Restrict)
   deviceModelId String?
-  // One live device per IP (NetBox OneToOne): `Device_active_*_unique` partial indexes
+  // One live device per IP: `Device_active_*_unique` partial indexes
   // (WHERE deletedAt IS NULL) in the migration, so a soft-deleted device releases its claim.
   primaryIp4    IpAddress?    @relation("DevicePrimaryIp4", fields: [primaryIp4Id], references: [id], onDelete: SetNull)
   primaryIp4Id  String?

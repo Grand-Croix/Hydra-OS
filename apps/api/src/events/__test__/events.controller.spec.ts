@@ -1,10 +1,11 @@
 import { Subject } from 'rxjs';
+import { AuthType } from 'src/auth/identity-context';
 import { ContextService } from 'src/common/context/context.service';
 import { LoggerService } from 'src/logger/logger.service';
 import { describe, expect, it } from 'vitest';
 import { EventsController } from '../events.controller';
 import { DEVICE_METADATA_UPDATED, JOB_EVENT_RECORDED, type DeviceEvent } from '../events.types';
-import { RedisPubSubService } from '../redis-pubsub.service';
+import { RedisPubSubService, type NotificationPing } from '../redis-pubsub.service';
 
 function makeEvent(organizationId: string | null, deviceId: string, supplierId: string | null = null): DeviceEvent {
   return {
@@ -113,5 +114,53 @@ describe('EventsController.streamDeviceEvents', () => {
       status: 'inventory',
       powerStatus: null,
     });
+  });
+});
+
+describe('EventsController.streamNotificationPings', () => {
+  function subscribe(identity: { authType: AuthType } | undefined, userId: string) {
+    const notificationPings$ = new Subject<NotificationPing>();
+    const redisPubSub = { notificationPings$ } as unknown as RedisPubSubService;
+    const contextService = { identity, userId } as unknown as ContextService;
+    const logger = { log: () => {} } as unknown as LoggerService;
+    const controller = new EventsController(redisPubSub, contextService, logger);
+    const frames: unknown[] = [];
+    let completed = false;
+    controller.streamNotificationPings().subscribe({
+      next: (msg) => frames.push(JSON.parse(msg.data)),
+      complete: () => {
+        completed = true;
+      },
+    });
+    return { notificationPings$, frames, isCompleted: () => completed };
+  }
+
+  it("delivers only the session user's own pings as notifications.changed", () => {
+    const { notificationPings$, frames, isCompleted } = subscribe({ authType: AuthType.Session }, 'user-a');
+
+    notificationPings$.next({ userId: 'user-b' });
+    notificationPings$.next({ userId: 'user-a' });
+    notificationPings$.next({ userId: 'user-c' });
+
+    expect(frames).toEqual([{ type: 'notifications.changed' }]);
+    expect(isCompleted()).toBe(false);
+  });
+
+  it('completes immediately with nothing for a caller with no identity', () => {
+    const { notificationPings$, frames, isCompleted } = subscribe(undefined, 'user-a');
+
+    notificationPings$.next({ userId: 'user-a' });
+
+    expect(isCompleted()).toBe(true);
+    expect(frames).toEqual([]);
+  });
+
+  it("serves an API key nothing, even its owner's pings", () => {
+    const { notificationPings$, frames, isCompleted } = subscribe({ authType: AuthType.ApiKey }, 'user-a');
+
+    notificationPings$.next({ userId: 'user-a' });
+
+    expect(isCompleted()).toBe(true);
+    expect(frames).toEqual([]);
   });
 });

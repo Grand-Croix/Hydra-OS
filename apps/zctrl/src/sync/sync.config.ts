@@ -1,7 +1,7 @@
 import { type DiscoveryFlavor, discoveryRootUrl } from '@repo/utils';
 
 import { parseDiscoveryFlavors } from '../download/discovery.config.js';
-import { getBrokkrEnv, isLocalSimulationEnabled } from '../redfish/redfish.config.js';
+import { getHydraOsEnv, isLocalSimulationEnabled } from '../redfish/redfish.config.js';
 
 const STRICT_INT_PATTERN = /^\s*[+-]?\d+(?:_\d+)*\s*$/;
 
@@ -58,15 +58,15 @@ const FORBIDDEN_URL_CHARS = new Set('"\'\\`$;&|<>\n\r\t '.split(''));
 
 // flavor-less alias, not a pin: every synced flavor shares this one value and appends its own suffix, and the
 // last concretely-pinned default (1.1.9) was only ever published amd64-full, so light and arm64 both 404 on it
-export const DEFAULT_BROKKR_LIVE_VERSION = 'latest-prod';
+export const DEFAULT_HYDRAOS_LIVE_VERSION = 'latest-prod';
 
 export function buildSyncConfig(env: NodeJS.ProcessEnv = process.env): SyncConfig {
-  const environment = (getBrokkrEnv(env) || 'prod').trim().toLowerCase();
+  const environment = (getHydraOsEnv(env) || 'prod').trim().toLowerCase();
   const defaultOsLayerUrl = `https://brokkr.assets.${environment}.example.com/os-layers/blobs`;
-  const defaultBrokkrLiveUrl = `https://brokkr.assets.${environment}.example.com/brokkr-live`;
+  const defaultHydraOsLiveUrl = `https://brokkr.assets.${environment}.example.com/brokkr-live`;
 
   return {
-    brokkrLiveVersion: envString(env, 'BROKKR_LIVE_VERSION', DEFAULT_BROKKR_LIVE_VERSION),
+    brokkrLiveVersion: envString(env, 'BROKKR_LIVE_VERSION', DEFAULT_HYDRAOS_LIVE_VERSION),
     httpsDownloadTimeout: envInt(env, 'HTTPS_DOWNLOAD_TIMEOUT', 3600),
     // Per-read idle budget so a mid-stream stall can't hang for the full download timeout.
     httpsStallTimeout: envInt(env, 'HTTPS_STALL_TIMEOUT', 120),
@@ -74,7 +74,7 @@ export function buildSyncConfig(env: NodeJS.ProcessEnv = process.env): SyncConfi
     httpsRetryAttempts: envInt(env, 'HTTPS_RETRY_ATTEMPTS', 3),
     httpsRetryDelay: envInt(env, 'HTTPS_RETRY_DELAY', 5),
     osLayerUrl: envString(env, 'OS_LAYER_URL', defaultOsLayerUrl),
-    discoveryBaseUrl: discoveryRootUrl(envString(env, 'DISCOVERY_BASE_URL', defaultBrokkrLiveUrl)),
+    discoveryBaseUrl: discoveryRootUrl(envString(env, 'DISCOVERY_BASE_URL', defaultHydraOsLiveUrl)),
     // same parser as the download side, so the synced and the served flavor lists cannot disagree;
     // a lone entry is served to every device, and the record's live_os picks the flavor only when both are listed
     discoveryFlavors: parseDiscoveryFlavors(env.DISCOVERY_FLAVORS),
@@ -219,14 +219,14 @@ export function resetPersistentStorageConfig(): void {
 }
 
 export interface StorageConfig {
-  brokkrLiveHttpsDir: string;
+  hydraOsLiveHttpsDir: string;
   initrdBuildsDir: string;
 }
 
 function buildStorageConfig(): StorageConfig {
   const persistent = getPersistentStorageConfig();
   return {
-    brokkrLiveHttpsDir: persistent.getPath('brokkr-live'),
+    hydraOsLiveHttpsDir: persistent.getPath('brokkr-live'),
     initrdBuildsDir: persistent.getPath('initrd-builds'),
   };
 }

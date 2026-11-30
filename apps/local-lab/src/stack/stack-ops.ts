@@ -156,7 +156,7 @@ export const STACK_OPS: StackOpDef[] = [
     label: 'Purge (pristine devenv state)',
     task: 'stack-purge; stack-up',
     description:
-      "DESTRUCTIVE: everything Reset wipes PLUS host-global caches shared by every checkout — synced discovery images and built initrds (/tmp/brokkr-dev), sim boot artifacts, telegraf conf, zone-crypto tokens — plus the nginx OS-layer cache (re-downloads), process-compose logs, and devenv's task-status db, then a full bring-up. REFUSES while another checkout's stack is live, because those caches are not ours alone to delete; that is stricter than terminal `task local:purge`, which stops the siblings for you. The control center itself restarts: this API drops and the UI reconnects when the stack is back.",
+      "DESTRUCTIVE: everything Reset wipes PLUS host-global caches shared by every checkout — synced discovery images and built initrds (/tmp/hydraos-dev), sim boot artifacts, telegraf conf, zone-crypto tokens — plus the nginx OS-layer cache (re-downloads), process-compose logs, and devenv's task-status db, then a full bring-up. REFUSES while another checkout's stack is live, because those caches are not ours alone to delete; that is stricter than terminal `task local:purge`, which stops the siblings for you. The control center itself restarts: this API drops and the UI reconnects when the stack is back.",
     section: 'stack',
     sections: ['fleet', 'stack'],
     group: 'destructive',
@@ -178,7 +178,7 @@ export const STACK_OPS: StackOpDef[] = [
     label: 'Fleet up',
     task: 'start fleet (process-compose)',
     description:
-      'Start the supervised fleet process: build artifacts (brokkr-live + per-VM iPXE) if needed, then render domains, start ipmi_sim/sushy, and power on the VMs. Needs the control plane running first.',
+      'Start the supervised fleet process: build artifacts (brokkr-live.img + per-VM iPXE) if needed, then render domains, start ipmi_sim/sushy, and power on the VMs. Needs the control plane running first.',
     section: 'fleet',
     group: 'bringup',
     destructive: false,

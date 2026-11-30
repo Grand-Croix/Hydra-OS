@@ -452,7 +452,7 @@ def test_vm_down_without_a_fleet_leaves_the_bmc_reject_route(monkeypatch):
 
 def test_vm_nuke_removes_the_bmc_reject_route(monkeypatch, tmp_path):
     calls = _stub_macos_vm_lifecycle(monkeypatch)
-    monkeypatch.setattr(fleet_mod, "brokkr_tagged_domains", lambda: [])
+    monkeypatch.setattr(fleet_mod, "hydraos_tagged_domains", lambda: [])
     monkeypatch.setattr(fleet_mod, "ipmi_sim_registered_names", lambda: [])
     monkeypatch.setattr(fleet_mod, "bmc_lo_aliases", lambda _cidr: [])
     state = SimpleNamespace(run_dir=tmp_path, overlay_root=tmp_path, nvram_root=tmp_path, sushy_conf_dir=tmp_path)

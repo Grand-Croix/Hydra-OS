@@ -18,7 +18,7 @@ describe('DeprovisionOperation', () => {
   const zctrlDeprovision = { deprovisionDevice: vi.fn().mockResolvedValue({ success: true }) };
   const deviceTokens = {
     revokeDeploymentTokensForDevice: vi.fn().mockResolvedValue(undefined),
-    revokeBrokkrLiveTokensForDevice: vi.fn().mockResolvedValue(undefined),
+    revokeHydraOsLiveTokensForDevice: vi.fn().mockResolvedValue(undefined),
     runWithDeploymentTokenRevocation: vi
       .fn()
       .mockImplementation(async (_args: unknown, action: (tx: unknown) => Promise<unknown>) => action({ tx: true })),
@@ -109,7 +109,7 @@ describe('DeprovisionOperation', () => {
         },
         expect.any(Function),
       );
-      expect(deviceTokens.revokeBrokkrLiveTokensForDevice).not.toHaveBeenCalled();
+      expect(deviceTokens.revokeHydraOsLiveTokensForDevice).not.toHaveBeenCalled();
 
       const enqueueOrder = zctrlDeprovision.deprovisionDevice.mock.invocationCallOrder[0];
       const endOrder = record.endDeployment.mock.invocationCallOrder[0];

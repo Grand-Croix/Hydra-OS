@@ -1,8 +1,8 @@
 # Logging, Data Handling & Retention
 
-This note documents the categories of identifiers Brokkr writes to application
+This note documents the categories of identifiers Hydra OS writes to application
 logs, the legal basis for processing them, and the operator's retention
-obligations. It is intended for operators deploying Brokkr and for the
+obligations. It is intended for operators deploying Hydra OS and for the
 privacy/legal review that precedes a release.
 
 > **Sign-off status: PLACEHOLDER — requires privacy/legal/DPO sign-off.** This
@@ -12,7 +12,7 @@ privacy/legal review that precedes a release.
 
 ## Logged identifier categories
 
-Brokkr logs are dominated by machine/device identifiers (device IDs, zone IDs,
+Hydra OS logs are dominated by machine/device identifiers (device IDs, zone IDs,
 boot IDs, token contexts), which are not personal data. The two categories below
 carry some personal-data relevance and are called out explicitly.
 
@@ -37,19 +37,19 @@ therefore retained in full rather than truncated/hashed.
 
 ## Retention
 
-Application-log retention is an **operator responsibility**: Brokkr does not
+Application-log retention is an **operator responsibility**: Hydra OS does not
 itself enforce a retention window. Operators must configure their log pipeline
 to retain these records only as long as needed for the security/diagnostic
 purpose above and to comply with applicable law.
 
-- **Default posture:** logs are emitted to the operator's own sink; Brokkr
+- **Default posture:** logs are emitted to the operator's own sink; Hydra OS
   ships no managed log retention.
 - **Operator action required:** set a documented retention window for logs
   containing the categories above, and apply it in your log store.
 
 ## Log destinations & DPA
 
-Brokkr writes logs to the operator-configured sink. Operators must **confirm
+Hydra OS writes logs to the operator-configured sink. Operators must **confirm
 that application logs are not shipped to any public or unauthenticated sink, and
 not to any third-party processor without a Data Processing Agreement (DPA)** in
 place. Running at debug/verbose level may emit additional event metadata; treat

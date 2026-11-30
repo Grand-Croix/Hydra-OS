@@ -3,7 +3,12 @@ import { isRecord } from '@repo/utils';
 
 import type { SagaContext } from '../../saga-framework/saga.types';
 
-import { credsFromContext, requestedBootDevice, skipIfBrokkrLiveReady, type SkipResult } from './power-control-context';
+import {
+  credsFromContext,
+  requestedBootDevice,
+  skipIfHydraOsLiveReady,
+  type SkipResult,
+} from './power-control-context';
 import type { PowerManagementServiceFactoryLike } from './power-management-service.types';
 
 @Injectable()
@@ -11,7 +16,7 @@ export class PcSetBootDeviceStep {
   constructor(private readonly factory: PowerManagementServiceFactoryLike) {}
 
   async execute(ctx: SagaContext): Promise<Record<string, unknown> | SkipResult | null> {
-    const skip = skipIfBrokkrLiveReady(ctx);
+    const skip = skipIfHydraOsLiveReady(ctx);
     if (skip !== null) return skip;
     const bootDevice = requestedBootDevice(ctx);
     const service = await this.factory.create(ctx.jobId);

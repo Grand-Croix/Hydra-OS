@@ -31,7 +31,7 @@ const jobRow = (overrides: Partial<LifecycleJob> = {}): LifecycleJob => ({
   phoneHomeDeadline: null,
   linkedJobId: null,
   deferredBy: null,
-  error: 'Brokkr Live OS did not become ready',
+  error: 'Hydra OS Live did not become ready',
   createdAt: new Date('2026-09-18T15:25:28.000Z'),
   updatedAt: new Date('2026-09-18T15:31:02.000Z'),
   ...overrides,

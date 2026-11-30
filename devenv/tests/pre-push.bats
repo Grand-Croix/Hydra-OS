@@ -24,11 +24,11 @@ commit_in_fixture() { # <file>
 }
 
 mock_install() {
-  mock_bin brokkr-pnpm-install 'printf "install %s\n" "$*" >>"$PNPM_LOG"'
+  mock_bin hydraos-pnpm-install 'printf "install %s\n" "$*" >>"$PNPM_LOG"'
 }
 
 pre_push_run() {
-  run "$BASH_BIN" -c 'cd "$1" && BROKKR_PRE_PUSH_NO_TTY=1 "$2" "$3/devenv/scripts/brokkr-pre-push.sh"' \
+  run "$BASH_BIN" -c 'cd "$1" && BROKKR_PRE_PUSH_NO_TTY=1 "$2" "$3/devenv/scripts/hydraos-pre-push.sh"' \
     _ "$FIXTURE" "$BASH_BIN" "$ROOT"
 }
 
@@ -74,7 +74,7 @@ log_line() { # <n>
   [[ "$(log_line 2)" == "turbo run typecheck test "* ]]
 }
 
-@test "falls back to pnpm install without brokkr-pnpm-install" {
+@test "falls back to pnpm install without hydraos-pnpm-install" {
   mock_bin git "exec $(command -v git) \"\$@\""
   commit_in_fixture change
   PATH="$BATS_TEST_TMPDIR/mock-bin:$(dirname "$BASH_BIN")" pre_push_run

@@ -2,7 +2,7 @@ import { generateOpenApi } from '@ts-rest/open-api';
 
 import { contract } from '../contract';
 
-const API_DESCRIPTION = `# Brokkr Local — Lab Control-Center API
+const API_DESCRIPTION = `# Hydra OS Local — Lab Control-Center API
 
 Programmatic surface for driving the sim fleet without the Taskfile:
 stack/services control, fleet machines (power/discover/reset/exec/console),
@@ -30,7 +30,7 @@ export function generateLabApiDocument() {
     contract,
     {
       info: {
-        title: 'Brokkr Local — Lab API',
+        title: 'Hydra OS Local — Lab API',
         description: API_DESCRIPTION,
         version: '0.1.0',
       },

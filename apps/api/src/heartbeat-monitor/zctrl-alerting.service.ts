@@ -4,7 +4,6 @@ import { ConfigService } from '@nestjs/config';
 import { DeviceRole } from '@repo/database';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
-import { readEventDevice } from 'src/events/event-device';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { ZCTRL_OFFLINE_ALERT_AFTER_MS, formatZone } from './heartbeat-monitor.constants';
@@ -174,7 +173,6 @@ export class ZctrlAlertingService {
       offlineSince,
       timeSinceLastSeenSeconds: Math.floor((Date.now() - lastSeenAt.getTime()) / 1000),
       bridgeVersion: zctrlPresence.bridgeVersion,
-      device: await readEventDevice(device.id),
     });
   }
 }

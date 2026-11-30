@@ -157,7 +157,7 @@ export class HubDB {
   }
 
   /**
-   * Return all SshKeys IDs, excluding Vault-signed cert pubkeys
+   * Return all SshKeys IDs, excluding certificate pubkeys
    * (`*-cert-v01@openssh.com`) which auth against a CA the deployed sshd
    * doesn't trust.
    */
@@ -189,8 +189,8 @@ export class HubDB {
 
   /**
    * Return `{id, zoneId}` for a Device -- the identity the commission request is
-   * built from. Post-NetBox-removal the commission endpoint resolves devices by
-   * `Device.id`; the commissioning record IS a role=null Device.
+   * built from. The commission endpoint resolves devices by `Device.id`; the
+   * commissioning record IS a role=null Device.
    */
   async getDeviceIdentityAndZone(deviceId: string): Promise<DeviceIdentityAndZone> {
     const device = await this.prisma.device.findUnique({

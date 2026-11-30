@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 
 import { Inject, Injectable } from '@nestjs/common';
@@ -9,6 +10,7 @@ import { assignInternalName, describeReleasedSlots, releasePrimaryIpSlots } from
 import { ZoneControllerPresenceHashSchema } from '@repo/hub-zctrl-protocol';
 import { DeviceTelemetrySync } from '@repo/lifecycle';
 import { ipInCidr } from '@repo/utils';
+import { parseZctrlHostname, uuidSuffix } from '@repo/zctrl-agent-protocol';
 import Redis from 'ioredis';
 import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
@@ -16,6 +18,7 @@ import { ensureIpAddress } from 'src/common/ipam/ensure-ip-address';
 import { REDIS_CLIENT, scanKeys } from 'src/common/redis';
 import { REDIS_KEYS } from 'src/common/redis/redis-keys';
 import { isValidInterfaceName } from 'src/dcim/interface/interface.record';
+import { EventLogService } from 'src/event-log/event-log.service';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 import { uuidv5 } from 'src/zctrl/device-record/placeholder-id';
@@ -26,6 +29,16 @@ const ZCTRL_DEVICE_NAMESPACE = 'b1d6e0c2-7a3f-5e64-9c18-2f4a6b8d0e11';
 
 const zctrlDeviceId = (zoneId: string, instanceId: string): string =>
   uuidv5(`${zoneId}:${instanceId}`, ZCTRL_DEVICE_NAMESPACE);
+
+// The device a presence instance attaches to, and the name a first-time create would give it.
+// stable=false marks a transient conflict: the tick writes nothing and the next one resolves again.
+interface ResolvedZctrl {
+  deviceId: string;
+  name: string;
+  stable: boolean;
+  // An operator-created row: its netplan inputs live in interface rows that presence never reports in full.
+  operatorDevice: boolean;
+}
 
 // NULL marks an operator row (netplan reads it as 0) and survives a fold; otherwise the numerically lower wins.
 const foldRoutingPriority = (a: number | null, b: number | null): number | null =>
@@ -188,12 +201,15 @@ export class ZctrlPresenceReconcilerService {
   private readonly known = new Map<string, string>();
   // deviceId -> DB interface ids absent from the last clean snapshot; a NIC is torn down on its second consecutive miss.
   private readonly missing = new Map<string, Set<string>>();
+  // presence key -> resolved zone controller; a resolution is final once stable, so ticks skip the lookup.
+  private readonly resolved = new Map<string, ResolvedZctrl>();
 
   constructor(
     private readonly prisma: PrismaClient,
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     @Logger(ZctrlPresenceReconcilerService.name) private readonly logger: LoggerService,
     private readonly deviceTelemetrySync: DeviceTelemetrySync,
+    private readonly eventLog: EventLogService,
   ) {}
 
   @Cron(CronExpression.EVERY_30_SECONDS, { name: 'zctrl-presence-reconciler' })
@@ -261,20 +277,29 @@ export class ZctrlPresenceReconcilerService {
       brokkr_live_version: brokkrLiveVersion,
       interfaces_json: interfacesJson,
     } = parsed.data;
-    const deviceId = zctrlDeviceId(zoneId, instanceId);
+    let zctrl = this.resolved.get(key);
     const version = bridgeVersion ?? '';
     const liveVersion = brokkrLiveVersion ?? null;
     // `\x01` sentinel: absent interfaces_json (cacheable) vs empty/"" (retry-worthy) — a bare
     // `?? ''` collapses both and can silently skip the malformed-JSON retry on the next tick.
     const signature = `${version}\x00${liveVersion ?? ''}\x00${interfacesJson ?? '\x01'}`;
 
-    if (this.known.get(deviceId) === signature) return;
+    if (zctrl && this.known.get(zctrl.deviceId) === signature) return;
+    if (!zctrl) {
+      zctrl = await this.resolveZctrl(zoneId, organizationId, instanceId);
+      // Writing the presence row now would split one zone controller in two; the next tick resolves again.
+      if (!zctrl.stable) return;
+      this.resolved.set(key, zctrl);
+      if (this.known.get(zctrl.deviceId) === signature) return;
+    }
+    const deviceId = zctrl.deviceId;
+    const additiveOnly = zctrl.operatorDevice;
 
     await this.prisma.device.upsert({
       where: { id: deviceId },
       create: {
         id: deviceId,
-        name: instanceId,
+        name: zctrl.name,
         role: DeviceRole.Bridge,
         status: DeviceStatus.ACTIVE,
         supplierId: organizationId,
@@ -319,7 +344,7 @@ export class ZctrlPresenceReconcilerService {
         const liveNics = coalesceNics(entries);
         const liveGateways = extractLiveGateways(entries);
         const synced = await this.prisma.$transaction((tx) =>
-          this.reconcileInterfaces(tx, deviceId, zoneId, organizationId, liveNics, liveGateways),
+          this.reconcileInterfaces(tx, deviceId, zoneId, organizationId, liveNics, liveGateways, additiveOnly),
         );
         cacheable = synced.cacheable;
         // recorded only after commit: a rolled-back tick must not count as a miss
@@ -339,6 +364,95 @@ export class ZctrlPresenceReconcilerService {
     this.logger.debug(`Reconciled zone controller ${instanceId} (zone ${zoneId})`);
   }
 
+  // An id of the form bridge-{zone5}-{device5} (any domain) names an existing zone controller in that zone by the
+  // last 5 characters of its id: presence attaches to it. Anything else keeps a row keyed by the instance id.
+  private async resolveZctrl(zoneId: string, organizationId: string, instanceId: string): Promise<ResolvedZctrl> {
+    const presenceRow: ResolvedZctrl = {
+      deviceId: zctrlDeviceId(zoneId, instanceId),
+      name: instanceId,
+      stable: true,
+      operatorDevice: false,
+    };
+    const parsed = parseZctrlHostname(instanceId);
+    if (!parsed || parsed.zoneSuffix !== uuidSuffix(zoneId)) return presenceRow;
+
+    // The reported id verbatim: presence overlays, alerts and heartbeats all key on Device.name == instance id.
+    const name = instanceId;
+    const liveZctrl = { supplierId: organizationId, zoneId, role: DeviceRole.Bridge, deletedAt: null };
+    const candidates = await this.prisma.device.findMany({
+      where: { ...liveZctrl, id: { endsWith: parsed.deviceSuffix } },
+      select: { id: true, name: true },
+      take: 2,
+    });
+    if (candidates.length > 1) {
+      this.logger.warn(
+        `Zone controller ${instanceId} in zone ${zoneId} matches more than one live zone controller by id suffix; recording it as a new zone controller`,
+      );
+      return presenceRow;
+    }
+    const [match] = candidates;
+    if (!match) return presenceRow;
+    // renamed on an earlier tick: keep attaching to it
+    if (match.name === name) return this.attach(match.id, name, zoneId, organizationId);
+
+    const holder = await this.prisma.device.findFirst({
+      where: { supplierId: organizationId, zoneId, name, deletedAt: null },
+      select: { id: true },
+    });
+    // another replica renamed it between the two reads
+    if (holder?.id === match.id) return this.attach(match.id, name, zoneId, organizationId);
+    if (holder) {
+      this.logger.warn(
+        `Zone controller ${instanceId} in zone ${zoneId}: device ${holder.id} already holds the name; attaching to the presence-created row instead of renaming the candidate`,
+      );
+      return presenceRow;
+    }
+
+    try {
+      const renamed = await this.prisma.device.updateMany({
+        where: { id: match.id, ...liveZctrl, name: match.name },
+        data: { name },
+      });
+      if (renamed.count === 1) return this.attach(match.id, name, zoneId, organizationId);
+      this.logger.warn(
+        `Zone controller ${match.id} changed while it was being renamed to ${name}; skipping this tick and retrying`,
+      );
+    } catch (error) {
+      // a concurrent writer took the name between the check and the update
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw error;
+      this.logger.warn(`Zone controller ${match.id} could not take the name ${name}; skipping this tick and retrying`);
+    }
+    return { ...presenceRow, stable: false };
+  }
+
+  // First attach promotes a PLANNED device to ACTIVE; the status pin leaves every other status alone.
+  private async attach(deviceId: string, name: string, zoneId: string, organizationId: string): Promise<ResolvedZctrl> {
+    const promoted = await this.prisma.device.updateMany({
+      where: { id: deviceId, status: DeviceStatus.PLANNED, deletedAt: null },
+      data: { status: DeviceStatus.ACTIVE },
+    });
+    if (promoted.count === 1) {
+      this.logger.log(
+        `Promoted zone controller device ${deviceId} PLANNED -> ACTIVE on first presence (zone ${zoneId})`,
+      );
+      await this.eventLog.recordBestEffort({
+        organizationId,
+        tier: 'ACTIVITY',
+        durability: 'BEST_EFFORT',
+        resource: 'bridge-device',
+        action: 'promoted',
+        actionKey: 'bridge-device.promoted',
+        actorType: 'SYSTEM',
+        actorLabel: 'presence',
+        targetId: deviceId,
+        outcome: 'SUCCEEDED',
+        requestId: randomUUID(),
+        metadata: { from: DeviceStatus.PLANNED, to: DeviceStatus.ACTIVE, trigger: 'presence-attached' },
+      });
+    }
+    return { deviceId, name, stable: true, operatorDevice: true };
+  }
+
   // MAC-less NICs are stored VIRTUAL so UFW's overlay derivation finds them; connected subnets
   // become zone Prefixes first so the netplan/UFW containment queries can classify the IPs.
   private async reconcileInterfaces(
@@ -348,6 +462,7 @@ export class ZctrlPresenceReconcilerService {
     organizationId: string,
     liveNics: LiveNic[],
     liveGateways: LiveGateway[],
+    additiveOnly: boolean,
   ): Promise<InterfaceSyncResult> {
     // A forged presence hash could plant shell metacharacters that reach the UFW iptables
     // renderer via Interface.name — drop unsafe names (mirrors assertValidInterfaceName).
@@ -405,12 +520,14 @@ export class ZctrlPresenceReconcilerService {
         zoneId,
         existingIps: dbIface.ipAddresses,
         ips: nic.ips,
+        retireAbsent: !additiveOnly,
       });
     }
 
     // A partially-forged hash must not tear down or rename real inventory; a rename onto a
     // name a not-yet-torn-down NIC still holds would also wedge reconcile in a retry loop.
-    if (safeNics.length === liveNics.length) {
+    // An operator device skips both too: bonds, VLANs and NICs without IPv4 never appear in presence.
+    if (safeNics.length === liveNics.length && !additiveOnly) {
       const liveNames = new Set(safeNics.filter((nic) => !nic.anchor).map((nic) => nic.name));
       const missedBefore = this.missing.get(deviceId) ?? new Set<string>();
       const missedNow = new Set<string>();
@@ -444,7 +561,7 @@ export class ZctrlPresenceReconcilerService {
       for (const r of renames) await tx.interface.update({ where: { id: r.id }, data: { name: r.name } });
       return { cacheable: missedNow.size === 0, missedNow };
     } else {
-      // Unsafe tick: teardown + renames are skipped, so only create NICs whose name isn't already held
+      // Unsafe tick or operator device: teardown + renames are skipped, so only create NICs whose name isn't already held
       // by a current DB interface — a colliding create waits for a clean tick rather than aborting the tx.
       const held = new Set(dbIfaces.map((i) => i.name));
       for (const nic of toCreate) {
@@ -489,6 +606,7 @@ export class ZctrlPresenceReconcilerService {
       zoneId,
       existingIps: [],
       ips: nic.ips,
+      retireAbsent: true,
     });
   }
 
@@ -535,9 +653,10 @@ export class ZctrlPresenceReconcilerService {
       zoneId: string;
       existingIps: DbIp[];
       ips: LiveIp[];
+      retireAbsent: boolean;
     },
   ): Promise<void> {
-    const { interfaceId, deviceId, organizationId, zoneId, existingIps, ips } = params;
+    const { interfaceId, deviceId, organizationId, zoneId, existingIps, ips, retireAbsent } = params;
     // Host portion of each CIDR ("10.0.0.1/24" -> "10.0.0.1"); the mask isn't part of the identity.
     const liveHosts = new Set(ips.map((ip) => ip.address.split('/')[0]));
 
@@ -550,6 +669,7 @@ export class ZctrlPresenceReconcilerService {
       }
     }
 
+    if (!retireAbsent) return;
     for (const ip of existingIps) {
       if (!liveHosts.has(ip.address.split('/')[0])) await this.retireIp(tx, ip, interfaceId);
     }

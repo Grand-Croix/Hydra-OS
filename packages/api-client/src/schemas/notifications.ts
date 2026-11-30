@@ -1,4 +1,9 @@
 import { z } from 'zod';
+import { createPaginatedResponseSchema, PaginationQuerySchema, type PaginatedResponse } from './pagination';
+
+/** Server-sent event stream that pings the session user when their inbox changes. Unversioned, like
+ *  /api/events/devices: it is a transport endpoint outside the ts-rest contract. */
+export const NOTIFICATION_EVENTS_PATH = '/api/events/notifications';
 
 export const NotificationSchema = z.object({
   id: z.string().describe('Unique identifier for the notification'),
@@ -18,18 +23,16 @@ export const NotificationSchema = z.object({
 
 export type Notification = z.infer<typeof NotificationSchema>;
 
-export const ListNotificationsQuerySchema = z.object({
+/** One page of inbox rows, newest first. A thread of events for one server action contributes its latest row only. */
+export const NotificationListSchema = createPaginatedResponseSchema(NotificationSchema);
+
+export type NotificationList = PaginatedResponse<Notification>;
+
+export const ListNotificationsQuerySchema = PaginationQuerySchema.extend({
   organizationId: z
     .string()
     .optional()
     .describe('When set, return rows for this organization or with a null organizationId'),
-  limit: z.coerce
-    .number()
-    .int()
-    .positive()
-    .max(50)
-    .optional()
-    .describe('Maximum number of notifications to return. Server default is 20; max 50.'),
 });
 
 export type ListNotificationsQuery = z.infer<typeof ListNotificationsQuerySchema>;

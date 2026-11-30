@@ -998,7 +998,7 @@ describe('DeploymentsService', () => {
       vi.spyOn(DeploymentRecord, 'findActiveAggregateById').mockResolvedValue({
         ...mockDeployment,
         isLocked: false,
-        server: { device: { ...mockDevice, ...mockDeviceMetadata, netboxId: mockDeviceMetadata.id } },
+        server: { device: { ...mockDevice, ...mockDeviceMetadata } },
       } as any);
       vi.spyOn(BaremetalRecord, 'findByIdUnscoped').mockResolvedValue({
         data: {
@@ -1026,7 +1026,7 @@ describe('DeploymentsService', () => {
       vi.spyOn(DeploymentRecord, 'findActiveAggregateById').mockResolvedValue({
         ...mockDeployment,
         isLocked: false,
-        server: { device: { ...mockDevice, ...mockDeviceMetadata, netboxId: mockDeviceMetadata.id } },
+        server: { device: { ...mockDevice, ...mockDeviceMetadata } },
       } as any);
       vi.spyOn(BaremetalRecord, 'findByIdUnscoped').mockResolvedValue({
         data: {
@@ -1054,7 +1054,7 @@ describe('DeploymentsService', () => {
       vi.spyOn(DeploymentRecord, 'findActiveAggregateById').mockResolvedValue({
         ...mockDeployment,
         isLocked: false,
-        server: { device: { ...mockDevice, ...mockDeviceMetadata, netboxId: mockDeviceMetadata.id } },
+        server: { device: { ...mockDevice, ...mockDeviceMetadata } },
       } as any);
       vi.spyOn(BaremetalRecord, 'findByIdUnscoped').mockResolvedValue({
         data: {

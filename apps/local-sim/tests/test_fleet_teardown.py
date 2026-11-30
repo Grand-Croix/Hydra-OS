@@ -46,7 +46,7 @@ def host(monkeypatch, tmp_path):
     monkeypatch.setattr(fleet_mod, "stop_sushy_emulator", lambda name: None)
     monkeypatch.setattr(fleet_mod, "purge_ipmi_sim", lambda name: None)
     monkeypatch.setattr(fleet_mod, "cmd_succeeds", lambda *a, **k: False)
-    monkeypatch.setattr(fleet_mod, "brokkr_tagged_domains", lambda: [])
+    monkeypatch.setattr(fleet_mod, "hydraos_tagged_domains", lambda: [])
     monkeypatch.setattr(fleet_mod, "ipmi_sim_registered_names", lambda: [])
     live = {"192.168.105.0/24": ["192.168.105.10", "192.168.105.11"], "10.20.0.0/24": ["10.20.0.10"]}
     monkeypatch.setattr(fleet_mod, "bmc_lo_aliases", lambda cidr: live.get(cidr, []))

@@ -8,7 +8,7 @@ export const buildRoutes = {
     responses: { 200: z.object({ runId: z.string() }) },
     summary: 'Rebuild the bridge-agent.img overlay',
     description:
-      'Repacks brokkr-live + bridge-agent.img from the current agent/src/; run after any edit there so the next provision picks up the new agent. Starts a background run and returns its runId immediately (progress streams over SSE at /api/runs/:runId/stream). The new image is only consumed by the next provision, so an in-flight deployment is unaffected. Loopback-only (it spawns a host build writing the host filesystem): a valid LAB_API_TOKEN is not sufficient and a remote caller gets 403.',
+      'Repacks `brokkr-live` + bridge-agent.img from the current agent/src/; run after any edit there so the next provision picks up the new agent. Starts a background run and returns its runId immediately (progress streams over SSE at /api/runs/:runId/stream). The new image is only consumed by the next provision, so an in-flight deployment is unaffected. Loopback-only (it spawns a host build writing the host filesystem): a valid LAB_API_TOKEN is not sufficient and a remote caller gets 403.',
   },
   buildNetbootGrub: {
     method: 'POST',

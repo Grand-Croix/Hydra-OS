@@ -1,7 +1,7 @@
-import { type BrokkrEventMap, PLUGIN_EVENT_BUS, type PluginEventBus } from '@hydrahost/plugin-sdk';
+import { type HydraOsEventMap, PLUGIN_EVENT_BUS, type PluginEventBus } from '@hydrahost/plugin-sdk';
 import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 
-import './brokkr-events.types';
+import './hydraos-events.types';
 
 import { ZoneAclProvisionerService } from './zone-acl-provisioner.service';
 
@@ -28,7 +28,7 @@ export class ZoneAclEventSubscriber implements OnModuleInit, OnModuleDestroy {
     this.unsub.length = 0;
   }
 
-  private async onCreated(payload: BrokkrEventMap['zone.created']): Promise<void> {
+  private async onCreated(payload: HydraOsEventMap['zone.created']): Promise<void> {
     try {
       // Provisions the ACL only: `zone.created` carries no actor to attribute a zone-secret write
       // to (same gap as the cron in zone-acl-run.service.ts) — a manual provision run writes it.
@@ -40,7 +40,7 @@ export class ZoneAclEventSubscriber implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async onDeactivated(payload: BrokkrEventMap['zone.deactivated']): Promise<void> {
+  private async onDeactivated(payload: HydraOsEventMap['zone.deactivated']): Promise<void> {
     try {
       await this.provisioner.deactivateZone(payload.id);
     } catch (error) {

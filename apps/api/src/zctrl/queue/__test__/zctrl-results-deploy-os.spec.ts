@@ -56,7 +56,7 @@ describe('ZctrlResultsConsumer — deployment OS token promotion on deploy_os co
   };
   let logger: { log: Mock; warn: Mock; error: Mock; debug: Mock; verbose: Mock; setContext: Mock };
   let publisher: { writeForDevice: Mock };
-  let deviceTokens: { promoteDeploymentOsTokenForJob: Mock; revokeBrokkrLiveTokensForDevice: Mock };
+  let deviceTokens: { promoteDeploymentOsTokenForJob: Mock; revokeHydraOsLiveTokensForDevice: Mock };
 
   beforeEach(async () => {
     prisma = {
@@ -81,7 +81,7 @@ describe('ZctrlResultsConsumer — deployment OS token promotion on deploy_os co
     });
     deviceTokens = {
       promoteDeploymentOsTokenForJob: vi.fn().mockResolvedValue(true),
-      revokeBrokkrLiveTokensForDevice: vi.fn().mockResolvedValue(undefined),
+      revokeHydraOsLiveTokensForDevice: vi.fn().mockResolvedValue(undefined),
     };
     vi.spyOn(LifecycleJobRecord, 'findByIdUnscoped').mockResolvedValue(null);
 

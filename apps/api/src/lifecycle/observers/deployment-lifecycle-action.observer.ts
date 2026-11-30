@@ -1,4 +1,4 @@
-import { HOST_PLUGIN_ID, PLUGIN_EVENT_BUS, type BrokkrEventMap, type PluginEventBus } from '@hydrahost/plugin-sdk';
+import { HOST_PLUGIN_ID, PLUGIN_EVENT_BUS, type HydraOsEventMap, type PluginEventBus } from '@hydrahost/plugin-sdk';
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { DeploymentLifecycleActionType, JobType } from '@repo/database';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
@@ -29,7 +29,7 @@ export class DeploymentLifecycleActionObserver implements OnModuleInit, OnModule
     this.unsubscribers.length = 0;
   }
 
-  private async handleDispatched(event: BrokkrEventMap['lifecycle.dispatched']): Promise<void> {
+  private async handleDispatched(event: HydraOsEventMap['lifecycle.dispatched']): Promise<void> {
     const actionType = JOB_TYPE_TO_ACTION[event.jobType];
     if (!actionType) return;
 
@@ -44,7 +44,7 @@ export class DeploymentLifecycleActionObserver implements OnModuleInit, OnModule
     });
   }
 
-  private async resolveActiveDeploymentId(event: BrokkrEventMap['lifecycle.dispatched']): Promise<string | null> {
+  private async resolveActiveDeploymentId(event: HydraOsEventMap['lifecycle.dispatched']): Promise<string | null> {
     if (!event.organizationId) return null;
     const aggregate = await DeploymentRecord.findAggregateUnscoped({
       where: { endDate: null, server: { deviceId: event.deviceId }, customerId: event.organizationId },

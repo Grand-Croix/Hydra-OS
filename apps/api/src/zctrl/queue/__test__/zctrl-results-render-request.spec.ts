@@ -76,7 +76,7 @@ describe('ZctrlResultsConsumer — render.request', () => {
         { provide: RenderRequestDispatcher, useValue: { dispatch } },
         {
           provide: DeviceTokensService,
-          useValue: { revokeBrokkrLiveTokensForDevice: vi.fn().mockResolvedValue(undefined) },
+          useValue: { revokeHydraOsLiveTokensForDevice: vi.fn().mockResolvedValue(undefined) },
         },
         { provide: RedisPubSubService, useValue: { publish: vi.fn().mockResolvedValue(undefined) } },
         {

@@ -274,10 +274,10 @@ def _main_baremetal(fleet: Fleet, arg: str) -> None:
             "the canonical Device row is out of sync with fleet.yml. Run `sim:bm:reconcile` + re-seed."
         )
 
-    # Boot every affected box into brokkr-live FIRST (any failure aborts before touching
+    # Boot every affected box into Hydra OS Live FIRST (any failure aborts before touching
     # hub/redis). action="auto": box may be OFF (INVENTORY), so boot reads PowerState first.
     for n in cycle_nodes:
-        log.info(f"boot {n.name} into brokkr-live (clears stale session; boot-source→PXE)")
+        log.info(f"boot {n.name} into Hydra OS Live (clears stale session; boot-source→PXE)")
         try:
             creds = load_bmc_creds(n.name)
             # expected_uuid == the same node's derived uuid (trivially equal here);
@@ -310,7 +310,7 @@ def _main_vm(fleet: Fleet, arg: str) -> None:
     log.info(f"reset {node.name} ({device_id[-4:]}) → clean INVENTORY")
 
     # Discover siblings BEFORE any mutation (read-only) so we know which VMs to power-cycle —
-    # otherwise a sibling keeps a stale brokkr-live session and next provision blocks on discovery.
+    # otherwise a sibling keeps a stale Hydra OS Live session and next provision blocks on discovery.
     with psycopg.connect(settings.stores.hub_database_url) as conn, conn.cursor() as cur:
         affected = _discover_affected_devices(cur, device_id)
 
@@ -336,9 +336,9 @@ def _main_vm(fleet: Fleet, arg: str) -> None:
         )
 
     # Power-cycle every affected fleet node FIRST — any failure aborts before touching hub/spoke
-    # state, else hub shows INVENTORY while VMs still host stale brokkr-live sessions.
+    # state, else hub shows INVENTORY while VMs still host stale Hydra OS Live sessions.
     for name in cycle_names:
-        log.info(f"power-cycle {name} (clears stale brokkr-live session)")
+        log.info(f"power-cycle {name} (clears stale Hydra OS Live session)")
         rc = _power_cycle(name)
         if rc != 0:
             raise SystemExit(f"power-cycle for {name} failed (exit {rc}) — reset aborted (hub/redis untouched)")

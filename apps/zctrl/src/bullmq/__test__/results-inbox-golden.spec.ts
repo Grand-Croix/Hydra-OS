@@ -112,7 +112,7 @@ async function checkDeviceHealth(
         }),
       }),
     },
-    brokkrLiveFactory: {
+    hydraOsLiveFactory: {
       create: async () => ({
         testDeviceConnectivity: async () => ({ connected: vector.probes.brokkr_live_connected }),
       }),

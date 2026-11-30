@@ -1,4 +1,10 @@
-import { HOST_PLUGIN_ID, PLUGIN_EVENT_BUS, type BrokkrEventMap, type PluginEventBus } from '@hydrahost/plugin-sdk';
+import {
+  HOST_PLUGIN_ID,
+  PLUGIN_EVENT_BUS,
+  provisionThreadKey,
+  type HydraOsEventMap,
+  type PluginEventBus,
+} from '@hydrahost/plugin-sdk';
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import '@repo/lifecycle';
 import { getErrorMessage } from 'src/common/error-utils';
@@ -29,7 +35,7 @@ export class ProvisionOutcomeNotificationObserver implements OnModuleInit, OnMod
     this.unsubscribers.length = 0;
   }
 
-  private async handleProvisionCompleted(event: BrokkrEventMap['provision.completed']): Promise<void> {
+  private async handleProvisionCompleted(event: HydraOsEventMap['provision.completed']): Promise<void> {
     try {
       const target = await this.resolveAudience(event);
       if (!target) return;
@@ -42,6 +48,7 @@ export class ProvisionOutcomeNotificationObserver implements OnModuleInit, OnMod
         title: 'Provisioning complete',
         body: `Provisioning of ${target.displayName} completed successfully.`,
         href: target.href,
+        threadKey: provisionThreadKey(event.deploymentId),
         channels: { inApp: true, email: true },
       });
     } catch (error) {
@@ -49,7 +56,7 @@ export class ProvisionOutcomeNotificationObserver implements OnModuleInit, OnMod
     }
   }
 
-  private async handleProvisionFailed(event: BrokkrEventMap['provision.failed']): Promise<void> {
+  private async handleProvisionFailed(event: HydraOsEventMap['provision.failed']): Promise<void> {
     try {
       if (event.customerNotified === true) return;
 
@@ -65,6 +72,7 @@ export class ProvisionOutcomeNotificationObserver implements OnModuleInit, OnMod
         title: 'Provisioning failed',
         body: `Provisioning of ${target.displayName} failed: ${reason}`,
         href: target.href,
+        threadKey: provisionThreadKey(event.deploymentId),
         channels: { inApp: true, email: true },
       });
     } catch (error) {
@@ -72,7 +80,7 @@ export class ProvisionOutcomeNotificationObserver implements OnModuleInit, OnMod
     }
   }
 
-  private async handleProvisionStarted(event: BrokkrEventMap['provision.started']): Promise<void> {
+  private async handleProvisionStarted(event: HydraOsEventMap['provision.started']): Promise<void> {
     try {
       const target = await this.resolveAudience(event);
       if (!target) return;
@@ -85,6 +93,7 @@ export class ProvisionOutcomeNotificationObserver implements OnModuleInit, OnMod
         title: 'Provisioning started',
         body: `Provisioning of ${target.displayName} has started.`,
         href: target.href,
+        threadKey: provisionThreadKey(event.deploymentId),
         channels: { inApp: true, email: true },
       });
     } catch (error) {

@@ -1,6 +1,6 @@
 # telegraf-manager
 
-The Brokkr **telegraf manager** — the vendor-knowledge plane of the monitoring stack, extracted from
+The Hydra OS **telegraf manager** — the vendor-knowledge plane of the monitoring stack, extracted from
 `apps/zctrl` so device profiling and Telegraf config generation can be versioned and deployed
 independently of the zone controller task `bridge-api`, which must be new enough to serve
 `/api/monitoring/bmc/credentials`.

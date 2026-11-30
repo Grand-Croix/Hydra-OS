@@ -8,7 +8,7 @@ slug: installation-overview
 
 import { BRAND_NAME } from '~/lib/branding';
 
-A self-hosted {BRAND_NAME} deployment runs entirely on machines you control. Brokkr (the hub) provides the control plane on one central machine, and a zone controller (the spoke) runs in each zone. The only infrastructure dependencies are Postgres and Redis. Every other integration is internal to the app or optional. None is a silent requirement.
+A self-hosted {BRAND_NAME} deployment runs entirely on machines you control. Hydra OS (the hub) provides the control plane on one central machine, and a zone controller (the spoke) runs in each zone. The only infrastructure dependencies are Postgres and Redis. Every other integration is internal to the app or optional. None is a silent requirement.
 
 ## The two-unit model
 
@@ -19,7 +19,7 @@ A self-hosted deployment ships as two Docker Compose units that mirror the topol
 | **Hub**             | one central machine                  | Control plane: Postgres, Redis, the hub app (`:3000`), and nginx terminating TLS                                      |
 | **Zone controller** | one per zone, next to the bare metal | Drives BMCs over IPMI/Redfish, serves PXE/TFTP/HTTP boot to the provisioning network, pulls jobs from the hub's Redis |
 
-Brokkr never calls a zone controller directly. All hub-to-spoke traffic flows over the hub's Redis bus (BullMQ), keyed by a Zone UUID. The one exception is a single enrollment call from the zone controller to the hub API when it first joins. A zone controller needs network reachability to the hub's Redis for the ongoing link and to the hub API (`BROKKR_HUB_URL`) for enrollment. It needs no Postgres access. A zone controller can run on a separate machine and a separate network from the hub.
+Hydra OS never calls a zone controller directly. All hub-to-spoke traffic flows over the hub's Redis bus (BullMQ), keyed by a Zone UUID. The one exception is a single enrollment call from the zone controller to the hub API when it first joins. A zone controller needs network reachability to the hub's Redis for the ongoing link and to the hub API (`BROKKR_HUB_URL`) for enrollment. It needs no Postgres access. A zone controller can run on a separate machine and a separate network from the hub.
 
 Deploy in this order:
 
@@ -65,7 +65,7 @@ The full key-by-key listing lives in the [configuration reference](/self-host/co
 - Keep the BMC and provisioning networks isolated from general traffic.
 - The provisioning boot path defaults to plain HTTP, and the zone controller's host-agent gRPC server always listens in plaintext. This is acceptable on an isolated provisioning network. To put the host-agent leg on TLS, build the zone controller image with your root CA in `apps/zctrl/ca/`, front its gRPC port with a TLS terminator presenting a certificate that CA signed, then set `GRPC_INSECURE=false` so agents stop receiving the plaintext address override.
 
-See [security](/brokkr-security) for the broader model.
+See [security](/security) for the broader model.
 
 ## Deployment targets
 

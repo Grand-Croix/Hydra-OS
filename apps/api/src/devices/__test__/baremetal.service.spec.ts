@@ -152,7 +152,7 @@ describe('BaremetalService', () => {
   const mockDhcpRepublishForDevice = vi.fn();
   const mockLiveOsEnqueue = vi.fn();
 
-  const mockRevokeBrokkrLiveTokens = vi.fn().mockResolvedValue(undefined);
+  const mockRevokeHydraOsLiveTokens = vi.fn().mockResolvedValue(undefined);
   const mockRevokeDeploymentTokens = vi.fn().mockResolvedValue(undefined);
 
   const mockContextService = {
@@ -206,7 +206,7 @@ describe('BaremetalService', () => {
         {
           provide: DeviceTokensService,
           useValue: {
-            revokeBrokkrLiveTokensForDevice: mockRevokeBrokkrLiveTokens,
+            revokeHydraOsLiveTokensForDevice: mockRevokeHydraOsLiveTokens,
             revokeDeploymentTokensForDevice: mockRevokeDeploymentTokens,
           },
         },
@@ -1085,7 +1085,7 @@ describe('BaremetalService', () => {
 
       await service.updateServerToDecommissioned('device-uuid-1');
 
-      expect(mockRevokeBrokkrLiveTokens).toHaveBeenCalledWith(
+      expect(mockRevokeHydraOsLiveTokens).toHaveBeenCalledWith(
         'device-uuid-1',
         DeviceTokenRevocationReason.MANUAL,
         expect.stringContaining('device-uuid-1'),
@@ -1108,11 +1108,11 @@ describe('BaremetalService', () => {
       vi.spyOn(BaremetalRecord, 'createJob').mockResolvedValue(decommissionJobFixture);
       mockTx.interface.findMany.mockResolvedValue([]);
       mockTx.interface.updateMany.mockResolvedValue({ count: 0 });
-      mockRevokeBrokkrLiveTokens.mockRejectedValueOnce(new Error('brokkr-live revoke failed'));
+      mockRevokeHydraOsLiveTokens.mockRejectedValueOnce(new Error('Hydra OS Live revoke failed'));
 
       const result = await service.updateServerToDecommissioned('device-uuid-1');
 
-      expect(mockRevokeBrokkrLiveTokens).toHaveBeenCalledOnce();
+      expect(mockRevokeHydraOsLiveTokens).toHaveBeenCalledOnce();
       expect(mockLogger.error).toHaveBeenCalledWith(expect.stringContaining('BROKKR_LIVE'), expect.any(String));
       expect(mockRevokeDeploymentTokens).toHaveBeenCalledWith(
         'device-uuid-1',
@@ -1137,7 +1137,7 @@ describe('BaremetalService', () => {
 
       const result = await service.updateServerToDecommissioned('device-uuid-1');
 
-      expect(mockRevokeBrokkrLiveTokens).toHaveBeenCalledWith(
+      expect(mockRevokeHydraOsLiveTokens).toHaveBeenCalledWith(
         'device-uuid-1',
         DeviceTokenRevocationReason.MANUAL,
         expect.stringContaining('device-uuid-1'),

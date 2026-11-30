@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reap brokkr-owned devenv-stack process orphans that survive `process-compose down`, so the next
+# Reap stack-owned devenv-stack process orphans that survive `process-compose down`, so the next
 # `task up` is clean. Two classes — both devenv-supervised processes; the simulator FLEET plane
 # (ipmi_sim / sushy / socket_vmnet + libvirt domains) is torn down by the engine's `local.fleet
 # down`/`nuke`, not here:
@@ -246,7 +246,7 @@ reap_stale_main() { # [mode]
   reap_session_virtqemud
 
   if [ "$found" = 0 ]; then
-    echo "✓ reap-stale: no brokkr stragglers"
+    echo "✓ reap-stale: no stack stragglers"
     return 0
   fi
   if [ "$REAP" = 0 ]; then

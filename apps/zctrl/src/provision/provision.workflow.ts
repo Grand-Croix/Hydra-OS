@@ -1,13 +1,14 @@
 import type { AdvisoryBootWait } from '../boot-watch/boot-wait';
 import { WAIT_FOR_DHCP_OFFER_OPERATION } from '../boot-watch/steps/wait-for-dhcp-offer.step';
 import { WAIT_FOR_IPXE_CHAIN_OPERATION } from '../boot-watch/steps/wait-for-ipxe-chain.step';
-import { BROKKR_LIVE_CHECK_OPERATION, BROKKR_LIVE_CHECK_STEP } from '../brokkr-live/steps/brokkr-live-check.step';
+import { HYDRAOS_LIVE_WAIT_OPERATION, HYDRAOS_LIVE_WAIT_STEP } from '../collection/steps/wait-for-hydraos-live.step';
+import { HYDRAOS_LIVE_CHECK_OPERATION, HYDRAOS_LIVE_CHECK_STEP } from '../hydraos-live/steps/hydraos-live-check.step';
 import type { SagaContext, SagaDef, SagaStepExecutor } from '../saga-framework/saga.types';
 import { inGroup } from '../saga-framework/step-groups';
 
 export interface ProvisionSagaStepServices {
   disarmCustomIpxeBoot: SagaStepExecutor;
-  brokkrLiveCheck: SagaStepExecutor;
+  hydraOsLiveCheck: SagaStepExecutor;
   pcPowerOff: SagaStepExecutor;
   pcVerifyPowerOff: SagaStepExecutor;
   pcSetBootDevice: SagaStepExecutor;
@@ -16,7 +17,7 @@ export interface ProvisionSagaStepServices {
   pcVerifyPowerOn: SagaStepExecutor;
   waitForDhcpOffer: AdvisoryBootWait;
   waitForIpxeChain: AdvisoryBootWait;
-  waitForBrokkrLive: SagaStepExecutor;
+  waitForHydraOsLive: SagaStepExecutor;
   disableOsBoot: SagaStepExecutor;
   teeConfig: SagaStepExecutor;
   waitForAgentSession: SagaStepExecutor;
@@ -41,9 +42,9 @@ export function buildProvisionSaga(steps: ProvisionSagaStepServices): SagaDef {
           execute: (ctx: SagaContext) => steps.disarmCustomIpxeBoot.execute(ctx),
         },
         {
-          name: BROKKR_LIVE_CHECK_STEP,
-          operation: BROKKR_LIVE_CHECK_OPERATION,
-          execute: (ctx: SagaContext) => steps.brokkrLiveCheck.execute(ctx),
+          name: HYDRAOS_LIVE_CHECK_STEP,
+          operation: HYDRAOS_LIVE_CHECK_OPERATION,
+          execute: (ctx: SagaContext) => steps.hydraOsLiveCheck.execute(ctx),
         },
       ]),
       ...inGroup('power_cycle', [
@@ -92,9 +93,9 @@ export function buildProvisionSaga(steps: ProvisionSagaStepServices): SagaDef {
           maxAttempts: 1,
         },
         {
-          name: 'wait_for_brokkr_live',
-          operation: 'Wait for Brokkr Live OS',
-          execute: (ctx: SagaContext) => steps.waitForBrokkrLive.execute(ctx),
+          name: HYDRAOS_LIVE_WAIT_STEP,
+          operation: HYDRAOS_LIVE_WAIT_OPERATION,
+          execute: (ctx: SagaContext) => steps.waitForHydraOsLive.execute(ctx),
         },
       ]),
       ...inGroup('live_setup', [
@@ -129,8 +130,8 @@ export function buildProvisionSaga(steps: ProvisionSagaStepServices): SagaDef {
           maxAttempts: 2,
           recovery: [
             {
-              rewindTo: 'wait_for_brokkr_live',
-              description: 'Re-verify Brokkr Live readiness, retry disk wipe',
+              rewindTo: HYDRAOS_LIVE_WAIT_STEP,
+              description: 'Re-verify Hydra OS Live readiness, retry disk wipe',
             },
           ],
         },
@@ -145,7 +146,7 @@ export function buildProvisionSaga(steps: ProvisionSagaStepServices): SagaDef {
           recovery: [
             {
               rewindTo: 'live_reboot_power_off',
-              description: 'Reboot back into Brokkr Live, re-wipe, retry storage prep',
+              description: 'Reboot back into Hydra OS Live, re-wipe, retry storage prep',
             },
           ],
         },
@@ -156,7 +157,7 @@ export function buildProvisionSaga(steps: ProvisionSagaStepServices): SagaDef {
           maxAttempts: 3,
           recovery: [
             { rewindTo: 'prepare_storage', description: 'Re-partition and retry' },
-            { rewindTo: BROKKR_LIVE_CHECK_STEP, description: 'Reboot and full restart' },
+            { rewindTo: HYDRAOS_LIVE_CHECK_STEP, description: 'Reboot and full restart' },
           ],
         },
         {

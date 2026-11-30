@@ -1,4 +1,4 @@
-# Agent-facing tooling every checkout gets: the brokkr-lab MCP server, a pre-approved read-only
+# Agent-facing tooling every checkout gets: the hydraos-lab MCP server, a pre-approved read-only
 # slice of it, and a guard over the verbs that reach outside this checkout's own stack slot.
 { pkgs, ... }:
 let
@@ -72,7 +72,7 @@ in
 {
   # No `env`: the server resolves its own slot from the host slot registry, and a pinned LAB_MCP_URL
   # would defeat that. `pnpm --filter ... dev` rather than the built output — see its README.
-  claude.code.mcpServers."brokkr-lab" = {
+  claude.code.mcpServers."hydraos-lab" = {
     type = "stdio";
     command = "pnpm";
     args = [
@@ -83,7 +83,7 @@ in
   };
 
   # Re-declared verbatim from the devenv module's own default: mcpServers is an attrsOf option, so
-  # the default is discarded the moment any definition exists, and brokkr-lab alone would drop it.
+  # the default is discarded the moment any definition exists, and hydraos-lab alone would drop it.
   claude.code.mcpServers."mcp.devenv.sh" = {
     type = "http";
     url = "https://mcp.devenv.sh";
@@ -91,18 +91,18 @@ in
 
   # Read-only lab tools — auto-allowed so validation queries don't prompt. lab_pg_query is here
   # because the server enforces read-only in pg.service.ts, not because the tool name says so.
-  claude.code.permissions."mcp__brokkr-lab__lab_get_*".allow = [ "" ];
-  claude.code.permissions."mcp__brokkr-lab__lab_list_*".allow = [ "" ];
-  claude.code.permissions."mcp__brokkr-lab__lab_pg_*".allow = [ "" ];
-  claude.code.permissions."mcp__brokkr-lab__lab_redis_*".allow = [ "" ];
-  claude.code.permissions."mcp__brokkr-lab__lab_thanos_query".allow = [ "" ];
-  claude.code.permissions."mcp__brokkr-lab__lab_fleet_verify".allow = [ "" ];
-  claude.code.permissions."mcp__brokkr-lab__lab_fleet_console_log".allow = [ "" ];
-  claude.code.permissions."mcp__brokkr-lab__lab_verify_storage".allow = [ "" ];
+  claude.code.permissions."mcp__hydraos-lab__lab_get_*".allow = [ "" ];
+  claude.code.permissions."mcp__hydraos-lab__lab_list_*".allow = [ "" ];
+  claude.code.permissions."mcp__hydraos-lab__lab_pg_*".allow = [ "" ];
+  claude.code.permissions."mcp__hydraos-lab__lab_redis_*".allow = [ "" ];
+  claude.code.permissions."mcp__hydraos-lab__lab_thanos_query".allow = [ "" ];
+  claude.code.permissions."mcp__hydraos-lab__lab_fleet_verify".allow = [ "" ];
+  claude.code.permissions."mcp__hydraos-lab__lab_fleet_console_log".allow = [ "" ];
+  claude.code.permissions."mcp__hydraos-lab__lab_verify_storage".allow = [ "" ];
 
   # lab_use_stack only picks which slot the other tools address — it mutates nothing, and a prompt
   # would gate the recovery step for a checkout that owns no slot. Each result names the target.
-  claude.code.permissions."mcp__brokkr-lab__lab_use_stack".allow = [ "" ];
+  claude.code.permissions."mcp__hydraos-lab__lab_use_stack".allow = [ "" ];
 
   # lab_run_test is deliberately absent: the scenario argument decides the blast radius, and a
   # tool-name pattern cannot express that. Same for every fleet/control/stack mutation.

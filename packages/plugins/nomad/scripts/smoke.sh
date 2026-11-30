@@ -16,9 +16,7 @@ body=$(
     "job_name": "bridge-services-smoke",
     "datacenter": "dc1",
     "zone_id": "example-zone",
-    "bridge_api_image": "example.com/brokkr/bridge-api:1.0.0",
-    "bind_image": "example.com/brokkr/bind9:1.0.0",
-    "kea_image": "example.com/brokkr/kea-dhcp:1.0.0"
+    "bridge_api_image": "example.com/brokkr/bridge-api:1.0.0"
   }
 }
 EOF

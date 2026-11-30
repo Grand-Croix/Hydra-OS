@@ -54,6 +54,7 @@ import { formatShortDateTime } from '@repo/utils';
 import { SsoStrictModeFields, strictModeForm, type StrictModeSource } from '~/components/sso-strict-mode-fields';
 import { ORGANIZATIONS_QUERY } from '~/hooks/organizations-query';
 import { tsr } from '~/lib/api';
+import { BRAND_SLUG } from '~/lib/branding';
 
 export const ssoSettingsFormSchema = z
   .object({
@@ -510,7 +511,7 @@ export function SsoSettingsCard({
               control={form.control}
               name="clientId"
               label="Client ID"
-              placeholder="brokkr-sso"
+              placeholder={`${BRAND_SLUG}-sso`}
               disabled={!canManageIdentityProvider || strictProviderLocked}
               description="OAuth client ID from your identity provider's app registration."
             />

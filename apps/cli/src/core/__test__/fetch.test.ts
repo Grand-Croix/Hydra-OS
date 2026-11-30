@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const API_URL = 'https://brokkr.test';
+const API_URL = 'https://hydraos.test';
 const ENV_KEY = 'brk_env_key';
 const SESSION_KEY = 'brk_session_key';
 const CONFIG_KEY = 'brk_config_key';
@@ -13,7 +13,7 @@ describe('authedFetch credential resolution', () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
-    home = mkdtempSync(join(tmpdir(), 'brokkr-cli-'));
+    home = mkdtempSync(join(tmpdir(), 'hydraos-cli-'));
     mkdirSync(join(home, '.config', 'brokkr'), { recursive: true });
     writeFileSync(
       join(home, '.config', 'brokkr', 'config.json'),

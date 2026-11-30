@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { SagaContext } from '../../../saga-framework/saga.types.js';
-import { credsFromContext, skipIfBrokkrLiveReady } from '../power-control-context.js';
+import { credsFromContext, skipIfHydraOsLiveReady } from '../power-control-context.js';
 import { clearZoneCrypto, installZoneCrypto, sealedBmc, sealedCredPayload } from './sealed-bmc.testutil.js';
 
 function makeCtx(overrides: Partial<SagaContext> = {}): SagaContext {
@@ -71,18 +71,18 @@ describe('credsFromContext', () => {
   });
 });
 
-describe('skipIfBrokkrLiveReady (gaps not covered by the brokkr-live-skip spec)', () => {
+describe('skipIfHydraOsLiveReady (gaps not covered by the hydraos-live-skip spec)', () => {
   it.each([
     ['number', 1],
     ['boolean true', true],
   ])('throws when brokkr_live_check is a primitive (%s)', (_label, value) => {
     const ctx = makeCtx({ stepResults: { brokkr_live_check: value } });
-    expect(() => skipIfBrokkrLiveReady(ctx)).toThrow(TypeError);
+    expect(() => skipIfHydraOsLiveReady(ctx)).toThrow(TypeError);
   });
 
   it('does not skip when rewound is a truthy non-boolean value', () => {
     const ctx = makeCtx({ metadata: { rewound: 'yes' }, stepResults: { brokkr_live_check: { ready: true } } });
-    expect(skipIfBrokkrLiveReady(ctx)).toBeNull();
+    expect(skipIfHydraOsLiveReady(ctx)).toBeNull();
   });
 
   it.each([
@@ -93,12 +93,12 @@ describe('skipIfBrokkrLiveReady (gaps not covered by the brokkr-live-skip spec)'
     ['undefined', undefined],
   ])('treats rewound=%s as not-rewound (so a ready check can still skip)', (_label, rewound) => {
     const ctx = makeCtx({ metadata: { rewound }, stepResults: { brokkr_live_check: { ready: true } } });
-    expect(skipIfBrokkrLiveReady(ctx)).toEqual({ skipped: true, reason: 'Brokkr Live already running' });
+    expect(skipIfHydraOsLiveReady(ctx)).toEqual({ skipped: true, reason: 'Hydra OS Live already running' });
   });
 
   it('does not skip when deploy_os ran with a truthy non-object value', () => {
     const ctx = makeCtx({ stepResults: { deploy_os: 'done', brokkr_live_check: { ready: true } } });
-    expect(skipIfBrokkrLiveReady(ctx)).toBeNull();
+    expect(skipIfHydraOsLiveReady(ctx)).toBeNull();
   });
 
   it.each([
@@ -107,7 +107,7 @@ describe('skipIfBrokkrLiveReady (gaps not covered by the brokkr-live-skip spec)'
     ['empty string', ''],
   ])('treats deploy_os=%s as not-run (so a ready check can still skip)', (_label, deployOs) => {
     const ctx = makeCtx({ stepResults: { deploy_os: deployOs, brokkr_live_check: { ready: true } } });
-    expect(skipIfBrokkrLiveReady(ctx)).toEqual({ skipped: true, reason: 'Brokkr Live already running' });
+    expect(skipIfHydraOsLiveReady(ctx)).toEqual({ skipped: true, reason: 'Hydra OS Live already running' });
   });
 
   it.each([
@@ -115,6 +115,6 @@ describe('skipIfBrokkrLiveReady (gaps not covered by the brokkr-live-skip spec)'
     ['non-empty string', 'yes'],
   ])('skips when brokkr_live_check.ready is a truthy non-boolean (%s)', (_label, ready) => {
     const ctx = makeCtx({ stepResults: { brokkr_live_check: { ready } } });
-    expect(skipIfBrokkrLiveReady(ctx)).toEqual({ skipped: true, reason: 'Brokkr Live already running' });
+    expect(skipIfHydraOsLiveReady(ctx)).toEqual({ skipped: true, reason: 'Hydra OS Live already running' });
   });
 });

@@ -33,3 +33,7 @@ export interface ApiKeyContext {
 }
 
 export type IdentityContext = (BaseIdentityContext & SessionContext) | (BaseIdentityContext & ApiKeyContext);
+
+export const isSessionIdentity = (
+  identity: IdentityContext | undefined,
+): identity is Extract<IdentityContext, { authType: AuthType.Session }> => identity?.authType === AuthType.Session;

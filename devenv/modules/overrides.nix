@@ -917,7 +917,7 @@ let
     osLayerCache = {
       originHost = knob {
         type = lib.types.str;
-        default = "brokkr.assets.hydra.host";
+        default = "brokkr.assets.hydrahost.com";
         label = "Asset origin host";
         group = "Boot/cache";
         description = "CDN asset origin host the OS-layer cache proxies to. Also the origin the spoke's DISCOVERY_BASE_URL derives from, so repointing it moves both the layer cache and discovery-image sync.";

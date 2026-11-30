@@ -17,7 +17,7 @@ INSERT INTO "ZoneAddress" (
     timezone, "zoneId", "createdAt", "updatedAt"
 ) VALUES
     ('9d179020-73d2-5ae6-a9c6-b757cf222c77', 'PRIMARY'::"ZoneAddressType",
-     '100 Brokkr Way, Austin, TX 78701, United States', '100 Brokkr Way', 'Suite 400',
+     '100 Hydra OS Way, Austin, TX 78701, United States', '100 Hydra OS Way', 'Suite 400',
      'Austin', 'TX', '78701', 'United States', 'US', 30.2672, -97.7431,
      'America/Chicago', '00000000-0000-0000-0000-111111111111', NOW(), NOW()),
     ('2e70becd-1c1a-54d6-8f29-24923633c59f', 'SHIPPING'::"ZoneAddressType",
@@ -163,7 +163,7 @@ INSERT INTO "ZoneAddress" (
     timezone, "zoneId", "createdAt", "updatedAt"
 ) VALUES
     ('f8a49556-13a2-539e-bc7a-1d03a9cecc3a', 'PRIMARY'::"ZoneAddressType",
-     '100 Brokkr Way, Austin, TX 78701, United States', '100 Brokkr Way', 'Suite 400',
+     '100 Hydra OS Way, Austin, TX 78701, United States', '100 Hydra OS Way', 'Suite 400',
      'Austin', 'TX', '78701', 'United States', 'US', 30.2672, -97.7431,
      'America/Chicago', '00000000-0000-0000-0000-111111111112', NOW(), NOW()),
     ('fbbf8f09-2d3e-500a-b70c-e4382d241cfd', 'SHIPPING'::"ZoneAddressType",

@@ -1,7 +1,22 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+class FakeEventSource {
+  static instances: FakeEventSource[] = [];
+  close = vi.fn();
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  constructor(public url: string) {
+    FakeEventSource.instances.push(this);
+  }
+}
+
+const latestSource = (): FakeEventSource => {
+  const source = FakeEventSource.instances.at(-1);
+  if (!source) throw new Error('NotificationsBell opened no EventSource');
+  return source;
+};
 
 const { useUnreadQuery, useListQuery, useMarkRead, useMarkAll } = vi.hoisted(() => ({
   useUnreadQuery: vi.fn(),
@@ -34,21 +49,31 @@ const unreadNotification = {
   createdAt: '2026-11-25T12:00:00.000Z',
 };
 
-function renderBell() {
-  const client = new QueryClient();
+const meta = (totalPages: number) => ({ page: 1, pageSize: 20, totalItems: totalPages * 20, totalPages });
+
+function renderBell(client = new QueryClient()) {
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
   return render(<NotificationsBell organizationId="org-1" />, { wrapper });
 }
 
+const lastListQueryPage = (): number | undefined => useListQuery.mock.lastCall?.[0].queryData.query.page;
+
 describe('NotificationsBell', () => {
   const markAll = vi.fn();
 
   beforeEach(() => {
     markAll.mockClear();
+    useListQuery.mockClear();
+    FakeEventSource.instances = [];
+    vi.stubGlobal('EventSource', FakeEventSource);
     useUnreadQuery.mockReturnValue({ data: { status: 200, body: { count: 2 } } });
-    useListQuery.mockReturnValue({ data: { status: 200, body: [unreadNotification] }, isPending: false });
+    useListQuery.mockReturnValue({
+      data: { status: 200, body: { data: [unreadNotification], meta: meta(1) } },
+      isPending: false,
+      isFetching: false,
+    });
     useMarkRead.mockReturnValue({ mutate: vi.fn(), isPending: false });
     useMarkAll.mockReturnValue({ mutate: markAll, isPending: false });
   });
@@ -93,13 +118,78 @@ describe('NotificationsBell', () => {
   it('hides the action when nothing is unread', () => {
     useUnreadQuery.mockReturnValue({ data: { status: 200, body: { count: 0 } } });
     useListQuery.mockReturnValue({
-      data: { status: 200, body: [{ ...unreadNotification, readAt: '2026-11-25T12:05:00.000Z' }] },
+      data: {
+        status: 200,
+        body: { data: [{ ...unreadNotification, readAt: '2026-11-25T12:05:00.000Z' }], meta: meta(1) },
+      },
       isPending: false,
+      isFetching: false,
     });
     renderBell();
 
     fireEvent.click(screen.getByRole('button', { name: 'Notifications' }));
 
     expect(screen.queryByRole('menuitem', { name: 'Mark all as read' })).not.toBeInTheDocument();
+  });
+
+  it('offers another page while more pages remain', () => {
+    useListQuery.mockReturnValue({
+      data: { status: 200, body: { data: [unreadNotification], meta: meta(2) } },
+      isPending: false,
+      isFetching: false,
+    });
+    renderBell();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications, 2 unread' }));
+
+    expect(screen.getByRole('menuitem', { name: 'Load more' })).toBeInTheDocument();
+  });
+
+  describe('inbox change stream', () => {
+    beforeEach(() => {
+      useListQuery.mockReturnValue({
+        data: { status: 200, body: { data: [unreadNotification], meta: meta(2) } },
+        isPending: false,
+        isFetching: false,
+      });
+    });
+
+    it('listens on the notification event stream', () => {
+      renderBell();
+
+      expect(FakeEventSource.instances).toHaveLength(1);
+      expect(latestSource().url).toBe('/api/events/notifications');
+    });
+
+    it('refetches every notifications query when the server pings', () => {
+      const client = new QueryClient();
+      const invalidate = vi.spyOn(client, 'invalidateQueries');
+      renderBell(client);
+
+      act(() => latestSource().onmessage?.(new MessageEvent('message', { data: '{"type":"notifications.changed"}' })));
+
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ['notifications'] });
+    });
+
+    it('drops loaded pages and goes back to the first page on a ping', () => {
+      renderBell();
+      expect(lastListQueryPage()).toBe(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Notifications, 2 unread' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Load more' }));
+      expect(lastListQueryPage()).toBe(2);
+
+      act(() => latestSource().onmessage?.(new MessageEvent('message', { data: '{"type":"notifications.changed"}' })));
+
+      expect(lastListQueryPage()).toBe(1);
+    });
+
+    it('closes the stream on unmount', () => {
+      const { unmount } = renderBell();
+      const source = latestSource();
+
+      unmount();
+
+      expect(source.close).toHaveBeenCalledOnce();
+    });
   });
 });

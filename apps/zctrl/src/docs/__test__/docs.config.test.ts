@@ -13,8 +13,8 @@ afterEach(() => {
 describe('buildDocsConfig — defaults', () => {
   it('exposes the canonical API metadata', () => {
     const cfg = buildDocsConfig({});
-    expect(cfg.apiTitle).toBe('Brokkr Proxy API');
-    expect(cfg.apiContactName).toBe('Brokkr API Support');
+    expect(cfg.apiTitle).toBe('Hydra OS Zone Controller API');
+    expect(cfg.apiContactName).toBe('Hydra OS API Support');
     expect(cfg.apiContactUrl).toBe('https://hydrahost.com');
     expect(cfg.apiServerDescription).toBe('Zone Controller Server');
     expect(cfg.swaggerUiVersion).toBe('5.18.2');
@@ -45,7 +45,7 @@ describe('buildDocsConfig — defaults', () => {
     expect(cfg.redocOptions.nativeScrollbars).toBe(true);
   });
 
-  it('applies the Brokkr v2 redoc theme', () => {
+  it('applies the Hydra OS v2 redoc theme', () => {
     const cfg = buildDocsConfig({});
     const colors = cfg.redocTheme.colors as { primary: { main: string } };
     const sidebar = cfg.redocTheme.sidebar as { backgroundColor: string };
@@ -62,7 +62,7 @@ describe('buildDocsConfig — defaults', () => {
     expect(cfg.openapiInfo).toHaveProperty('description');
     expect(cfg.openapiInfo).toHaveProperty('contact');
     const contact = cfg.openapiInfo.contact as { name: string };
-    expect(contact.name).toBe('Brokkr API Support');
+    expect(contact.name).toBe('Hydra OS API Support');
   });
 
   it('emits empty securitySchemes (no mTLS examples)', () => {
@@ -96,7 +96,7 @@ describe('buildDocsConfig — api description template', () => {
 
   it('renders api-description.md with the API title', async () => {
     const cfg = buildDocsConfig({ ASSETS_DIR: await assetsWithTemplate('Hello {{ api_title }}!') });
-    expect(cfg.openapiInfo.description).toBe('Hello Brokkr Proxy API!');
+    expect(cfg.openapiInfo.description).toBe('Hello Hydra OS Zone Controller API!');
   });
 
   it('reports a missing api-description.md instead of throwing', async () => {

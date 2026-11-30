@@ -32,6 +32,7 @@ const ROUTES = [
   { route: 'job', service: 'readJob', permission: 'inspect', args: { query: { jobId: 'boss' } } },
   { route: 'nodes', service: 'nodes', permission: 'inspect', args: { query: {} } },
   { route: 'varUpsert', service: 'varUpsert', permission: 'manage', args: { body: { path: 'p', items: {} } } },
+  { route: 'varExists', service: 'varExists', permission: 'inspect', args: { body: { paths: ['p'] } } },
   { route: 'stop', service: 'stop', permission: 'manage', args: { body: { jobId: 'boss' } } },
 ] as const;
 

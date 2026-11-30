@@ -11,7 +11,7 @@ const onApply = vi.fn<(body: unknown) => Promise<ZoneSnmpDefaultResult>>();
 
 async function applyV3Credentials() {
   render(<ZoneSnmpCredentialsCard onApply={onApply} />);
-  fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'brokkr' } });
+  fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'monitor' } });
   fireEvent.change(screen.getByLabelText('Auth passphrase'), { target: { value: 'auth-pass' } });
   fireEvent.change(screen.getByLabelText('Privacy passphrase'), { target: { value: 'priv-pass' } });
   fireEvent.click(screen.getByRole('button', { name: 'Apply to all PDUs' }));

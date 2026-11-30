@@ -25,7 +25,7 @@ const ipxeWait: AdvisoryBootWait = { advise: async () => ADVISED_IPXE };
 const ADVISED_COMMISSION_SAGA = buildCommissionSaga({
   validateIpmi: stubSagaStep,
   redfishStandardize: stubSagaStep,
-  brokkrLiveCheck: stubSagaStep,
+  hydraOsLiveCheck: stubSagaStep,
   disableOsBoot: stubSagaStep,
   pcPowerOff: stubSagaStep,
   pcVerifyPowerOff: stubSagaStep,
@@ -35,7 +35,7 @@ const ADVISED_COMMISSION_SAGA = buildCommissionSaga({
   pcVerifyPowerOn: stubSagaStep,
   waitForDhcpOffer: dhcpWait,
   waitForIpxeChain: ipxeWait,
-  waitForBrokkrLive: stubSagaStep,
+  waitForHydraOsLive: stubSagaStep,
   waitForAgentSession: stubSagaStep,
   wipeDisks: stubSagaStep,
   collectHardware: stubSagaStep,
@@ -44,7 +44,7 @@ const ADVISED_COMMISSION_SAGA = buildCommissionSaga({
 
 const ADVISED_PROVISION_SAGA = buildProvisionSaga({
   disarmCustomIpxeBoot: stubSagaStep,
-  brokkrLiveCheck: stubSagaStep,
+  hydraOsLiveCheck: stubSagaStep,
   pcPowerOff: stubSagaStep,
   pcVerifyPowerOff: stubSagaStep,
   pcSetBootDevice: stubSagaStep,
@@ -53,7 +53,7 @@ const ADVISED_PROVISION_SAGA = buildProvisionSaga({
   pcVerifyPowerOn: stubSagaStep,
   waitForDhcpOffer: dhcpWait,
   waitForIpxeChain: ipxeWait,
-  waitForBrokkrLive: stubSagaStep,
+  waitForHydraOsLive: stubSagaStep,
   disableOsBoot: stubSagaStep,
   teeConfig: stubSagaStep,
   waitForAgentSession: stubSagaStep,

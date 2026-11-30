@@ -197,8 +197,6 @@ ENV HYDRAOS_PLUGIN_ROOT=/app/plugins
 ARG VERSION
 ENV BROKKR_API_VERSION=${VERSION}
 
-# Public SPA config — injected at runtime by docker-entrypoint.sh into env-config.js.
-ENV STRIPE_PUBLISHABLE_KEY=""
 # Docs site URL override; empty falls back to the SPA default (https://brokkr.hydrahost.com/).
 ENV BROKKR_DOCS_URL=""
 

@@ -2,7 +2,6 @@ import { z } from 'zod';
 
 const LAYER_GROUP_SLUGS = [
   'baseOS',
-  'legacy',
   'gpuDriver',
   'gpuFramework',
   'mlFramework',
@@ -23,7 +22,7 @@ const RequiresGroupSchema = z.object({
 
 const ManifestEntrySchema = z
   .object({
-    kind: z.enum(['base', 'component', 'legacy']).describe('Layer kind'),
+    kind: z.enum(['base', 'component']).describe('Layer kind'),
     name: z.string().min(1).describe('Layer slug, unique within its group'),
     version: z.string().nullable().describe('Layer version; null when the layer is unversioned'),
     filename: z.string().describe('Blob filename; its suffix sets the compression'),
@@ -63,13 +62,6 @@ const ManifestEntrySchema = z
         code: 'custom',
         path: ['group'],
         message: `base entries must have group='baseOS', got '${entry.group}'`,
-      });
-    }
-    if (entry.kind === 'legacy' && entry.group !== 'legacy') {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['group'],
-        message: `legacy entries must have group='legacy', got '${entry.group}'`,
       });
     }
     if (entry.kind === 'component' && !COMPONENT_CAPABLE_GROUPS.has(entry.group)) {

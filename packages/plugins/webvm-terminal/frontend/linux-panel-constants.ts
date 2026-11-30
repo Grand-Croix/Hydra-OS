@@ -4,7 +4,7 @@ import type { LoadingStep } from './linux-panel-types';
 
 // The `brokkr` wrapper sends a BROKKR_CMD marker to the terminal, then waits for the browser
 // to leave the command's stdout, stderr and exit status as files on the /brokkr DataDevice.
-export const BROKKR_SCRIPT = `#!/bin/bash
+export const CLI_WRAPPER_SCRIPT = `#!/bin/bash
 # Each argument is base64-encoded: the base64 alphabet needs no JSON escaping, so
 # quotes, backslashes, newlines, and other control characters survive intact.
 ARGS_JSON="["

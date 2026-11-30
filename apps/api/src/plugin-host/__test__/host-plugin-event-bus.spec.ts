@@ -7,7 +7,7 @@ import type { LoggerService } from '../../logger/logger.service';
 import { HostPluginEventBus } from '../host-plugin-event-bus';
 
 declare module '@hydrahost/plugin-sdk' {
-  interface BrokkrEventMap {
+  interface HydraOsEventMap {
     'test.ping': { value: number };
     'test.pong': { message: string };
   }

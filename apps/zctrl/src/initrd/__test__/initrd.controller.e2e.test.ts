@@ -66,7 +66,7 @@ describe('InitrdController (e2e)', () => {
     orchestrationStub.resolveDownloadByPath.mockReset();
   });
 
-  it('serves the default brokkr-live initrd', async () => {
+  it('serves the default live initrd', async () => {
     orchestrationStub.resolveDefaultDownload.mockResolvedValueOnce({ initrdFile, scheduleCleanup: false });
     const res = await app.inject({ method: 'GET', url: '/api/initrd' });
     expect(res.statusCode).toBe(200);

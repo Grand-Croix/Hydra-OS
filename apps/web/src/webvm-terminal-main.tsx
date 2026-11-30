@@ -1,4 +1,4 @@
-import { type BrokkrCommandHandler, TerminalWindow } from '@hydrahost/plugin-webvm-terminal/terminal';
+import { type HydraOsCommandHandler, TerminalWindow } from '@hydrahost/plugin-webvm-terminal/terminal';
 import { StrictMode } from 'react';
 import ReactDOM from 'react-dom/client';
 
@@ -9,7 +9,7 @@ import './brokkr.css';
 // Entry for the /webvm-terminal popup — the only page served with COOP/COEP; it
 // only wires the browser CLI bundle into the plugin-owned terminal.
 
-const handleBrokkrCommand: BrokkrCommandHandler = (args, io, options) => {
+const handleHydraOsCommand: HydraOsCommandHandler = (args, io, options) => {
   // A handle must be returned synchronously, but the CLI bundle loads async.
   // Return a deferred handle that delegates once the module resolves.
   let resolvedSendInput: ((data: string) => void) | null = null;
@@ -17,10 +17,10 @@ const handleBrokkrCommand: BrokkrCommandHandler = (args, io, options) => {
   // A kill during the async import must stick, or the command would run headless
   // and `done` would never settle — leaving output suppression on forever.
   let killed = false;
-  const done = import('@repo/cli/browser').then(({ runBrokkrCommand }) => {
+  const done = import('@repo/cli/browser').then(({ runHydraOsCommand }) => {
     // 130: the shell's status for a command ended by Ctrl+C.
     if (killed) return 130;
-    const handle = runBrokkrCommand(args, io, options);
+    const handle = runHydraOsCommand(args, io, options);
     resolvedSendInput = handle.sendInput;
     resolvedKill = handle.kill;
     return handle.done;
@@ -54,7 +54,7 @@ if (rootElement && !rootElement.innerHTML) {
     }
     ReactDOM.createRoot(rootElement).render(
       <StrictMode>
-        <TerminalWindow onCommand={handleBrokkrCommand} getBashCompletion={handleGetBashCompletion} />
+        <TerminalWindow onCommand={handleHydraOsCommand} getBashCompletion={handleGetBashCompletion} />
       </StrictMode>,
     );
   });

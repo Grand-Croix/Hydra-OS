@@ -52,7 +52,6 @@ import { REDIS_CLIENT, scanKeys } from 'src/common/redis';
 import { REDIS_KEYS } from 'src/common/redis/redis-keys';
 import { DeviceSecretService, SecretStorageUnavailableError } from 'src/device-secret/device-secret.service';
 import { DeviceLifecycleEvent } from 'src/devices/device-lifecycle.events';
-import { readEventDevice } from 'src/events/event-device';
 import { emitCommissionOutcome, emitLifecycleOutcome } from 'src/lifecycle/lifecycle-outcome-events';
 import { LoggerService } from 'src/logger/logger.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
@@ -626,9 +625,7 @@ export class CommissioningService {
       return;
     }
     job.abort(ENRICHMENT_CANCELLED_REASON);
-    if (this.eventBus) {
-      emitLifecycleOutcome(this.eventBus, job, 'dispatch_failed', await readEventDevice(job.data.deviceId));
-    }
+    if (this.eventBus) emitLifecycleOutcome(this.eventBus, job, 'dispatch_failed');
   }
 
   private async cancelRedisEnrichPlan(zoneId: string, planId: string): Promise<void> {
@@ -1417,10 +1414,7 @@ export class CommissioningService {
       this.logger.log(`[Commissioning] Device ${deviceId} already soft-deleted; nothing to tear down`);
       return;
     }
-    if (settled && this.eventBus) {
-      const device = await readEventDevice(deviceId);
-      emitCommissionOutcome(this.eventBus, deviceId, { status: 'failed', ...failure }, device);
-    }
+    if (settled && this.eventBus) emitCommissionOutcome(this.eventBus, deviceId, { status: 'failed', ...failure });
 
     this.deviceTelemetrySync.markDirty([deviceId]);
     // awaited: the device_record teardown reads the pointer tracking key, which the sweep below deletes.

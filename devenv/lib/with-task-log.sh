@@ -38,7 +38,7 @@ begin_task_log() {
   task_status_socket="${PC_SOCKET_PATH:-${DEVENV_RUNTIME:-}/pc.sock}"
   mkdir -p "$dir"
   acquire_hardlink_lock \
-    "${TMPDIR:-/tmp}/brokkr-task-log-$1-$(printf '%s' "${DEVENV_ROOT:-$PWD}" | cksum | cut -d' ' -f1).lock"
+    "${TMPDIR:-/tmp}/hydraos-task-log-$1-$(printf '%s' "${DEVENV_ROOT:-$PWD}" | cksum | cut -d' ' -f1).lock"
   # same epoch scope as the log: a previous bring-up's result must never read as this run's, but a
   # result this bring-up already recorded must survive the queued invocations behind it.
   if [ ! -e "$task_status_socket" ] || [ "$task_status_file" -ot "$task_status_socket" ]; then

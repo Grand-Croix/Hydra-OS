@@ -1,46 +1,10 @@
-// Proves outcome events carry the device, durationMs from the job's first dispatch and a reason code for each failure source.
-import type { EventDevice } from '@hydrahost/plugin-sdk';
+// Proves outcome events carry durationMs from the job's first dispatch and a reason code for each failure source.
 import { JobType, LifecycleJobPhase, RequestSource } from '@repo/database';
 import { LifecycleJobRecord } from '@repo/lifecycle';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { emitLifecycleOutcome, failureReason, jobDurationMs } from '../lifecycle-outcome-events';
 
 const DISPATCHED_AT = new Date('2026-11-16T12:00:00.000Z');
-
-const DEVICE: EventDevice = {
-  serverId: 'server-1',
-  role: 'Server',
-  serverRole: 'compute',
-  status: 'ACTIVE',
-  lifecycleStatus: 'INVENTORY',
-  powerStatus: 'On',
-  zoneId: 'zone-1',
-  supplierOrganizationId: 'org-supplier-1',
-  vendor: 'Supermicro',
-  model: 'SYS-821GE-TNHR',
-  architecture: 'x86_64',
-  cpuVendor: 'Intel',
-  cpuModel: 'Intel Xeon Platinum 8480+',
-  cpuCount: 2,
-  cpuCores: 112,
-  gpuVendor: 'NVIDIA',
-  gpuModel: 'NVIDIA H100 80GB HBM3',
-  gpuArchitecture: 'Hopper',
-  gpuCount: 8,
-  gpuMemoryMb: 81_559,
-  memoryMb: 2_097_152,
-  storageDriveCount: 8,
-  storageBytes: 30_720_000_000_000,
-  teeCapable: 'CAPABLE',
-  teeEnabled: false,
-  vpcCapable: true,
-  ecoMode: false,
-  isListed: true,
-  isInterruptible: false,
-  hourlyPrice: 24,
-  floorHourlyPrice: 18.5,
-  createdAt: '2026-01-15T00:00:00.000Z',
-};
 
 function job(phase: LifecycleJobPhase, dispatchedAt: Date | null, error: string | null = null): LifecycleJobRecord {
   return LifecycleJobRecord.build({
@@ -86,10 +50,10 @@ describe('lifecycle outcome events', () => {
     expect(failureReason(phase, cause)).toBe(reason);
   });
 
-  it('emits lifecycle.completed with the device and durationMs', () => {
+  it('emits lifecycle.completed with durationMs', () => {
     vi.useFakeTimers({ now: new Date('2026-11-16T12:05:00.000Z') });
     const eventBus = bus();
-    emitLifecycleOutcome(eventBus, job(LifecycleJobPhase.COMPLETED, DISPATCHED_AT), 'bridge_failed', DEVICE);
+    emitLifecycleOutcome(eventBus, job(LifecycleJobPhase.COMPLETED, DISPATCHED_AT), 'bridge_failed');
     expect(eventBus.emit.mock.calls).toEqual([
       [
         'lifecycle.completed',
@@ -99,7 +63,6 @@ describe('lifecycle outcome events', () => {
           deviceId: 'device-1',
           deploymentId: 'dep-1',
           organizationId: 'org-1',
-          device: DEVICE,
           durationMs: 300_000,
         },
       ],
@@ -109,16 +72,10 @@ describe('lifecycle outcome events', () => {
   it('emits lifecycle.failed with the reason and durationMs', () => {
     vi.useFakeTimers({ now: new Date('2026-11-16T12:00:30.000Z') });
     const eventBus = bus();
-    emitLifecycleOutcome(eventBus, job(LifecycleJobPhase.FAILED, DISPATCHED_AT, 'boom'), 'deadline_exceeded', null);
+    emitLifecycleOutcome(eventBus, job(LifecycleJobPhase.FAILED, DISPATCHED_AT, 'boom'), 'deadline_exceeded');
     expect(eventBus.emit).toHaveBeenCalledWith(
       'lifecycle.failed',
-      expect.objectContaining({
-        aborted: false,
-        reason: 'deadline_exceeded',
-        durationMs: 30_000,
-        error: 'boom',
-        device: null,
-      }),
+      expect.objectContaining({ aborted: false, reason: 'deadline_exceeded', durationMs: 30_000, error: 'boom' }),
     );
   });
 

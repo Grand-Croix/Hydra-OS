@@ -33,7 +33,7 @@ def slugify(s: str) -> str:
 
 
 # ── catalog data (kept inline; not derived from fleet.yml) ──────────────────────
-MANUFACTURERS = ["Brokkr", "NVIDIA", "Eaton", "Opengear", "Generic", "Motivair", "Juniper"]
+MANUFACTURERS = ["Hydra OS", "NVIDIA", "Eaton", "Opengear", "Generic", "Motivair", "Juniper"]
 
 # (manufacturer, name, title, email, phone, notes, ticketing portal, website)
 MANUFACTURER_CONTACTS = [
@@ -61,7 +61,7 @@ MANUFACTURER_CONTACTS = [
 
 # (manufacturer, model, formFactor, heightU, maxPowerW, description)
 MODELS = [
-    ("Brokkr", "Sim Virtual Server", "2U", 2, 800, "Simulated bare-metal server (qemu)"),
+    ("Hydra OS", "Sim Virtual Server", "2U", 2, 800, "Simulated bare-metal server (qemu)"),
     ("NVIDIA", "SN2201", "1U", 1, 150, "48-port 1GbE management / ToR switch"),
     ("Eaton", "9001-22313", "0U", 0, 17000, "Rack-mount PDU, 24x C13 outlets"),
     ("Opengear", "IM7248", "1U", 1, 30, "48-port serial console server (OOB)"),
@@ -73,7 +73,7 @@ MODELS = [
     ("Generic", "2U Cable Brush Panel", "2U", 2, None, "2U rack cable-management brush panel"),
     ("Generic", "MPO-24 Breakout Panel", "1U", 1, None, "2x MPO-12 trunk to 24x LC breakout panel"),
 ]
-SERVER_MODEL = ("Brokkr", "Sim Virtual Server")
+SERVER_MODEL = ("Hydra OS", "Sim Virtual Server")
 
 # (name, slug, color)
 RACK_ROLES = [
@@ -804,7 +804,7 @@ WHERE id IN ({server_ids});"""
     # ── BGP: ASNs, peer group, prefix list + rules, sessions ────────────────────
     out.append("\n-- BGP")
     for asn, desc, key in [
-        (65000, "Brokkr sim (local)", "asn:65000"),
+        (65000, "Hydra OS sim (local)", "asn:65000"),
         (64512, "Upstream transit (remote)", "asn:64512"),
     ]:
         out.append(

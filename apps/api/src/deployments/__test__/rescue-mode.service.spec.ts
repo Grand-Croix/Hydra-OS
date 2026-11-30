@@ -45,7 +45,7 @@ describe('RescueModeService', () => {
     service = module.get(RescueModeService);
   });
 
-  it('boots brokkr-live when no slug is given', async () => {
+  it('boots `brokkr-live` when no slug is given', async () => {
     const findBySlug = vi.spyOn(LayerRecord, 'findBySlug').mockResolvedValue({ id: 'layer-live' } as never);
 
     await service.activate({

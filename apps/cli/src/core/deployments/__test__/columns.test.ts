@@ -24,7 +24,15 @@ const deployment: DeploymentDetail = {
     gpu: { model: null, count: null },
     cpu: { model: null, count: null, totalCores: null, totalThreads: null },
     memory: { total: null },
-    storage: { nvmeCount: null, nvmeSize: null, ssdCount: null, ssdSize: null, hddCount: null, hddSize: null, total: 0 },
+    storage: {
+      nvmeCount: null,
+      nvmeSize: null,
+      ssdCount: null,
+      ssdSize: null,
+      hddCount: null,
+      hddSize: null,
+      total: 0,
+    },
   },
   networking: { ipv4: null, ipv6: null, mac: null, sshCommand: null },
   sshKeys: [],
@@ -189,11 +197,11 @@ describe('deploymentAppliedLayerFields', () => {
     ]);
   });
 
-  it('labels a legacy image as the base OS', () => {
+  it('labels a base layer as the base OS', () => {
     const fields = deploymentAppliedLayerFields({
       ...deployment,
       appliedLayers: [
-        { slug: 'ubuntu-jammy', name: 'Ubuntu 22.04', kind: 'LEGACY', group: { slug: 'legacy', name: 'Legacy' } },
+        { slug: 'ubuntu-22.04', name: 'Ubuntu 22.04', kind: 'BASE', group: { slug: 'baseOS', name: 'Base OS' } },
       ],
     });
 

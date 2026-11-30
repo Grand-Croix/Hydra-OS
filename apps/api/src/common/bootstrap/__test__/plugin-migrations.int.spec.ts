@@ -47,7 +47,7 @@ describe.sequential('plugin migrations at hub boot (integration)', () => {
   let database: FreshDatabase;
 
   beforeAll(async () => {
-    database = await createFreshDatabase('brokkr_plugin_boot');
+    database = await createFreshDatabase('hydraos_plugin_boot');
   }, 180_000);
 
   afterAll(async () => {

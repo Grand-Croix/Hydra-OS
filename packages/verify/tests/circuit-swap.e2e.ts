@@ -1,5 +1,5 @@
 // Proves: Swap A/Z exchanges a circuit's two sides and keeps each termination, and it is refused unless both sides exist.
-// Setup: a fresh Admin of "Brokkr Org" with a fresh circuit whose A side ends in the zone; the circuit is removed afterwards.
+// Setup: a fresh Admin of "Hydra OS Org" with a fresh circuit whose A side ends in the zone; the circuit is removed afterwards.
 import { test } from '@e2e-dev/web';
 import { expect, secrets } from 'e2e';
 import { addTermination, getCircuit, SEEDED, side, withCircuit, withOrgMember } from '../support/circuits.js';

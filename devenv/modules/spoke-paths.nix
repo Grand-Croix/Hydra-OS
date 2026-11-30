@@ -4,7 +4,7 @@
 # ports.nix `forSlot`) so the bats suite can exercise the derivation without a full config eval.
 {
   forSlot = slot: {
-    storage = if slot == 0 then "/tmp/brokkr-dev" else "/tmp/brokkr-dev-s${toString slot}";
+    storage = if slot == 0 then "/tmp/hydraos-dev" else "/tmp/hydraos-dev-s${toString slot}";
     agent = if slot == 0 then "/opt/brokkr/agent" else "/opt/brokkr/agent-s${toString slot}";
   };
 }

@@ -70,7 +70,7 @@ export const version = {
         .describe(
           'Agent version string. The zone controller overlays its own __version__ here for Python-path parity.',
         ),
-      iso_version: z.string().optional().describe('brokkr-live ISO version, when detectable from disk metadata.'),
+      iso_version: z.string().optional().describe('Hydra OS Live ISO version, when detectable from disk metadata.'),
     }),
   }),
 } as const;

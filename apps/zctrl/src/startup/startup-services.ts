@@ -256,7 +256,7 @@ export function registerStartupTasks(jobId: string, args: BuildStartupOrchestrat
   const runDiscoveryImageAssert = async (taskJobId: string): Promise<void> => {
     const findings = await assertDiscoveryImages(
       {
-        discoveryDir: getStorageConfig().brokkrLiveHttpsDir,
+        discoveryDir: getStorageConfig().hydraOsLiveHttpsDir,
         flavors: getDiscoveryFileConfig().flavors,
         architectures: getDiscoveryFileConfig().architectures,
       },

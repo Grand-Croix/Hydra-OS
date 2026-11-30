@@ -52,7 +52,7 @@ function DocsLanding() {
         <p className="text-primary text-sm font-semibold tracking-wide uppercase">Documentation</p>
         <h1 className="text-foreground mt-3 text-4xl font-bold tracking-tight">Run bare metal like a cloud.</h1>
         <p className="text-foreground/90 mt-4 max-w-4xl text-lg leading-relaxed">
-          {BRAND_NAME} is an open-source platform for provisioning and managing bare metal. Brokkr (the hub) drives a
+          {BRAND_NAME} is an open-source platform for provisioning and managing bare metal. Hydra OS (the hub) drives a
           zone controller in each zone that controls your machines over IPMI and Redfish and network-boots them into
           service. These docs cover everything from first deployment to API automation.
         </p>

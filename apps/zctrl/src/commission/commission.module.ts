@@ -3,12 +3,12 @@ import { Module, type OnModuleInit } from '@nestjs/common';
 import { BootWatchModule } from '../boot-watch/boot-watch.module';
 import { WaitForDhcpOfferStep } from '../boot-watch/steps/wait-for-dhcp-offer.step';
 import { WaitForIpxeChainStep } from '../boot-watch/steps/wait-for-ipxe-chain.step';
-import { BrokkrLiveModule } from '../brokkr-live/brokkr-live.module';
-import { BrokkrLiveCheckStep } from '../brokkr-live/steps/brokkr-live-check.step';
 import { CollectionModule } from '../collection/collection.module';
 import { CollectHardwareStep } from '../collection/steps/collect-hardware.step';
 import { ProbeSerialPortStep } from '../collection/steps/probe-serial-port.step';
-import { WaitForBrokkrLiveStep } from '../collection/steps/wait-for-brokkr-live.step';
+import { WaitForHydraOsLiveStep } from '../collection/steps/wait-for-hydraos-live.step';
+import { HydraOsLiveModule } from '../hydraos-live/hydraos-live.module';
+import { HydraOsLiveCheckStep } from '../hydraos-live/steps/hydraos-live-check.step';
 import { LifecycleDeployModule } from '../lifecycle-deploy/lifecycle-deploy.module';
 import { WaitForAgentSessionStep } from '../lifecycle-deploy/steps/wait-for-agent-session.step';
 import { WipeDisksStep } from '../lifecycle-deploy/steps/wipe-disks.step';
@@ -27,13 +27,13 @@ import { registerSagaDef } from '../saga-framework/saga-registry';
 import { buildCommissionSaga } from './commission.workflow';
 
 @Module({
-  imports: [OobModule, BrokkrLiveModule, CollectionModule, LifecycleDeployModule, BootWatchModule],
+  imports: [OobModule, HydraOsLiveModule, CollectionModule, LifecycleDeployModule, BootWatchModule],
 })
 export class CommissionModule implements OnModuleInit {
   constructor(
     private readonly validateIpmi: PcValidateIpmiStep,
     private readonly redfishStandardize: RedfishStandardizeStep,
-    private readonly brokkrLiveCheck: BrokkrLiveCheckStep,
+    private readonly hydraOsLiveCheck: HydraOsLiveCheckStep,
     private readonly disableOsBoot: DisableOsBootStep,
     private readonly pcPowerOff: PcPowerOffStep,
     private readonly pcVerifyPowerOff: PcVerifyPowerOffStep,
@@ -43,7 +43,7 @@ export class CommissionModule implements OnModuleInit {
     private readonly pcVerifyPowerOn: PcVerifyPowerOnStep,
     private readonly waitForDhcpOffer: WaitForDhcpOfferStep,
     private readonly waitForIpxeChain: WaitForIpxeChainStep,
-    private readonly waitForBrokkrLive: WaitForBrokkrLiveStep,
+    private readonly waitForHydraOsLive: WaitForHydraOsLiveStep,
     private readonly waitForAgentSession: WaitForAgentSessionStep,
     private readonly wipeDisks: WipeDisksStep,
     private readonly collectHardware: CollectHardwareStep,
@@ -55,7 +55,7 @@ export class CommissionModule implements OnModuleInit {
       buildCommissionSaga({
         validateIpmi: this.validateIpmi,
         redfishStandardize: this.redfishStandardize,
-        brokkrLiveCheck: this.brokkrLiveCheck,
+        hydraOsLiveCheck: this.hydraOsLiveCheck,
         disableOsBoot: this.disableOsBoot,
         pcPowerOff: this.pcPowerOff,
         pcVerifyPowerOff: this.pcVerifyPowerOff,
@@ -65,7 +65,7 @@ export class CommissionModule implements OnModuleInit {
         pcVerifyPowerOn: this.pcVerifyPowerOn,
         waitForDhcpOffer: this.waitForDhcpOffer,
         waitForIpxeChain: this.waitForIpxeChain,
-        waitForBrokkrLive: this.waitForBrokkrLive,
+        waitForHydraOsLive: this.waitForHydraOsLive,
         waitForAgentSession: this.waitForAgentSession,
         wipeDisks: this.wipeDisks,
         collectHardware: this.collectHardware,

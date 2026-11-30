@@ -8,7 +8,7 @@ slug: self-host/helm
 
 import { BRAND_NAME } from '~/lib/branding';
 
-The production footprint is two Helm releases on one Kubernetes cluster you already operate. Brokkr (the hub) is a Deployment pinned to a central node: the hub app with nginx terminating TLS as a sidecar, plus Postgres and Redis as StatefulSets, with real authentication. The zone controller (the spoke) is a DaemonSet per zone. The site node in each zone, next to the bare metal, joins your cluster and carries a zone label, and the DaemonSet places itself on every node with that label. Zone controllers enroll with registration tokens. One deployed with the Docker Compose page's zone controller unit works against this hub too, see [Deploy the zone controller](#deploy-the-zone-controller).
+The production footprint is two Helm releases on one Kubernetes cluster you already operate. Hydra OS (the hub) is a Deployment pinned to a central node: the hub app with nginx terminating TLS as a sidecar, plus Postgres and Redis as StatefulSets, with real authentication. The zone controller (the spoke) is a DaemonSet per zone. The site node in each zone, next to the bare metal, joins your cluster and carries a zone label, and the DaemonSet places itself on every node with that label. Zone controllers enroll with registration tokens. One deployed with the Docker Compose page's zone controller unit works against this hub too, see [Deploy the zone controller](#deploy-the-zone-controller).
 
 This page is self-contained. Every file of both charts, and the two files you edit, `hub-values.yaml`, `hub.env`, `bridge-values.yaml`, and `bridge.env`, is printed in full under [Complete example files](#complete-example-files); the walkthrough below assumes you save them from there. Check [system requirements](/self-host/system-requirements) first.
 
@@ -64,8 +64,8 @@ Then edit `hub.env` and set:
 Load `hub.env` into the Secret the chart reads. The name is the `envSecret` of `hub-values.yaml`, `brokkr-hub-env` by default. The hub pod, and with the bundled datastores the Postgres pod, read it through `envFrom`:
 
 ```bash
-kubectl create namespace brokkr
-kubectl -n brokkr create secret generic brokkr-hub-env --from-env-file=hub.env
+kubectl create namespace hydraos
+kubectl -n hydraos create secret generic brokkr-hub-env --from-env-file=hub.env
 ```
 
 ### TLS: the certificate Secret
@@ -75,7 +75,7 @@ The nginx container terminates HTTPS for your FQDN with a certificate it reads f
 Any issuance path works: Let's Encrypt (`certbot certonly --standalone` on the hub node before first run, or DNS-01), cert-manager with a `Certificate` whose `secretName` is `brokkr-hub-tls`, a corporate CA, or a self-signed pair for an isolated lab. `BASE_URL` in `hub.env` must match the certificate's name, because browsers and auth callbacks go through it.
 
 ```bash
-kubectl -n brokkr create secret tls brokkr-hub-tls --cert=fullchain.pem --key=privkey.pem
+kubectl -n hydraos create secret tls brokkr-hub-tls --cert=fullchain.pem --key=privkey.pem
 ```
 
 Renewals are a new Secret: delete and create it again with the new files, or let cert-manager rotate it. Restart the hub Deployment afterwards; nginx reads the files at start. The pod does not start until the Secret exists, so create the certificate before the first install.
@@ -83,8 +83,8 @@ Renewals are a new Secret: delete and create it again with the new files, or let
 Then install the release and verify:
 
 ```bash
-helm upgrade --install hub ./brokkr-hub -n brokkr -f hub-values.yaml --wait --timeout 15m
-kubectl -n brokkr logs -f deploy/hub-brokkr-hub -c brokkr-hub   # look for: Hub crypto loaded; hub_pub=<hex>
+helm upgrade --install hub ./brokkr-hub -n hydraos -f hub-values.yaml --wait --timeout 15m
+kubectl -n hydraos logs -f deploy/hub-brokkr-hub -c brokkr-hub   # look for: Hub crypto loaded; hub_pub=<hex>
 ```
 
 <Note>
@@ -93,7 +93,7 @@ kubectl -n brokkr logs -f deploy/hub-brokkr-hub -c brokkr-hub   # look for: Hub 
   fails the boot outright.
 </Note>
 
-Expose only ports 80 and 443 at your edge. The hub port (`hostPorts.hub`, 3000) stays published on the node because provisioned servers phone home to `PHONE_HOME_BASE_URL` over the internal network. Postgres is reachable only inside the cluster. Redis is published on the node (`hostPorts.redis`, 6379) so zone controllers can reach the bus. Keep Redis on a private network or VPN, and lock it down with Redis ACLs. See [{BRAND_NAME} security](/brokkr-security).
+Expose only ports 80 and 443 at your edge. The hub port (`hostPorts.hub`, 3000) stays published on the node because provisioned servers phone home to `PHONE_HOME_BASE_URL` over the internal network. Postgres is reachable only inside the cluster. Redis is published on the node (`hostPorts.redis`, 6379) so zone controllers can reach the bus. Keep Redis on a private network or VPN, and lock it down with Redis ACLs. See [{BRAND_NAME} security](/security).
 
 <Warning>Never forward the hub port or the Redis port to the internet.</Warning>
 
@@ -101,7 +101,7 @@ To route the hub through an ingress controller your cluster already runs instead
 
 ## First boot: rotate the admin credential
 
-On every boot, Brokkr ensures an operator organization and an admin Owner exist. This step is idempotent. The defaults are well known: `admin@brokkr.local` / `brokkr`. The password is written only on first creation. Changing `HYDRAOS_OPERATOR_PASSWORD` in the Secret after that does nothing. If you booted with the default, log in at `https://<your-FQDN>`. Rotate the password in the app immediately.
+On every boot, Hydra OS ensures an operator organization and an admin Owner exist. This step is idempotent. The defaults are well known: `admin@brokkr.local` / `brokkr`. The password is written only on first creation. Changing `HYDRAOS_OPERATOR_PASSWORD` in the Secret after that does nothing. If you booted with the default, log in at `https://<your-FQDN>`. Rotate the password in the app immediately.
 
 ## Create a zone, mint a token
 
@@ -134,7 +134,7 @@ Save the zone controller chart and its two files from [Complete example files](#
 mkdir -p brokkr-bridge/templates
 # save the "Zone controller:" files here from "Complete example files" below, each under the path in its heading
 ssh-keygen -t ed25519 -N '' -f id_ed25519
-kubectl -n brokkr create secret generic brokkr-bridge-keys --from-file=id_ed25519 --from-file=id_ed25519.pub
+kubectl -n hydraos create secret generic brokkr-bridge-keys --from-file=id_ed25519 --from-file=id_ed25519.pub
 ```
 
 The Secret `brokkr-bridge-keys` holds the zone controller's own SSH keypair. The pod mounts it read-only under `/secrets/keys` (the `SSH_KEY_PATH` and `BRIDGE_SSH_PRIVKEY_PATH` variables in the chart point at it). The zone controller bakes the public key into the discovery and rescue images it PXE-boots, so machines running those images accept SSH from the holder of the private key. That is how it (and an operator debugging a boot) reaches a machine in the discovery OS. These are not customer SSH keys, and they never reach a deployed customer OS. Generate the pair once per zone and back it up with `bridge.env`. The pod does not start until the Secret exists, so create the keypair before the first install.
@@ -167,9 +167,9 @@ The zone controller's name (`BRIDGE_HOSTNAME`, used for leader election and agen
 Load `bridge.env` into the Secret the chart reads, the `envSecret` of `bridge-values.yaml`, then install the release. A DaemonSet runs on every node with the zone's label, so one install covers every site host in the zone:
 
 ```bash
-kubectl -n brokkr create secret generic brokkr-bridge-env --from-env-file=bridge.env
-helm upgrade --install site1 ./brokkr-bridge -n brokkr -f bridge-values.yaml --wait --timeout 10m
-kubectl -n brokkr logs -f ds/site1-brokkr-bridge
+kubectl -n hydraos create secret generic brokkr-bridge-env --from-env-file=bridge.env
+helm upgrade --install site1 ./brokkr-bridge -n hydraos -f bridge-values.yaml --wait --timeout 10m
+kubectl -n hydraos logs -f ds/site1-brokkr-bridge
 ```
 
 The zone controller enrolls and appears under its zone. Configure the zone's DHCP subnets, DNS, and VIPs in the hub UI. It applies them on its reconcile loop. There are no zone controller environment variables for them. [Zone network setup](/zones/network-setup) walks through the sequence, from gateway to DHCP pool to management subnet.
@@ -181,9 +181,9 @@ A key in the Secret overrides the same key in the chart's posture ConfigMap. `LO
 Each zone is its own release and its own two Secrets. Copy `bridge-values.yaml` and `bridge.env`, set `zone`, `envSecret`, and `keysSecret` in the copy to the new label and Secret names, and give the release a new name. The Secret names in the values file and in the `kubectl create secret` lines must match: the `brokkr-bridge-env` and `brokkr-bridge-keys` names printed above belong to the first zone, and loading a second zone's token into them overwrites the first zone's secrets. Load the new zone's keypair, token, and a new `BRIDGE_AT_REST_KEY` into its own Secrets:
 
 ```bash
-kubectl -n brokkr create secret generic brokkr-bridge-<zone>-keys --from-file=id_ed25519 --from-file=id_ed25519.pub
-kubectl -n brokkr create secret generic brokkr-bridge-<zone>-env --from-env-file=bridge-<zone>.env
-helm upgrade --install <zone> ./brokkr-bridge -n brokkr -f bridge-<zone>-values.yaml --wait --timeout 10m
+kubectl -n hydraos create secret generic brokkr-bridge-<zone>-keys --from-file=id_ed25519 --from-file=id_ed25519.pub
+kubectl -n hydraos create secret generic brokkr-bridge-<zone>-env --from-env-file=bridge-<zone>.env
+helm upgrade --install <zone> ./brokkr-bridge -n hydraos -f bridge-<zone>-values.yaml --wait --timeout 10m
 ```
 
 ## Fail-safe by default
@@ -205,10 +205,6 @@ The provisioning boot path defaults to plain HTTP, which is acceptable on an iso
 
 A second zone controller in the same zone is a second site node with the zone's label. The DaemonSet places itself there with no new install, the node's name is its `BRIDGE_HOSTNAME`, and it shares the zone's `BRIDGE_AT_REST_KEY`, keypair, and `bridge.env` through the same two Secrets. Because `bridge.env` is shared, set `BRIDGE_URL` to the zone's VRRP VIP before the second node joins: the leader binds the VIP, so boot downloads and phone-home follow the leader instead of one host's NIC. It does not re-enroll. When it joins a live zone, it loads the zone's crypto snapshot from the hub Redis cache. A registration token is consumed only when that cache is empty, which is the case for the first instance or after a flushed Redis. See [high availability](/zones/high-availability) for failover behavior.
 
-<Note>
-  The `HA_ENABLED` variable in the chart's posture block is vestigial. Nothing reads it. This section is how HA is done.
-</Note>
-
 ## Per-zone Redis ACLs
 
 By default every zone controller connects to the hub's Redis as the **default user with full access**. Key-prefix isolation between zones is by convention only. To scope each zone to its own Redis credential, set on the hub:
@@ -225,7 +221,7 @@ Rotation is operator-driven. The hub does not push the new password to the zone 
 
 1. Rotate on the hub and copy the new `REDIS_URL` from the show-once dialog.
 2. Set `REDIS_URL` in that zone's `bridge.env` (all instances in the zone share the one user). Paste it verbatim; the password is intentionally un-encoded and the zone controller encodes it for you.
-3. Replace the zone's env Secret with the file, then restart the DaemonSet so every pod in the zone reads it: `kubectl -n brokkr delete secret brokkr-bridge-env`, the `create secret` line above, and `kubectl -n brokkr rollout restart ds/site1-brokkr-bridge`.
+3. Replace the zone's env Secret with the file, then restart the DaemonSet so every pod in the zone reads it: `kubectl -n hydraos delete secret brokkr-bridge-env`, the `create secret` line above, and `kubectl -n hydraos rollout restart ds/site1-brokkr-bridge`.
 
 Until step 3 completes, the zone's zone controllers fail Redis AUTH, so rotate during a maintenance window. The DaemonSet rolls one node at a time, so the zone keeps a leader.
 
@@ -263,8 +259,10 @@ An upgrade is a new image on the same release. Postgres migrations run from the 
 
 ```bash
 sed -i 's|^  tag: .*|  tag: <new-tag>|' hub-values.yaml
-helm upgrade --install hub ./brokkr-hub -n brokkr -f hub-values.yaml --wait --timeout 15m
+helm upgrade --install hub ./brokkr-hub -n hydraos -f hub-values.yaml --wait --timeout 15m
 ```
+
+A release cannot move to another namespace. If you installed before the guide used `hydraos`, keep upgrading in your release's own namespace (`-n brokkr`): the same command with a new namespace installs a second hub beside the first.
 
 A zone controller upgrade is the same edit in `bridge-values.yaml` and `helm upgrade --install` of that zone's release, once per zone. The DaemonSet rolls one site host at a time.
 
@@ -279,7 +277,7 @@ The files below are a complete working set from a single-zone lab: the hub on on
 ```yaml
 apiVersion: v2
 name: brokkr-hub
-description: Brokkr hub on Kubernetes, self-hosted production deployment. The hub app with nginx terminating TLS beside it, Postgres and Redis next to it, on one node of your cluster.
+description: Hydra OS hub on Kubernetes, self-hosted production deployment. The hub app with nginx terminating TLS beside it, Postgres and Redis next to it, on one node of your cluster.
 type: application
 version: 1.0.0
 appVersion: latest
@@ -291,7 +289,7 @@ sources:
 ### Hub: brokkr-hub/values.yaml
 
 ```yaml
-# Brokkr hub chart defaults: self-hosted production posture. Keep your own settings in
+# Hydra OS hub chart defaults: self-hosted production posture. Keep your own settings in
 # hub-values.yaml and pass it to every helm upgrade --install; edit this file only to
 # change what the chart ships with.
 #
@@ -905,7 +903,7 @@ spec:
 
 ```yaml
 # Settings of the hub release. Every install passes this file:
-#   helm upgrade --install hub ./brokkr-hub -n brokkr -f hub-values.yaml --wait --timeout 15m
+#   helm upgrade --install hub ./brokkr-hub -n hydraos -f hub-values.yaml --wait --timeout 15m
 # Set nodeName before the first install. The rest are the defaults; change a line, install again.
 image:
   repository: hydrahost/hydra-os-hub
@@ -933,9 +931,9 @@ redis:
 ### Hub: hub.env
 
 ```bash
-# Brokkr HUB environment: self-hosted production posture, loaded into the Kubernetes
+# Hydra OS hub environment: self-hosted production posture, loaded into the Kubernetes
 # Secret the chart reads (the envSecret of hub-values.yaml):
-#   kubectl -n brokkr create secret generic brokkr-hub-env --from-env-file=hub.env
+#   kubectl -n hydraos create secret generic brokkr-hub-env --from-env-file=hub.env
 #
 # This posture runs with REAL authentication and serves the web UI. Every
 # CHANGE_ME must be replaced; the app fails closed (or worse, runs guessable)
@@ -973,8 +971,8 @@ PHONE_HOME_BASE_URL=http://10.10.0.10:3000
 # ---- datastore credentials (the chart assembles DATABASE_URL from these) ----
 # With bundledDatastores: false, set DATABASE_URL, PGBOUNCER_CONNECTION_STRING,
 # and REDIS_URL here instead.
-PG_USER=brokkr
-PG_DB=brokkr
+PG_USER=hydraos
+PG_DB=hydraos
 PG_PASSWORD=CHANGE_ME_32_HEX
 # Only for an external TLS (rediss://) Redis. Path to the CA cert the hub trusts.
 # The bundled Redis is plaintext inside the cluster, so leave this unset.
@@ -997,7 +995,7 @@ HYDRAOS_HUB_PRIVATE_KEY=CHANGE_ME_BASE64_32_BYTES
 HYDRAOS_OPERATOR_EMAIL=admin@example.com
 HYDRAOS_OPERATOR_PASSWORD=CHANGE_ME_BEFORE_FIRST_BOOT
 # HYDRAOS_OPERATOR_ORG_ID=00000000-0000-0000-0000-000000000000
-# HYDRAOS_OPERATOR_ORG_NAME=Brokkr
+# HYDRAOS_OPERATOR_ORG_NAME=Operator
 
 # ---- auth origins (optional) ----
 # Only needed if browsers reach the hub via an origin other than BASE_URL
@@ -1010,7 +1008,7 @@ HYDRAOS_OPERATOR_PASSWORD=CHANGE_ME_BEFORE_FIRST_BOOT
 ```yaml
 apiVersion: v2
 name: brokkr-bridge
-description: The Brokkr zone controller (spoke) on Kubernetes, self-hosted production deployment. A DaemonSet per zone on the site nodes next to the bare metal, pulling its work from the hub's Redis bus.
+description: The Hydra OS zone controller (spoke) on Kubernetes, self-hosted production deployment. A DaemonSet per zone on the site nodes next to the bare metal, pulling its work from the hub's Redis bus.
 type: application
 version: 1.0.0
 appVersion: latest
@@ -1022,7 +1020,7 @@ sources:
 ### Zone controller: brokkr-bridge/values.yaml
 
 ```yaml
-# Brokkr zone controller chart defaults: self-hosted production posture, one release per zone. Keep
+# Hydra OS zone controller chart defaults: self-hosted production posture, one release per zone. Keep
 # your own settings in bridge-values.yaml and pass it to every helm upgrade --install.
 #
 # bridge.env (zone id, token, at-rest key, Redis URL) lives in the envSecret Secret and the
@@ -1066,8 +1064,6 @@ env:
   LOCAL_SIMULATION_ENABLED: 'false'
   # Run the leader-election/BullMQ/gRPC startup tasks that process jobs.
   BRIDGE_ORCHESTRATOR_ENABLED: 'true'
-  REDIS_ENABLED: 'true'
-  JOB_STORAGE_BACKEND: redis
   # Serve boot artifacts to machines (iPXE over TFTP, kernel/initrd over HTTP).
   TFTP_ENABLED: 'true'
   PERSISTENT_STORAGE_PATH: /opt/brokkr/state
@@ -1079,13 +1075,7 @@ env:
   # your CA in apps/zctrl/ca/ and front the gRPC port with a terminator
   # presenting a cert that CA signed, then set GRPC_INSECURE=false in bridge.env.
   GRPC_INSECURE: 'true'
-  HEARTBEAT_ENABLED: 'true'
-  HA_ENABLED: 'false'
-  MTLS_ENABLED: 'false'
-  VPN_ENABLED: 'false'
-  KAFKA_ENABLED: 'false'
   ANALYTICS_ENABLED: 'false'
-  CIFS_ENABLED: 'false'
   MONITORING_LOGS_ENABLED: 'false'
   LOG_LEVEL: info
   LOG_FORMAT: console
@@ -1290,7 +1280,7 @@ spec:
 
 ```yaml
 # Settings of the zone controller release for one zone. Every install passes this file:
-#   helm upgrade --install site1 ./brokkr-bridge -n brokkr -f bridge-values.yaml --wait --timeout 10m
+#   helm upgrade --install site1 ./brokkr-bridge -n hydraos -f bridge-values.yaml --wait --timeout 10m
 # Set zone to the label value of the zone's site nodes before the first install.
 image:
   repository: hydrahost/hydra-os-bridge
@@ -1306,10 +1296,10 @@ state:
 ### Zone controller: bridge.env
 
 ```bash
-# Brokkr zone controller environment (the `BRIDGE_*` variable names): self-hosted
+# Hydra OS zone controller environment (the `BRIDGE_*` variable names): self-hosted
 # production posture, loaded into the Kubernetes Secret the chart reads (the envSecret
 # of bridge-values.yaml):
-#   kubectl -n brokkr create secret generic brokkr-bridge-env --from-env-file=bridge.env
+#   kubectl -n hydraos create secret generic brokkr-bridge-env --from-env-file=bridge.env
 #
 # The image and the HTTP port are chart values (bridge-values.yaml). BRIDGE_HOSTNAME is the
 # node name, set by the chart per site host. A value here runs to the end of its line: no
@@ -1325,8 +1315,8 @@ BRIDGE_AT_REST_KEY=CHANGE_ME_BASE64_32_BYTES
 BRIDGE_URL=http://10.0.1.2:8000
 BRIDGE_SYNC_ENABLED=true
 REDFISH_TLS_VERIFY=false
-DISCOVERY_BASE_URL=https://brokkr.assets.hydra.host/brokkr-live
-OS_LAYER_URL=https://brokkr.assets.hydra.host/os-layers/blobs
+DISCOVERY_BASE_URL=https://brokkr.assets.hydrahost.com/brokkr-live
+OS_LAYER_URL=https://brokkr.assets.hydrahost.com/os-layers/blobs
 DISCOVERY_ARCHITECTURES=amd64
 
 # match the plaintext gRPC listener (no TLS front in this lab)

@@ -1,6 +1,6 @@
 ---
 title: 'Plugins'
-description: 'One npm package extends the hub backend, hub UI, the zone controller, and the Brokkr Live Agent with typed APIs, per-plugin Postgres schemas, UI slots, events, and lifecycle gates.'
+description: 'One npm package extends the hub backend, hub UI, the zone controller, and the Hydra OS Live Agent with typed APIs, per-plugin Postgres schemas, UI slots, events, and lifecycle gates.'
 section: extend
 order: 1
 slug: extend/plugins-overview
@@ -8,20 +8,20 @@ slug: extend/plugins-overview
 
 import { BRAND_NAME } from '~/lib/branding';
 
-A plugin is a single npm package that adds features to a {BRAND_NAME} installation without a fork. One package can extend all four tiers: the hub backend, the hub UI, the zone controller, and the Brokkr Live Agent. The extension points on this page are exercised in production. The open-source tree ships a reference plugin, `hello-world`, built on the SDK surface documented on this page. It is not in the default registry. Add it as [Installing plugins](/extend/installing-plugins) describes to run it.
+A plugin is a single npm package that adds features to a {BRAND_NAME} installation without a fork. One package can extend all four tiers: the hub backend, the hub UI, the zone controller, and the Hydra OS Live Agent. The extension points on this page are exercised in production. The open-source tree ships a reference plugin, `hello-world`, built on the SDK surface documented on this page. It is not in the default registry. Add it as [Installing plugins](/extend/installing-plugins) describes to run it.
 
 ## One package, four tiers
 
 A plugin declares a manifest for each tier it extends. Each manifest is loaded only by the tier that needs it, so the hub UI bundle never pulls in backend code.
 
-| Tier              | Entry point                             | What it adds                                                                         |
-| ----------------- | --------------------------------------- | ------------------------------------------------------------------------------------ |
-| Hub backend       | `backendModule` lazy thunk              | NestJS module: controllers, services, event and gate handlers                        |
-| Hub UI            | `./frontend-manifest` subpath           | Slot contributions plus a root route and nested pages below `/plugins/<id>`          |
-| Zone controller   | `bridgeModule` lazy thunk               | NestJS module inside each zone controller, with a key-value store and agent dispatch |
-| Brokkr Live Agent | `./agent` subpath (`defineAgentPlugin`) | Named device-side operations, auto-namespaced `<pluginId>.*`                         |
+| Tier                | Entry point                             | What it adds                                                                         |
+| ------------------- | --------------------------------------- | ------------------------------------------------------------------------------------ |
+| Hub backend         | `backendModule` lazy thunk              | NestJS module: controllers, services, event and gate handlers                        |
+| Hub UI              | `./frontend-manifest` subpath           | Slot contributions plus a root route and nested pages below `/plugins/<id>`          |
+| Zone controller     | `bridgeModule` lazy thunk               | NestJS module inside each zone controller, with a key-value store and agent dispatch |
+| Hydra OS Live Agent | `./agent` subpath (`defineAgentPlugin`) | Named device-side operations, auto-namespaced `<pluginId>.*`                         |
 
-Zone controller and agent extensions are enabled with a per-plugin `BRIDGE_PLUGIN_<NAME>_ENABLED` environment variable. Each registry entry in the host's `plugins.config.ts` names its own flag. Every zone controller and agent process reads the flag, so set it consistently across a zone. See [Zone controller and agent plugins](/extend/bridge-and-agent-plugins) and [{BRAND_NAME} components](/brokkr-components) for how the tiers fit together.
+Zone controller and agent extensions are enabled with a per-plugin `BRIDGE_PLUGIN_<NAME>_ENABLED` environment variable. Each registry entry in the host's `plugins.config.ts` names its own flag. Every zone controller and agent process reads the flag, so set it consistently across a zone. See [Zone controller and agent plugins](/extend/bridge-and-agent-plugins) and [{BRAND_NAME} components](/components) for how the tiers fit together.
 
 <Note>
   Agent plugins are bundled into the agent build at compile time. Enabling an agent plugin implies an agent rollout.

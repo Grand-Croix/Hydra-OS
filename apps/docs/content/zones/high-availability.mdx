@@ -16,25 +16,25 @@ This page describes each layer of that failover and how to verify it. [Enroll a 
 
 Every zone controller runs a heartbeat against the zone's Redis. The heartbeat claims the zone controller's `bridge:leader` key with `SET NX` and a TTL. The zone controller that holds the key is the zone leader. The leader renews the key each heartbeat. If renewal fails, it demotes itself immediately. If the leader dies, the key expires. The next sibling's claim wins. Followers also claim opportunistically between heartbeats when they see the key vacant, so takeover does not wait for a full election cycle.
 
-Each heartbeat also registers the zone controller in a service registry (the key `bridge:instance:<id>`) with its versions, active plugins, and the host's real network interfaces. Brokkr (the hub) uses these registrations for zone health and for the per-prefix NIC dropdowns described below. See [Services and health](/zones/services-and-health) for how Brokkr surfaces leader status.
+Each heartbeat also registers the zone controller in a service registry (the key `bridge:instance:<id>`) with its versions, active plugins, and the host's real network interfaces. Hydra OS (the hub) uses these registrations for zone health and for the per-prefix NIC dropdowns described below. See [Services and health](/zones/services-and-health) for how Hydra OS surfaces leader status.
 
 Tune the timings with environment variables:
 
-| Variable                           | Default   | Meaning                                                                        |
-| ---------------------------------- | --------- | ------------------------------------------------------------------------------ |
-| `BRIDGE_HOSTNAME`                  | host name | The zone controller's instance identity. Must match its device name in Brokkr. |
-| `LEADER_TTL_SECONDS`               | `30`      | Leader key TTL. This is the worst-case takeover delay after a hard crash.      |
-| `LEADER_RENEW_INTERVAL_SECONDS`    | `10`      | How often the leader renews the key.                                           |
-| `LEADER_HEARTBEAT_TIMEOUT_SECONDS` | `15`      | Heartbeat timeout before the zone controller treats the tick as failed.        |
-| `REGISTRY_TTL_SECONDS`             | `120`     | Service-registry entry TTL.                                                    |
+| Variable                           | Default   | Meaning                                                                          |
+| ---------------------------------- | --------- | -------------------------------------------------------------------------------- |
+| `BRIDGE_HOSTNAME`                  | host name | The zone controller's instance identity. Must match its device name in Hydra OS. |
+| `LEADER_TTL_SECONDS`               | `30`      | Leader key TTL. This is the worst-case takeover delay after a hard crash.        |
+| `LEADER_RENEW_INTERVAL_SECONDS`    | `10`      | How often the leader renews the key.                                             |
+| `LEADER_HEARTBEAT_TIMEOUT_SECONDS` | `15`      | Heartbeat timeout before the zone controller treats the tick as failed.          |
+| `REGISTRY_TTL_SECONDS`             | `120`     | Service-registry entry TTL.                                                      |
 
 The zone controller refuses to start if `LEADER_TTL_SECONDS` does not exceed the renew interval plus the heartbeat timeout. A tighter setting would make leadership flap.
 
 ## The floating VIP
 
-PXE clients in the zone use one stable address: a VRRP VIP that only the leader binds. Because the address moves with the leader, DHCP, DNS, HTTP, and TFTP traffic survives zone controller failover. Agents and phone-home do not use the VIP. Each agent holds gRPC sessions to every zone controller in the zone, and phone-home targets Brokkr directly. You assign the VIP in [IPAM](/network/ipam) as a tracked IP address on the zone's primary prefix. Only a `PRIMARY`-role prefix accepts one. Zone controllers in a zone can name their VIP-facing NIC differently, so you bind the NIC per zone controller. A zone controller you leave unbound never claims the VIP.
+PXE clients in the zone use one stable address: a VRRP VIP that only the leader binds. Because the address moves with the leader, DHCP, DNS, HTTP, and TFTP traffic survives zone controller failover. Agents and phone-home do not use the VIP. Each agent holds gRPC sessions to every zone controller in the zone, and phone-home targets Hydra OS directly. You assign the VIP in [IPAM](/network/ipam) as a tracked IP address on the zone's primary prefix. Only a `PRIMARY`-role prefix accepts one. Zone controllers in a zone can name their VIP-facing NIC differently, so you bind the NIC per zone controller. A zone controller you leave unbound never claims the VIP.
 
-Brokkr publishes the assignment as a per-prefix Redis atom (`prefix:{prefixId}:config:vrrp`) that maps each zone controller name to its NIC, and reconciles the atoms against the database every minute. On the zone controller, a reconcile cron reads the atoms each tick:
+Hydra OS publishes the assignment as a per-prefix Redis atom (`prefix:{prefixId}:config:vrrp`) that maps each zone controller name to its NIC, and reconciles the atoms against the database every minute. On the zone controller, a reconcile cron reads the atoms each tick:
 
 - The leader binds each VIP with `ip addr add <vip> dev <nic> label brokkr-vrrp`, then sends gratuitous ARP (`arping -U`, 5 packets by default) so switches repoint the VIP's MAC at once.
 - Followers release every labeled address they hold.

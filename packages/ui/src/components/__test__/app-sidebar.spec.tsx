@@ -81,7 +81,7 @@ describe('AppSidebar', () => {
 
   it('renders the default wordmark in the modern logo slot when no brand is configured', () => {
     const { container } = renderSidebar();
-    expect(container.querySelector('[data-slot="nav-logo-modern"]')).toHaveAttribute('viewBox', '0 0 1290 352');
+    expect(container.querySelector('[data-slot="nav-logo-modern"]')).toHaveAttribute('viewBox', '0 0 1662 352');
   });
 
   it('renders the configured brand logo in the modern logo slot', () => {

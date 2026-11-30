@@ -6,8 +6,8 @@ import { z } from 'zod';
 import type { NetbirdZoneAccessConfig } from '../../schemas';
 import { ZctrlSetupKeyRepository } from '../bridge-setup-key.repository';
 import { ZctrlSetupKeyService } from '../bridge-setup-key.service';
-import { BrokkrStateReader } from '../brokkr-state.reader';
 import { GrantRepository } from '../grant.repository';
+import { HydraOsStateReader } from '../hydraos-state.reader';
 import { JitGrantService } from '../jit-grant.service';
 import { NetbirdApiClient } from '../netbird-api.client';
 import { LedgerRepository } from '../netbird-ledger.repository';
@@ -203,7 +203,7 @@ export function planModeHarness(config: NetbirdZoneAccessConfig = PLANNING) {
   };
 
   const netbird = new NetbirdApiClient(http, config);
-  const state = new BrokkrStateReader(db);
+  const state = new HydraOsStateReader(db);
   const ledger = new LedgerRepository(db);
   const keys = new ZctrlSetupKeyRepository(db);
   const jitGrant = new JitGrantService(netbird, new GrantRepository(db), ledger, state, config);

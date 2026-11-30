@@ -1,5 +1,5 @@
 import { slugify } from '@repo/utils';
-import type { ZoneRow } from './brokkr-state.reader';
+import type { ZoneRow } from './hydraos-state.reader';
 
 const LABEL_SLUGS = new Map([
   ['BMC Management', 'bmc'],

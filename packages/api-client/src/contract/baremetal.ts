@@ -127,7 +127,7 @@ export const baremetalRoutes = c.router({
     },
     summary: 'Run hardware discovery collection for a device',
     description:
-      'Enqueues the inventory_collection saga for the device: the zone controller waits for it to reach Brokkr Live, collects hardware facts (disks, CPU, NICs, memory), and reports back via discovery.complete. Asynchronous — returns the stable per-device job id immediately. If a collection is already active the same id is returned without starting a duplicate.',
+      'Enqueues the inventory_collection saga for the device: the zone controller waits for it to reach Hydra OS Live, collects hardware facts (disks, CPU, NICs, memory), and reports back via discovery.complete. Asynchronous — returns the stable per-device job id immediately. If a collection is already active the same id is returned without starting a duplicate.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 

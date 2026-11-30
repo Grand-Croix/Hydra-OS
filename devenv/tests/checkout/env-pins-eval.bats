@@ -18,7 +18,7 @@ need_devenv() {
 }
 
 write_pins() {
-  printf '{ brokkrEnvPins = { %s }; }\n' "$1" >"$ROOT/env.local.nix"
+  printf '{ hydraOsEnvPins = { %s }; }\n' "$1" >"$ROOT/env.local.nix"
 }
 
 write_stack_local() {

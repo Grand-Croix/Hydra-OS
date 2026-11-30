@@ -145,10 +145,10 @@ export class ZctrlProvisionService {
         zoneId: ctx.zoneId,
       };
       if (lifecycleData.ipxeUrl) {
-        await this.deviceTokensService.revokeBrokkrLiveTokensForDevice(
+        await this.deviceTokensService.revokeHydraOsLiveTokensForDevice(
           deviceId,
           DeviceTokenRevocationReason.REPROVISION,
-          `Custom-iPXE ${status} cleared stale Brokkr Live token material for job ${jobId}`,
+          `Custom-iPXE ${status} cleared stale Hydra OS Live token material for job ${jobId}`,
         );
 
         await this.serverTokenService.writeDeployAtomBestEffort(tokenCtx, deploymentMaterial, {
@@ -170,10 +170,10 @@ export class ZctrlProvisionService {
           );
         }
       } else {
-        await this.deviceTokensService.revokeBrokkrLiveTokensForDevice(
+        await this.deviceTokensService.revokeHydraOsLiveTokensForDevice(
           deviceId,
           DeviceTokenRevocationReason.REPROVISION,
-          `Non-iPXE ${status} cleared Brokkr Live token material for job ${jobId}`,
+          `Non-iPXE ${status} cleared Hydra OS Live token material for job ${jobId}`,
         );
       }
 

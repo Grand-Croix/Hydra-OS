@@ -45,9 +45,9 @@ function buildDeps(
     icmpPing?: number;
     icmpResult?: 'success' | 'failure';
     icmpThrows?: boolean;
-    brokkrConnected?: boolean;
-    brokkrFactoryThrows?: boolean;
-    brokkrConnThrows?: boolean;
+    hydraOsLiveConnected?: boolean;
+    hydraOsLiveFactoryThrows?: boolean;
+    hydraOsLiveConnectionThrows?: boolean;
   } = {},
 ): MockDeps {
   const redisGet = vi.fn(options.redisGet ?? (async () => null));
@@ -64,13 +64,13 @@ function buildDeps(
         },
       }),
     },
-    brokkrLiveFactory: {
+    hydraOsLiveFactory: {
       create: async () => {
-        if (options.brokkrFactoryThrows) throw new Error('factory broken');
+        if (options.hydraOsLiveFactoryThrows) throw new Error('factory broken');
         return {
           testDeviceConnectivity: async () => {
-            if (options.brokkrConnThrows) throw new Error('conn broken');
-            return { connected: options.brokkrConnected ?? true };
+            if (options.hydraOsLiveConnectionThrows) throw new Error('conn broken');
+            return { connected: options.hydraOsLiveConnected ?? true };
           },
         };
       },
@@ -105,7 +105,7 @@ function patchInternalMethods(
       p: string,
       id: string,
     ) => Promise<{ creds_valid: boolean | null; power_on: boolean | null }>;
-    checkBrokkrLive?: (id: string) => Promise<boolean>;
+    checkHydraOsLive?: (id: string) => Promise<boolean>;
     readPxeLinkClean?: (id: string) => Promise<boolean | null>;
     persistAndNotify?: (id: string, r: HealthCheckResult) => Promise<void>;
   },
@@ -115,7 +115,7 @@ function patchInternalMethods(
   if (overrides.checkIpmiPing) proto.checkIpmiPing = overrides.checkIpmiPing;
   if (overrides.checkRedfishPing) proto.checkRedfishPing = overrides.checkRedfishPing;
   if (overrides.checkIpmiCreds) proto.checkIpmiCreds = overrides.checkIpmiCreds;
-  if (overrides.checkBrokkrLive) proto.checkBrokkrLive = overrides.checkBrokkrLive;
+  if (overrides.checkHydraOsLive) proto.checkHydraOsLive = overrides.checkHydraOsLive;
   if (overrides.readPxeLinkClean) proto.readPxeLinkClean = overrides.readPxeLinkClean;
   if (overrides.persistAndNotify) proto.persistAndNotify = overrides.persistAndNotify;
 }
@@ -175,7 +175,7 @@ describe('checkDeviceHealth orchestration', () => {
       checkIpmiPing: async () => true,
       checkRedfishPing: async () => true,
       checkIpmiCreds: async () => ({ creds_valid: true, power_on: true }),
-      checkBrokkrLive: async () => true,
+      checkHydraOsLive: async () => true,
       persistAndNotify: persist,
     });
     const result = await service.checkDeviceHealth({
@@ -201,7 +201,7 @@ describe('checkDeviceHealth orchestration', () => {
       checkIpmiPing: async () => false,
       checkRedfishPing: async () => true,
       checkIpmiCreds: async () => ({ creds_valid: true, power_on: true }),
-      checkBrokkrLive: async () => true,
+      checkHydraOsLive: async () => true,
       persistAndNotify: async () => {},
     });
     const result = await service.checkDeviceHealth({
@@ -226,7 +226,7 @@ describe('checkDeviceHealth orchestration', () => {
       checkIpmiPing: async () => true,
       checkRedfishPing: async () => true,
       checkIpmiCreds: async () => ({ creds_valid: true, power_on: false }),
-      checkBrokkrLive: async () => true,
+      checkHydraOsLive: async () => true,
       persistAndNotify: async () => {},
     });
     const result = await service.checkDeviceHealth({
@@ -254,7 +254,7 @@ describe('checkDeviceHealth orchestration', () => {
       checkIpmiPing: ipmiMock,
       checkRedfishPing: rfMock,
       checkIpmiCreds: credsMock,
-      checkBrokkrLive: async () => true,
+      checkHydraOsLive: async () => true,
       persistAndNotify: async () => {},
     });
     const result = await service.checkDeviceHealth({
@@ -281,7 +281,7 @@ describe('checkDeviceHealth orchestration', () => {
       checkIpmiPing: async () => true,
       checkRedfishPing: async () => true,
       checkIpmiCreds: credsMock,
-      checkBrokkrLive: async () => true,
+      checkHydraOsLive: async () => true,
       persistAndNotify: async () => {},
     });
     const result = await service.checkDeviceHealth({
@@ -306,7 +306,7 @@ describe('persistAndNotify via checkDeviceHealth', () => {
       checkIpmiPing: async () => true,
       checkRedfishPing: async () => true,
       checkIpmiCreds: async () => ({ creds_valid: true, power_on: true }),
-      checkBrokkrLive: async () => true,
+      checkHydraOsLive: async () => true,
     });
     await service.checkDeviceHealth({
       deviceId: 'dev-1',
@@ -332,7 +332,7 @@ describe('persistAndNotify via checkDeviceHealth', () => {
       checkIpmiPing: async () => true,
       checkRedfishPing: async () => true,
       checkIpmiCreds: async () => ({ creds_valid: true, power_on: true }),
-      checkBrokkrLive: async () => true,
+      checkHydraOsLive: async () => true,
       readPxeLinkClean: async () => true,
     });
     await service.checkDeviceHealth({
@@ -355,7 +355,7 @@ describe('persistAndNotify via checkDeviceHealth', () => {
       checkIpmiPing: async () => true,
       checkRedfishPing: async () => true,
       checkIpmiCreds: async () => ({ creds_valid: true, power_on: true }),
-      checkBrokkrLive: async () => true,
+      checkHydraOsLive: async () => true,
       readPxeLinkClean: async () => true,
     });
     await service.checkDeviceHealth({
@@ -384,7 +384,7 @@ describe('persistAndNotify via checkDeviceHealth', () => {
       checkIpmiPing: async () => true,
       checkRedfishPing: async () => true,
       checkIpmiCreds: async () => ({ creds_valid: true, power_on: true }),
-      checkBrokkrLive: async () => true,
+      checkHydraOsLive: async () => true,
       readPxeLinkClean: async () => true,
     });
     await service.checkDeviceHealth({
@@ -410,7 +410,7 @@ describe('persistAndNotify via checkDeviceHealth', () => {
       checkIpmiPing: async () => true,
       checkRedfishPing: async () => true,
       checkIpmiCreds: async () => ({ creds_valid: true, power_on: true }),
-      checkBrokkrLive: async () => true,
+      checkHydraOsLive: async () => true,
     });
     await expect(
       service.checkDeviceHealth({
@@ -434,7 +434,7 @@ describe('sendStateChange payload shape', () => {
       checkIpmiPing: async () => true,
       checkRedfishPing: async () => true,
       checkIpmiCreds: async () => ({ creds_valid: true, power_on: true }),
-      checkBrokkrLive: async () => true,
+      checkHydraOsLive: async () => true,
     });
     await service.checkDeviceHealth({
       deviceId: 'dev-99',
@@ -465,7 +465,7 @@ describe('sendStateChange payload shape', () => {
       checkIpmiPing: async () => true,
       checkRedfishPing: async () => true,
       checkIpmiCreds: async () => ({ creds_valid: true, power_on: true }),
-      checkBrokkrLive: async () => true,
+      checkHydraOsLive: async () => true,
     });
     await expect(
       service.checkDeviceHealth({
@@ -488,7 +488,7 @@ describe('checkPing via icmpFactory', () => {
       checkIpmiPing: async () => true,
       checkRedfishPing: async () => true,
       checkIpmiCreds: async () => ({ creds_valid: true, power_on: true }),
-      checkBrokkrLive: async () => true,
+      checkHydraOsLive: async () => true,
       persistAndNotify: async () => {},
     });
     const result = await service.checkDeviceHealth({
@@ -506,7 +506,7 @@ describe('checkPing via icmpFactory', () => {
     patchInternalMethods(service, {
       checkIpmiPing: async () => true,
       checkRedfishPing: async () => true,
-      checkBrokkrLive: async () => true,
+      checkHydraOsLive: async () => true,
       persistAndNotify: async () => {},
     });
     const result = await service.checkDeviceHealth({
@@ -522,7 +522,7 @@ describe('checkPing via icmpFactory', () => {
     patchInternalMethods(service, {
       checkIpmiPing: async () => true,
       checkRedfishPing: async () => true,
-      checkBrokkrLive: async () => true,
+      checkHydraOsLive: async () => true,
       persistAndNotify: async () => {},
     });
     const result = await service.checkDeviceHealth({
@@ -541,7 +541,7 @@ describe('checkPing via icmpFactory', () => {
     patchInternalMethods(service, {
       checkIpmiPing: async () => true,
       checkRedfishPing: async () => true,
-      checkBrokkrLive: async () => true,
+      checkHydraOsLive: async () => true,
       persistAndNotify: async () => {},
     });
     const result = await service.checkDeviceHealth({
@@ -552,9 +552,9 @@ describe('checkPing via icmpFactory', () => {
   });
 });
 
-describe('checkBrokkrLive', () => {
+describe('checkHydraOsLive', () => {
   it('connected returns true', async () => {
-    const deps = buildDeps({ brokkrConnected: true });
+    const deps = buildDeps({ hydraOsLiveConnected: true });
     const service = svc(deps);
     patchInternalMethods(service, {
       checkPing: async () => true,
@@ -568,7 +568,7 @@ describe('checkBrokkrLive', () => {
   });
 
   it('not connected returns false', async () => {
-    const deps = buildDeps({ brokkrConnected: false });
+    const deps = buildDeps({ hydraOsLiveConnected: false });
     const service = svc(deps);
     patchInternalMethods(service, {
       checkPing: async () => true,
@@ -610,7 +610,7 @@ describe('checkBrokkrLive', () => {
   });
 
   it('connectivity throws → false', async () => {
-    const deps = buildDeps({ brokkrConnThrows: true });
+    const deps = buildDeps({ hydraOsLiveConnectionThrows: true });
     const service = svc(deps);
     patchInternalMethods(service, {
       checkPing: async () => true,
@@ -624,7 +624,7 @@ describe('checkBrokkrLive', () => {
   });
 
   it('factory throws → false', async () => {
-    const deps = buildDeps({ brokkrFactoryThrows: true });
+    const deps = buildDeps({ hydraOsLiveFactoryThrows: true });
     const service = svc(deps);
     patchInternalMethods(service, {
       checkPing: async () => true,
@@ -686,7 +686,7 @@ describe('checkRedfishPing TLS policy', () => {
       checkPing: async () => true,
       checkIpmiPing: async () => true,
       checkIpmiCreds: async () => ({ creds_valid: true, power_on: true }),
-      checkBrokkrLive: async () => true,
+      checkHydraOsLive: async () => true,
       persistAndNotify: async () => {},
     });
   }
@@ -773,7 +773,7 @@ describe('pxe link health from the tftp transfer marker', () => {
       checkIpmiPing: async () => true,
       checkRedfishPing: async () => true,
       checkIpmiCreds: async () => ({ creds_valid: true, power_on: true }),
-      checkBrokkrLive: async () => true,
+      checkHydraOsLive: async () => true,
     });
   }
 

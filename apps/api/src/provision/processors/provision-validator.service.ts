@@ -275,9 +275,6 @@ export class ProvisionValidatorService {
     }
 
     const osKind = operatingSystem ? layerKindBySlug.get(operatingSystem) : undefined;
-    if (osKind === LayerKind.LEGACY) {
-      throw new BadRequestException('OS customizations are not supported for legacy operating systems');
-    }
 
     const drivers = customizations.filter((s) => s.startsWith('nvidia-driver-'));
     if (drivers.length > 1) {

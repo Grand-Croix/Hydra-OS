@@ -11,7 +11,7 @@ setup() {
     run "$dir/devenv/scripts/render-env-pins.sh"
   [ "$status" -eq 0 ]
   run nix eval --impure --raw --expr \
-    "builtins.toJSON (import $dir/env.local.nix).brokkrEnvPins"
+    "builtins.toJSON (import $dir/env.local.nix).hydraOsEnvPins"
   [ "$status" -eq 0 ]
   [[ "$output" == *'a\rb'* ]]
   [[ "$output" != *'a\nb'* ]]
@@ -25,7 +25,7 @@ setup() {
     run "$dir/devenv/scripts/render-env-pins.sh"
   [ "$status" -eq 0 ]
   run nix eval --impure --raw --expr \
-    "builtins.toJSON (import $dir/env.local.nix).brokkrEnvPins"
+    "builtins.toJSON (import $dir/env.local.nix).hydraOsEnvPins"
   [ "$status" -eq 0 ]
   [[ "$output" == *'l1\nl2\tx'* ]]
   rm -rf "$dir"

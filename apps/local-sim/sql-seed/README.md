@@ -10,7 +10,7 @@ admin org bootstrap, before `fleet:init`).
 - Each runs with `ON_ERROR_STOP=1`; write them **idempotent** (`CREATE OR REPLACE`,
   `DROP ... IF EXISTS`, `INSERT ... ON CONFLICT`) since they re-run every bring-up.
 - This is **sim-only** glue applied _on top of_ the hub schema — it is NOT part of
-  the hub's own Prisma migrations, so nothing here is invasive to brokkr-app.
+  the hub's own Prisma migrations, so nothing here is invasive to the hub.
 
 Drop in whatever bootstrap data or DB instrumentation you want.
 

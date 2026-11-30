@@ -43,6 +43,26 @@ enum SetupSecretKind {
   SETUP_SECRET_KIND_SSH_KEYPAIR = 3;
 }
 
+// How much host text a failed setup job returns to the hub. The JSON wire
+// carries the lowercase form ("summary" | "stderr" | "journal"), as with
+// SetupSecretKind. Absent (or UNSPECIFIED) means STDERR, so a hub that never
+// sends the field and an agent that never reads it keep today's behaviour.
+// Every collected line is scrubbed on the agent before transport.
+enum SetupFailureDetailLevel {
+  SETUP_FAILURE_DETAIL_LEVEL_UNSPECIFIED = 0;
+
+  // The error line plus the last non-empty stderr line (one bounded line).
+  SETUP_FAILURE_DETAIL_LEVEL_SUMMARY = 1;
+
+  // Plus the bounded stderr tail of the failed command.
+  SETUP_FAILURE_DETAIL_LEVEL_STDERR = 2;
+
+  // Plus a journal excerpt (about 8 KiB) of the allowlisted systemd unit tied
+  // to the failed step. Opt-in per bridge; the hub sends only this enum, never
+  // a unit name or a command.
+  SETUP_FAILURE_DETAIL_LEVEL_JOURNAL = 3;
+}
+
 // ---------------------------------------------------------------------------
 // setup.deliverZoneFacts
 // ---------------------------------------------------------------------------
@@ -71,6 +91,10 @@ message SetupDeliverZoneFactsInput {
   // AppRole role_id. Feeds create_from_role in the
   // Nomad vault {} stanza.
   string nomad_create_from_role = 4;
+
+  // Failure detail the hub asks for; see SetupFailureDetailLevel. Field 15 on
+  // every setup input.
+  optional SetupFailureDetailLevel failure_detail_level = 15;
 }
 
 message SetupDeliverZoneFactsOutput {
@@ -97,6 +121,10 @@ message SetupDeliverStaticSecretsInput {
 
   // Root SSH public key (authorized_keys line format).
   string ssh_public_key = 4;
+
+  // Failure detail the hub asks for; see SetupFailureDetailLevel. Field 15 on
+  // every setup input.
+  optional SetupFailureDetailLevel failure_detail_level = 15;
 }
 
 message SetupDeliverStaticSecretsOutput {
@@ -116,6 +144,10 @@ message SetupDeliverNetbirdSetupKeyInput {
 
   // NetBird management URL (NB_MANAGEMENT_URL in the DEB era).
   string management_url = 2;
+
+  // Failure detail the hub asks for; see SetupFailureDetailLevel. Field 15 on
+  // every setup input.
+  optional SetupFailureDetailLevel failure_detail_level = 15;
 }
 
 message SetupDeliverNetbirdSetupKeyOutput {
@@ -132,6 +164,10 @@ message SetupCollectNetworkPathInput {
   // Hub address to route-lookup: an IP literal or a hostname the agent
   // resolves first. Never empty.
   string hub_address = 1;
+
+  // Failure detail the hub asks for; see SetupFailureDetailLevel. Field 15 on
+  // every setup input.
+  optional SetupFailureDetailLevel failure_detail_level = 15;
 }
 
 message SetupCollectNetworkPathOutput {
@@ -150,7 +186,11 @@ message SetupCollectNetworkPathOutput {
 
 // Input for setup.inspectNetworkConfig — no parameters. The agent reports the
 // netplan state it already holds; nothing is created, moved, or modified.
-message SetupInspectNetworkConfigInput {}
+message SetupInspectNetworkConfigInput {
+  // Failure detail the hub asks for; see SetupFailureDetailLevel. Field 15 on
+  // every setup input.
+  optional SetupFailureDetailLevel failure_detail_level = 15;
+}
 
 // Content-free fingerprint of one netplan file. The hub compares staged
 // against installed bytes without receiving them, so identity is a sha256
@@ -263,6 +303,10 @@ message SetupDeliverNetworkConfigInput {
   // The agent uses it for the reachability probe and bond detection. Empty
   // when no interface is protected.
   string protected_interface = 6;
+
+  // Failure detail the hub asks for; see SetupFailureDetailLevel. Field 15 on
+  // every setup input.
+  optional SetupFailureDetailLevel failure_detail_level = 15;
 }
 
 // Outcome kind for one network-config step. The JSON wire carries the
@@ -338,6 +382,10 @@ message SetupDeliverNomadCertsInput {
   // Expiry of the leaf certificate (ISO 8601). Re-delivered on the next
   // reconnect once past half its lifetime, or via an explicit rotation.
   string expires_at = 4;
+
+  // Failure detail the hub asks for; see SetupFailureDetailLevel. Field 15 on
+  // every setup input.
+  optional SetupFailureDetailLevel failure_detail_level = 15;
 }
 
 message SetupDeliverNomadCertsOutput {
@@ -362,6 +410,10 @@ message SetupRotateSecretInput {
   // Public half for SSH_KEYPAIR rotation (authorized_keys line format).
   // Empty/absent for all other kinds.
   optional string new_public_value = 3;
+
+  // Failure detail the hub asks for; see SetupFailureDetailLevel. Field 15 on
+  // every setup input.
+  optional SetupFailureDetailLevel failure_detail_level = 15;
 }
 
 message SetupRotateSecretOutput {
@@ -430,6 +482,10 @@ message SetupBootstrapHostInput {
 
   // Extra client meta entries rendered into the nomad.hcl meta {} block.
   map<string, string> client_meta = 10;
+
+  // Failure detail the hub asks for; see SetupFailureDetailLevel. Field 15 on
+  // every setup input.
+  optional SetupFailureDetailLevel failure_detail_level = 15;
 }
 
 // Outcome kind for one bootstrap step. The JSON wire carries the lowercase

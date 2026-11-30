@@ -1,8 +1,8 @@
 import { Module } from '@nestjs/common';
 
-import { BrokkrLiveReadinessServiceFactory } from '../brokkr-live/brokkr-live-readiness.service';
-import { BrokkrLiveModule } from '../brokkr-live/brokkr-live.module';
-import { LiveCauseDiagnosticFactory } from '../brokkr-live/live-cause.diagnostic';
+import { HydraOsLiveReadinessServiceFactory } from '../hydraos-live/hydraos-live-readiness.service';
+import { HydraOsLiveModule } from '../hydraos-live/hydraos-live.module';
+import { LiveCauseDiagnosticFactory } from '../hydraos-live/live-cause.diagnostic';
 import { ContextLogger } from '../logger/logger.service';
 import { getPlanReader } from '../saga-framework/plan-manager-holder';
 
@@ -224,7 +224,7 @@ const lanplusRepair = {
 };
 
 @Module({
-  imports: [BrokkrLiveModule],
+  imports: [HydraOsLiveModule],
   providers: [
     SolProvisioningServiceFactory,
     SolServiceFactory,
@@ -329,11 +329,11 @@ const lanplusRepair = {
     {
       provide: PcWaitForOsStep,
       useFactory: (
-        factory: BrokkrLiveReadinessServiceFactory,
+        factory: HydraOsLiveReadinessServiceFactory,
         logger: ContextLogger,
         causes: LiveCauseDiagnosticFactory,
       ) => new PcWaitForOsStep(factory, logger, causes, getPlanReader),
-      inject: [BrokkrLiveReadinessServiceFactory, ContextLogger, LiveCauseDiagnosticFactory],
+      inject: [HydraOsLiveReadinessServiceFactory, ContextLogger, LiveCauseDiagnosticFactory],
     },
     {
       provide: RedfishCommandStep,

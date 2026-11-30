@@ -1,7 +1,7 @@
 import { BOOT_CODE } from '@repo/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { formatLiveCause, type LiveCause } from '../../brokkr-live/brokkr-live-readiness.service';
+import { formatLiveCause, type LiveCause } from '../../hydraos-live/hydraos-live-readiness.service';
 import { ShutdownRequested } from '../../common/async/shutdown-signal';
 import { clearZoneCrypto, installZoneCrypto } from '../../oob/steps/__test__/sealed-bmc.testutil';
 import { makePlan } from '../../saga-framework/__test__/saga-harness';
@@ -42,10 +42,10 @@ describe('BOOT_WAIT_OUTCOMES', () => {
 });
 
 describe('skipUnlessNetworkBooting', () => {
-  it('skips when brokkr live already answered', () => {
+  it('skips when Hydra OS Live already answered', () => {
     expect(skipUnlessNetworkBooting(makeCtx({ stepResults: { brokkr_live_check: { ready: true } } }))).toEqual({
       skipped: true,
-      reason: 'Brokkr Live already running',
+      reason: 'Hydra OS Live already running',
     });
   });
 
@@ -166,7 +166,7 @@ describe('chainedBootMac', () => {
   it('returns null for a skip or a malformed result', () => {
     const results: unknown[] = [
       undefined,
-      { skipped: true, reason: 'Brokkr Live already running' },
+      { skipped: true, reason: 'Hydra OS Live already running' },
       { chained: false, mac: MAC },
       { chained: true, mac: '' },
       { chained: true },

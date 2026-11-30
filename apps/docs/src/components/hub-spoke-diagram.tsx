@@ -8,7 +8,7 @@ export function HubSpokeDiagram() {
           #bz-arch .bz-hub{fill:var(--color-bg-secondary,#141120);stroke:var(--color-accent-dim,#8f86fa);stroke-width:2}
           #bz-arch .bz-container{fill:var(--color-bg-secondary,#141120);stroke:var(--color-border-dim,#2e2a42);stroke-width:2}
           #bz-arch .bz-box{fill:var(--color-bg-sidebar,#181526);stroke-width:2}
-          #bz-arch .bz-brokkr{stroke:var(--color-status-info,#60a5fa)}
+          #bz-arch .bz-app{stroke:var(--color-status-info,#60a5fa)}
           #bz-arch .bz-pg{stroke:var(--color-status-online,#6fec4f)}
           #bz-arch .bz-redis{stroke:var(--color-status-price,#ff8400)}
           #bz-arch .bz-zctrl{stroke:var(--color-accent-dim,#8f86fa)}
@@ -59,7 +59,7 @@ export function HubSpokeDiagram() {
           <line className="bz-wire" x1="1110" y1="1313" x2="1182" y2="1313" markerEnd="url(#ah)" />
           <polyline className="bz-dash" points="294,1105 220,1105 220,500 720,500 720,540" markerEnd="url(#ah)" />
         </g>
-        <rect className="bz-box bz-brokkr" x="690" y="540" width="260" height="90" rx="12" />
+        <rect className="bz-box bz-app" x="690" y="540" width="260" height="90" rx="12" />
         <rect className="bz-box bz-pg" x="690" y="670" width="260" height="80" rx="12" />
         <rect className="bz-box bz-redis" x="690" y="790" width="260" height="80" rx="12" />
         <rect className="bz-box bz-srv" x="270" y="1036" width="160" height="90" rx="12" />
@@ -89,10 +89,10 @@ export function HubSpokeDiagram() {
           Hub and Spoke Architecture
         </text>
         <text className="bz-hublabel" x="820" y="500">
-          Brokkr Hub
+          Hydra OS Hub
         </text>
         <text className="bz-lbl" x="820" y="591">
-          Brokkr
+          Hydra OS
         </text>
         <text className="bz-lbl" x="820" y="716">
           Postgres

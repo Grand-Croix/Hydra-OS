@@ -27,15 +27,15 @@ const tokenRow = {
 };
 
 describe('DeviceTokenAppService', () => {
-  const rotateBrokkrLiveToken = vi.fn();
-  const publishBrokkrLiveTokenMaterial = vi.fn();
+  const rotateHydraOsLiveToken = vi.fn();
+  const publishHydraOsLiveTokenMaterial = vi.fn();
   const findUnique = vi.fn();
   const logger = { warn: vi.fn(), log: vi.fn(), error: vi.fn(), debug: vi.fn(), verbose: vi.fn(), setContext: vi.fn() };
   let service: DeviceTokenAppService;
 
   beforeEach(async () => {
     vi.clearAllMocks();
-    publishBrokkrLiveTokenMaterial.mockResolvedValue(undefined);
+    publishHydraOsLiveTokenMaterial.mockResolvedValue(undefined);
     findUnique.mockResolvedValue(tokenRow);
 
     const module: TestingModule = await Test.createTestingModule({
@@ -48,8 +48,8 @@ describe('DeviceTokenAppService', () => {
         {
           provide: DeviceTokensService,
           useValue: {
-            rotateBrokkrLiveToken,
-            publishBrokkrLiveTokenMaterial,
+            rotateHydraOsLiveToken,
+            publishHydraOsLiveTokenMaterial,
           },
         },
         {
@@ -66,13 +66,13 @@ describe('DeviceTokenAppService', () => {
     service = module.get(DeviceTokenAppService);
   });
 
-  it('publishes the rotated Brokkr Live token before returning plaintext', async () => {
+  it('publishes the rotated Hydra OS Live token before returning plaintext', async () => {
     const material = {
       brokkr_live_token: 'test-live-token-rotated',
       endpoint: 'https://hub.example/api/v1/bmc/phone-home',
       exp: 1_900_000_000,
     };
-    rotateBrokkrLiveToken.mockResolvedValue({
+    rotateHydraOsLiveToken.mockResolvedValue({
       tokenId: 'token-id',
       displayId: 'dtok_live',
       plaintext: 'test-live-token-rotated',
@@ -80,12 +80,12 @@ describe('DeviceTokenAppService', () => {
       reused: false,
     });
 
-    await expect(service.rotateBrokkrLiveTokenForCaller()).resolves.toEqual({
+    await expect(service.rotateHydraOsLiveTokenForCaller()).resolves.toEqual({
       token: tokenRow,
       plaintext: 'test-live-token-rotated',
     });
 
-    expect(publishBrokkrLiveTokenMaterial).toHaveBeenCalledWith({
+    expect(publishHydraOsLiveTokenMaterial).toHaveBeenCalledWith({
       deviceId: 'device-id',
       material,
       requestId: 'rotate:token-id',
@@ -98,27 +98,27 @@ describe('DeviceTokenAppService', () => {
       endpoint: 'https://hub.example/api/v1/bmc/phone-home',
       exp: 1_900_000_000,
     };
-    rotateBrokkrLiveToken.mockResolvedValue({
+    rotateHydraOsLiveToken.mockResolvedValue({
       tokenId: 'token-id',
       displayId: 'dtok_live',
       plaintext: 'test-live-token-rotated',
       material,
       reused: false,
     });
-    publishBrokkrLiveTokenMaterial.mockRejectedValueOnce(new Error('redis down'));
+    publishHydraOsLiveTokenMaterial.mockRejectedValueOnce(new Error('redis down'));
 
-    await expect(service.rotateBrokkrLiveTokenForCaller()).resolves.toEqual({
+    await expect(service.rotateHydraOsLiveTokenForCaller()).resolves.toEqual({
       token: tokenRow,
       plaintext: 'test-live-token-rotated',
     });
     expect(logger.warn).toHaveBeenCalledWith(
-      expect.stringContaining('Failed to publish rotated Brokkr Live token'),
+      expect.stringContaining('Failed to publish rotated Hydra OS Live token'),
       'rotate:token-id',
     );
   });
 
   it('rejects rotations that do not return publishable material', async () => {
-    rotateBrokkrLiveToken.mockResolvedValue({
+    rotateHydraOsLiveToken.mockResolvedValue({
       tokenId: 'token-id',
       displayId: 'dtok_live',
       plaintext: 'test-live-token-rotated',
@@ -126,7 +126,7 @@ describe('DeviceTokenAppService', () => {
       reused: false,
     });
 
-    await expect(service.rotateBrokkrLiveTokenForCaller()).rejects.toThrow(InternalServerErrorException);
-    expect(publishBrokkrLiveTokenMaterial).not.toHaveBeenCalled();
+    await expect(service.rotateHydraOsLiveTokenForCaller()).rejects.toThrow(InternalServerErrorException);
+    expect(publishHydraOsLiveTokenMaterial).not.toHaveBeenCalled();
   });
 });

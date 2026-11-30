@@ -45,7 +45,6 @@ import { DeviceTestRunsService } from 'src/device-test-runs/device-test-runs.ser
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
 import { type PowerChangeSource, withPowerChangeSource } from 'src/devices/device-status-effects/power-change-source';
 import { withTransitionCause } from 'src/devices/device-status-effects/transition-cause';
-import { readEventDevice } from 'src/events/event-device';
 import { DEVICE_HEALTH_RECORDED } from 'src/events/events.types';
 import { RedisPubSubService } from 'src/events/redis-pubsub.service';
 import { LifecycleInboundService } from 'src/lifecycle/inbound/lifecycle-inbound.service';
@@ -276,7 +275,7 @@ export class ZctrlResultsConsumer implements OnApplicationBootstrap, OnModuleDes
       case RESULT_JOB_NAME.DEVICE_HEALTH:
         return this.handleDeviceHealth(resolved);
       case RESULT_JOB_NAME.DEVICE_PHONE_HOME:
-        return this.handleBrokkrLivePhoneHome(resolved);
+        return this.handleHydraOsLivePhoneHome(resolved);
       case RESULT_JOB_NAME.RENDER_REQUEST:
         return this.handleRenderRequest(resolved);
       case RESULT_JOB_NAME.SECRET_REVEALED:
@@ -747,7 +746,7 @@ export class ZctrlResultsConsumer implements OnApplicationBootstrap, OnModuleDes
       const gate = await this.assertPlanMatchesDevice(data.plan_id, data.device_id);
       if (gate !== 'proceed') return gate === 'reject' ? HANDLER_SOFT_FAIL : undefined;
       // OS is now on disk → release the brokkr-discovery boot override so the post-deploy reboot boots
-      // installed_os off disk instead of looping back into Brokkr Live, then republish (rescue_os=null).
+      // installed_os off disk instead of looping back into Hydra OS Live, then republish (rescue_os=null).
       await this.clearDeploymentRescueOs(data.device_id);
       await this.republishDeviceRecord(data.device_id, data.plan_id, 'deploy_os complete');
       // requireJobRow: an uncorrelated plan must not revoke the installed OS's token.
@@ -890,7 +889,7 @@ export class ZctrlResultsConsumer implements OnApplicationBootstrap, OnModuleDes
 
       case 'deprovision':
         if (data.status === 'complete') {
-          await this.revokeBrokkrLiveAfterDeprovision(data.device_id, data.plan_id);
+          await this.revokeHydraOsLiveAfterDeprovision(data.device_id, data.plan_id);
           if (await this.qualifyOrchestration.isQualifyDevice(device.id)) {
             await this.qualifyOrchestration.handleQualifyDeprovisionComplete(device.id, data.plan_id);
           } else if (!engineHandled) {
@@ -905,7 +904,7 @@ export class ZctrlResultsConsumer implements OnApplicationBootstrap, OnModuleDes
             }
           }
         } else {
-          await this.revokeBrokkrLiveAfterDeprovision(data.device_id, data.plan_id);
+          await this.revokeHydraOsLiveAfterDeprovision(data.device_id, data.plan_id);
           if (!engineHandled)
             await this.updateServerLifecycle(data.device_id, 'failed', data.plan_id, 'saga_completed');
           await this.qualifyOrchestration.handleQualifyFailure(device.id, 'Deprovision saga failed');
@@ -1136,7 +1135,7 @@ export class ZctrlResultsConsumer implements OnApplicationBootstrap, OnModuleDes
   }
 
   // Clears any transitional power state a saga left (else the next power command is rejected); never touch lifecycleStatus — only the deployed-OS HTTP phone-home may drive a device to "provisioned".
-  private async handleBrokkrLivePhoneHome(job: ProcessableJob) {
+  private async handleHydraOsLivePhoneHome(job: ProcessableJob) {
     const parsed = phoneHomeDataSchema.safeParse(job.data);
     if (!parsed.success) {
       this.logger.error(`device.phone_home: invalid payload (id=${job.id}): ${parsed.error.message}`);
@@ -1149,20 +1148,20 @@ export class ZctrlResultsConsumer implements OnApplicationBootstrap, OnModuleDes
       select: { id: true, zoneId: true },
     });
     if (!device) {
-      this.logger.warn(`Brokkr Live phone-home for unknown device ${data.device_id} (boot_id=${data.boot_id})`);
+      this.logger.warn(`Hydra OS Live phone-home for unknown device ${data.device_id} (boot_id=${data.boot_id})`);
       return;
     }
 
     if (device.zoneId !== data.zone_prefix) {
       this.resultsRejected.add(1, { reason: 'device_zone_mismatch' });
       this.logger.error(
-        `Brokkr Live phone-home zone mismatch: device ${data.device_id} is in zone ${device.zoneId}, ` +
+        `Hydra OS Live phone-home zone mismatch: device ${data.device_id} is in zone ${device.zoneId}, ` +
           `but message zone is ${data.zone_prefix}; refusing power-status mutation`,
       );
       return HANDLER_SOFT_FAIL;
     }
 
-    this.logger.log(`Brokkr Live phone-home: device=${data.device_id} boot_id=${data.boot_id}`);
+    this.logger.log(`Hydra OS Live phone-home: device=${data.device_id} boot_id=${data.boot_id}`);
     await this.updateDevicePowerStatus(data.device_id, 'Running', data.boot_id, 'phone_home');
   }
 
@@ -1223,7 +1222,6 @@ export class ZctrlResultsConsumer implements OnApplicationBootstrap, OnModuleDes
           status === JobStatus.Completed
             ? { status: 'completed' }
             : { status: 'failed', reason: 'bridge_failed', error: extras.error ?? 'Commission saga failed' },
-          await readEventDevice(planId),
         );
       }
     } catch (error) {
@@ -1567,16 +1565,16 @@ export class ZctrlResultsConsumer implements OnApplicationBootstrap, OnModuleDes
     }
   }
 
-  private async revokeBrokkrLiveAfterDeprovision(deviceId: string, planId: string): Promise<void> {
+  private async revokeHydraOsLiveAfterDeprovision(deviceId: string, planId: string): Promise<void> {
     try {
-      await this.deviceTokensService.revokeBrokkrLiveTokensForDevice(
+      await this.deviceTokensService.revokeHydraOsLiveTokensForDevice(
         deviceId,
         DeviceTokenRevocationReason.DEPLOYMENT_ENDED,
         `Deprovision saga completed for device ${deviceId} (plan ${planId})`,
       );
     } catch (error) {
       this.logger.error(
-        `Failed to revoke Brokkr Live tokens after deprovision for device ${deviceId}: ${getErrorMessage(error)}`,
+        `Failed to revoke Hydra OS Live tokens after deprovision for device ${deviceId}: ${getErrorMessage(error)}`,
         undefined,
         planId,
       );

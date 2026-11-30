@@ -46,11 +46,31 @@ export const NomadVariableSchema = z
   .passthrough();
 export type NomadVariable = z.infer<typeof NomadVariableSchema>;
 
+/** GET /v1/vars?prefix= — metadata stubs only; the list endpoint never returns Items. */
+export const NomadVariableMetadataSchema = z
+  .object({
+    Namespace: z.string().optional(),
+    Path: z.string(),
+    CreateIndex: z.number().optional(),
+    ModifyIndex: z.number().optional(),
+  })
+  .passthrough();
+export type NomadVariableMetadata = z.infer<typeof NomadVariableMetadataSchema>;
+
+export const NomadVariableListResponseSchema = z.array(NomadVariableMetadataSchema).nullable();
+export type NomadVariableListResponse = z.infer<typeof NomadVariableListResponseSchema>;
+
 export const GetVariableParamsSchema = z.object({
   path: z.string(),
   namespace: z.string().optional(),
 });
 export type GetVariableParams = z.infer<typeof GetVariableParamsSchema>;
+
+export const ListVariablesParamsSchema = z.object({
+  prefix: z.string(),
+  namespace: z.string().optional(),
+});
+export type ListVariablesParams = z.infer<typeof ListVariablesParamsSchema>;
 
 export const PutVariableParamsSchema = z.object({
   path: z.string(),

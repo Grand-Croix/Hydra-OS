@@ -26,7 +26,6 @@ import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
 import { withPowerChangeSource } from 'src/devices/device-status-effects/power-change-source';
 import { withTransitionCause } from 'src/devices/device-status-effects/transition-cause';
-import { readEventDevice } from 'src/events/event-device';
 import { JOB_EVENT_RECORDED } from 'src/events/events.types';
 import { RedisPubSubService } from 'src/events/redis-pubsub.service';
 import {
@@ -379,7 +378,7 @@ export class LifecycleInboundService {
     }
 
     await this.applySideEffects(job, verdict.to);
-    await this.emitForPhase(job, verdict.to, 'deadline_exceeded');
+    this.emitForPhase(job, verdict.to, 'deadline_exceeded');
     await this.chainLinkedJob(job, verdict.to);
     this.logger.warn(
       `Stuck sweep: job ${job.data.id} (${job.data.jobType}) ${from} → ${verdict.to}: ${verdict.reason}`,
@@ -502,7 +501,7 @@ export class LifecycleInboundService {
       else job.fail(failError!);
 
       await this.applySideEffects(job, target);
-      await this.emitForPhase(job, target, cause);
+      this.emitForPhase(job, target, cause);
       await this.chainLinkedJob(job, target);
       return true;
     }
@@ -532,7 +531,7 @@ export class LifecycleInboundService {
     await job.save();
 
     await this.applySideEffects(job, target);
-    await this.emitForPhase(job, target, cause);
+    this.emitForPhase(job, target, cause);
     await this.chainLinkedJob(job, target);
 
     if (target === LifecycleJobPhase.AWAITING_PHONE_HOME) {
@@ -690,11 +689,7 @@ export class LifecycleInboundService {
     }
   }
 
-  private async emitForPhase(
-    job: LifecycleJobRecord,
-    phase: LifecycleJobPhase,
-    cause: LifecycleFailureCause,
-  ): Promise<void> {
+  private emitForPhase(job: LifecycleJobRecord, phase: LifecycleJobPhase, cause: LifecycleFailureCause): void {
     const jobType = job.data.jobType;
     const outcome = {
       jobId: job.data.id,
@@ -702,10 +697,9 @@ export class LifecycleInboundService {
       deviceId: job.data.deviceId,
       deploymentId: job.data.deploymentId,
       organizationId: job.data.organizationId,
-      device: await readEventDevice(job.data.deviceId),
     };
     const reason = failureReason(phase, cause);
-    emitLifecycleOutcome(this.eventBus, job, cause, outcome.device);
+    emitLifecycleOutcome(this.eventBus, job, cause);
 
     if (phase === LifecycleJobPhase.COMPLETED) {
       if (jobType === JobType.Provision) {

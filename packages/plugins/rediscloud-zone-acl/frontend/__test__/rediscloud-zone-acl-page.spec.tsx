@@ -130,8 +130,8 @@ const LAST_RUN: LastRun = {
 function statusBody(overrides: Partial<Status> = {}): Status {
   return {
     configured: true,
-    subscriptionName: 'brokkr',
-    databaseName: 'brokkr-acl',
+    subscriptionName: 'hydraos',
+    databaseName: 'hydraos-acl',
     databaseStatus: 'active',
     databaseStatusError: null,
     running: null,

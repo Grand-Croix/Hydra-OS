@@ -32,7 +32,7 @@ describe('resultsRootBelongsToStateDir', () => {
   });
 
   it('refuses a root stubbed after import, which the captured root does not reflect', () => {
-    vi.stubEnv('LOCAL_BROKKR_ALLURE', join(stateDir, 'late'));
+    vi.stubEnv('LOCAL_HYDRAOS_ALLURE', join(stateDir, 'late'));
     expect(resultsRootBelongsToStateDir(stateDir)).toBe(false);
   });
 });

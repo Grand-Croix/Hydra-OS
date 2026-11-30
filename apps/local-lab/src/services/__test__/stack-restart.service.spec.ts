@@ -128,11 +128,11 @@ describe('OsRestartLauncher', () => {
     const launched = await new OsRestartLauncher(host).launch(JOB);
 
     expect(launched).toEqual({ launcher: 'launchctl', pid: null });
-    expect(calls[0]).toMatchObject({ cmd: '/bin/launchctl', args: ['remove', 'brokkr-stack-restart-3'] });
+    expect(calls[0]).toMatchObject({ cmd: '/bin/launchctl', args: ['remove', 'hydraos-stack-restart-3'] });
     expect(calls[1].args).toEqual([
       'submit',
       '-l',
-      'brokkr-stack-restart-3',
+      'hydraos-stack-restart-3',
       '-o',
       JOB.logPath,
       '-e',
@@ -141,7 +141,7 @@ describe('OsRestartLauncher', () => {
       '/bin/stack-restart',
       JOB.path,
       'launchctl',
-      'brokkr-stack-restart-3',
+      'hydraos-stack-restart-3',
     ]);
   });
 
@@ -154,7 +154,7 @@ describe('OsRestartLauncher', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].cmd).toBe('/bin/systemd-run');
     expect(calls[0].args).toEqual(
-      expect.arrayContaining(['--user', '--unit=brokkr-stack-restart-3', '--collect', '--property=KillMode=process']),
+      expect.arrayContaining(['--user', '--unit=hydraos-stack-restart-3', '--collect', '--property=KillMode=process']),
     );
     expect(calls[0].args.slice(-3)).toEqual(['/bin/stack-restart', JOB.path, 'systemd-run']);
   });

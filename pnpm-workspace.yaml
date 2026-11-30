@@ -21,7 +21,7 @@ managePackageManagerVersions: false
 strictDepBuilds: true
 
 # pnpm >=10 defaults this to `install`, so every `pnpm run`/`pnpm exec` may spawn its own
-# install — one that does NOT hold brokkr-pnpm-install's lock, and races it into a broken tree.
+# install — one that does NOT hold hydraos-pnpm-install's lock, and races it into a broken tree.
 verifyDepsBeforeRun: false
 
 # pnpm >=10 requires this for `pnpm deploy`; without it deploy falls back to a legacy path that
@@ -40,7 +40,7 @@ allowBuilds:
   esbuild: true # resolves the platform binary (three majors in the tree)
   bcrypt: true # node-gyp / prebuild-install native module
   better-sqlite3: true # native build
-  node-pty: true # native; also the spawn-helper bit brokkr-pnpm-install chmods
+  node-pty: true # native; also the spawn-helper bit hydraos-pnpm-install chmods
   protobufjs: true # postinstall for its CLI deps
   msgpackr-extract: true # optional msgpackr accelerator
   '@scarf/scarf': false # analytics ping, nothing depends on it working

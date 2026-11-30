@@ -1,5 +1,5 @@
 // Proves: a Member sees a circuit without Edit, Delete, Swap A/Z or termination edit and delete, and the API refuses those writes.
-// Setup: a fresh Admin of "Brokkr Org" creates a circuit with an A side; a fresh Member of the same org reads it.
+// Setup: a fresh Admin of "Hydra OS Org" creates a circuit with an A side; a fresh Member of the same org reads it.
 import { test } from '@e2e-dev/web';
 import { expect, secrets } from 'e2e';
 import { addTermination, withCircuit, withOrgMember } from '../support/circuits.js';

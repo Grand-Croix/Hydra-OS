@@ -1,5 +1,5 @@
 // Rack role writes reject junk colors, blank or oversized names and malformed new slugs,
-// and store color as bare lowercase hex like the NetBox-sourced rows.
+// and store color as bare lowercase hex like the existing rows.
 import { describe, expect, it } from 'vitest';
 import {
   CreateDcimRackRoleRequestSchema,

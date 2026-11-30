@@ -31,9 +31,8 @@ strict_ports: true
 
 # Declarative app-config secrets (contract in secretspec.toml). The committed default is the
 # hermetic `local` profile resolved by the read-only `env` provider — it falls back to the
-# profile's declared defaults, so the standard dev loop needs no external secret store or Vault.
-# This is the only profile `task up` activates; the deploy pipeline reads real values from remote
-# Vault via its own ops tasks (nomad/terraform/backup), not through devenv.
+# profile's declared defaults, so the standard dev loop needs no external secret store.
+# This is the only profile `task up` activates; the deploy pipeline resolves real values via its own ops tasks.
 secretspec:
   enable: true
   provider: env

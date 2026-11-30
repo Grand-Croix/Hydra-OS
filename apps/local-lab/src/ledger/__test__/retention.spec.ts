@@ -21,7 +21,7 @@ import { RunRetentionService } from '../run-retention.service';
 import { RunStore } from '../run-store';
 
 vi.mock('../../results-root', async (importOriginal) => {
-  vi.stubEnv('LOCAL_BROKKR_ALLURE', mkdtempSync(join(tmpdir(), 'lab-retention-results-')));
+  vi.stubEnv('LOCAL_HYDRAOS_ALLURE', mkdtempSync(join(tmpdir(), 'lab-retention-results-')));
   return importOriginal<typeof import('../../results-root')>();
 });
 

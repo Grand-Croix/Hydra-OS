@@ -66,42 +66,20 @@ secrets:
   # Defaults to DATABASE_URL when empty (no pgbouncer in this posture).
   PGBOUNCER_CONNECTION_STRING: ''
   REDIS_URL: ''
-  PG_TOKEN: ''
-  # Inert in sim mode (see the Vault note under env:).
-  VAULT_SECRET_ID: unused
   CLICKHOUSE_USER: ''
   CLICKHOUSE_PASSWORD: ''
-  # Non-empty on purpose: svix validates the whsec_<base64> format at boot.
-  OPENMETER_WEBHOOK_SECRET: whsec_cGxhY2Vob2xkZXItbm90LWZvci1yZWFsLXVzZQ==
-  OPENMETER_API_KEY: ''
   # Optional integration credentials: keep present, leave empty to disable.
   AIVEN_THANOS_USERNAME: ''
   AIVEN_THANOS_PASSWORD: ''
-  HUBSPOT_ACCESS_TOKEN: ''
-  KAFKA_USERNAME: ''
-  KAFKA_SERVICE_URI: ''
-  KAFKA_PASSWORD: ''
-  KAFKA_ACCESS_KEY: ''
-  KAFKA_ACCESS_CERT: ''
-  KAFKA_CA_CERT: ''
   SMTP_USER: ''
   SMTP_PASS: ''
   MAILGUN_API_KEY: ''
-  RESEND_API_KEY: ''
-  NETBOX_API_TOKEN: ''
   PYLON_API_TOKEN: ''
   RADAR_SECRET_KEY: ''
   NETRIS_USERNAME: ''
   NETRIS_PASSWORD: ''
   S3_ACCESS_KEY_ID: ''
   S3_SECRET_ACCESS_KEY: ''
-  TURNSTILE_SECRET_KEY: ''
-  STRIPE_API_SECRET: ''
-  STRIPE_CONNECT_WEBHOOK_SECRET: ''
-  STRIPE_ACCOUNT_WEBHOOK_SECRET: ''
-  STRIPE_WEBHOOK_SECRET: ''
-  SENTRY_AUTH_TOKEN: ''
-  SF_COMPUTE_API_KEY: ''
 
 # ---- plain contract keys (rendered into a ConfigMap, verbatim) ----
 env:
@@ -137,53 +115,28 @@ env:
   # Path to a CA file for rediss:// (mount the cert into the pod; the app reads the file).
   REDIS_CA_CERT: ''
 
-  # Inert placeholders - no Vault runs here and it is never contacted; Vault-only
-  # features are unavailable. VAULT_SECRET_ID lives under `secrets:`.
-  VAULT_ADDR: http://localhost:8200
-  VAULT_APP_ROLE_ID: unused
-  VAULT_SKIP_VERIFY: 'true'
-
   # Sim-only toggles.
-  ENABLE_BRIDGE_API_MTLS: 'false'
-  KAFKA_ENABLED: 'false'
   HEARTBEAT_MONITOR_ENABLED: 'false'
   # DANGER: disables TLS verification for ALL outbound Node HTTPS. Sim default
   # (mirrors .env.example); set "1" if anything talks to real TLS endpoints.
   NODE_TLS_REJECT_UNAUTHORIZED: '0'
   NOMAD_ADDR: ''
 
-  # Browser-safe SPA keys (entrypoint writes these into env-config.js).
-  STRIPE_PUBLISHABLE_KEY: ''
-  TURNSTILE_SITE_KEY: ''
-
-  # Non-empty on purpose: analytics wraps the host as https://HOST:8443 and the
-  # clickhouse client rejects an empty host. Credentials live under `secrets:`.
-  CLICKHOUSE_HOST: localhost
+  # Credentials live under `secrets:`.
+  CLICKHOUSE_HOST: ''
 
   # ---- optional integrations: keep present, leave empty to disable ----
   # (credential-typed keys for these integrations live under `secrets:`)
   AIVEN_THANOS_BASE_URL: ''
-  HUBSPOT_CONTACT_OWNER_ID: ''
-  HUBSPOT_FORM_ID_DEMAND_REQUEST: ''
-  HUBSPOT_DEMAND_REQUEST_OBJECT_TYPE_ID: ''
-  HUBSPOT_PORTAL_ID: ''
-  HYPERVISOR_ROLE_ID: ''
-  HYPERVISOR_DEVICE_TYPE_ID: ''
-  KAFKA_BROKER: ''
-  KAFKA_LOG_TOPIC: ''
   SMTP_HOST: ''
   SMTP_PORT: ''
   SMTP_SECURE: ''
   EMAIL_FROM: ''
   MAILGUN_API_URL: ''
-  NETBOX_API_URL: ''
   NETRIS_API_URL: ''
   PYLON_ACCOUNT_ID: ''
   S3_ENDPOINT_URL: ''
   S3_BUCKET: ''
-  VITE_TURNSTILE_SITE_KEY: ''
-  STRIPE_PMC_ID: ''
-  VITE_STRIPE_PUBLISHABLE_KEY: ''
 
 # Extra container env entries (raw EnvVar objects) appended to the hub container -
 # these win over `env:`/`secrets:` keys of the same name.

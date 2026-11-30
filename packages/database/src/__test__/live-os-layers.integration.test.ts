@@ -54,7 +54,7 @@ describe.skipIf(!connectionString)('live os layers migration (shipped SQL)', () 
     expect(await prisma.layerGroup.findUniqueOrThrow({ where: { slug: 'liveOS' }, select })).toEqual(before);
   });
 
-  it('moves deployments off the ubuntu rescue os onto brokkr-live', async () => {
+  it('moves deployments off the ubuntu rescue os onto `brokkr-live`', async () => {
     const suffix = `${Date.now()}`;
     const group = await prisma.layerGroup.findUniqueOrThrow({ where: { slug: 'liveOS' }, select: { id: true } });
     const legacyBefore = await prisma.layer.findUnique({ where: { slug: 'ubuntu-rescue-os' }, select: { id: true } });

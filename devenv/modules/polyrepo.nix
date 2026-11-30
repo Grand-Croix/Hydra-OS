@@ -5,7 +5,7 @@
   ...
 }:
 
-# SSOT for the brokkr-app monorepo checkout (hub + bridge + agent in one tree).
+# SSOT for the hub checkout (hub + zone controller + agent in one tree).
 # devenv.nix derives HUB_REPO_PATH from config.polyrepo.hub.path. Override per-host in
 # devenv.local.nix (config.polyrepo.hub.path) or via HUB_REPO_PATH in .env/.envrc.local.
 #
@@ -101,7 +101,7 @@ let
         # the orphan signature: a hub/spoke prod build no process-compose supervises. A --watch
         # orphan's listener has the watch parent as its parent, so PPID 1 never marks it.
         if ! pc_ancestored "$pid" && hub_spoke_build "$pid" "$repo"; then
-          # unambiguously brokkr-owned — auto-reap by default so a leftover from a prior session
+          # unambiguously stack-owned — auto-reap by default so a leftover from a prior session
           # never blocks `task up`. BROKK_NO_REAP=1 opts out (report + block, to inspect it first).
           if [ "''${BROKK_NO_REAP:-}" = "1" ]; then
             echo "✗ port $port held by orphaned $label (PID $pid, started $started)"
@@ -243,7 +243,7 @@ let
     if [ -f "$key" ]; then
       echo "✓ ssh key: $key"
     else
-      echo "⚠ ssh key $key missing — discovery SSH into brokkr-live VMs will hang (wait_for_brokkr_live)."
+      echo "⚠ ssh key $key missing — discovery SSH into live OS VMs will hang (wait_for_brokkr_live)."
       echo "    create one with: task setup"
       warned=$((warned+1))
     fi
@@ -280,11 +280,11 @@ in
       path = lib.mkOption {
         type = lib.types.str;
         default = "";
-        description = "Where the brokkr-app monorepo checkout lives — empty means this repo (devenv.nix resolves it to config.devenv.root). Override in devenv.local.nix or via HUB_REPO_PATH in .env/.envrc.local for a polyrepo layout.";
+        description = "Where the hub checkout lives — empty means this repo (devenv.nix resolves it to config.devenv.root). Override in devenv.local.nix or via HUB_REPO_PATH in .env/.envrc.local for a polyrepo layout.";
       };
       url = lib.mkOption {
         type = lib.types.str;
-        default = "git@example.com:your-org/brokkr-app.git";
+        default = "git@example.com:your-org/hydra-os.git";
         description = "Clone URL `task setup` uses when the checkout is missing.";
       };
     };
@@ -314,7 +314,7 @@ in
 
   config.tasks = {
     "setup:preflight" = {
-      description = "Hard gate `task up` runs first: the brokkr-app monorepo checkout must exist. Exits non-zero with a fix hint otherwise.";
+      description = "Hard gate `task up` runs first: the hub checkout must exist. Exits non-zero with a fix hint otherwise.";
       exec = ''
         export BROKK_PREFLIGHT_GATE=1
         ${checkScript}
@@ -327,7 +327,7 @@ in
     };
 
     "setup:onboard" = {
-      description = "Opt-in, idempotent onboarding: clone the brokkr-app monorepo if MISSING + create the SSH key if absent. Never overwrites. Run once after bootstrap: task setup.";
+      description = "Opt-in, idempotent onboarding: clone the hub checkout if MISSING + create the SSH key if absent. Never overwrites. Run once after bootstrap: task setup.";
       exec = ''
         set -u
         expand() { local v="$1"; v="''${v/#\~/$HOME}"; v="''${v/#\$HOME/$HOME}"; printf '%s' "$v"; }

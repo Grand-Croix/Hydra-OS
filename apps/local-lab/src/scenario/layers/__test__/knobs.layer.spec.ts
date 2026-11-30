@@ -183,10 +183,10 @@ describe('KnobsLayer', () => {
   });
 
   it('refuses a secret path as a secret, not as a slot- or host-specific one', async () => {
-    const layer = new KnobsLayer(port([entry('hub.stripeKey', '***', { secret: true, portable: false })]));
+    const layer = new KnobsLayer(port([entry('hub.apiKey', '***', { secret: true, portable: false })]));
     await expect(
-      layer.apply({ apiVersion: 'brokkr.scenario/v1', kind: 'StackKnobs', set: { 'hub.stripeKey': 'sk' } }, ctx([])),
-    ).rejects.toThrow("'hub.stripeKey' is a secret, which a bundle cannot carry");
+      layer.apply({ apiVersion: 'brokkr.scenario/v1', kind: 'StackKnobs', set: { 'hub.apiKey': 'sk' } }, ctx([])),
+    ).rejects.toThrow("'hub.apiKey' is a secret, which a bundle cannot carry");
   });
 
   it('renders an integer and a boolean knob value as text', async () => {

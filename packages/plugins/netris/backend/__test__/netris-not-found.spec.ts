@@ -40,6 +40,7 @@ function makeClusterAssignService(tenantName: string, vpcs: Array<{ id: number; 
   const db = {
     $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
     $queryRawUnsafe: vi.fn().mockResolvedValue([]),
+    $executeRawUnsafe: vi.fn().mockResolvedValue(1),
     zone: {
       findUnique: vi
         .fn()

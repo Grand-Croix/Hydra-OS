@@ -9,7 +9,7 @@ const docs = {
     id: 'lifecycle-quick',
     version: '1.0.0',
     title: 'Lifecycle: quick',
-    author: 'brokkr',
+    author: 'hydraos',
     authoredOn: { commit: 'abc', date: '2026-10-17' },
   }),
   params: ParamsDocSchema.parse({

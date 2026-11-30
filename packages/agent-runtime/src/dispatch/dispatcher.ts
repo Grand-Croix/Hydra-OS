@@ -220,6 +220,14 @@ function truncateMessage(message: string): string {
   return `${message.slice(0, MAX_MESSAGE_LENGTH)}… [truncated, ${message.length} bytes]`;
 }
 
+// Pre-built details are bounded by their producer; this is the backstop for a producer that is not.
+const MAX_DETAILS_JSON_LENGTH = 32 * 1024;
+
+function capDetails(details: Record<string, unknown>): Record<string, unknown> {
+  const length = JSON.stringify(details).length;
+  return length <= MAX_DETAILS_JSON_LENGTH ? details : { truncated: true, details_json_length: length };
+}
+
 function toOperationError(err: unknown): {
   code: string;
   message: string;
@@ -229,7 +237,8 @@ function toOperationError(err: unknown): {
     return { code: 'TIMEOUT', message: truncateMessage(err.message) };
   }
   if (err instanceof CodedOperationError) {
-    return { code: err.code, message: truncateMessage(err.message) };
+    const base = { code: err.code, message: truncateMessage(err.message) };
+    return err.details === undefined ? base : { ...base, details: capDetails(err.details) };
   }
   if (err instanceof Error) {
     const details = extractErrorDetails(err);

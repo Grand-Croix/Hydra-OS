@@ -33,8 +33,8 @@ describe('buildBullmqConfig lock policy', () => {
       resultsQueuePrefix: 'results',
       collectionQueueName: 'collection',
       collectionWorkerConcurrency: 1,
-      brokkrLiveInitialDelaySeconds: 90,
-      brokkrLiveWaitSeconds: 1800,
+      hydraOsLiveInitialDelaySeconds: 90,
+      hydraOsLiveWaitSeconds: 1800,
       lockWaitWarningSeconds: 60,
       lockWaitHardCapSeconds: 240,
       lockWaitRedisTtlSeconds: LOCK_WAIT_REDIS_TTL_DEFAULT_SECONDS,
@@ -98,15 +98,15 @@ describe('buildBullmqConfig lock policy', () => {
     );
   });
 
-  it('rejects an agent-wait hard cap inside the brokkr-live boot window', () => {
+  it('rejects an agent-wait hard cap inside the Hydra OS Live boot window', () => {
     expect(() => buildBullmqConfig({ AGENT_WAIT_HARD_CAP_SECONDS: '900' })).toThrow(
-      /AGENT_WAIT_HARD_CAP_SECONDS .* must exceed the brokkr-live boot window/,
+      /AGENT_WAIT_HARD_CAP_SECONDS .* must exceed the Hydra OS Live boot window/,
     );
   });
 
   it('rejects an agent-wait hard cap at the boot-window boundary', () => {
     expect(() => buildBullmqConfig({ AGENT_WAIT_HARD_CAP_SECONDS: '1890' })).toThrow(
-      /AGENT_WAIT_HARD_CAP_SECONDS .* must exceed the brokkr-live boot window/,
+      /AGENT_WAIT_HARD_CAP_SECONDS .* must exceed the Hydra OS Live boot window/,
     );
   });
 
@@ -277,19 +277,19 @@ describe('buildBullmqConfig stranded plan resume settings', () => {
     });
   });
 
-  it('rejects a stale threshold below the default brokkr-live boot window', () => {
+  it('rejects a stale threshold below the default Hydra OS Live boot window', () => {
     expect(() => buildBullmqConfig({ STRANDED_PLAN_RUNNING_STALE_SECONDS: '1800' })).toThrow(
-      /STRANDED_PLAN_RUNNING_STALE_SECONDS .* must exceed the brokkr-live boot window/,
+      /STRANDED_PLAN_RUNNING_STALE_SECONDS .* must exceed the Hydra OS Live boot window/,
     );
   });
 
-  it('rejects a stale threshold equal to the brokkr-live boot window', () => {
+  it('rejects a stale threshold equal to the Hydra OS Live boot window', () => {
     expect(() => buildBullmqConfig({ STRANDED_PLAN_RUNNING_STALE_SECONDS: '1890' })).toThrow(
-      /STRANDED_PLAN_RUNNING_STALE_SECONDS .* must exceed the brokkr-live boot window/,
+      /STRANDED_PLAN_RUNNING_STALE_SECONDS .* must exceed the Hydra OS Live boot window/,
     );
   });
 
-  it('accepts a stale threshold just above the brokkr-live boot window', () => {
+  it('accepts a stale threshold just above the Hydra OS Live boot window', () => {
     expect(buildBullmqConfig({ STRANDED_PLAN_RUNNING_STALE_SECONDS: '1891' })).toMatchObject({
       strandedPlanRunningStaleSeconds: 1891,
     });
@@ -297,7 +297,7 @@ describe('buildBullmqConfig stranded plan resume settings', () => {
 });
 
 describe('buildBullmqConfig timing settings', () => {
-  it('reads the delayed promotion and Brokkr Live environment settings', () => {
+  it('reads the delayed promotion and Hydra OS Live environment settings', () => {
     expect(
       buildBullmqConfig({
         DELAYED_PROMOTE_INTERVAL_SECONDS: '7',
@@ -306,8 +306,8 @@ describe('buildBullmqConfig timing settings', () => {
       }),
     ).toMatchObject({
       delayedPromoteIntervalSeconds: 7,
-      brokkrLiveInitialDelaySeconds: 45,
-      brokkrLiveWaitSeconds: 900,
+      hydraOsLiveInitialDelaySeconds: 45,
+      hydraOsLiveWaitSeconds: 900,
     });
   });
 

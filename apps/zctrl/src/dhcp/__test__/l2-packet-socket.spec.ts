@@ -84,7 +84,7 @@ describe('InMemoryPacketSocket', () => {
 
 describe('NativePacketSocket graceful degradation', () => {
   it('returns a discriminated error (never throws) when a native socket cannot be created', () => {
-    const result = tryCreateNativeSocket('brokkr-test-nonexistent0');
+    const result = tryCreateNativeSocket('hydraos-test-nonexistent0');
 
     expect(result.kind).not.toBe('ok');
     if (result.kind === 'addon-unavailable') {
@@ -95,7 +95,7 @@ describe('NativePacketSocket graceful degradation', () => {
   });
 
   it('returns a non-ok result when the addon load fails', () => {
-    const result = tryCreateNativeSocket('brokkr-test-nonexistent1');
+    const result = tryCreateNativeSocket('hydraos-test-nonexistent1');
     expect(result.kind).not.toBe('ok');
   });
 

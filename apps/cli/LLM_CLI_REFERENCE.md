@@ -1,6 +1,6 @@
-# Brokkr CLI Reference (for LLM consumption)
+# Hydra OS CLI Reference (for LLM consumption)
 
-This document describes every command, flag, and JSON output shape of the Brokkr CLI. All sorting, searching, and pagination happen server-side via the API. Use `--json` on any list/detail command for machine-readable output.
+This document describes every command, flag, and JSON output shape of the Hydra OS CLI. All sorting, searching, and pagination happen server-side via the API. Use `--json` on any list/detail command for machine-readable output.
 
 **Tip:** Run `brokkr docs` from anywhere to print this reference to stdout.
 
@@ -175,7 +175,7 @@ Switch active environment. Argument: environment name (e.g., `local`, `brokkr`).
 
 ### `brokkr login [options]`
 
-Authenticate with your Brokkr account.
+Authenticate with your Hydra OS account.
 
 | Flag                  | Type              | Description                                                                                                                                                                                                                                                                       |
 | --------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -446,14 +446,14 @@ Show detail for a single deployment (includes specs, applied OS layers, networki
     {
       "slug": "string",
       "name": "string",
-      "kind": "BASE | LEGACY | COMPONENT",
+      "kind": "BASE | COMPONENT",
       "group": { "slug": "string", "name": "string" }
     }
   ],
   "availableBaseLayers": [
     {
       "id": "string",
-      "slug": "string (base layer slug, e.g. ubuntu-noble-vanilla)",
+      "slug": "string (base layer slug, e.g. ubuntu-24.04)",
       "name": "string",
       "family": "string | null",
       "version": "string | null"
@@ -851,7 +851,7 @@ brokkr dcim servers:settings <id> --nickname "srv" --json          # JSON output
 
 ### `brokkr dcim servers:listing [id] [--hourly-price <USD>] [--floor-price <USD>] [--listed on|off] [--interruptible-only on|off] [--json]`
 
-Update server marketplace listing and pricing. Controls visibility on Brokkr and on-demand/interruptible pricing.
+Update server marketplace listing and pricing. Controls visibility on Hydra OS and on-demand/interruptible pricing.
 
 **Important price convention:** `--hourly-price` and `--floor-price` accept **dollars** (e.g. `4.50` = $4.50/hr). The JSON output returns prices in **cents** (e.g. `450` = $4.50/hr). Divide output values by 100 to get dollars.
 
@@ -1574,80 +1574,6 @@ Show aggregate webhook statistics.
 
 ---
 
-### `brokkr org billing [--json]`
-
-Show billing information and default payment method.
-
-**JSON output shape** (`--json`):
-
-```json
-{
-  "verifiedExtendTerms": "boolean",
-  "netTerms": "P7D | P15D | P30D | null",
-  "defaultPaymentMethod": {
-    "id": "string",
-    "isDefault": true,
-    "type": "card",
-    "brand": "string",
-    "last4": "string",
-    "expDate": "string",
-    "country": "string",
-    "city": "string",
-    "state": "string",
-    "postalCode": "string",
-    "addressLine1": "string",
-    "addressLine2": "string | null"
-  }
-}
-```
-
-Note: `defaultPaymentMethod` is `null` if no default is set.
-
-### `brokkr org set-default-payment [id] [--json]`
-
-Set the default payment method. Payment methods must be added via the web dashboard.
-
-- **One-shot**: provide payment method ID as argument
-- **Interactive**: omit ID to pick from payment methods
-
-```bash
-brokkr org set-default-payment                                     # Interactive
-brokkr org set-default-payment <id>                                # One-shot
-brokkr org set-default-payment <id> --json                         # JSON output
-```
-
-**JSON output shape** (`--json`): `{ "success": true }`
-
-### `brokkr org billing payment-methods [--page N] [--page-size N] [--json]`
-
-List all payment methods on file. Only `--page` and `--page-size` are accepted; the CLI does not expose `--sort`, `--search`, or `--filters`.
-
-**JSON output shape** (`--json`):
-
-```json
-{
-  "data": [
-    {
-      "id": "string",
-      "isDefault": "boolean",
-      "type": "card",
-      "brand": "string",
-      "last4": "string",
-      "expDate": "string",
-      "country": "string",
-      "city": "string",
-      "state": "string",
-      "postalCode": "string",
-      "addressLine1": "string",
-      "addressLine2": "string | null"
-    }
-  ],
-  "meta": { "page": 1, "pageSize": 20, "totalItems": 4, "totalPages": 1 }
-}
-```
-
----
-
 ## Common Workflows
 
 ### List all deployments
@@ -1795,18 +1721,6 @@ brokkr org retry-delivery <delivery-id> --json
 
 ```bash
 brokkr org update-settings --name "New Org Name" --json
-```
-
-### Set default payment method
-
-```bash
-brokkr org set-default-payment <payment-method-id> --json
-```
-
-### View billing info and default payment method
-
-```bash
-brokkr org billing --json
 ```
 
 ### Check webhook health

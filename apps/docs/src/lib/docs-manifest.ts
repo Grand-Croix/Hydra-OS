@@ -11,6 +11,8 @@ export interface DocFrontmatter {
   section: string;
   order?: number;
   slug?: string;
+  /** Old slugs of a renamed page; each one redirects here. */
+  redirectFrom?: string[];
 }
 
 export interface DocEntry {
@@ -23,6 +25,7 @@ export interface DocEntry {
   file: string;
   /** Contributed by an enabled plugin, so it has no source link in the core repo. */
   plugin?: true;
+  redirectFrom?: string[];
   load: () => Promise<{ default: ComponentType<Record<string, unknown>> }>;
 }
 
@@ -96,6 +99,7 @@ const corePages: DocEntry[] = Object.entries(metas).map(([path, fm]) => ({
   section: fm.section,
   order: fm.order ?? DEFAULT_DOC_ORDER,
   file: relPath(path),
+  redirectFrom: fm.redirectFrom,
   load: modules[path],
 }));
 
@@ -114,6 +118,10 @@ const allDocs: DocEntry[] = [...corePages, ...pluginPages].sort(
 );
 
 export const docsBySlug: ReadonlyMap<string, DocEntry> = new Map(allDocs.map((d) => [d.slug, d]));
+
+export const docRedirects: ReadonlyMap<string, string> = new Map(
+  corePages.flatMap((d) => (d.redirectFrom ?? []).map((old): [string, string] => [old, d.slug])),
+);
 
 /** Visible sidebar sections with their pages (empty and hidden sections omitted). */
 export const docsSidebar: DocSection[] = ALL_SECTIONS.filter((s) => !s.hidden)

@@ -1,13 +1,13 @@
-# Brokkr MCP Server
+# Hydra OS MCP Server
 
-Exposes the Brokkr API as an [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server, making all infrastructure operations available to AI assistants such as Claude.
+Exposes the Hydra OS API as an [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server, making all infrastructure operations available to AI assistants such as Claude.
 
 ## Prerequisites
 
 - Node.js >= 18
 - pnpm
 - Monorepo dependencies installed (`pnpm install` from repo root)
-- A Brokkr API key or an active CLI session (see [Authentication](#authentication))
+- A Hydra OS API key or an active CLI session (see [Authentication](#authentication))
 
 ## Quick Start
 
@@ -51,7 +51,7 @@ The server communicates over **stdio** (MCP standard transport) — no port is o
 Register the MCP server globally (works in all projects):
 
 ```bash
-claude mcp add --scope user brokkr -- npx tsx /path/to/brokkr-app/apps/cli/src/mcp/index.ts
+claude mcp add --scope user brokkr -- npx tsx /path/to/brokkr/apps/cli/src/mcp/index.ts
 ```
 
 Verify it registered:

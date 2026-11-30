@@ -128,7 +128,7 @@ export function registerAuthCommands(program: Command, opts?: { isBridge?: boole
 
   program
     .command('login', { hidden: isBridge })
-    .description('Authenticate with your Brokkr account')
+    .description('Authenticate with your Hydra OS account')
     .option(
       '-k, --api-key [key]',
       'Log in with an API key instead of email/password. For scripting, prefer the HYDRAOS_API_KEY env var over passing the key inline (an inline key leaks into shell history and process listings).',
@@ -146,7 +146,7 @@ export function registerAuthCommands(program: Command, opts?: { isBridge?: boole
       const resolution = resolveApiKeySource(flags.apiKey, getProcessApiKey());
 
       if (flags.apiKey !== undefined || resolution.source === 'env') {
-        p.intro(chalk.bold('Brokkr Login — API Key') + dim(` (${getActiveEnv()})`));
+        p.intro(chalk.bold('Hydra OS Login — API Key') + dim(` (${getActiveEnv()})`));
 
         let key: string;
         if (resolution.source === 'argv') {
@@ -175,7 +175,7 @@ export function registerAuthCommands(program: Command, opts?: { isBridge?: boole
         return;
       }
 
-      p.intro(chalk.bold('Brokkr Login') + dim(` (${getActiveEnv()})`));
+      p.intro(chalk.bold('Hydra OS Login') + dim(` (${getActiveEnv()})`));
 
       try {
         const result = await authenticate(baseUrl);

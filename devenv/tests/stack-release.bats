@@ -58,7 +58,7 @@ seed_stack() {
   local slot=$1 suffix=""
   [ "$slot" = 0 ] || suffix="-s$slot"
   printf '%s' "$slot" >"$DEVENV_STATE/stack-slot-applied"
-  mkdir -p "$SANDBOX/tmp/brokkr-dev$suffix" "$SANDBOX/opt/brokkr/agent$suffix" \
+  mkdir -p "$SANDBOX/tmp/hydraos-dev$suffix" "$SANDBOX/opt/brokkr/agent$suffix" \
     "$HOME/.local/share/local$suffix"
   stack_registry_claim "$slot" "$PWD" "$SANDBOX/devenv-runtime" >/dev/null
 }
@@ -66,7 +66,7 @@ seed_stack() {
 @test "release removes the slot's spoke storage, agent bundle and sim state roots" {
   seed_stack 7
   bash devenv/scripts/stack-release.sh
-  [ ! -e "$SANDBOX/tmp/brokkr-dev-s7" ]
+  [ ! -e "$SANDBOX/tmp/hydraos-dev-s7" ]
   [ ! -e "$SANDBOX/opt/brokkr/agent-s7" ]
   [ ! -e "$HOME/.local/share/local-s7" ]
   [ ! -e "$DEVENV_STATE/stack-slot-applied" ]
@@ -75,12 +75,12 @@ seed_stack() {
 
 @test "release spares the roots and registry entries of other slots" {
   seed_stack 7
-  mkdir -p "$SANDBOX/tmp/brokkr-dev-s1" "$SANDBOX/opt/brokkr/agent-s1" \
+  mkdir -p "$SANDBOX/tmp/hydraos-dev-s1" "$SANDBOX/opt/brokkr/agent-s1" \
     "$HOME/.local/share/local-s1"
   stack_registry_claim 1 "$SANDBOX/other-checkout" "$SANDBOX/other-runtime" >/dev/null
   mkdir -p "$SANDBOX/other-checkout"
   bash devenv/scripts/stack-release.sh
-  [ -d "$SANDBOX/tmp/brokkr-dev-s1" ]
+  [ -d "$SANDBOX/tmp/hydraos-dev-s1" ]
   [ -d "$SANDBOX/opt/brokkr/agent-s1" ]
   [ -d "$HOME/.local/share/local-s1" ]
   [ -e "$XDG_STATE_HOME/brokkr-local/stacks/stack-1.json" ]
@@ -88,9 +88,9 @@ seed_stack() {
 
 @test "release of a non-zero slot spares slot 0's legacy roots" {
   seed_stack 7
-  mkdir -p "$SANDBOX/tmp/brokkr-dev" "$SANDBOX/opt/brokkr/agent" "$HOME/.local/share/local"
+  mkdir -p "$SANDBOX/tmp/hydraos-dev" "$SANDBOX/opt/brokkr/agent" "$HOME/.local/share/local"
   bash devenv/scripts/stack-release.sh
-  [ -d "$SANDBOX/tmp/brokkr-dev" ]
+  [ -d "$SANDBOX/tmp/hydraos-dev" ]
   [ -d "$SANDBOX/opt/brokkr/agent" ]
   [ -d "$HOME/.local/share/local" ]
 }
@@ -109,7 +109,7 @@ seed_stack() {
   [ "$status" -eq 0 ]
   [[ "$output" == *"usage: stack-release"* ]]
   [ ! -s "$MOCKLOG" ]
-  [ -d "$SANDBOX/tmp/brokkr-dev-s7" ]
+  [ -d "$SANDBOX/tmp/hydraos-dev-s7" ]
   [ -f "$DEVENV_STATE/stack-slot-applied" ]
   [ -e "$XDG_STATE_HOME/brokkr-local/stacks/stack-7.json" ]
 }
@@ -121,7 +121,7 @@ seed_stack() {
   [ "$status" -ne 0 ]
   [[ "$output" == *"unexpected argument 'bogus'"* ]]
   [ ! -s "$MOCKLOG" ]
-  [ -d "$SANDBOX/tmp/brokkr-dev-s7" ]
+  [ -d "$SANDBOX/tmp/hydraos-dev-s7" ]
   [ -f "$DEVENV_STATE/stack-slot-applied" ]
   [ -e "$XDG_STATE_HOME/brokkr-local/stacks/stack-7.json" ]
 }
@@ -140,7 +140,7 @@ seed_stack() {
 @test "reslot still accepts its documented no-argument invocation" {
   seed_stack 7
   bash devenv/scripts/stack-reslot.sh
-  [ ! -e "$SANDBOX/tmp/brokkr-dev-s7" ]
+  [ ! -e "$SANDBOX/tmp/hydraos-dev-s7" ]
   [ ! -e "$XDG_STATE_HOME/brokkr-local/stacks/stack-7.json" ]
 }
 

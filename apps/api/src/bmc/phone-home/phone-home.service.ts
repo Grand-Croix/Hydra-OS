@@ -12,7 +12,6 @@ import { Logger } from 'src/common/decorators/logger.decorator';
 import { getErrorMessage } from 'src/common/error-utils';
 import { DeviceTokensService } from 'src/device-tokens/device-tokens.service';
 import { withPowerChangeSource } from 'src/devices/device-status-effects/power-change-source';
-import { readEventDevice } from 'src/events/event-device';
 import { LifecycleInboundService } from 'src/lifecycle/inbound/lifecycle-inbound.service';
 import { LoggerService } from 'src/logger/logger.service';
 import { createDeviceLifecycleTransitionsCounter } from 'src/telemetry/domain-metrics';
@@ -110,7 +109,6 @@ export class PhoneHomeService {
             lastName: deployment.deployer.lastName,
           },
         },
-        device: await readEventDevice(deviceId),
       });
 
       this.logger.log(`Emitted device.diagnostics.failed for device ${deviceId} (${errors.length} errors)`);

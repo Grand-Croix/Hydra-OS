@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { resetDiscoveryFileConfig } from '../../download/discovery.config.js';
-import { BrokkrLiveHTTPSSyncService, type FetchLike } from '../brokkr-live-https-sync.service.js';
+import { HydraOsLiveHTTPSSyncService, type FetchLike } from '../hydraos-live-https-sync.service.js';
 import { resetPersistentStorageConfig, resetStorageConfig, resetSyncConfig } from '../sync.config.js';
 
 function sha256Hex(data: string): string {
@@ -17,7 +17,7 @@ describe('discovery manifest version pointers', () => {
   let baseDir: string;
 
   beforeEach(async () => {
-    baseDir = await mkdtemp(join(tmpdir(), 'brokkr-sync-pointer-'));
+    baseDir = await mkdtemp(join(tmpdir(), 'hydraos-sync-pointer-'));
     process.env.PERSISTENT_STORAGE_PATH = baseDir;
     process.env.DISCOVERY_ARCHITECTURES = 'amd64';
     process.env.HTTPS_RETRY_ATTEMPTS = '1';
@@ -57,7 +57,7 @@ describe('discovery manifest version pointers', () => {
       return Promise.resolve(new Response(content, { status: 200 }));
     };
 
-    await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+    await new HydraOsLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
 
     expect(requested.map((url) => new URL(url).pathname)).toEqual([
       '/brokkr-live/latest-stable/amd64/manifest.json',
@@ -83,7 +83,7 @@ describe('discovery manifest version pointers', () => {
       return Promise.resolve(new Response(content, { status: 200 }));
     };
 
-    await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+    await new HydraOsLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
 
     expect(requested.map((url) => new URL(url).pathname)).toEqual([
       '/brokkr-live/2.0.0/amd64/manifest.json',
@@ -110,7 +110,7 @@ describe('discovery manifest version pointers', () => {
       return Promise.resolve(new Response(JSON.stringify(manifest), { status: 200 }));
     };
 
-    await expect(new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full')).rejects.toThrow(
+    await expect(new HydraOsLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full')).rejects.toThrow(
       "invalid 'version' pointer",
     );
     expect(requested.map((url) => new URL(url).pathname)).toEqual(['/brokkr-live/latest-stable/amd64/manifest.json']);
@@ -138,7 +138,7 @@ describe('discovery manifest version pointers', () => {
       return Promise.resolve(new Response(content, { status: 200 }));
     };
 
-    await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+    await new HydraOsLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
 
     expect(ranges).toEqual([null]);
     expect(await readFile(join(archDir, 'image.iso'), 'utf-8')).toBe(content);

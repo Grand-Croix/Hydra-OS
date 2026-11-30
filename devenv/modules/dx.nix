@@ -19,8 +19,8 @@ let
   # packages), then typecheck and test the packages changed since the merge-base with
   # origin/master. The store copy, not the checkout path, so a push from a branch that
   # predates the script still runs the hook.
-  prePush = pkgs.writeShellScript "brokkr-pre-push" ''
-    exec ${pkgs.bash}/bin/bash ${../scripts/brokkr-pre-push.sh} "$@"
+  prePush = pkgs.writeShellScript "hydraos-pre-push" ''
+    exec ${pkgs.bash}/bin/bash ${../scripts/hydraos-pre-push.sh} "$@"
   '';
 
   # Linked worktrees share .git/hooks but git runs hooks with CWD at the worktree root.
@@ -61,7 +61,7 @@ let
 
   # the devenv shell suite's darwin half: the only run of either tier against real BSD userland,
   # which is the divergence most of these matchers exist to survive.
-  batsGate = pkgs.writeShellScript "brokkr-devenv-bats" ''
+  batsGate = pkgs.writeShellScript "hydraos-devenv-bats" ''
     set -euo pipefail
     cd "$(git rev-parse --show-toplevel)"
     # Pin only tools whose absence outside a devenv PATH is fatal and whose behavior is not
@@ -204,7 +204,7 @@ in
   # bakes in prek's own resolved path, so a package wrapper is bypassed. Patch the generated
   # pre-push shim in place instead — scoped to pre-push so commit-stage hooks keep their
   # progress output. Runs after the devenv git-hooks install task, before shell entry.
-  tasks."brokkr:pre-push-no-progress" = {
+  tasks."hydraos:pre-push-no-progress" = {
     exec = ''
       shim="$(git rev-parse --git-path hooks)/pre-push"
       if [ -f "$shim" ] && grep -q ' hook-impl' "$shim" && ! grep -q -- '--no-progress' "$shim"; then
@@ -215,7 +215,7 @@ in
     '';
     after = [
       "devenv:git-hooks:install"
-      "brokkr:worktree-prek-config"
+      "hydraos:worktree-prek-config"
     ];
     before = [ "devenv:enterShell" ];
   };
@@ -223,7 +223,7 @@ in
   # prek shims bake in --config=".pre-commit-config.yaml" (CWD-relative). Patch to an absolute
   # path so linked worktrees inherit the primary checkout's generated config when they lack their
   # own. Idempotent marker: brokkr-prek-config-path in the shim.
-  tasks."brokkr:worktree-prek-config" = {
+  tasks."hydraos:worktree-prek-config" = {
     exec = ''
       resolver="${prekConfigResolver}"
       for hook in pre-commit commit-msg pre-push; do
@@ -245,7 +245,7 @@ in
   # run instead. Clear it on shell entry, before the install, so both the install and git resolve to
   # .git/hooks. Scoped to husky-owned values so a deliberately-customized hooksPath is left alone;
   # idempotent (only unsets on a match).
-  tasks."brokkr:clear-stale-husky-hookspath" = {
+  tasks."hydraos:clear-stale-husky-hookspath" = {
     exec = ''
       current="$(git config --local --get core.hooksPath || true)"
       case "$current" in
@@ -260,7 +260,7 @@ in
   # per-worktree (extensions.worktreeConfig): linked worktrees share .git/config, and a SHARED
   # blame.ignoreRevsFile pointing at a file a sibling worktree lacks fatals `git blame` there.
   # Clears any stale shared value first; idempotent. (GitLab honors the file automatically.)
-  tasks."brokkr:enable-blame-ignore-revs" = {
+  tasks."hydraos:enable-blame-ignore-revs" = {
     exec = ''
       root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
       [ -n "$root" ] || exit 0

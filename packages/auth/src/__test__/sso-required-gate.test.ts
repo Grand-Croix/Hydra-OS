@@ -3,6 +3,7 @@ import { createPrismaClient } from '@repo/database';
 import { rejectSsoRequiredPasswordAuth, rejectSsoRequiredPasswordReset } from '@repo/sso';
 import { APIError } from 'better-auth/api';
 import { describe, expect, it, vi } from 'vitest';
+import { runBeforeHook } from '../before-hooks';
 import { createAuthClient, isMainAppOwnerCapableRole } from '../index';
 import { MAIN_APP_PERMISSIONS } from '../rbac/main-app-permissions';
 import {
@@ -91,6 +92,8 @@ const buildPrisma = ({
 // real function's hashing/secondaryStorage lookup is transparent to callers, so no need to reproduce it here.
 const fakeFindVerificationValue = (entries: { identifier: string; value: string }[] = []) =>
   vi.fn(async (identifier: string) => entries.find((entry) => entry.identifier === identifier) ?? null);
+
+const idleContext = () => ({ internalAdapter: { findVerificationValue: vi.fn() } });
 
 const strictAndRequiredProviders = (breakGlassUserId: string) => [
   providerFixture({ strict: true, breakGlassUserId }),
@@ -516,11 +519,17 @@ describe('rejectSsoRequiredPasswordReset', () => {
 });
 
 describe('createAuthClient sso required-mode wiring', () => {
-  it('blocks /sign-in/email for a blocked member through the before hook', async () => {
+  it('blocks /sign-in/email for a blocked member in the before hook body', async () => {
     const { prismaClient } = blockedSetup();
-    const auth = createAuthClient({ prismaClient });
     await expect(
-      auth.options.hooks?.before?.({ path: '/sign-in/email', body: { email: 'alice@example.com' } }),
+      runBeforeHook(
+        { prismaClient, verificationOptional: false },
+        {
+          path: '/sign-in/email',
+          body: { email: 'alice@example.com' },
+          context: idleContext(),
+        },
+      ),
     ).rejects.toMatchObject({
       status: 'FORBIDDEN',
       body: { message: SSO_REQUIRED_MESSAGE },
@@ -531,46 +540,66 @@ describe('createAuthClient sso required-mode wiring', () => {
     'does not gate %s so the uniform anti-enumeration response is preserved',
     async (path) => {
       const { prismaClient } = blockedSetup();
-      const auth = createAuthClient({ prismaClient });
       await expect(
-        auth.options.hooks?.before?.({ path, body: { email: 'alice@example.com' } }),
+        runBeforeHook(
+          { prismaClient, verificationOptional: false },
+          {
+            path,
+            body: { email: 'alice@example.com' },
+            context: idleContext(),
+          },
+        ),
       ).resolves.toBeUndefined();
     },
   );
 
-  it('allows /sign-in/email for an owner-capable member through the before hook', async () => {
+  it('allows /sign-in/email for an owner-capable member in the before hook body', async () => {
     const { prismaClient } = buildPrisma({
       providers: [providerFixture()],
       user: { id: 'user-1' },
       members: [memberFixture(ownerRolePermissions)],
     });
-    const auth = createAuthClient({ prismaClient });
     await expect(
-      auth.options.hooks?.before?.({ path: '/sign-in/email', body: { email: 'owner@example.com' } }),
+      runBeforeHook(
+        { prismaClient, verificationOptional: false },
+        {
+          path: '/sign-in/email',
+          body: { email: 'owner@example.com' },
+          context: idleContext(),
+        },
+      ),
     ).resolves.toBeUndefined();
   });
 
-  it('blocks /sign-in/email for an owner-capable member of a strict organization through the before hook', async () => {
+  it('blocks /sign-in/email for an owner-capable member of a strict organization in the before hook body', async () => {
     const { prismaClient } = buildPrisma({
       providers: [providerFixture({ strict: true, breakGlassUserId: 'user-9' })],
       user: { id: 'user-1' },
       members: [memberFixture(ownerRolePermissions)],
     });
-    const auth = createAuthClient({ prismaClient });
     await expect(
-      auth.options.hooks?.before?.({ path: '/sign-in/email', body: { email: 'owner@example.com' } }),
+      runBeforeHook(
+        { prismaClient, verificationOptional: false },
+        {
+          path: '/sign-in/email',
+          body: { email: 'owner@example.com' },
+          context: idleContext(),
+        },
+      ),
     ).rejects.toMatchObject({ status: 'FORBIDDEN', body: { message: SSO_REQUIRED_MESSAGE } });
   });
 
-  it('blocks /reset-password for a blocked member token through the before hook', async () => {
+  it('blocks /reset-password for a blocked member token in the before hook body', async () => {
     const { prismaClient } = resetSetup();
-    const auth = createAuthClient({ prismaClient });
     await expect(
-      auth.options.hooks?.before?.({
-        path: '/reset-password',
-        body: { token: 'tok-1' },
-        context: { internalAdapter: { findVerificationValue: fakeFindVerificationValue(resetTokenEntries) } },
-      }),
+      runBeforeHook(
+        { prismaClient, verificationOptional: false },
+        {
+          path: '/reset-password',
+          body: { token: 'tok-1' },
+          context: { internalAdapter: { findVerificationValue: fakeFindVerificationValue(resetTokenEntries) } },
+        },
+      ),
     ).rejects.toMatchObject({
       status: 'FORBIDDEN',
       body: { message: SSO_REQUIRED_MESSAGE },

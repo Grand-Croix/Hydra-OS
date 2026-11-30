@@ -59,7 +59,7 @@ const SLOTS = [
 
 type LiveInterface = { deviceId: string; deletedAt: Date | null } | null;
 
-// NetBox `Device.clean()` parity, including its NAT-inside escape hatch; OOB has no family check there either.
+// Includes the NAT-inside escape hatch; OOB has no family check.
 export async function primaryIpsError(
   client: Pick<PrismaClient, 'ipAddress'>,
   deviceId: string,
@@ -103,7 +103,7 @@ export function describePrimaryIps({ primaryIp4, primaryIp6, oobIp }: DevicePrim
 
 type RawQuery = { $queryRaw<T>(query: TemplateStringsArray, ...values: unknown[]): PromiseLike<T> };
 
-// NetBox nulls these FKs when the IP is deleted (SET_NULL); a soft delete has to, in the same transaction.
+// A hard delete would null these FKs (SET_NULL); a soft delete has to, in the same transaction.
 /** Nulls every device slot holding one of `ipIds`; returns the devices it cleared. */
 export async function releasePrimaryIpSlots(tx: RawQuery, ipIds: string[]): Promise<string[]> {
   if (ipIds.length === 0) return [];
@@ -138,10 +138,8 @@ export function describeReleasedSlots(deviceIds: string[]): string {
   return deviceIds.length > 0 ? `, primary IP slots cleared on devices ${deviceIds.join(', ')}` : '';
 }
 
-/**
- * NetBox `IPAddress.clean()` parity: an IP that is a primary or OOB IP of its interface's device cannot
- * move off that device or be unassigned until the slot is cleared. `undefined` means the interface is unchanged.
- */
+/** An IP that is a primary or OOB IP of its interface's device cannot move off it or be unassigned until the slot
+ * is cleared. `undefined` means the interface is unchanged. */
 export async function primaryIpReassignError(
   client: Pick<PrismaClient, 'ipAddress' | 'interface'>,
   ipId: string,

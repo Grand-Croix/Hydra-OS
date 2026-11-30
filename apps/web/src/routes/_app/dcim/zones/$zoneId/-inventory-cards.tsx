@@ -45,7 +45,7 @@ function zoneFilterPill(name: string): string | undefined {
   return name.includes('|') ? undefined : `zone:eq:${name}`;
 }
 
-/** NetBox Site "Related objects" plus "Non-racked devices": what the zone holds, each count linking to its list. */
+/** Related objects plus "Non-racked devices": what the zone holds, each count linking to its list. */
 export function ZoneInventoryCards({ zone, inventory }: { zone: Zone; inventory: ZoneInventory }) {
   const zonePill = zoneFilterPill(zone.name);
   const { devicesByRole, unrackedByRole, ...objects } = inventory;

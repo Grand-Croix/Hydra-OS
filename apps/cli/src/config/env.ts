@@ -17,12 +17,12 @@ const EnvironmentProfileSchema = z
 
 type EnvironmentProfile = z.infer<typeof EnvironmentProfileSchema>;
 
-interface BrokkrConfig {
+interface HydraOsConfig {
   activeEnv: string;
   environments: Record<string, EnvironmentProfile>;
 }
 
-const DEFAULT_CONFIG: BrokkrConfig = {
+const DEFAULT_CONFIG: HydraOsConfig = {
   // The browser bundle always runs in bridge mode, which only the `vm` profile describes.
   activeEnv: process.env.BROKKR_BRIDGE === '1' ? 'vm' : (process.env.BROKKR_DEFAULT_ENV ?? 'local'),
   environments: {
@@ -32,7 +32,7 @@ const DEFAULT_CONFIG: BrokkrConfig = {
   },
 };
 
-let cached: BrokkrConfig | null = null;
+let cached: HydraOsConfig | null = null;
 
 export function ensureConfigDir(): void {
   if (!existsSync(CONFIG_DIR)) {
@@ -44,7 +44,7 @@ export function getConfigDir(): string {
   return CONFIG_DIR;
 }
 
-export function getConfig(): BrokkrConfig {
+export function getConfig(): HydraOsConfig {
   if (cached) return cached;
 
   if (!existsSync(CONFIG_FILE)) {
@@ -87,14 +87,14 @@ function warnCorruptConfig(): void {
   console.error('  Warning: config file corrupted, using defaults. Run: brokkr env use <env>');
 }
 
-export function saveConfig(config: BrokkrConfig): void {
+export function saveConfig(config: HydraOsConfig): void {
   ensureConfigDir();
   writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2) + '\n', { mode: 0o600, encoding: 'utf-8' });
   cached = config;
 }
 
 /** Checks the file, not the cache: program startup reads the config (getConnectionMode) before any action runs, which caches the in-memory defaults. */
-export function initConfigIfNeeded(): BrokkrConfig {
+export function initConfigIfNeeded(): HydraOsConfig {
   if (!existsSync(CONFIG_FILE)) {
     saveConfig(DEFAULT_CONFIG);
   }

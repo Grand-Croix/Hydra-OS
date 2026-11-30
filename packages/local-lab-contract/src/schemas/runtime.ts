@@ -103,7 +103,7 @@ export const ZoneBridgeSchema = z.object({
   liveVersion: z
     .string()
     .nullable()
-    .describe('Discovery-OS (brokkr-live) version the presence record reported. Null when absent'),
+    .describe('Discovery-OS (`brokkr-live`) version the presence record reported. Null when absent'),
   interfaces: z
     .array(BridgeInterfaceSchema)
     .nullable()

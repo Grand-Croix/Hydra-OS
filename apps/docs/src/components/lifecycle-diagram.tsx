@@ -83,7 +83,7 @@ export function LifecycleDiagram() {
             wipe complete
           </text>
           <text className="dl-mech" x="122" y="592">
-            · Boots Brokkr Live
+            · Boots Hydra OS Live
             <tspan x="122" dy="20">
               · Hardware discovery
             </tspan>
@@ -94,7 +94,7 @@ export function LifecycleDiagram() {
           <text className="dl-mech" x="562" y="592">
             · BMC power on, PXE boot
             <tspan x="562" dy="20">
-              · Boot Brokkr Live
+              · Boot Hydra OS Live
             </tspan>
             <tspan x="562" dy="20">
               · Wipe, install OS
@@ -115,7 +115,7 @@ export function LifecycleDiagram() {
           <text className="dl-mech" x="1442" y="592">
             · BMC power, PXE boot
             <tspan x="1442" dy="20">
-              · Boot Brokkr Live
+              · Boot Hydra OS Live
             </tspan>
             <tspan x="1442" dy="20">
               · Wipe disks
@@ -206,7 +206,7 @@ export function LifecycleDiagram() {
             wipe complete
           </text>
           <text className="dlv-mech" x="303" y="1368">
-            · Boots Brokkr Live
+            · Boots Hydra OS Live
             <tspan x="303" dy="20">
               · Hardware discovery
             </tspan>
@@ -217,7 +217,7 @@ export function LifecycleDiagram() {
           <text className="dlv-mech" x="303" y="1551">
             · BMC power on, PXE boot
             <tspan x="303" dy="20">
-              · Boot Brokkr Live
+              · Boot Hydra OS Live
             </tspan>
             <tspan x="303" dy="20">
               · Wipe, install OS
@@ -238,7 +238,7 @@ export function LifecycleDiagram() {
           <text className="dlv-mech" x="303" y="1947">
             · BMC power, PXE boot
             <tspan x="303" dy="20">
-              · Boot Brokkr Live
+              · Boot Hydra OS Live
             </tspan>
             <tspan x="303" dy="20">
               · Wipe disks

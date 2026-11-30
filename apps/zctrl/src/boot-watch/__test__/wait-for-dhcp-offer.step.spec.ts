@@ -467,7 +467,7 @@ describe('WaitForDhcpOfferStep', () => {
 
     expect(await step.execute(makeCtx({ stepResults: { brokkr_live_check: { ready: true } } }))).toEqual({
       skipped: true,
-      reason: 'Brokkr Live already running',
+      reason: 'Hydra OS Live already running',
     });
     expect(wait.sleeps).toEqual([]);
   });

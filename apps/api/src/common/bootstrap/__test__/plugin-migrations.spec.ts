@@ -32,9 +32,9 @@ describe('applyEnabledPluginMigrations', () => {
   });
 
   it('hands only the enabled plugins to the migrator, with no CA', async () => {
-    await applyEnabledPluginMigrations(entries, { DATABASE_URL: 'postgresql://hub@localhost/brokkr' });
+    await applyEnabledPluginMigrations(entries, { DATABASE_URL: 'postgresql://hub@localhost/hydraos' });
 
-    expect(migrator.constructed).toEqual([['postgresql://hub@localhost/brokkr']]);
+    expect(migrator.constructed).toEqual([['postgresql://hub@localhost/hydraos']]);
     expect(migrator.applied).toEqual([['bid-ask', 'webvm-terminal']]);
   });
 

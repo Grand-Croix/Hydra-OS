@@ -118,7 +118,7 @@ export class PowerOutletRecord extends createActiveRecord(PowerOutletPersistence
     await deleteUncabledPorts(CableTerminationType.POWER_OUTLET, [id], (tx) => record.delete({ tx }));
   }
 
-  /** NetBox `PowerOutlet.clean()`: the feeding power port must sit on the outlet's own device. */
+  /** The feeding power port must sit on the outlet's own device. */
   private static async ensureInletOnDevice(deviceId: string, powerPortId: string | null | undefined) {
     if (!powerPortId) return;
     const inlet = await PowerPortRecord.findByIdOrThrow(powerPortId);

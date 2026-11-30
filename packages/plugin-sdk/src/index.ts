@@ -106,6 +106,8 @@ export {
 export { defineFrontendPlugin } from './define-frontend-plugin';
 export { defineManifest } from './define-manifest';
 export { definePlugin } from './define-plugin';
+export { PLUGIN_DEVICE_FACTS } from './device-facts';
+export type { DeviceFacts, PluginDeviceFacts } from './device-facts';
 export { GPU_VALIDATION_PROFILES, GPU_VALIDATION_TIERS, PLUGIN_DEVICE_OPS_REQUESTS } from './device-ops-requests';
 export type {
   GpuValidationProfile,
@@ -134,7 +136,7 @@ export type { EmailMessage, EmailSender } from './email-transport';
 export { collectEnvNames, collectEnvSources, envDefault, envParsed } from './env-default';
 export type { EnvDefault } from './env-default';
 export { HOST_PLUGIN_ID, PLUGIN_EVENT_BUS } from './events';
-export type { BrokkrEventHandler, BrokkrEventMap, BrokkrEventName, EventDevice, PluginEventBus } from './events';
+export type { HydraOsEventHandler, HydraOsEventMap, HydraOsEventName, PluginEventBus } from './events';
 export { PLUGIN_FIREWALL_RENDERER } from './firewall-renderer';
 export type {
   PluginFirewallBlock,
@@ -148,10 +150,10 @@ export { defineFrontendPluginsConfig } from './frontend-plugins-config';
 export type { FrontendPluginConfigEntry } from './frontend-plugins-config';
 export { GateRegistrationDeniedError, LifecycleGateDeferral, LifecycleGateRejection, PLUGIN_GATE_BUS } from './gates';
 export type {
-  BrokkrGateHandler,
-  BrokkrGateMap,
-  BrokkrGateName,
   GateRegisterOptions,
+  HydraOsGateHandler,
+  HydraOsGateMap,
+  HydraOsGateName,
   LifecycleGateRejectionKind,
   PluginGateBus,
 } from './gates';
@@ -238,7 +240,7 @@ export type { PluginFrontendManifest } from './plugin-frontend-manifest';
 export { PLUGIN_IDENTITY_BINDER } from './plugin-identity-binder';
 export type { PluginIdentityBinder } from './plugin-identity-binder';
 export type { PluginManifest, PluginManifestBase } from './plugin-manifest';
-export { PLUGIN_NOTIFICATIONS } from './plugin-notifications';
+export { PLUGIN_NOTIFICATIONS, provisionThreadKey } from './plugin-notifications';
 export type {
   PluginNotificationChannels,
   PluginNotificationPublishInput,

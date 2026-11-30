@@ -19,7 +19,7 @@ import { RunsService } from '../../runs/runs.service';
 import { TestService } from '../test.service';
 
 vi.mock('../../results-root', async (importOriginal) => {
-  vi.stubEnv('LOCAL_BROKKR_ALLURE', mkdtempSync(join(tmpdir(), 'lab-test-results-')));
+  vi.stubEnv('LOCAL_HYDRAOS_ALLURE', mkdtempSync(join(tmpdir(), 'lab-test-results-')));
   return importOriginal<typeof import('../../results-root')>();
 });
 vi.mock('../../common/hub-client', async (importOriginal) => {
@@ -223,7 +223,7 @@ describe('TestService.start slot urls', () => {
     const [, , , env] = runner.spawnPty.mock.calls[0];
     expect(env).toMatchObject({
       SIM_HUB_URL: expect.stringMatching(/^http:\/\/[^/]+:20000$/),
-      LOCAL_BROKKR_URL: expect.stringMatching(/^http:\/\/[^/]+:20002$/),
+      LOCAL_HYDRAOS_URL: expect.stringMatching(/^http:\/\/[^/]+:20002$/),
       SIM_BRIDGE_URL: expect.stringMatching(/^http:\/\/[^/]+:20010$/),
       REDIS_URL: 'redis://:s3cret@127.0.0.1:20012',
     });

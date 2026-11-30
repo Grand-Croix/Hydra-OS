@@ -31,11 +31,7 @@ export const DEFAULT_AGENT_PROTO_PATH = path.resolve(
   '..',
   '..',
   '..',
-  'proto',
-  'brokkr',
-  'agent',
-  'v1',
-  'agent.proto',
+  'proto/brokkr/agent/v1/agent.proto',
 );
 
 const DEFAULT_PROTO_INCLUDE_DIRS = [

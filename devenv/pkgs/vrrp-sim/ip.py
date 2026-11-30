@@ -11,7 +11,7 @@ def state_path() -> str:
     explicit = os.environ.get("VRRP_SIM_STATE_FILE", "").strip()
     if explicit:
         return explicit
-    state_dir = os.environ.get("VRRP_SIM_STATE_DIR", "/tmp/brokkr-dev/vrrp-sim").strip()
+    state_dir = os.environ.get("VRRP_SIM_STATE_DIR", "/tmp/hydraos-dev/vrrp-sim").strip()
     host = os.environ.get("BRIDGE_HOSTNAME", "default").strip() or "default"
     return os.path.join(state_dir, f"{host}.json")
 

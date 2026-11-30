@@ -12,7 +12,7 @@ A plugin can observe lifecycle events, veto or defer provisioning jobs, and act 
 
 ## The event bus
 
-Inject `PLUGIN_EVENT_BUS` to receive a `PluginEventBus` with `emit`, `on`, and `off`. Event names and payloads are typed through the `BrokkrEventMap` interface, which the host augments with events from the [lifecycle engine](/deployments/lifecycle):
+Inject `PLUGIN_EVENT_BUS` to receive a `PluginEventBus` with `emit`, `on`, and `off`. Event names and payloads are typed through the `HydraOsEventMap` interface, which the host augments with events from the [lifecycle engine](/deployments/lifecycle):
 
 | Event                                                          | Fires when                                                                                                                                                |
 | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -25,7 +25,7 @@ Inject `PLUGIN_EVENT_BUS` to receive a `PluginEventBus` with `emit`, `on`, and `
 | `deployment.interruption.scheduled` / `.queued` / `.completed` | Interruptible-capacity takeover stages                                                                                                                    |
 | `cluster.attached` / `cluster.detached`                        | A deployment joined or left a cluster network                                                                                                             |
 
-Events that name a device carry `device`, an `EventDevice` the host reads when the event fires, or null. `deployment.fabric_applied` and `deployment.fabric_failed` carry `deviceId` but no `device`.
+Events name a device by `deviceId` only. A plugin that needs the device itself reads it with `PLUGIN_DEVICE_FACTS`.
 
 Events are fire-and-forget. The host wraps every handler. A throw or rejected promise is logged against your plugin id and does not reach other handlers or the emitter. Subscribe in `onModuleInit` or `onApplicationBootstrap`. The hub applies plugin migrations before either hook runs. Keep the unsubscribe function that `on()` returns, and call it on shutdown:
 
@@ -113,6 +113,7 @@ export class FooModule {}
 | `PLUGIN_RATE_LIMITER`        | Atomic fixed-window counters in plugin-scoped Redis. Backend controllers should normally use `PluginRateLimit` from `@hydrahost/plugin-sdk/nest`; limits hold across replicas and restarts.                                                                                                                                                                                                                                                                                                                       |
 | `PLUGIN_REDIS_CLIENT`        | Plugin-scoped Redis keys. `get` reads a key and `set` writes one with a TTL. `setIfAbsent(key, value, ttlSeconds)` writes a key only when it is absent and resolves `true` for the one caller that wrote it. `del(key)` removes a key. A `@Cron` job takes a once-per-tick lock with `setIfAbsent` and lets the key expire, so pick a TTL shorter than the schedule interval.                                                                                                                                     |
 | `PLUGIN_AUDIT`               | `record(entry)` writes one row to the hub event log for the current request, under the id of your plugin. See [Audit](#audit).                                                                                                                                                                                                                                                                                                                                                                                    |
+| `PLUGIN_DEVICE_FACTS`        | `read(deviceId)` gives the device's state, placement, hardware, features and listed prices as `DeviceFacts`, or null when the device does not exist. It throws when the read fails. It never gives a name, serial number or address. `@experimental`.                                                                                                                                                                                                                                                             |
 
 ### Database access
 

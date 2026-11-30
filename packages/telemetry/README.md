@@ -1,6 +1,6 @@
 # @repo/telemetry
 
-OpenTelemetry bootstrap shared by the Brokkr apps (hub + zone controller). Off by
+OpenTelemetry bootstrap shared by the Hydra OS apps (hub + zone controller). Off by
 default: without an OTLP endpoint the SDK is never even `require`d.
 
 ## How it works

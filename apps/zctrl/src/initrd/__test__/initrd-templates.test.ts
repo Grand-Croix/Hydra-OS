@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 
-import { createTemplateEnvironment, renderTemplateKeepTrailingNewline } from '../brokkr-discovery-initrd.service.js';
+import { createTemplateEnvironment, renderTemplateKeepTrailingNewline } from '../hydraos-discovery-initrd.service.js';
 import { getInitrdConfig, resetInitrdConfigForTests } from '../initrd.config.js';
 
 resetInitrdConfigForTests();

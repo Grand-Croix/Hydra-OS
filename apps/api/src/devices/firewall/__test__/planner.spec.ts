@@ -26,7 +26,7 @@ interface IfaceFix {
   type?: InterfaceType;
   /** MAC address; omit for MAC-less interfaces (e.g. a WireGuard overlay). */
   mac?: string | null;
-  /** NetBox mgmt_only flag; VPC zone controllers set it on their real NIC ports too. */
+  /** The management-only flag; VPC zone controllers set it on their real NIC ports too. */
   mgmtOnly?: boolean;
   ips?: IpFix[];
   /** Tag slugs assigned to this interface (e.g. 'oob-upstream'). */

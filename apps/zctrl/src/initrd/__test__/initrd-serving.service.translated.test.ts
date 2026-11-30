@@ -52,7 +52,7 @@ function makeDeps(overrides: Partial<InitrdServingDeps> = {}): InitrdServingDeps
     cache: (overrides.cache as InitrdServingDeps['cache']) ?? makeCache(),
     resolveDeviceRecordByMac: overrides.resolveDeviceRecordByMac ?? (async () => null),
     getDeviceById: overrides.getDeviceById ?? (async () => null),
-    buildBrokkrDiscoveryInitrd: overrides.buildBrokkrDiscoveryInitrd ?? (async () => undefined),
+    buildHydraOsDiscoveryInitrd: overrides.buildHydraOsDiscoveryInitrd ?? (async () => undefined),
     agentBootstrap: overrides.agentBootstrap,
   };
 }
@@ -206,12 +206,12 @@ describe('InitrdServingService.buildDeviceInitrdOnDemand — short-circuits', ()
   it('brokkr-discovery-<NIL>.img is a bounded give-up: no build, no throw', async () => {
     await mkTmpBuildsDir('nil-give-up');
     const getDeviceById = vi.fn(async () => null);
-    const buildBrokkrDiscoveryInitrd = vi.fn(async () => undefined);
-    const svc = new InitrdServingService('t', makeDeps({ getDeviceById, buildBrokkrDiscoveryInitrd }));
+    const buildHydraOsDiscoveryInitrd = vi.fn(async () => undefined);
+    const svc = new InitrdServingService('t', makeDeps({ getDeviceById, buildHydraOsDiscoveryInitrd }));
 
     await svc.buildDeviceInitrdOnDemand(`brokkr-discovery-${NIL_DEVICE_ID}.img`);
 
-    expect(buildBrokkrDiscoveryInitrd).not.toHaveBeenCalled();
+    expect(buildHydraOsDiscoveryInitrd).not.toHaveBeenCalled();
     expect(getDeviceById).not.toHaveBeenCalled();
   });
 });
@@ -230,7 +230,7 @@ describe('InitrdServingService.buildDeviceInitrdOnDemand — discovery initrd ca
       makeDeps({
         cache,
         getDeviceById: async () => ({ id: deviceUuid, netplan: 'x' }),
-        buildBrokkrDiscoveryInitrd: buildDiscovery,
+        buildHydraOsDiscoveryInitrd: buildDiscovery,
       }),
     );
     await svc.buildDeviceInitrdOnDemand(buildName);
@@ -284,7 +284,7 @@ describe('InitrdServingService.buildDeviceInitrdOnDemand — client_ip threading
       makeDeps({
         cache,
         getDeviceById: async () => ({ id: deviceUuid, netplan: 'x' }),
-        buildBrokkrDiscoveryInitrd: buildDiscovery,
+        buildHydraOsDiscoveryInitrd: buildDiscovery,
       }),
     );
 
@@ -306,7 +306,7 @@ describe('InitrdServingService.buildDeviceInitrdOnDemand — client_ip threading
       makeDeps({
         cache,
         getDeviceById: async () => ({ id: deviceUuid, netplan: 'x' }),
-        buildBrokkrDiscoveryInitrd: vi.fn(),
+        buildHydraOsDiscoveryInitrd: vi.fn(),
       }),
     );
 
@@ -334,7 +334,7 @@ describe('InitrdServingService.buildDeviceInitrdOnDemand — MAC-keyed fact reso
         cache,
         resolveDeviceRecordByMac: async () =>
           placeholder as unknown as Awaited<ReturnType<InitrdServingDeps['resolveDeviceRecordByMac']>>,
-        buildBrokkrDiscoveryInitrd: buildDiscovery,
+        buildHydraOsDiscoveryInitrd: buildDiscovery,
       }),
     );
 
@@ -363,7 +363,7 @@ describe('InitrdServingService.buildDeviceInitrdOnDemand — MAC-keyed fact reso
       makeDeps({
         cache,
         resolveDeviceRecordByMac: async () => null,
-        buildBrokkrDiscoveryInitrd: buildDiscovery,
+        buildHydraOsDiscoveryInitrd: buildDiscovery,
       }),
     );
 
@@ -389,7 +389,7 @@ describe('InitrdServingService.buildDeviceInitrdOnDemand — MAC-keyed fact reso
       makeDeps({
         cache,
         resolveDeviceRecordByMac: async () => null,
-        buildBrokkrDiscoveryInitrd: buildDiscovery,
+        buildHydraOsDiscoveryInitrd: buildDiscovery,
       }),
     );
 
@@ -399,7 +399,7 @@ describe('InitrdServingService.buildDeviceInitrdOnDemand — MAC-keyed fact reso
   });
 });
 
-describe('InitrdServingService.buildDeviceInitrdOnDemand — deployment keys on the brokkr-live initrd', () => {
+describe('InitrdServingService.buildDeviceInitrdOnDemand — deployment keys on the live initrd', () => {
   const deviceUuid = 'abcdef00-1111-2222-3333-777755556666';
   const buildName = `brokkr-discovery-${deviceUuid}.img`;
 
@@ -410,13 +410,13 @@ describe('InitrdServingService.buildDeviceInitrdOnDemand — deployment keys on 
       get: vi.fn(async (key: string) => (key === rescueKeyAtom ? rescueKeys : null)),
     });
     const getDeviceById = vi.fn<InitrdServingDeps['getDeviceById']>(async () => record);
-    const buildDiscovery = vi.fn<InitrdServingDeps['buildBrokkrDiscoveryInitrd']>(async () => {
+    const buildDiscovery = vi.fn<InitrdServingDeps['buildHydraOsDiscoveryInitrd']>(async () => {
       await mkdir(builds, { recursive: true });
       await writeFile(join(builds, buildName), Buffer.from('img-bytes'));
     });
     const svc = new InitrdServingService(
       't',
-      makeDeps({ cache, getDeviceById, buildBrokkrDiscoveryInitrd: buildDiscovery }),
+      makeDeps({ cache, getDeviceById, buildHydraOsDiscoveryInitrd: buildDiscovery }),
     );
     await svc.buildDeviceInitrdOnDemand(buildName);
     return { cache, getDeviceById, buildDiscovery };
@@ -489,8 +489,8 @@ describe('InitrdServingService.buildDeviceInitrdOnDemand — agent bootstrap gra
   const buildName = `brokkr-discovery-${deviceUuid}.img`;
   const rescueKeyAtom = `device:${deviceUuid}:rescue:ssh_pub_keys`;
 
-  function writingBuilder(builds: string, name: string): InitrdServingDeps['buildBrokkrDiscoveryInitrd'] {
-    return vi.fn<InitrdServingDeps['buildBrokkrDiscoveryInitrd']>(async () => {
+  function writingBuilder(builds: string, name: string): InitrdServingDeps['buildHydraOsDiscoveryInitrd'] {
+    return vi.fn<InitrdServingDeps['buildHydraOsDiscoveryInitrd']>(async () => {
       await mkdir(builds, { recursive: true });
       await writeFile(join(builds, name), Buffer.from('img-bytes'));
     });
@@ -505,7 +505,7 @@ describe('InitrdServingService.buildDeviceInitrdOnDemand — agent bootstrap gra
         cache,
         agentBootstrap: true,
         getDeviceById: async () => ({ id: deviceUuid }),
-        buildBrokkrDiscoveryInitrd: writingBuilder(builds, buildName),
+        buildHydraOsDiscoveryInitrd: writingBuilder(builds, buildName),
       }),
     );
 
@@ -526,7 +526,7 @@ describe('InitrdServingService.buildDeviceInitrdOnDemand — agent bootstrap gra
       makeDeps({
         agentBootstrap: true,
         cache: makeCache({ hgetall: vi.fn(async () => ({ serial: 'S1' })) }),
-        buildBrokkrDiscoveryInitrd: writingBuilder(builds, name),
+        buildHydraOsDiscoveryInitrd: writingBuilder(builds, name),
       }),
     );
 
@@ -546,7 +546,7 @@ describe('InitrdServingService.buildDeviceInitrdOnDemand — agent bootstrap gra
         cache,
         agentBootstrap: true,
         getDeviceById: async () => ({ id: deviceUuid }),
-        buildBrokkrDiscoveryInitrd: build,
+        buildHydraOsDiscoveryInitrd: build,
       }),
     );
 
@@ -569,7 +569,7 @@ describe('InitrdServingService.buildDeviceInitrdOnDemand — agent bootstrap gra
         cache,
         agentBootstrap: true,
         getDeviceById: async () => ({ id: deviceUuid, rescue_os: 'brokkr-live' }),
-        buildBrokkrDiscoveryInitrd: writingBuilder(builds, buildName),
+        buildHydraOsDiscoveryInitrd: writingBuilder(builds, buildName),
       }),
     );
 
@@ -585,7 +585,7 @@ describe('InitrdServingService.buildDeviceInitrdOnDemand — agent bootstrap gra
       makeDeps({
         cache,
         getDeviceById: async () => ({ id: deviceUuid }),
-        buildBrokkrDiscoveryInitrd: writingBuilder(builds, buildName),
+        buildHydraOsDiscoveryInitrd: writingBuilder(builds, buildName),
       }),
     );
 
@@ -597,7 +597,7 @@ describe('InitrdServingService.buildDeviceInitrdOnDemand — agent bootstrap gra
     await mkTmpBuildsDir('bootstrap-no-device');
     const svc = new InitrdServingService(
       't',
-      makeDeps({ agentBootstrap: true, getDeviceById: async () => null, buildBrokkrDiscoveryInitrd: vi.fn() }),
+      makeDeps({ agentBootstrap: true, getDeviceById: async () => null, buildHydraOsDiscoveryInitrd: vi.fn() }),
     );
 
     expect(await svc.buildDeviceInitrdOnDemand(buildName)).toEqual({ ready: false, grant: null });
@@ -608,7 +608,7 @@ describe('InitrdServingService.buildDeviceInitrdOnDemand — agent bootstrap gra
     const build = vi.fn(async () => undefined);
     const svc = new InitrdServingService(
       't',
-      makeDeps({ agentBootstrap: true, getDeviceById: async () => ({ id: deviceUuid }), buildBrokkrDiscoveryInitrd: build }),
+      makeDeps({ agentBootstrap: true, getDeviceById: async () => ({ id: deviceUuid }), buildHydraOsDiscoveryInitrd: build }),
     );
 
     expect(await svc.buildDeviceInitrdOnDemand(buildName)).toEqual({ ready: false, grant: null });

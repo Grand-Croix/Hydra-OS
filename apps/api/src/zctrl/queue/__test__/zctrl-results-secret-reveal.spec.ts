@@ -81,7 +81,7 @@ describe('ZctrlResultsConsumer — secret.revealed audit', () => {
         { provide: SanitizationReportService, useValue: { createFromStepResult: vi.fn() } },
         { provide: QualifyOrchestrationService, useValue: { isQualifyDevice: vi.fn(), handleQualifyFailure: vi.fn() } },
         { provide: RenderRequestDispatcher, useValue: { dispatch: vi.fn() } },
-        { provide: DeviceTokensService, useValue: { revokeBrokkrLiveTokensForDevice: vi.fn() } },
+        { provide: DeviceTokensService, useValue: { revokeHydraOsLiveTokensForDevice: vi.fn() } },
         { provide: RedisPubSubService, useValue: { publish: vi.fn().mockResolvedValue(undefined) } },
         {
           provide: LifecycleInboundService,

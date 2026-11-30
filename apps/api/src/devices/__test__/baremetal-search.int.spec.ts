@@ -21,7 +21,7 @@ describe('BaremetalRecord.findPaginated search (real migrated Postgres)', () => 
   };
 
   beforeAll(async () => {
-    database = await createFreshDatabase('brokkr_server_search');
+    database = await createFreshDatabase('hydraos_server_search');
     prisma = createPrismaClient({ connectionString: database.url });
     ActiveRecordRegistry.configureForTest(prisma, () => ctx);
 

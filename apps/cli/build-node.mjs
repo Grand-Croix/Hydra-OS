@@ -13,8 +13,8 @@ const stripShebangPlugin = {
 };
 
 const BANNER = `#!/usr/bin/env node
-import { createRequire as __brokkrCreateRequire } from 'node:module';
-const require = __brokkrCreateRequire(import.meta.url);`;
+import { createRequire as __hydraosCreateRequire } from 'node:module';
+const require = __hydraosCreateRequire(import.meta.url);`;
 
 const docsContent = await readFile('LLM_CLI_REFERENCE.md', 'utf-8');
 const { version } = JSON.parse(await readFile('package.json', 'utf-8'));

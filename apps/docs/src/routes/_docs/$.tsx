@@ -1,7 +1,7 @@
-import { docsBySlug, prevNext, sectionLabel } from '@/lib/docs-manifest';
+import { docRedirects, docsBySlug, prevNext, sectionLabel } from '@/lib/docs-manifest';
 import { MDXProvider } from '@mdx-js/react';
 import { Button } from '@repo/ui/components/button';
-import { createFileRoute, Link } from '@tanstack/react-router';
+import { createFileRoute, Link, redirect } from '@tanstack/react-router';
 import React, { Suspense, useMemo } from 'react';
 import { ProviderGuide } from './_components/-accordion';
 import { Note, Warning } from './_components/-callout';
@@ -9,6 +9,10 @@ import { DocPage } from './_components/-docs-page';
 import { CodeBlock, MdxTable } from './_components/-mdx-blocks';
 
 export const Route = createFileRoute('/_docs/$')({
+  beforeLoad: ({ params, location }) => {
+    const slug = docRedirects.get(params._splat ?? '');
+    if (slug) throw redirect({ to: '/$', params: { _splat: slug }, hash: location.hash, replace: true });
+  },
   component: DocContentPage,
 });
 

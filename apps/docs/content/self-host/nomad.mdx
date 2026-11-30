@@ -8,7 +8,7 @@ slug: self-host/nomad
 
 import { BRAND_NAME } from '~/lib/branding';
 
-The production footprint is two Nomad jobs on one cluster you already operate. Brokkr (the hub) is a service job on a central node: Postgres, Redis, the hub app, and nginx terminating TLS in one allocation, with real authentication. The zone controller (the spoke) is a system job per zone. The site host in each zone, next to the bare metal, joins your cluster as a client in a datacenter named for the zone, and the job places itself on every client of that datacenter. Zone controllers enroll with registration tokens. This is the shape Hydra Host runs itself; one deployed with the Docker Compose page's zone controller unit works against this hub too, see [Deploy the zone controller](#deploy-the-zone-controller).
+The production footprint is two Nomad jobs on one cluster you already operate. Hydra OS (the hub) is a service job on a central node: Postgres, Redis, the hub app, and nginx terminating TLS in one allocation, with real authentication. The zone controller (the spoke) is a system job per zone. The site host in each zone, next to the bare metal, joins your cluster as a client in a datacenter named for the zone, and the job places itself on every client of that datacenter. Zone controllers enroll with registration tokens. This is the shape Hydra Host runs itself; one deployed with the Docker Compose page's zone controller unit works against this hub too, see [Deploy the zone controller](#deploy-the-zone-controller).
 
 This page is self-contained. Every file each unit needs, `brokkr-hub.nomad.hcl`, `hub.nomadvars`, `hub.env`, `brokkr-bridge.nomad.hcl`, `bridge.nomadvars`, and `bridge.env`, is printed in full under [Complete example files](#complete-example-files); the walkthrough below assumes you save them from there. Check [system requirements](/self-host/system-requirements) first.
 
@@ -95,7 +95,7 @@ nomad alloc logs -f -job brokkr-hub hub   # look for: Hub crypto loaded; hub_pub
   fails the boot outright.
 </Note>
 
-Expose only ports 80 and 443 at your edge. The hub app port (`hub_port`, 3000) stays published on the node because provisioned servers phone home to `PHONE_HOME_BASE_URL` over the internal network. Postgres is reachable only inside the allocation. Redis is published on the node (`redis_port`, 6379) so zone controllers can reach the bus. Keep Redis on a private network or VPN, and lock it down with Redis ACLs. See [{BRAND_NAME} security](/brokkr-security).
+Expose only ports 80 and 443 at your edge. The hub app port (`hub_port`, 3000) stays published on the node because provisioned servers phone home to `PHONE_HOME_BASE_URL` over the internal network. Postgres is reachable only inside the allocation. Redis is published on the node (`redis_port`, 6379) so zone controllers can reach the bus. Keep Redis on a private network or VPN, and lock it down with Redis ACLs. See [{BRAND_NAME} security](/security).
 
 <Warning>Never forward the hub port or the Redis port to the internet.</Warning>
 
@@ -103,7 +103,7 @@ To route the hub through an ingress your cluster already runs instead of the ngi
 
 ## First boot: rotate the admin credential
 
-On every boot, Brokkr ensures an operator organization and an admin Owner exist. This step is idempotent. The defaults are well known: `admin@brokkr.local` / `brokkr`. The password is written only on first creation. Changing `HYDRAOS_OPERATOR_PASSWORD` in the Variable after that does nothing. If you booted with the default, log in at `https://<your-FQDN>`. Rotate the password in the app immediately.
+On every boot, Hydra OS ensures an operator organization and an admin Owner exist. This step is idempotent. The defaults are well known: `admin@brokkr.local` / `brokkr`. The password is written only on first creation. Changing `HYDRAOS_OPERATOR_PASSWORD` in the Variable after that does nothing. If you booted with the default, log in at `https://<your-FQDN>`. Rotate the password in the app immediately.
 
 ## Create a zone, mint a token
 
@@ -227,10 +227,6 @@ The provisioning boot path defaults to plain HTTP, which is acceptable on an iso
 
 A second zone controller in the same zone is a second site host joined to the zone's datacenter and pool. The system job places itself there with no new `nomad job run`, the host's node name is its `BRIDGE_HOSTNAME`, and it shares the zone's `BRIDGE_AT_REST_KEY`, keypair, and `bridge.env` through the same two Variables. Because `bridge.env` is shared, set `BRIDGE_URL` to the zone's VRRP VIP before the second host joins: the leader binds the VIP, so boot downloads and phone-home follow the leader instead of one host's NIC. It does not re-enroll. When it joins a live zone, it loads the zone's crypto snapshot from the hub Redis cache. A registration token is consumed only when that cache is empty, which is the case for the first instance or after a flushed Redis. See [high availability](/zones/high-availability) for failover behavior.
 
-<Note>
-  The `HA_ENABLED` variable in the job's `env` block is vestigial. Nothing reads it. This section is how HA is done.
-</Note>
-
 ## Per-zone Redis ACLs
 
 By default every zone controller connects to the hub's Redis as the **default user with full access**. Key-prefix isolation between zones is by convention only. To scope each zone to its own Redis credential, set on the hub:
@@ -303,7 +299,7 @@ The files below are a complete working set from a single-zone lab: the hub on on
 ### Hub: brokkr-hub.nomad.hcl
 
 ```hcl
-# Brokkr hub on Nomad: self-hosted production deployment.
+# Hydra OS hub on Nomad: self-hosted production deployment.
 #
 # One allocation is the hub machine: Postgres and Redis as sidecar tasks, the hub app
 # (which applies schema migrations at start), and nginx terminating TLS for your hub
@@ -823,7 +819,7 @@ memory             = 4096
 ### Hub: hub.env
 
 ```bash
-# Brokkr HUB environment: self-hosted production posture, loaded into the Nomad
+# Hydra OS hub environment: self-hosted production posture, loaded into the Nomad
 # Variable nomad/jobs/brokkr-hub (the env_var_path of the job):
 #   grep -vE '^\s*(#|$)' hub.env | tr '\n' '\0' | xargs -0 nomad var put -force nomad/jobs/brokkr-hub
 #
@@ -863,8 +859,8 @@ PHONE_HOME_BASE_URL=http://10.10.0.10:3000
 # ---- datastore credentials (the job assembles DATABASE_URL from these) ----
 # With -var bundled_datastores=false, set DATABASE_URL, PGBOUNCER_CONNECTION_STRING,
 # and REDIS_URL here instead.
-PG_USER=brokkr
-PG_DB=brokkr
+PG_USER=hydraos
+PG_DB=hydraos
 PG_PASSWORD=CHANGE_ME_32_HEX
 # Only for an external TLS (rediss://) Redis. Path to the CA cert the hub trusts.
 # The bundled Redis is plaintext inside the allocation, so leave this unset.
@@ -887,7 +883,7 @@ HYDRAOS_HUB_PRIVATE_KEY=CHANGE_ME_BASE64_32_BYTES
 HYDRAOS_OPERATOR_EMAIL=admin@example.com
 HYDRAOS_OPERATOR_PASSWORD=CHANGE_ME_BEFORE_FIRST_BOOT
 # HYDRAOS_OPERATOR_ORG_ID=00000000-0000-0000-0000-000000000000
-# HYDRAOS_OPERATOR_ORG_NAME=Brokkr
+# HYDRAOS_OPERATOR_ORG_NAME=Operator
 
 # ---- auth origins (optional) ----
 # Only needed if browsers reach the hub via an origin other than BASE_URL
@@ -900,14 +896,14 @@ HYDRAOS_OPERATOR_PASSWORD=CHANGE_ME_BEFORE_FIRST_BOOT
 ```hcl
 # The node pool every zone's site hosts join. Create it once: nomad node pool apply brokkr-bridge-pool.hcl
 node_pool "brokkr-bridge" {
-  description = "Brokkr zone controller site hosts, one datacenter per zone"
+  description = "Hydra OS zone controller site hosts, one datacenter per zone"
 }
 ```
 
 ### Zone controller: brokkr-bridge.nomad.hcl
 
 ```hcl
-# Brokkr zone controller (spoke) on Nomad: self-hosted production deployment.
+# Hydra OS zone controller (spoke) on Nomad: self-hosted production deployment.
 #
 # A system job per zone: it runs on every client of the zone's datacenter in the
 # brokkr-bridge pool, the site hosts next to the bare metal. The zone controller drives BMCs
@@ -1115,8 +1111,6 @@ job "brokkr-bridge" {
         BRIDGE_HOSTNAME = "${node.unique.name}"
         # Run the leader-election/BullMQ/gRPC startup tasks that process jobs.
         BRIDGE_ORCHESTRATOR_ENABLED = "true"
-        REDIS_ENABLED               = "true"
-        JOB_STORAGE_BACKEND         = "redis"
         # Serve boot artifacts to machines (iPXE over TFTP, kernel/initrd over HTTP).
         TFTP_ENABLED            = "true"
         PERSISTENT_STORAGE_PATH = var.state_host_volume == "" ? "/alloc/data" : "/opt/brokkr/state"
@@ -1128,13 +1122,7 @@ job "brokkr-bridge" {
         # your CA in apps/zctrl/ca/ and front the gRPC port with a terminator
         # presenting a cert that CA signed, then set GRPC_INSECURE=false in bridge.env.
         GRPC_INSECURE           = "true"
-        HEARTBEAT_ENABLED       = "true"
-        HA_ENABLED              = "false"
-        MTLS_ENABLED            = "false"
-        VPN_ENABLED             = "false"
-        KAFKA_ENABLED           = "false"
         ANALYTICS_ENABLED       = "false"
-        CIFS_ENABLED            = "false"
         MONITORING_LOGS_ENABLED = "false"
         LOG_LEVEL               = "info"
         LOG_FORMAT              = "console"
@@ -1207,7 +1195,7 @@ memory            = 2048
 ### Zone controller: bridge.env
 
 ```bash
-# Brokkr zone controller environment (the `BRIDGE_*` variable names): self-hosted
+# Hydra OS zone controller environment (the `BRIDGE_*` variable names): self-hosted
 # production posture, loaded into the Nomad Variable nomad/jobs/brokkr-bridge (the
 # env_var_path of the job):
 #   grep -vE '^\s*(#|$)' bridge.env | tr '\n' '\0' | xargs -0 nomad var put -force nomad/jobs/brokkr-bridge
@@ -1227,8 +1215,8 @@ BRIDGE_AT_REST_KEY=CHANGE_ME_BASE64_32_BYTES
 BRIDGE_URL=http://10.0.1.2:8000
 BRIDGE_SYNC_ENABLED=true
 REDFISH_TLS_VERIFY=false
-DISCOVERY_BASE_URL=https://brokkr.assets.hydra.host/brokkr-live
-OS_LAYER_URL=https://brokkr.assets.hydra.host/os-layers/blobs
+DISCOVERY_BASE_URL=https://brokkr.assets.hydrahost.com/brokkr-live
+OS_LAYER_URL=https://brokkr.assets.hydrahost.com/os-layers/blobs
 DISCOVERY_ARCHITECTURES=amd64
 
 # match the plaintext gRPC listener (no TLS front in this lab)

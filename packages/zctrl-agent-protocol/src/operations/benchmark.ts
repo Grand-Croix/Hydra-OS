@@ -32,7 +32,7 @@ export const checkGpus = {
 } as const;
 
 export const GPUVAL_PROFILES = ['quick', 'standard', 'full'] as const;
-// The tiers that Brokkr runs. gpuval also has the cluster tier, which needs peers that Brokkr does not start.
+// The tiers that Hydra OS runs. gpuval also has the cluster tier, which needs peers that Hydra OS does not start.
 export const GPUVAL_TIERS = ['health', 'primitives', 'burnin', 'inference'] as const;
 // Every tier that a report can name, in gpuval's run order.
 const GPUVAL_REPORT_TIERS = ['health', 'primitives', 'burnin', 'cluster', 'inference'] as const;

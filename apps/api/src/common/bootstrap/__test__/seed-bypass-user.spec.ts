@@ -66,7 +66,7 @@ function expectBossOrgIsInstanceOperator(prisma: ReturnType<typeof makeApp>['pri
   expect(prisma.organization.upsert).toHaveBeenCalledWith(
     expect.objectContaining({
       where: { id: '00000000-0000-0000-0000-000000000000' },
-      update: { isInstanceOperator: true, name: 'Brokkr Org' },
+      update: { isInstanceOperator: true, name: 'Hydra OS Org' },
     }),
   );
 }
@@ -138,7 +138,7 @@ describe('seedBypassUser local BoSS identities', () => {
     await seedBypassUser(app, { authClientToken: 'AUTH_CLIENT' });
 
     expect(orgUpsertNames(prisma.organization.upsert)).toEqual([
-      ['00000000-0000-0000-0000-000000000000', 'Brokkr Org'],
+      ['00000000-0000-0000-0000-000000000000', 'Hydra OS Org'],
       ['00000000-0000-0000-0000-000000000001', 'Demand Org'],
       ['00000000-0000-0000-0000-000000000002', 'Supply Org'],
       ['00000000-0000-0000-0000-000000000003', 'SSO Org'],
@@ -167,7 +167,7 @@ describe('seedBypassUser local BoSS identities', () => {
     expect(prisma.organization.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: '00000000-0000-0000-0000-000000000000' },
-        update: { isInstanceOperator: false, name: 'Brokkr Org' },
+        update: { isInstanceOperator: false, name: 'Hydra OS Org' },
       }),
     );
   });

@@ -10,12 +10,13 @@ enum LayerRelationType {
 
 enum LayerKind {
   BASE
+  // Retained for past deployments that pin one; nothing creates or serves it.
   LEGACY
   COMPONENT
   INTERNAL
   // Bootable system images (rescue/discovery) in the `liveOS` group. Selected
   // via the rescue picker and referenced by Deployment.rescueLayerId; excluded
-  // from the customer base dropdown (which filters kind in [BASE, LEGACY]).
+  // from the customer base dropdown (which filters kind = BASE).
   LIVE
 }
 

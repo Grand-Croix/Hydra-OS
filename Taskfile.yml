@@ -39,7 +39,7 @@ tasks:
       - tmux new-session -A -s {{.SESSION}} -t brokk-local \; select-window -t {{.WINDOW}}
 
   # Hermetic local bring-up sequence shared by `up`. Plain `devenv up -d` — fully hermetic,
-  # no Vault, secrets resolve from secretspec.toml's `local` profile defaults.
+  # secrets resolve from secretspec.toml's `local` profile defaults.
   _up:
     internal: true
     preconditions:
@@ -362,7 +362,7 @@ tasks:
     # devenv_guard: the CI toolchain image runs this task with no devenv shell.
     preconditions:
       - sh: 'test -x node_modules/.bin/prettier'
-        msg: 'workspace dependencies are missing — run "brokkr-pnpm-install", then retry.'
+        msg: 'workspace dependencies are missing — run "hydraos-pnpm-install", then retry.'
     cmds:
       - treefmt --ci --no-cache
 

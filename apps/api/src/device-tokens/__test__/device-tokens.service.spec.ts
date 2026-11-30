@@ -385,7 +385,7 @@ describe('DeviceTokensService', () => {
     expect(redisSet).toHaveBeenCalledWith(REDIS_KEYS.deviceTokenLastUsed('token-id'), '1', 'EX', 60, 'NX');
   });
 
-  describe('publishBrokkrLiveTokenMaterial', () => {
+  describe('publishHydraOsLiveTokenMaterial', () => {
     const ZONE_ID = '00000000-0000-0000-0000-000000000001';
     const DEVICE_ID = '00000000-0000-0000-0000-0000000000aa';
     const material = {
@@ -413,7 +413,7 @@ describe('DeviceTokensService', () => {
     it('seals the material as a BROKKR_LIVE TOKEN and writes the envelope to the server_token atom', async () => {
       sealEphemeral.mockResolvedValue(envelope);
 
-      await service.publishBrokkrLiveTokenMaterial({ deviceId: DEVICE_ID, material, requestId: 'rotate:token-id' });
+      await service.publishHydraOsLiveTokenMaterial({ deviceId: DEVICE_ID, material, requestId: 'rotate:token-id' });
 
       expect(sealEphemeral).toHaveBeenCalledWith(
         ZONE_ID,
@@ -438,7 +438,7 @@ describe('DeviceTokensService', () => {
       sealEphemeral.mockRejectedValue(new SecretStorageUnavailableError('zone not enrolled'));
 
       await expect(
-        service.publishBrokkrLiveTokenMaterial({ deviceId: DEVICE_ID, material, requestId: 'rotate:token-id' }),
+        service.publishHydraOsLiveTokenMaterial({ deviceId: DEVICE_ID, material, requestId: 'rotate:token-id' }),
       ).rejects.toBeInstanceOf(SecretStorageUnavailableError);
       expect(writeAtomJson).not.toHaveBeenCalled();
     });
@@ -521,8 +521,8 @@ describe('DeviceTokensService', () => {
   });
 
   describe('issueToken (BROKKR_LIVE)', () => {
-    it('writes an ISSUED audit row and returns brokkr-live material with an exp', async () => {
-      const issued = await service.issueBrokkrLiveToken({ deviceId: 'device-id', issuedBy: 'system' });
+    it('writes an ISSUED audit row and returns Hydra OS Live material with an exp', async () => {
+      const issued = await service.issueHydraOsLiveToken({ deviceId: 'device-id', issuedBy: 'system' });
 
       expect(txAuditCreate).toHaveBeenCalledWith({
         data: expect.objectContaining({ tokenId: 'new-token', event: DeviceTokenAuditEventType.ISSUED }),
@@ -538,7 +538,7 @@ describe('DeviceTokensService', () => {
       txRevoke.mockResolvedValue([tokenRow({ id: 'old-live-token', context: DeviceTokenContext.BROKKR_LIVE })]);
       deviceFindUnique.mockResolvedValue({ zoneId: 'zone-id' });
 
-      await service.issueBrokkrLiveToken({ deviceId: 'device-id' });
+      await service.issueHydraOsLiveToken({ deviceId: 'device-id' });
 
       expect(txRevoke).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -652,7 +652,7 @@ describe('DeviceTokensService', () => {
       ]);
       deviceFindUnique.mockResolvedValue({ zoneId: 'zone-live' });
 
-      await service.revokeBrokkrLiveTokensForDevice('device-live', DeviceTokenRevocationReason.SUSPECTED_LEAK);
+      await service.revokeHydraOsLiveTokensForDevice('device-live', DeviceTokenRevocationReason.SUSPECTED_LEAK);
       expect(delKey).toHaveBeenCalledTimes(1);
       expect(delKey).toHaveBeenCalledWith('zone-live', 'device:device-live:server_token');
 

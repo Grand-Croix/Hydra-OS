@@ -14,6 +14,7 @@ import {
   type GetJobParams,
   type GetNodeParams,
   type GetVariableParams,
+  type ListVariablesParams,
   NomadDeregisterJobResponseSchema,
   NomadDispatchJobResponseSchema,
   NomadEvaluationStatusSchema,
@@ -27,6 +28,8 @@ import {
   NomadSubmitJobResponseSchema,
   NomadValidateJobResponseSchema,
   type NomadVariable,
+  NomadVariableListResponseSchema,
+  type NomadVariableMetadata,
   NomadVariableSchema,
   type ParseJobParams,
   type PlanJobParams,
@@ -45,7 +48,7 @@ function encodeVariablePath(path: string): string {
   return path.split('/').map(encodeURIComponent).join('/');
 }
 
-/** Config-driven Nomad HTTP client (no Vault/Prisma). Adapted from prior Brokkr hub Nomad client. */
+/** Config-driven Nomad HTTP client (no Vault/Prisma). */
 @Injectable()
 export class NomadClient {
   private readonly logger = new Logger(NomadClient.name);
@@ -199,6 +202,20 @@ export class NomadClient {
       if (error instanceof NomadHttpError && error.status === 404) return null;
       throw error;
     }
+  }
+
+  /** List Variable metadata under a path prefix (GET /v1/vars). Items never leave Nomad on this call. */
+  async listVariables({
+    prefix,
+    namespace = this.config.namespace,
+  }: ListVariablesParams): Promise<NomadVariableMetadata[]> {
+    const params = new URLSearchParams({ prefix, namespace });
+    const stubs = await this.request({
+      method: 'GET',
+      path: `/v1/vars?${params.toString()}`,
+      schema: NomadVariableListResponseSchema,
+    });
+    return stubs ?? [];
   }
 
   /** Create-or-replace one Nomad Variable's Items. No CAS: a CAS conflict body would echo values. */

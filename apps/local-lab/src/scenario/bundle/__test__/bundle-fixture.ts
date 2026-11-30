@@ -33,7 +33,7 @@ export function writeMinimalBundle(dir: string, extra: Record<string, string> = 
       'id: unit',
       'version: 1.0.0',
       'title: Unit',
-      'author: brokkr',
+      'author: hydraos',
       'authoredOn: { commit: abc, date: 2026-10-17 }',
     ].join('\n'),
     'params.schema.json': JSON.stringify({

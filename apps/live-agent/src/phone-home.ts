@@ -1,4 +1,4 @@
-// Brokkr-live only: the deployed OS phones home via cloud-init, and the hub treats this call as a brokkr-live callback, never "provisioned".
+// Hydra OS Live only: the deployed OS phones home via cloud-init, and the hub treats this call as a Hydra OS Live callback, never "provisioned".
 
 import { create } from '@bufbuild/protobuf';
 import type { Client } from '@connectrpc/connect';

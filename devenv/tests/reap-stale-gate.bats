@@ -285,7 +285,7 @@ EOF
     reap_stale_main
   '
   [ "$status" -eq 0 ]
-  [[ "$output" == *"no brokkr stragglers"* ]]
+  [[ "$output" == *"no stack stragglers"* ]]
 }
 
 @test "reap_stale_main --check reports the straggler, exits 1, and kills nothing" {

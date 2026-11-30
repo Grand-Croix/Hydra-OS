@@ -75,8 +75,8 @@ export const AppliedLayerSchema = z.object({
   slug: z.string().describe('Slug of the layer provisioned onto the deployment'),
   name: z.string().describe('Display name of the provisioned layer'),
   kind: z
-    .enum([LayerKind.BASE, LayerKind.LEGACY, LayerKind.COMPONENT])
-    .describe('Layer kind: BASE or LEGACY for the base OS, COMPONENT for a customization'),
+    .enum([LayerKind.BASE, LayerKind.COMPONENT])
+    .describe('Layer kind: BASE for the base OS, COMPONENT for a customization'),
   group: z
     .object({
       slug: z.string().describe('Slug of the layer group (e.g. gpuDriver, miscSoftware)'),

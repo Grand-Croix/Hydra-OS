@@ -26,7 +26,10 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api': {
-        target: process.env.LOCAL_BROKKR_API_PROXY_TARGET || `http://127.0.0.1:${process.env.LAB_PORT || 3002}`,
+        target:
+          process.env.LOCAL_HYDRAOS_API_PROXY_TARGET ||
+          process.env.LOCAL_BROKKR_API_PROXY_TARGET ||
+          `http://127.0.0.1:${process.env.LAB_PORT || 3002}`,
         ...DEV_PROXY_FORWARDING,
         ws: true,
       },

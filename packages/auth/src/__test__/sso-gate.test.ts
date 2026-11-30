@@ -9,10 +9,13 @@ import {
 } from '@repo/sso';
 import { APIError } from 'better-auth/api';
 import { describe, expect, it, vi } from 'vitest';
+import { runBeforeHook } from '../before-hooks';
 import { createAuthClient } from '../index';
 import { buildDatabase, PEPPER, providerRow, type Tables } from './sso-fake-database';
 
 const verificationValue = (data: Record<string, unknown>) => ({ value: JSON.stringify(data) });
+
+const idleContext = () => ({ internalAdapter: { findVerificationValue: vi.fn() } });
 
 const providerFixture = (overrides: Partial<SsoProvider> = {}): SsoProvider => ({
   id: 'sso-1',
@@ -301,64 +304,86 @@ describe('createAuthClient sso gate wiring', () => {
     expect(auth.options.hooks?.before).toBeDefined();
   });
 
-  it('rejects a disabled provider through the sign-in before hook', async () => {
+  it('rejects a disabled provider in the sign-in before hook body', async () => {
     const findUnique = vi.fn().mockResolvedValue(providerFixture({ enabled: false }));
     const prismaClient = buildPrisma({ findUnique });
-    const auth = createAuthClient({ prismaClient });
     await expect(
-      auth.options.hooks?.before?.({ path: '/sign-in/sso', body: { providerId: 'org-1' } }),
+      runBeforeHook(
+        { prismaClient, verificationOptional: false },
+        {
+          path: '/sign-in/sso',
+          body: { providerId: 'org-1' },
+          context: idleContext(),
+        },
+      ),
     ).rejects.toMatchObject({ status: 'FORBIDDEN' });
     expect(findUnique).toHaveBeenCalledWith({ where: { providerId: 'org-1' } });
   });
 
-  it('rejects a disabled provider through the callback before hook', async () => {
+  it('rejects a disabled provider in the callback before hook body', async () => {
     const findUnique = vi.fn().mockResolvedValue(providerFixture({ enabled: false }));
     const prismaClient = buildPrisma({ findUnique });
-    const auth = createAuthClient({ prismaClient });
     await expect(
-      auth.options.hooks?.before?.({ path: '/sso/callback/:providerId', params: { providerId: 'org-1' } }),
+      runBeforeHook(
+        { prismaClient, verificationOptional: false },
+        {
+          path: '/sso/callback/:providerId',
+          params: { providerId: 'org-1' },
+          context: idleContext(),
+        },
+      ),
     ).rejects.toMatchObject({ status: 'FORBIDDEN' });
     expect(findUnique).toHaveBeenCalledWith({ where: { providerId: 'org-1' } });
   });
 
-  it('rejects an organization-slug sign-in through the before hook without querying providers', async () => {
+  it('rejects an organization-slug sign-in in the before hook body without querying providers', async () => {
     const findUnique = vi.fn();
     const findMany = vi.fn();
     const prismaClient = buildPrisma({ findUnique, findMany });
-    const auth = createAuthClient({ prismaClient });
     await expect(
-      auth.options.hooks?.before?.({ path: '/sign-in/sso', body: { organizationSlug: 'acme' } }),
+      runBeforeHook(
+        { prismaClient, verificationOptional: false },
+        {
+          path: '/sign-in/sso',
+          body: { organizationSlug: 'acme' },
+          context: idleContext(),
+        },
+      ),
     ).rejects.toMatchObject({ status: 'FORBIDDEN' });
     expect(findUnique).not.toHaveBeenCalled();
     expect(findMany).not.toHaveBeenCalled();
   });
 
-  it('rejects the shared sso callback through the before hook when the state-resolved provider is disabled', async () => {
+  it('rejects the shared sso callback in the before hook body when the state-resolved provider is disabled', async () => {
     const findUnique = vi.fn().mockResolvedValue(providerFixture({ enabled: false }));
     const prismaClient = buildPrisma({ findUnique });
-    const auth = createAuthClient({ prismaClient });
     const findVerificationValue = vi.fn().mockResolvedValue(verificationValue({ ssoProviderId: 'org-1' }));
     await expect(
-      auth.options.hooks?.before?.({
-        path: '/sso/callback',
-        query: { state: 'state-token' },
-        context: { internalAdapter: { findVerificationValue } },
-      }),
+      runBeforeHook(
+        { prismaClient, verificationOptional: false },
+        {
+          path: '/sso/callback',
+          query: { state: 'state-token' },
+          context: { internalAdapter: { findVerificationValue } },
+        },
+      ),
     ).rejects.toMatchObject({ status: 'FORBIDDEN' });
     expect(findVerificationValue).toHaveBeenCalledWith('state-token');
   });
 
-  it('allows the shared sso callback through the before hook with no state parameter to resolve', async () => {
+  it('allows the shared sso callback in the before hook body with no state parameter to resolve', async () => {
     const findUnique = vi.fn();
     const prismaClient = buildPrisma({ findUnique });
-    const auth = createAuthClient({ prismaClient });
     const findVerificationValue = vi.fn();
     await expect(
-      auth.options.hooks?.before?.({
-        path: '/sso/callback',
-        query: {},
-        context: { internalAdapter: { findVerificationValue } },
-      }),
+      runBeforeHook(
+        { prismaClient, verificationOptional: false },
+        {
+          path: '/sso/callback',
+          query: {},
+          context: { internalAdapter: { findVerificationValue } },
+        },
+      ),
     ).resolves.toBeUndefined();
     expect(findVerificationValue).not.toHaveBeenCalled();
     expect(findUnique).not.toHaveBeenCalled();
@@ -368,8 +393,12 @@ describe('createAuthClient sso gate wiring', () => {
     const findUnique = vi.fn();
     const findMany = vi.fn();
     const prismaClient = buildPrisma({ findUnique, findMany });
-    const auth = createAuthClient({ prismaClient });
-    await expect(auth.options.hooks?.before?.({ path: '/sign-in/email', body: {} })).resolves.toBeUndefined();
+    await expect(
+      runBeforeHook(
+        { prismaClient, verificationOptional: false },
+        { path: '/sign-in/email', body: {}, context: idleContext() },
+      ),
+    ).resolves.toBeUndefined();
     expect(findUnique).not.toHaveBeenCalled();
     expect(findMany).not.toHaveBeenCalled();
   });

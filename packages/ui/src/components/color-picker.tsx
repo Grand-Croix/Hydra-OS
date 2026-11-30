@@ -16,7 +16,7 @@ const PALETTE_KEY_STEPS: Record<string, number> = {
   ArrowUp: -PALETTE_COLUMNS,
 };
 
-// NetBox's ColorChoices, so imported and Brokkr-made colors share one palette.
+// One shared palette, so imported and locally made colors match.
 export const COLOR_PALETTE = [
   { hex: 'aa1409', name: 'Dark Red' },
   { hex: 'f44336', name: 'Red' },
@@ -118,7 +118,7 @@ export interface ColorPickerProps {
   'aria-invalid'?: boolean;
 }
 
-/** Emits bare lowercase hex (the NetBox storage form); the presets are NetBox's palette. */
+/** Emits bare lowercase hex (the stored form). */
 export function ColorPicker({ value, onChange, id, disabled, 'aria-invalid': ariaInvalid }: ColorPickerProps) {
   const [open, setOpen] = React.useState(false);
   const selected = parseHexColor(value);

@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const API_URL = 'https://brokkr.test';
+const API_URL = 'https://hydraos.test';
 const ENV_KEY = 'brk_env_key';
 const STORED_COOKIE = 'better-auth.session_token=stored';
 
@@ -42,7 +42,7 @@ describe('MCP whoami', () => {
   let home: string;
 
   beforeEach(() => {
-    home = mkdtempSync(join(tmpdir(), 'brokkr-mcp-'));
+    home = mkdtempSync(join(tmpdir(), 'hydraos-mcp-'));
     mkdirSync(join(home, '.config', 'brokkr'), { recursive: true });
     writeFileSync(
       join(home, '.config', 'brokkr', 'config.json'),

@@ -16,6 +16,13 @@ const NOMAD_ROUTE_KEYS = [
   'nomadSubmit',
   'nomadStatus',
   'nomadVarUpsert',
+  'nomadVarExists',
+  'nomadDispatch',
+  'nomadLogs',
+  'nomadAllocs',
+  'nomadJob',
+  'nomadNodes',
+  'nomadStop',
 ] as const;
 
 const NOMAD_PATHS = [
@@ -25,6 +32,13 @@ const NOMAD_PATHS = [
   `${API_PREFIX}/plugins/nomad/submit`,
   `${API_PREFIX}/plugins/nomad/status`,
   `${API_PREFIX}/plugins/nomad/var-upsert`,
+  `${API_PREFIX}/plugins/nomad/var-exists`,
+  `${API_PREFIX}/plugins/nomad/dispatch`,
+  `${API_PREFIX}/plugins/nomad/logs`,
+  `${API_PREFIX}/plugins/nomad/allocs`,
+  `${API_PREFIX}/plugins/nomad/job`,
+  `${API_PREFIX}/plugins/nomad/nodes`,
+  `${API_PREFIX}/plugins/nomad/stop`,
 ] as const;
 
 const NOMAD_SRC_PATTERN = /plugin-nomad|NomadClient|@hydrahost\/plugin-nomad|\/nomad\//;

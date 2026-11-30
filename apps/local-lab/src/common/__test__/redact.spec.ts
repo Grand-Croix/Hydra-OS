@@ -17,7 +17,7 @@ describe('isSecretKey', () => {
       'PG_PASSWORD',
       'passwd',
       'private_thing',
-      'stripe_credential',
+      'service_credential',
       'API_KEY',
       'apikey',
       'BRIDGE_AT_REST_KEY',
@@ -67,11 +67,11 @@ describe('isSecretKey', () => {
 
 describe('looksLikeDsn', () => {
   it.each([
-    ['postgres://brokkr:s3cret@db.internal:5432/brokkr', true],
+    ['postgres://hydraos:s3cret@db.internal:5432/hydraos', true],
     ['redis://default:r3dis@cache.internal:6379/0', true],
-    ['://brokkr:s3cret@db.internal/x', true],
-    ['postgresql://db.internal:5432/brokkr', false],
-    ['brokkr@db.internal', false],
+    ['://hydraos:s3cret@db.internal/x', true],
+    ['postgresql://db.internal:5432/hydraos', false],
+    ['hydraos@db.internal', false],
     ['select 1', false],
   ])('classifies %s as dsn=%s', (value, expected) => {
     expect(looksLikeDsn(value)).toBe(expected);
@@ -80,25 +80,25 @@ describe('looksLikeDsn', () => {
 
 describe('maskDsn', () => {
   it.each([
-    ['postgres://brokkr:s3cret@db.internal:5432/brokkr', 'postgres://***@db.internal:5432/brokkr'],
+    ['postgres://hydraos:s3cret@db.internal:5432/hydraos', 'postgres://***@db.internal:5432/hydraos'],
     ['redis://default:r3dis-pw@cache.internal:6379/0', 'redis://***@cache.internal:6379/0'],
     ['postgres://u:p@ss@host/db', 'postgres://***@host/db'],
-    ['postgres://brokkr:s3cret@[bad host/db', 'postgres://***@[bad host/db'],
-    ['://brokkr:s3cret@db.internal/x', '***'],
+    ['postgres://hydraos:s3cret@[bad host/db', 'postgres://***@[bad host/db'],
+    ['://hydraos:s3cret@db.internal/x', '***'],
     ['https://example.com/path?q=a@b', 'https://example.com/path?q=a@b'],
   ])('masks %s to %s', (value, expected) => {
     expect(maskDsn(value)).toBe(expected);
   });
 
   it.each([
-    'postgres://brokkr:s3cret@db.internal:5432/brokkr',
+    'postgres://hydraos:s3cret@db.internal:5432/hydraos',
     'redis://default:r3dis-pw@cache.internal:6379/0',
     'postgres://u:p@ss@host/db',
-    'postgres://brokkr:s3cret@[bad host/db',
-    '://brokkr:s3cret@db.internal/x',
+    'postgres://hydraos:s3cret@[bad host/db',
+    '://hydraos:s3cret@db.internal/x',
   ])('strips every credential out of %s', (value) => {
     const masked = maskDsn(value);
-    for (const secret of ['s3cret', 'r3dis-pw', 'p@ss', 'brokkr:', 'default:']) {
+    for (const secret of ['s3cret', 'r3dis-pw', 'p@ss', 'hydraos:', 'default:']) {
       expect(masked).not.toContain(secret);
     }
   });
@@ -106,7 +106,7 @@ describe('maskDsn', () => {
 
 describe('maskEmbeddedDsns', () => {
   it.each([
-    ['postgres://brokkr:s3cret@db.internal:5432/brokkr', 'postgres://***@db.internal:5432/brokkr'],
+    ['postgres://hydraos:s3cret@db.internal:5432/hydraos', 'postgres://***@db.internal:5432/hydraos'],
     ["SELECT 'postgres://u:p@h/db'", "SELECT 'postgres://***@h/db'"],
     [
       'see https://docs.example.com/x or email ops@example.com',
@@ -115,7 +115,7 @@ describe('maskEmbeddedDsns', () => {
     ['https://example.com/path?q=a@b', 'https://example.com/path?q=a@b'],
     ['postgres://u:p@h/db and redis://a:b@c/0', 'postgres://***@h/db and redis://***@c/0'],
     ['postgres://u:p@ss@host/db', 'postgres://***@host/db'],
-    ['://brokkr:s3cret@db.internal/x', '://***@db.internal/x'],
+    ['://hydraos:s3cret@db.internal/x', '://***@db.internal/x'],
     ['postgres://u:p@h,redis://a:b@c', 'postgres://***@h,redis://***@c'],
     ['select 1', 'select 1'],
     ['user@example.com', 'user@example.com'],
@@ -162,9 +162,9 @@ describe('redactPayload', () => {
   });
 
   it('masks a credential-bearing dsn under a non-denylisted key', () => {
-    const out = redactPayload({ hub: { DATABASE_URL: 'postgres://brokkr:s3cret@db.internal:5432/brokkr' } });
+    const out = redactPayload({ hub: { DATABASE_URL: 'postgres://hydraos:s3cret@db.internal:5432/hydraos' } });
     expect(JSON.stringify(out)).not.toContain('s3cret');
-    expect(out).toEqual({ hub: { DATABASE_URL: 'postgres://***@db.internal:5432/brokkr' } });
+    expect(out).toEqual({ hub: { DATABASE_URL: 'postgres://***@db.internal:5432/hydraos' } });
   });
 
   it('masks a redis dsn under a non-denylisted key', () => {
@@ -180,11 +180,11 @@ describe('redactPayload', () => {
   });
 
   it('masks a bare dsn string leaf', () => {
-    expect(redactPayload('postgres://brokkr:s3cret@db.internal/brokkr')).toBe('postgres://***@db.internal/brokkr');
+    expect(redactPayload('postgres://hydraos:s3cret@db.internal/hydraos')).toBe('postgres://***@db.internal/hydraos');
   });
 
   it('masks a scheme-less dsn in place rather than collapsing it', () => {
-    const out = redactPayload({ dsn: '://brokkr:s3cret@db.internal/x' });
+    const out = redactPayload({ dsn: '://hydraos:s3cret@db.internal/x' });
     expect(JSON.stringify(out)).not.toContain('s3cret');
     expect(out).toEqual({ dsn: '://***@db.internal/x' });
   });
@@ -226,9 +226,9 @@ describe('redactPayload', () => {
 
   it('never turns a string value into the flat marker', () => {
     const values = [
-      'postgres://brokkr:s3cret@db.internal:5432/brokkr',
+      'postgres://hydraos:s3cret@db.internal:5432/hydraos',
       "SELECT 'postgres://u:p3w@h/db'",
-      '://brokkr:s3cret@db.internal/x',
+      '://hydraos:s3cret@db.internal/x',
       'see https://docs.example.com/x or email ops@example.com',
       'https://example.com/path?q=a@b',
       'postgres://u:p@ss@host/db',
@@ -267,7 +267,7 @@ describe('redactPayload', () => {
   });
 
   it('keeps key-based redaction ahead of value masking', () => {
-    expect(redactPayload({ password: 'postgres://brokkr:s3cret@db.internal/brokkr' })).toEqual({ password: '***' });
+    expect(redactPayload({ password: 'postgres://hydraos:s3cret@db.internal/hydraos' })).toEqual({ password: '***' });
     expect(redactPayload({ pubkeys: ['postgres://a:b@h/d', 'postgres://c:d@h/d'] })).toEqual({
       pubkeys: '<redacted: 2 items>',
     });
@@ -391,19 +391,19 @@ describe('redactPayloadCapped', () => {
 
   it('masks a dsn credential riding in a value under an innocuous key', () => {
     const { value, truncated } = redactPayloadCapped({
-      hub: { DATABASE_URL: 'postgres://brokkr:s3cret@db.internal:5432/brokkr' },
+      hub: { DATABASE_URL: 'postgres://hydraos:s3cret@db.internal:5432/hydraos' },
     });
     expect(JSON.stringify(value)).not.toContain('s3cret');
-    expect(value).toEqual({ hub: { DATABASE_URL: 'postgres://***@db.internal:5432/brokkr' } });
+    expect(value).toEqual({ hub: { DATABASE_URL: 'postgres://***@db.internal:5432/hydraos' } });
     expect(truncated).toBe(false);
   });
 
   it('masks a dsn before the budget cut so a cut inside the userinfo leaks nothing', () => {
-    const { value, truncated } = redactPayloadCapped({ dsn: 'postgres://brokkr:s3cret@db.internal:5432/brokkr' }, 30);
+    const { value, truncated } = redactPayloadCapped({ dsn: 'postgres://hydraos:s3cret@db.internal:5432/hydraos' }, 30);
     const rendered = JSON.stringify(value);
     expect(truncated).toBe(true);
     expect(rendered).toContain('***@');
-    expect(rendered).not.toContain('brokkr:');
+    expect(rendered).not.toContain('hydraos:');
     expect(rendered).not.toContain('s3c');
   });
 
@@ -496,7 +496,7 @@ describe('serializeAuditParams', () => {
 
   it('never persists the dsn credential from a stack-config body', () => {
     const out = serializeAuditParams({
-      hub: { DATABASE_URL: 'postgres://brokkr:s3cret@db.internal:5432/brokkr' },
+      hub: { DATABASE_URL: 'postgres://hydraos:s3cret@db.internal:5432/hydraos' },
       spoke: { REDIS_URL: 'redis://default:r3dis-pw@cache.internal:6379/0' },
     });
     expect(out).not.toBeNull();
@@ -504,7 +504,7 @@ describe('serializeAuditParams', () => {
     expect(out).not.toContain('s3cret');
     expect(out).not.toContain('r3dis-pw');
     expect(out).toBe(
-      '{"hub":{"DATABASE_URL":"postgres://***@db.internal:5432/brokkr"},"spoke":{"REDIS_URL":"redis://***@cache.internal:6379/0"}}',
+      '{"hub":{"DATABASE_URL":"postgres://***@db.internal:5432/hydraos"},"spoke":{"REDIS_URL":"redis://***@cache.internal:6379/0"}}',
     );
   });
 

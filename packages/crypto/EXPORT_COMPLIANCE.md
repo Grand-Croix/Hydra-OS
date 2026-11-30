@@ -119,7 +119,7 @@ Pursuant to the notification requirement for publicly available encryption sourc
 the Export Administration Regulations, this email provides notice of the internet location of
 publicly available open-source encryption source code.
 
-  Product / package: Brokkr (open-source encryption source code)
+  Product / package: Hydra OS (open-source encryption source code)
   Internet location (source URL): {{REPO_URL}}
   Description: Open-source TypeScript source implementing, using only standard primitives
     exposed by the Node.js runtime: (1) an authenticated Diffie-Hellman envelope (x25519 ECDH

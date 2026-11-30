@@ -20,7 +20,7 @@ export type Palette = {
 };
 
 // the lab-web stylesheet is the one source for these tokens — never re-declare a palette here.
-const THEME_CSS = join(__dirname, '..', '..', '..', 'local-lab-web', 'src', 'styles', 'brokkr-theme.css');
+const THEME_CSS = join(__dirname, '..', '..', '..', 'local-lab-web', 'src', 'styles', 'hydraos-theme.css');
 
 export const DEFAULT_THEME = 'hydra-dark';
 

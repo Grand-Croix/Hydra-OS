@@ -111,7 +111,7 @@ export class ClusterNetworkService {
     });
   }
 
-  // Keyed on the zone's east-west type and only when brokkr is that zone's partition manager, independent of the SDN
+  // Keyed on the zone's east-west type and only when `BROKKR` is that zone's partition manager, independent of the SDN
   // provider above. With no fabric provider bound this returns before any query.
   private async attachEastWest(deploymentId: string, deviceId: string): Promise<ClusterAttachResult | null> {
     const target = await this.resolveEastWestTarget(deploymentId, deviceId, true);
@@ -155,7 +155,7 @@ export class ClusterNetworkService {
     if (device.zone?.infinibandPartitionManager !== ZoneInfinibandPartitionManager.BROKKR) {
       this.logger.log(
         `Zone ${device.zoneId} is ${eastWestNetworkType} but its partitions are managed by ` +
-          `${device.zone?.infinibandPartitionManager ?? 'nobody'}; brokkr leaves the fabric alone for device ${deviceId}`,
+          `${device.zone?.infinibandPartitionManager ?? 'nobody'}; Hydra OS leaves the fabric alone for device ${deviceId}`,
       );
       return null;
     }

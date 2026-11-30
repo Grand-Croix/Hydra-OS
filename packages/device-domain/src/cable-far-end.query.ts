@@ -134,7 +134,7 @@ export async function findPortRows(
   }
 }
 
-/** The direct far end of each port's cable (NetBox `link_peers`); undefined for an uncabled port. */
+/** The direct far end of each port's cable; undefined for an uncabled port. */
 export async function resolveFarEnds(
   client: FarEndClient,
   refs: PortRef[],

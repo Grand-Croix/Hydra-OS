@@ -16,13 +16,13 @@ const REQUEST_ID = '11111111-1111-1111-1111-111111111111';
 
 const LIVE_MATERIAL = {
   brokkr_live_token: 'test-live-token',
-  endpoint: 'https://brokkr.example/api/v1/bmc/phone-home',
+  endpoint: 'https://hydraos.example/api/v1/bmc/phone-home',
   exp: 1_900_000_000,
 };
 
 const DEPLOY_MATERIAL = {
   deployment_os_token: 'test-deploy-token',
-  endpoint: 'https://brokkr.example/api/v1/bmc/phone-home',
+  endpoint: 'https://hydraos.example/api/v1/bmc/phone-home',
 };
 
 const SYSTEM_ACTOR = { type: DeviceSecretActorType.SYSTEM, id: null };
@@ -52,7 +52,7 @@ function makeCtx() {
 describe('ServerTokenService', () => {
   let service: ServerTokenService;
   let mockResolveZoneContext: Mock;
-  let mockIssueBrokkrLiveToken: Mock;
+  let mockIssueHydraOsLiveToken: Mock;
   let mockIssueDeploymentOsToken: Mock;
   let mockWriteAtomJson: Mock;
   let mockSealEphemeral: Mock;
@@ -60,7 +60,7 @@ describe('ServerTokenService', () => {
 
   beforeEach(async () => {
     mockResolveZoneContext = vi.fn().mockResolvedValue(makeCtx());
-    mockIssueBrokkrLiveToken = vi.fn().mockResolvedValue({
+    mockIssueHydraOsLiveToken = vi.fn().mockResolvedValue({
       tokenId: 'live-token-id',
       displayId: 'dtok_live',
       plaintext: 'test-live-token',
@@ -91,7 +91,7 @@ describe('ServerTokenService', () => {
         {
           provide: DeviceTokensService,
           useValue: {
-            issueBrokkrLiveToken: mockIssueBrokkrLiveToken,
+            issueHydraOsLiveToken: mockIssueHydraOsLiveToken,
             issueDeploymentOsToken: mockIssueDeploymentOsToken,
           },
         },
@@ -148,7 +148,7 @@ describe('ServerTokenService', () => {
     });
 
     it('propagates mint errors so the caller can decide whether to swallow', async () => {
-      mockIssueBrokkrLiveToken.mockRejectedValueOnce(new Error('db unreachable'));
+      mockIssueHydraOsLiveToken.mockRejectedValueOnce(new Error('db unreachable'));
 
       await expect(service.writeForDevice(DEVICE_UUID)).rejects.toThrow('db unreachable');
       expect(mockWriteAtomJson).not.toHaveBeenCalled();
@@ -161,7 +161,7 @@ describe('ServerTokenService', () => {
       const result = await service.mintForCtx(ctx);
 
       expect(mockResolveZoneContext).not.toHaveBeenCalled();
-      expect(mockIssueBrokkrLiveToken).toHaveBeenCalledWith({
+      expect(mockIssueHydraOsLiveToken).toHaveBeenCalledWith({
         deviceId: DEVICE_UUID,
         issuedBy: 'system',
       });
@@ -169,7 +169,7 @@ describe('ServerTokenService', () => {
     });
 
     it('mintForCtx throws when issuance returns no material', async () => {
-      mockIssueBrokkrLiveToken.mockResolvedValueOnce({
+      mockIssueHydraOsLiveToken.mockResolvedValueOnce({
         tokenId: 'live-token-id',
         displayId: 'dtok_live',
         plaintext: null,
@@ -336,7 +336,7 @@ describe('ServerTokenService', () => {
       await expect(service.writeForDevice(DEVICE_UUID, { requestId: REQUEST_ID })).rejects.toBeInstanceOf(
         BadRequestException,
       );
-      expect(mockIssueBrokkrLiveToken).not.toHaveBeenCalled();
+      expect(mockIssueHydraOsLiveToken).not.toHaveBeenCalled();
       expect(mockWriteAtomJson).not.toHaveBeenCalled();
     });
 
@@ -373,7 +373,7 @@ describe('ServerTokenService', () => {
       mockResolveZoneContext.mockRejectedValueOnce(new NotFoundException(`Device ${DEVICE_UUID} not found`));
 
       await expect(service.writeForDevice(DEVICE_UUID)).rejects.toBeInstanceOf(NotFoundException);
-      expect(mockIssueBrokkrLiveToken).not.toHaveBeenCalled();
+      expect(mockIssueHydraOsLiveToken).not.toHaveBeenCalled();
       expect(mockWriteAtomJson).not.toHaveBeenCalled();
     });
 

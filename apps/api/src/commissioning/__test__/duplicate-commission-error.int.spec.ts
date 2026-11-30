@@ -28,7 +28,7 @@ describe('isDuplicateCommissionError (real migrated Postgres)', () => {
   };
 
   beforeAll(async () => {
-    database = await createFreshDatabase('brokkr_duplicate_commission');
+    database = await createFreshDatabase('hydraos_duplicate_commission');
     prisma = createPrismaClient({ connectionString: database.url });
 
     const org = await prisma.organization.create({ data: { name: 'dup-org', tenantType: 'SupplyCustomer' } });

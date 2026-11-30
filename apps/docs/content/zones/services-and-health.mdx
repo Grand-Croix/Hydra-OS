@@ -8,14 +8,14 @@ slug: zones/services-and-health
 
 import { BRAND_NAME } from '~/lib/branding';
 
-{BRAND_NAME} treats zone services as data. Brokkr (the hub) publishes the desired state, and each zone controller (the zone's spoke) reconciles its running DHCP and DNS engines toward it. When you change a zone's DHCP lease policy in Brokkr, every zone controller in the zone converges on the new policy. You do not open an SSH session or edit a config file on a zone controller, and no service restart is required.
+{BRAND_NAME} treats zone services as data. Hydra OS (the hub) publishes the desired state, and each zone controller (the zone's spoke) reconciles its running DHCP and DNS engines toward it. When you change a zone's DHCP lease policy in Hydra OS, every zone controller in the zone converges on the new policy. You do not open an SSH session or edit a config file on a zone controller, and no service restart is required.
 
 ## How configuration reaches a zone
 
-Brokkr writes each piece of service configuration to Redis as a **config atom**: an envelope-wrapped JSON value under a key prefixed with the zone's UUID. Zone controllers poll these keys and rebuild their services when a value changes. Two paths keep atoms current:
+Hydra OS writes each piece of service configuration to Redis as a **config atom**: an envelope-wrapped JSON value under a key prefixed with the zone's UUID. Zone controllers poll these keys and rebuild their services when a value changes. Two paths keep atoms current:
 
-- **Eager publish**: saving a change in Brokkr republishes the affected atoms immediately.
-- **Reconcile cron**: Brokkr periodically re-derives the full desired set from the database. It republishes anything missing or stale and clears orphans.
+- **Eager publish**: saving a change in Hydra OS republishes the affected atoms immediately.
+- **Reconcile cron**: Hydra OS periodically re-derives the full desired set from the database. It republishes anything missing or stale and clears orphans.
 
 The database is the source of truth. If Redis is wiped or a publish fails, the reconcile loop repairs the gap. Zone controllers do not read DHCP or DNS service policy from local environment variables.
 
@@ -35,7 +35,7 @@ The stored policy fields on a prefix:
 | Peer authoritative | Declares that an external DHCP server owns the segment in `PROXY` mode, silencing the zone controller's no-lease-authority warning.    |
 | Relay agent IP     | DHCP relay (giaddr) configuration for relayed segments.                                                                                |
 
-The zone controller always derives the TFTP next-server and advertised DNS servers from its own address and peers. Brokkr never sets them.
+The zone controller always derives the TFTP next-server and advertised DNS servers from its own address and peers. Hydra OS never sets them.
 
 To change lease policy:
 
@@ -76,17 +76,17 @@ The zone's Service Tuning page adjusts runtime behavior of the zone controller s
 | DHCP decline backoff (s)       | 600     | Quarantine window for an address after a client DHCPDECLINE.            |
 | VRRP gratuitous ARP count      | 5       | Gratuitous ARPs sent when the leader binds a VRRP VIP.                  |
 
-A VRRP change has no eager path. Brokkr's reconcile cron republishes it within a minute. Leader election and VIP failover are covered in [High availability](/zones/high-availability) and [Gateways, VRRP, and BGP](/network/gateways-vrrp-bgp-circuits).
+A VRRP change has no eager path. Hydra OS's reconcile cron republishes it within a minute. Leader election and VIP failover are covered in [High availability](/zones/high-availability) and [Gateways, VRRP, and BGP](/network/gateways-vrrp-bgp-circuits).
 
 ## Heartbeats and zone status
 
-Every zone controller publishes a presence record in Redis. Brokkr sweeps these records every minute. A zone with at least one live zone controller is online. A zone whose presence records have all expired is marked offline. Each sweep stores a heartbeat row per zone controller (instance ID, leader status, and component versions) and stamps the zone's last-heartbeat and online/offline transition times.
+Every zone controller publishes a presence record in Redis. Hydra OS sweeps these records every minute. A zone with at least one live zone controller is online. A zone whose presence records have all expired is marked offline. Each sweep stores a heartbeat row per zone controller (instance ID, leader status, and component versions) and stamps the zone's last-heartbeat and online/offline transition times.
 
-Separately, every 5 minutes Brokkr dispatches a health-check job for each eligible server to its zone's zone controller and stores the per-device results. An eligible server is a device with a management interface and IP that is not marked offline. Heartbeat and health-check history is purged nightly after 7 days. You can disable the heartbeat sweep per hub instance with `HEARTBEAT_MONITOR_ENABLED=false`, and enable the device health-check sweep with `DEVICE_HEALTH_CHECK_ENABLED=true`.
+Separately, every 5 minutes Hydra OS dispatches a health-check job for each eligible server to its zone's zone controller and stores the per-device results. An eligible server is a device with a management interface and IP that is not marked offline. Heartbeat and health-check history is purged nightly after 7 days. You can disable the heartbeat sweep per hub instance with `HEARTBEAT_MONITOR_ENABLED=false`, and enable the device health-check sweep with `DEVICE_HEALTH_CHECK_ENABLED=true`.
 
 ## Offline alerting and flap suppression
 
-When a zone goes offline on a hub running with `HH_ENV=prod`, Brokkr emits a `zone.alert` event on the plugin event bus. The payload carries the zone, the time the sweep detected the outage, the zone's device count, and its active rental count. Brokkr subscribes to this event. It sends an in-app and email notification to the members of each organization that supplies devices in the zone. In internal builds, a helpdesk plugin also subscribes. The open-source tree does not ship that plugin (see [What the open-source tree withholds](/about/editions#what-the-open-source-tree-withholds)). [Events, gates, and host services](/extend/events-gates-and-host-services) shows how a plugin subscribes to an event.
+When a zone goes offline on a hub running with `HH_ENV=prod`, Hydra OS emits a `zone.alert` event on the plugin event bus. The payload carries the zone, the time the sweep detected the outage, the zone's device count, and its active rental count. Hydra OS subscribes to this event. It sends an in-app and email notification to the members of each organization that supplies devices in the zone. In internal builds, a helpdesk plugin also subscribes. The open-source tree does not ship that plugin (see [What the open-source tree withholds](/about/editions#what-the-open-source-tree-withholds)). [Events, gates, and host services](/extend/events-gates-and-host-services) shows how a plugin subscribes to an event.
 
 <Note>
   The payload's heartbeat timestamp is stamped when the sweep detects the outage. It does not reflect the zone's actual
@@ -95,7 +95,7 @@ When a zone goes offline on a hub running with `HH_ENV=prod`, Brokkr emits a `zo
 
 On other hubs, including self-hosted installs where `HH_ENV` is unset, the offline transition is logged and recorded but no event is emitted. One alert fires per offline episode. Repeat sweeps during the same outage never re-alert.
 
-A flapping zone is handled differently. If a zone has both gone offline and come back online within the last 20 minutes, Brokkr suppresses the offline alert. The episode is logged and counted instead, so a bouncing uplink produces one flapping signal rather than a page per bounce. Zone status transitions, online-zone counts, and flap episodes are all exported as hub metrics for [observability](/self-host/observability).
+A flapping zone is handled differently. If a zone has both gone offline and come back online within the last 20 minutes, Hydra OS suppresses the offline alert. The episode is logged and counted instead, so a bouncing uplink produces one flapping signal rather than a page per bounce. Zone status transitions, online-zone counts, and flap episodes are all exported as hub metrics for [observability](/self-host/observability).
 
 ## Maintenance windows
 

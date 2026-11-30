@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
-const home = mkdtempSync(join(tmpdir(), 'brokkr-cli-bridge-'));
+const home = mkdtempSync(join(tmpdir(), 'hydraos-cli-bridge-'));
 vi.mock('node:os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:os')>();
   return { ...actual, homedir: () => home, default: { ...actual, homedir: () => home } };
@@ -26,7 +26,7 @@ describe('bridge mode default environment', () => {
     rmSync(home, { recursive: true, force: true });
   });
 
-  it('selects the vm env, which the TUI header shows as "Brokkr · Browser Session · vm"', () => {
+  it('selects the vm env, which the TUI header shows as "Hydra OS · Browser Session · vm"', () => {
     expect(getConnectionMode()).toBe('bridge');
     expect(getActiveEnv()).toBe('vm');
     expect(listEnvironments().find((e) => e.active)).toMatchObject({ name: 'vm', connectionMode: 'bridge' });

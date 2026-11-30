@@ -263,7 +263,7 @@ describe('arm_custom_ipxe_boot production wiring and ordering', () => {
     const stubStep: SagaStepExecutor = { execute: () => Promise.resolve({}) };
     const saga = buildProvisionSaga({
       disarmCustomIpxeBoot: stubStep,
-      brokkrLiveCheck: stubStep,
+      hydraOsLiveCheck: stubStep,
       pcPowerOff: stubStep,
       pcVerifyPowerOff: stubStep,
       pcSetBootDevice: stubStep,
@@ -272,7 +272,7 @@ describe('arm_custom_ipxe_boot production wiring and ordering', () => {
       pcVerifyPowerOn: stubStep,
       waitForDhcpOffer: stubBootWait,
       waitForIpxeChain: stubBootWait,
-      waitForBrokkrLive: stubStep,
+      waitForHydraOsLive: stubStep,
       disableOsBoot: stubStep,
       teeConfig: stubStep,
       waitForAgentSession: stubStep,

@@ -279,7 +279,6 @@ describe('DeploymentPresenter', () => {
     const driver = row('nvidia-driver-570', 'NVIDIA Driver 570', LayerKind.COMPONENT, 'gpuDriver', 'GPU Driver');
     const cuda = row('cuda-12-8', 'CUDA 12.8', LayerKind.COMPONENT, 'gpuFramework', 'GPU Framework');
     const base = row('ubuntu-noble', 'Ubuntu 24.04', LayerKind.BASE, 'baseOS', 'Base OS');
-    const legacy = row('ubuntu-jammy-legacy', 'Ubuntu 22.04', LayerKind.LEGACY, 'legacy', 'Legacy');
     const internal = row('brokkr-agent', 'Brokkr Agent', LayerKind.INTERNAL, 'miscSoftware', 'Misc Software');
     const live = row('brokkr-live', 'Brokkr Live', LayerKind.LIVE, 'liveOS', 'Live OS');
 
@@ -290,7 +289,6 @@ describe('DeploymentPresenter', () => {
 
     it('puts the base OS before components regardless of row order', () => {
       expect(appliedSlugs([docker, base])).toEqual(['ubuntu-noble', 'docker']);
-      expect(appliedSlugs([cuda, legacy])).toEqual(['ubuntu-jammy-legacy', 'cuda-12-8']);
     });
 
     it('orders components by group display order, not by layer slug or name', () => {

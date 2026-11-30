@@ -10,7 +10,7 @@ export function getRedocHtml(specUrl = '/api/swagger-json', theme?: string) {
   return `<!DOCTYPE html>
 <html>
   <head>
-    <title>Brokkr Local — Lab API</title>
+    <title>Hydra OS Local — Lab API</title>
     <meta charset="utf-8"/>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     ${IMG_ONLY_CSP}
@@ -301,7 +301,7 @@ export function getSwaggerHtml(specUrl = '/api/swagger-json', theme?: string) {
   return `<!DOCTYPE html>
 <html>
   <head>
-    <title>Brokkr Local Lab API</title>
+    <title>Hydra OS Local Lab API</title>
     <meta charset="utf-8"/>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     ${IMG_ONLY_CSP}

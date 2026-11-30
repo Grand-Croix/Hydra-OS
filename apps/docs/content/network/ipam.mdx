@@ -8,7 +8,7 @@ slug: network/ipam
 
 import { BRAND_NAME } from '~/lib/branding';
 
-{BRAND_NAME} builds IPAM into Brokkr (the hub) as a NetBox-class source of truth, so you do not need to run a separate IPAM next to your provisioning system. It provides native CIDR prefix trees, overlap detection, atomic allocation, VRFs for overlapping tenant space, and an audit changelog. The record you edit is also the configuration the zone's zone controllers converge on. When you set a gateway or a DHCP mode on a prefix, the zone controllers reconcile to it. There is no export step and no sync job, because there is nothing to sync to.
+{BRAND_NAME} builds IPAM into Hydra OS (the hub) as the source of truth for addressing, so you do not need to run a separate IPAM next to your provisioning system. It provides native CIDR prefix trees, overlap detection, atomic allocation, VRFs for overlapping tenant space, and an audit changelog. The record you edit is also the configuration the zone's zone controllers converge on. When you set a gateway or a DHCP mode on a prefix, the zone controllers reconcile to it. There is no export step and no sync job, because there is nothing to sync to.
 
 ## The data model
 
@@ -88,7 +88,7 @@ A VLAN group carries an optional zone and a `minVid`/`maxVid` window (defaults 2
 
 ## Derived configuration
 
-The prefix row carries the network's operational intent. Brokkr derives per-prefix configuration from it, and each zone's zone controllers reconcile to that configuration:
+The prefix row carries the network's operational intent. Hydra OS derives per-prefix configuration from it, and each zone's zone controllers reconcile to that configuration:
 
 - **Gateway IP**: the subnet's default route, validated to be an address inside the prefix.
 - **DHCP policy**: serving mode, lease TTL, extra options, and iPXE build target live on the prefix. Pools, routers, and reservations derive from IPAM. See [DHCP and PXE](/network/dhcp-and-pxe).

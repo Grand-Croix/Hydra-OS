@@ -1,4 +1,4 @@
-import type { BrokkrEventMap, BrokkrEventName, PluginEventBus } from '@hydrahost/plugin-sdk';
+import type { HydraOsEventMap, HydraOsEventName, PluginEventBus } from '@hydrahost/plugin-sdk';
 
 let bus: PluginEventBus | null = null;
 
@@ -14,6 +14,6 @@ export function resetZctrlPluginEventBusForTests(): void {
   bus = null;
 }
 
-export function emitZctrlPluginEvent<E extends BrokkrEventName>(event: E, payload: BrokkrEventMap[E]): void {
+export function emitZctrlPluginEvent<E extends HydraOsEventName>(event: E, payload: HydraOsEventMap[E]): void {
   bus?.emit(event, payload);
 }

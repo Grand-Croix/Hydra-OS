@@ -9,7 +9,7 @@ const baseInput = (): BundleInput => ({
   distro: 'ubuntu',
   cloudInit: {
     deviceId: '452',
-    sshPubkeys: ['ssh-ed25519 AAA kent@hydra'],
+    sshPubkeys: ['ssh-ed25519 AAA owner@hydra'],
     passwordHash: undefined,
     netplanYaml: 'network:\n  version: 2\n  ethernets:\n    eth0:\n      dhcp4: true\n',
     customUserDataYaml: undefined,
@@ -64,7 +64,7 @@ describe('renderCloudInitBundle', () => {
     const userData = yaml.load(byPath['var/lib/cloud/seed/nocloud/user-data']!) as Record<string, unknown>;
     const users = userData['users'] as Array<Record<string, unknown>>;
     expect(users[0]!['name']).toBe('ubuntu');
-    expect(users[0]!['ssh_authorized_keys']).toEqual(['ssh-ed25519 AAA kent@hydra']);
+    expect(users[0]!['ssh_authorized_keys']).toEqual(['ssh-ed25519 AAA owner@hydra']);
     expect(userData['hostname']).toBe('lc-test');
   });
 
@@ -88,7 +88,7 @@ describe('renderCloudInitBundle', () => {
     expect(userData['hostname']).toBe('lc-test');
     const users = userData['users'] as Array<Record<string, unknown>>;
     expect(users[0]!['name']).toBe('ubuntu');
-    expect(users[0]!['ssh_authorized_keys']).toEqual(['ssh-ed25519 AAA kent@hydra']);
+    expect(users[0]!['ssh_authorized_keys']).toEqual(['ssh-ed25519 AAA owner@hydra']);
     expect(users.map((u) => u['name'])).toContain('brokkre2e');
     expect(users.find((u) => u['name'] === 'brokkre2e')!['ssh_authorized_keys']).toEqual([
       'ssh-ed25519 AAA operator@hydra',
@@ -153,7 +153,7 @@ describe('renderCloudInitBundle', () => {
     const userData = yaml.load(byPath['var/lib/cloud/seed/nocloud/user-data']!) as Record<string, unknown>;
     const users = userData['users'] as Array<Record<string, unknown>>;
     expect(users.filter((u) => u['name'] === 'ubuntu')).toHaveLength(1);
-    expect(users.find((u) => u['name'] === 'ubuntu')!['ssh_authorized_keys']).toEqual(['ssh-ed25519 AAA kent@hydra']);
+    expect(users.find((u) => u['name'] === 'ubuntu')!['ssh_authorized_keys']).toEqual(['ssh-ed25519 AAA owner@hydra']);
     expect(users.map((u) => u['name'])).toContain('brokkre2e');
   });
 

@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
-  BrokkrLiveNotReadyError,
-  type BrokkrLiveReadinessDiagnostic,
+  HydraOsLiveNotReadyError,
+  type HydraOsLiveReadinessDiagnostic,
   type LiveCause,
-  type WaitForBrokkrLiveOptions,
-} from '../../../brokkr-live/brokkr-live-readiness.service';
-import type { LiveCauseDiagnosticFactoryLike } from '../../../brokkr-live/live-cause.diagnostic';
+  type WaitForHydraOsLiveOptions,
+} from '../../../hydraos-live/hydraos-live-readiness.service';
+import type { LiveCauseDiagnosticFactoryLike } from '../../../hydraos-live/live-cause.diagnostic';
 import type { SagaContext } from '../../../saga-framework/saga.types';
 import { PcWaitForOsStep } from '../pc-wait-for-os.step';
 
@@ -21,13 +21,13 @@ function makeLogger() {
 }
 
 function makeFactory(ready: boolean) {
-  const waitForBrokkrLive = vi.fn(async (_deviceId: string, _opts?: WaitForBrokkrLiveOptions) => ready);
-  const factory = { create: vi.fn(async () => ({ waitForBrokkrLive })) };
-  return { factory, waitForBrokkrLive };
+  const waitForHydraOsLive = vi.fn(async (_deviceId: string, _opts?: WaitForHydraOsLiveOptions) => ready);
+  const factory = { create: vi.fn(async () => ({ waitForHydraOsLive })) };
+  return { factory, waitForHydraOsLive };
 }
 
 function makeCauses() {
-  const diagnostic: BrokkrLiveReadinessDiagnostic = { ok: false, inconclusive: true, reason: CAUSE };
+  const diagnostic: HydraOsLiveReadinessDiagnostic = { ok: false, inconclusive: true, reason: CAUSE };
   const check = vi.fn(async () => diagnostic);
   const causes: LiveCauseDiagnosticFactoryLike & { create: ReturnType<typeof vi.fn> } = {
     create: vi.fn(() => check),
@@ -61,7 +61,7 @@ describe('PcWaitForOsStep.execute', () => {
   });
 
   it('hands the wait the live-cause diagnostic and the deadline sink', async () => {
-    const { factory, waitForBrokkrLive } = makeFactory(true);
+    const { factory, waitForHydraOsLive } = makeFactory(true);
     const { causes, check } = makeCauses();
     const publishDeadline = vi.fn(async () => {});
     const step = new PcWaitForOsStep(factory, makeLogger(), causes, () => null);
@@ -70,7 +70,7 @@ describe('PcWaitForOsStep.execute', () => {
 
     expect(result).toEqual({ os_ready: true });
     expect(causes.create).toHaveBeenCalledWith({ deviceId: 'device-1', planId: 'plan-1' });
-    expect(waitForBrokkrLive).toHaveBeenCalledWith('device-1', {
+    expect(waitForHydraOsLive).toHaveBeenCalledWith('device-1', {
       diagnosticCheck: check,
       publishDeadline,
       beforePoll: expect.any(Function),
@@ -86,9 +86,9 @@ describe('PcWaitForOsStep.execute', () => {
       .then(() => null)
       .catch((thrown: unknown) => thrown);
 
-    expect(failure).toBeInstanceOf(BrokkrLiveNotReadyError);
-    if (!(failure instanceof BrokkrLiveNotReadyError)) throw new Error('unexpected');
-    expect(failure.message).toBe('Brokkr Live OS did not become ready: PXE-118 (agent): no agent session followed');
+    expect(failure).toBeInstanceOf(HydraOsLiveNotReadyError);
+    if (!(failure instanceof HydraOsLiveNotReadyError)) throw new Error('unexpected');
+    expect(failure.message).toBe('Hydra OS Live did not become ready: PXE-118 (agent): no agent session followed');
     expect(failure.stepResult).toEqual({ os_ready: false, reason: CAUSE });
   });
 });

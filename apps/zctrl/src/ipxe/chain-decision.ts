@@ -89,7 +89,7 @@ export async function renderForRecord(ctx: RenderForRecordContext): Promise<stri
   if (record === 'KNOWN_RECORD_MISSING') {
     const retries = request.retry_count ?? 0;
     if (retries >= MAX_KNOWN_RECORD_MISSING_RETRIES) {
-      // Atom never republished after bounded retries: commission via brokkr-live rather than re-chain forever.
+      // Atom never republished after bounded retries: commission via the live OS rather than re-chain forever.
       return renderUnknownDiscovery(ctx, arch);
     }
     const kwargs = { retry_count: retries + 1 };

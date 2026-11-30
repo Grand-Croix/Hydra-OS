@@ -1,12 +1,12 @@
-# Authoring Brokkr Plugins
+# Authoring Hydra OS Plugins
 
-This guide is for developers who want to extend a self-hosted Brokkr installation by publishing an npm package. To add a plugin package to this repository's tree, jump to [Adding a plugin package to this repo](#adding-a-plugin-package-to-this-repo).
+This guide is for developers who want to extend a self-hosted Hydra OS installation by publishing an npm package. To add a plugin package to this repository's tree, jump to [Adding a plugin package to this repo](#adding-a-plugin-package-to-this-repo).
 
-> **Status:** The plugin system is at v0.6. Stable across seven layers: data (per-plugin Postgres schemas + boot-time migrations, or fully stateless), backend (lazy-loaded NestJS module), HTTP contracts (ts-rest + OpenAPI), configuration (Zod-validated typed settings), frontend (per-slot-typed contributions, plugin root routes with sub-paths, typed ts-rest client), the typed plugin **event bus** (`PLUGIN_EVENT_BUS` — fire-and-forget event coordination between core and plugins, backed by `BrokkrEventMap` extensible type registry), and the per-request **identity context** (`PLUGIN_REQUEST_CONTEXT` — typed access to `userId`, `email`, `organizationId`, `role`, `authType`, plus `requirePermission(resource, action)` / `requireSessionAuth()` guards). The `pnpm plugins:uninstall` CLI is implemented; broader plugin-auth surface (declarative `requiresRole` route metadata, `@Public()` SDK re-export) remains on the roadmap.
+> **Status:** The plugin system is at v0.6. Stable across seven layers: data (per-plugin Postgres schemas + boot-time migrations, or fully stateless), backend (lazy-loaded NestJS module), HTTP contracts (ts-rest + OpenAPI), configuration (Zod-validated typed settings), frontend (per-slot-typed contributions, plugin root routes with sub-paths, typed ts-rest client), the typed plugin **event bus** (`PLUGIN_EVENT_BUS` — fire-and-forget event coordination between core and plugins, backed by `HydraOsEventMap` extensible type registry), and the per-request **identity context** (`PLUGIN_REQUEST_CONTEXT` — typed access to `userId`, `email`, `organizationId`, `role`, `authType`, plus `requirePermission(resource, action)` / `requireSessionAuth()` guards). The `pnpm plugins:uninstall` CLI is implemented; broader plugin-auth surface (declarative `requiresRole` route metadata, `@Public()` SDK re-export) remains on the roadmap.
 
 ## What is a plugin
 
-A Brokkr plugin is a single npm package that contributes any combination of:
+A Hydra OS plugin is a single npm package that contributes any combination of:
 
 - A **Postgres schema** owned by the plugin (tables, indexes, functions)
 - One or more **SQL migrations** applied at host boot
@@ -30,7 +30,7 @@ Plugin authors install **`@hydrahost/plugin-sdk`** and depend on `@nestjs/common
 
 ```json
 {
-  "name": "@your-scope/brokkr-plugin-foo",
+  "name": "@your-scope/hydraos-plugin-foo",
   "version": "0.1.0",
   "main": "./dist/cjs/plugin.js",
   "types": "./plugin.ts",
@@ -172,11 +172,11 @@ export default fooManifest;
 
 **`backendModule` must be a lazy thunk.** A static reference (`backendModule: FooModule`) would pull the entire NestJS chain into apps/web's bundle via the manifest's import graph. The `() => import('./backend')` form keeps the backend module dynamically imported on the api side and entirely absent from the frontend bundle.
 
-**Named export AND default export.** The host loads the default export of the subpath that `hydraos.backend` names, so the backend manifest must be that default export. The generated frontend barrel imports the frontend manifest by name instead: `<name>FrontendManifest`, where `<name>` is the package name in camelCase without its scope and without a leading `plugin-`. For `@your-scope/brokkr-plugin-foo` that name is `brokkrPluginFooFrontendManifest`, and for `@your-scope/plugin-foo` it is `fooFrontendManifest`. Export each manifest by name, then `export default`.
+**Named export AND default export.** The host loads the default export of the subpath that `hydraos.backend` names, so the backend manifest must be that default export. The generated frontend barrel imports the frontend manifest by name instead: `<name>FrontendManifest`, where `<name>` is the package name in camelCase without its scope and without a leading `plugin-`. For `@your-scope/hydraos-plugin-foo` that name is `hydraosPluginFooFrontendManifest`, and for `@your-scope/plugin-foo` it is `fooFrontendManifest`. Export each manifest by name, then `export default`.
 
 **`schemaName` must follow the id.** When present, it is `plugin_` plus the plugin id with each `-` changed to `_`: `foo` gives `plugin_foo`, and `hello-world` gives `plugin_hello_world`. Any other name fails boot, and the message names the plugin, the actual name, and the expected name.
 
-**`schemaName` + `migrationsDir` are optional.** Plugins that don't own Brokkr-side state — typically thin integration adapters where a third-party service is the source of truth (e.g. `@hydrahost/plugin-helpdesk-pylon`) — omit both fields. The host's migrator skips the plugin entirely; no Postgres schema is created. Add them later if you ever need to store local state.
+**`schemaName` + `migrationsDir` are optional.** Plugins that don't own hub-side state — typically thin integration adapters where a third-party service is the source of truth (e.g. `@hydrahost/plugin-helpdesk-pylon`) — omit both fields. The host's migrator skips the plugin entirely; no Postgres schema is created. Add them later if you ever need to store local state.
 
 ### Frontend manifest — `plugin-frontend.ts`
 
@@ -185,13 +185,13 @@ import { defineFrontendPlugin } from '@hydrahost/plugin-sdk';
 
 import { pluginManifest } from './manifest';
 
-// the name the generated barrel imports for @your-scope/brokkr-plugin-foo
-export const brokkrPluginFooFrontendManifest = defineFrontendPlugin({
+// the name the generated barrel imports for @your-scope/hydraos-plugin-foo
+export const hydraosPluginFooFrontendManifest = defineFrontendPlugin({
   ...pluginManifest, // the same id and version as the backend manifest
   frontend: () => import('./frontend'), // lazy thunk
 });
 
-export default brokkrPluginFooFrontendManifest;
+export default hydraosPluginFooFrontendManifest;
 ```
 
 The frontend manifest references **only** the shared `pluginManifest` constant and a React component thunk. Never NestJS, never Prisma, never anything Node-only. This file is what apps/web walks; keeping it small keeps the frontend bundle clean.
@@ -209,7 +209,7 @@ The frontend manifest has no `contract` field. Your UI builds its typed client f
 | `'staff'`            | Staff only.                                                         |
 
 ```typescript
-export const brokkrPluginFooFrontendManifest = defineFrontendPlugin({
+export const hydraosPluginFooFrontendManifest = defineFrontendPlugin({
   ...pluginManifest, // the same id and version as the backend manifest
   audience: 'staff',
   frontend: () => import('./frontend'), // lazy thunk
@@ -409,7 +409,7 @@ import type { FooConfigSchema } from './schemas';
 
 declare module '@hydrahost/plugin-sdk' {
   interface PluginSettings {
-    '@your-scope/brokkr-plugin-foo': z.input<typeof FooConfigSchema>;
+    '@your-scope/hydraos-plugin-foo': z.input<typeof FooConfigSchema>;
   }
 }
 ```
@@ -427,14 +427,14 @@ Export it as `"./config": { "types": "./config.d.ts" }` and list `config.d.ts` i
 
 Use the event bus when your plugin needs to react to things happening in core (org created, member added, device failed, zone alerting) — without core having to import your plugin. Events are **fire-and-forget**: emitters don't see handler results, handlers don't block emitters.
 
-Subscribe in `onModuleInit` or `onApplicationBootstrap`, and unsubscribe on shutdown with the functions that `on()` returns. The hub applies plugin migrations before either hook runs. The bus injects via the `PLUGIN_EVENT_BUS` token and is typed against the extensible `BrokkrEventMap` interface.
+Subscribe in `onModuleInit` or `onApplicationBootstrap`, and unsubscribe on shutdown with the functions that `on()` returns. The hub applies plugin migrations before either hook runs. The bus injects via the `PLUGIN_EVENT_BUS` token and is typed against the extensible `HydraOsEventMap` interface.
 
 ```typescript
 import { Inject, Injectable, type OnModuleInit, type OnModuleDestroy, Logger } from '@nestjs/common';
-import { type BrokkrEventMap, PLUGIN_EVENT_BUS, type PluginEventBus } from '@hydrahost/plugin-sdk';
+import { type HydraOsEventMap, PLUGIN_EVENT_BUS, type PluginEventBus } from '@hydrahost/plugin-sdk';
 
-// Side-effect import: augments BrokkrEventMap locally — see below.
-import './brokkr-events.types';
+// Side-effect import: augments HydraOsEventMap locally — see below.
+import './hydraos-events.types';
 
 @Injectable()
 export class FooEventSubscribers implements OnModuleInit, OnModuleDestroy {
@@ -455,12 +455,12 @@ export class FooEventSubscribers implements OnModuleInit, OnModuleDestroy {
     this.unsubscribers.length = 0;
   }
 
-  private async handleOrgCreated(event: BrokkrEventMap['organization.created']): Promise<void> {
+  private async handleOrgCreated(event: HydraOsEventMap['organization.created']): Promise<void> {
     this.logger.log(`org "${event.id}" created — syncing external system`);
     // ... your side effect here
   }
 
-  private async handleDeviceFailed(event: BrokkrEventMap['device.failed']): Promise<void> {
+  private async handleDeviceFailed(event: HydraOsEventMap['device.failed']): Promise<void> {
     // Throw freely — the host's bus wraps handlers in try/catch.
     // Async rejections are logged with the event name.
   }
@@ -469,14 +469,14 @@ export class FooEventSubscribers implements OnModuleInit, OnModuleDestroy {
 
 ### Declaring the events you consume
 
-`BrokkrEventMap` lives in `@hydrahost/plugin-sdk` as an empty interface. Core declares the event types it emits via a TypeScript module augmentation in apps/api. **Plugins build in isolation** — apps/api's augmentation isn't visible at your plugin's `tsc` time — so plugins **mirror the event shapes they handle** in their own augmentation file:
+`HydraOsEventMap` lives in `@hydrahost/plugin-sdk` as an empty interface. Core declares the event types it emits via a TypeScript module augmentation in apps/api. **Plugins build in isolation** — apps/api's augmentation isn't visible at your plugin's `tsc` time — so plugins **mirror the event shapes they handle** in their own augmentation file:
 
 ```typescript
-// backend/brokkr-events.types.ts
+// backend/hydraos-events.types.ts
 import type { OrganizationMembershipRole, TenantType } from '@hydrahost/plugin-sdk';
 
 declare module '@hydrahost/plugin-sdk' {
-  interface BrokkrEventMap {
+  interface HydraOsEventMap {
     'organization.created': { id: string; name: string; tenantType: TenantType };
     'member.added': {
       organizationId: string;
@@ -493,9 +493,9 @@ declare module '@hydrahost/plugin-sdk' {
 export {};
 ```
 
-Then `import './brokkr-events.types';` in your subscriber file for the side effect.
+Then `import './hydraos-events.types';` in your subscriber file for the side effect.
 
-**Type-drift risk.** Your mirror is a copy of apps/api's declaration. If core changes a payload shape, your mirror goes stale and you'll see TS errors at the next build, or runtime exceptions when the handler reads a renamed field. Pin your plugin's host-version compatibility in the README and revalidate after every Brokkr upgrade. A future SDK release will host the canonical `BrokkrEventMap` so this mirror can go away.
+**Type-drift risk.** Your mirror is a copy of apps/api's declaration. If core changes a payload shape, your mirror goes stale and you'll see TS errors at the next build, or runtime exceptions when the handler reads a renamed field. Pin your plugin's host-version compatibility in the README and revalidate after every Hydra OS upgrade. A future SDK release will host the canonical `HydraOsEventMap` so this mirror can go away.
 
 **Error isolation.** The host's `HostPluginEventBus` wraps every handler with try/catch and logs unhandled rejections — one handler's failure cannot affect siblings or fail the emitting service. You still don't get a return channel; handlers are observers, not interceptors.
 
@@ -1329,7 +1329,7 @@ A plugin package in this repository's tree, for example under `packages/plugins/
 
 ```bash
 # 1. Add the workspace package as a dependency of plugins-config
-pnpm --filter @hydrahost/plugins-config add @your-scope/brokkr-plugin-foo@workspace:*
+pnpm --filter @hydrahost/plugins-config add @your-scope/hydraos-plugin-foo@workspace:*
 
 # 2. Optional: list it in the operator file at the repo root, hydraos.config.ts or hydraos.config.json,
 #    to set enabled or settings. webhookUrl needs no entry: its schema default reads FOO_WEBHOOK_URL.
@@ -1337,11 +1337,11 @@ pnpm --filter @hydrahost/plugins-config add @your-scope/brokkr-plugin-foo@worksp
 # hydraos.config.ts imports the plugins-config source by relative path, so it needs no build and no dependency:
 #   import { defineConfig } from './packages/plugins-config/src/config.ts';
 #   export default defineConfig({
-#     plugins: [{ package: '@your-scope/brokkr-plugin-foo', settings: { threshold: 90 } }],
+#     plugins: [{ package: '@your-scope/hydraos-plugin-foo', settings: { threshold: 90 } }],
 #   });
 
 # hydraos.config.json:
-#   { "plugins": [{ "package": "@your-scope/brokkr-plugin-foo", "settings": { "threshold": 90 } }] }
+#   { "plugins": [{ "package": "@your-scope/hydraos-plugin-foo", "settings": { "threshold": 90 } }] }
 
 # 3. Rebuild + restart
 pnpm --filter @hydrahost/plugins-config build

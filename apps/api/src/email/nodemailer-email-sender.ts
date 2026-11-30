@@ -35,6 +35,7 @@ export class NodemailerEmailSender implements EmailSender {
       to: message.to,
       subject: message.subject,
       html: message.html,
+      ...(message.text ? { text: message.text } : {}),
     });
   }
 }

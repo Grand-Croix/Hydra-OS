@@ -236,13 +236,13 @@ const reservationInviteDataSchema = z.object({
     .describe('Required notice period in hours before interrupting the reservation'),
 });
 
-/** Open = brokkr-support fail/warn reports on the server's active deployment that support has not marked completed. */
+/** Open = `brokkr-support` fail/warn reports on the server's active deployment that support has not marked completed. */
 export const DiagnosticLogsStateSchema = z
   .object({
-    level: z.enum(['fail', 'warn']).describe('Worst verdict among the open brokkr-support reports'),
+    level: z.enum(['fail', 'warn']).describe('Worst verdict among the open `brokkr-support` reports'),
     reviewed: z.boolean().describe('Whether support has viewed every open report'),
   })
-  .describe('Open (not completed) fail/warn brokkr-support reports on a server active deployment');
+  .describe('Open (not completed) fail/warn `brokkr-support` reports on a server active deployment');
 
 export type DiagnosticLogsState = z.infer<typeof DiagnosticLogsStateSchema>;
 
@@ -288,7 +288,7 @@ export const ServerSchema = z.object({
   diagnosticLogs: DiagnosticLogsStateSchema.nullable()
     .optional()
     .describe(
-      'Open (not completed) fail/warn brokkr-support reports on the active deployment, or null when none. Present on server list rows only.',
+      'Open (not completed) fail/warn `brokkr-support` reports on the active deployment, or null when none. Present on server list rows only.',
     ),
   createdAt: z.string().describe('When the device record was created (ISO-8601)'),
   updatedAt: z.string().describe('When the device record was last updated (ISO-8601)'),
@@ -436,7 +436,7 @@ export const UpdateServerInfoRequestSchema = DeviceCoreUpdateSchema.extend({
 export type UpdateServerInfoRequest = z.infer<typeof UpdateServerInfoRequestSchema>;
 
 export const CommissionServerRequestSchema = z.object({
-  id: z.string().describe('Brokkr Device UUID to commission'),
+  id: z.string().describe('Hydra OS Device UUID to commission'),
   macAddress: z.string().describe('Primary network interface MAC address'),
   ipmiLogin: z.string().describe('IPMI/BMC login username'),
   ipmiPassword: z.string().describe('IPMI/BMC login password'),
@@ -534,7 +534,7 @@ export const CollectInventoryResponseSchema = z.object({
   jobId: z
     .string()
     .describe(
-      'Stable per-device collection job id. Collection is coalesced per device, so a request made while a collection is already running returns the same id instead of starting a duplicate. The run is asynchronous — the zone controller waits for Brokkr Live, collects hardware, and reports back via discovery.complete.',
+      'Stable per-device collection job id. Collection is coalesced per device, so a request made while a collection is already running returns the same id instead of starting a duplicate. The run is asynchronous — the zone controller waits for Hydra OS Live, collects hardware, and reports back via discovery.complete.',
     ),
 });
 

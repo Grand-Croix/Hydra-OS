@@ -196,7 +196,7 @@ export const CommissioningEnrichRequestSchema = z.object({
     .enum(LIVE_OS_SLUGS)
     .optional()
     .describe(
-      'Live OS layer the zone controller boots for this enrich; omit to boot the zone live OS (the zone setting, else the platform default, else brokkr-live)',
+      'Live OS layer the zone controller boots for this enrich; omit to boot the zone live OS (the zone setting, else the platform default, else `brokkr-live`)',
     ),
 });
 export type CommissioningEnrichRequest = z.infer<typeof CommissioningEnrichRequestSchema>;
@@ -216,7 +216,7 @@ export const CommissioningEnrichStatusResponseSchema = z.object({
     .enum(['pending', 'complete', 'failed', 'expired', 'unknown'])
     .describe(
       'Enrich saga status from the zone controller plan, or from the lifecycle job when the plan is gone: pending (in flight), complete, failed, expired ' +
-        '(the plan is gone past its grace window or was cancelled — the device never booted brokkr-live), or unknown ' +
+        '(the plan is gone past its grace window or was cancelled — the device never booted `brokkr-live`), or unknown ' +
         '(a plan exists that this hub could not read; poll again rather than treat it as pending).',
     ),
   error: z.string().nullable().describe('Failure detail (e.g. the failed step error) when status is failed'),
@@ -314,7 +314,7 @@ export const CommissioningDevicesResponseSchema = z.object({
   processedDevices: z.number().describe('Number of devices in the request'),
   createdCount: z.number().describe('Number of devices that began commissioning'),
   failedCount: z.number().describe('Number of devices that failed to start'),
-  deviceIds: z.array(z.string()).describe('Brokkr Device UUIDs created (role=null commissioning records)'),
+  deviceIds: z.array(z.string()).describe('Hydra OS Device UUIDs created (role=null commissioning records)'),
   failedDevices: z
     .array(z.object({ bmcMac: z.string().describe('Device BMC MAC'), error: z.string().describe('Failure reason') }))
     .optional()
@@ -354,7 +354,7 @@ export const SagaStepSchema = z.object({
 export type SagaStep = z.infer<typeof SagaStepSchema>;
 
 export const CommissioningProgressItemSchema = z.object({
-  deviceId: z.string().describe('Brokkr Device UUID (the commissioning record; role=null until acknowledged)'),
+  deviceId: z.string().describe('Hydra OS Device UUID (the commissioning record; role=null until acknowledged)'),
   bmcMac: z.string().nullable().describe('BMC MAC address'),
   bmcIp: z.string().nullable().describe('BMC IP address (host, no mask)'),
   nicMac: z.string().nullable().describe('Boot NIC (eth0) MAC address'),

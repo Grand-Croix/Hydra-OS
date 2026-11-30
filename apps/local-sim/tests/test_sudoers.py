@@ -24,7 +24,7 @@ def _rendered() -> str:
     path = _dropin()
     if path is None:
         pytest.skip("$DEVENV_ROOT/.sudoers/brokkr-sim not materialized — enter the devenv shell first")
-    return path.read_text().replace("__USER__", "brokkrtest")
+    return path.read_text().replace("__USER__", "hydraostest")
 
 
 def _grants(text: str) -> list[str]:

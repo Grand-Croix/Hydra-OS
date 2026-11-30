@@ -149,23 +149,12 @@ job "brokkr-bridge" {
         HOST                        = "0.0.0.0"
         GRPC_INTERNAL_HOST          = "0.0.0.0"
         BRIDGE_ORCHESTRATOR_ENABLED = "true"
-        REDIS_ENABLED               = "true"
         # The hub's Redis has no TLS here, and the bridge refuses plaintext to a remote host without this.
-        REDIS_ALLOW_PLAINTEXT        = "true"
-        MTLS_ENABLED                 = "false"
-        VPN_ENABLED                  = "false"
-        REGISTER_BRIDGE              = "false"
-        HA_ENABLED                   = "false"
-        HEARTBEAT_ENABLED            = "true"
-        ANALYTICS_ENABLED            = "false"
-        IPXE_BUILD_ENABLED           = "false"
-        CIFS_ENABLED                 = "false"
-        MONITORING_LOGS_ENABLED      = "false"
-        DISABLE_STARTUP_COORDINATION = "true"
-        IPXE_SKIP_BUILD_LOCKING      = "true"
-        JOB_STORAGE_BACKEND          = "redis"
-        LOG_LEVEL                    = "debug"
-        LOG_FORMAT                   = "console"
+        REDIS_ALLOW_PLAINTEXT   = "true"
+        ANALYTICS_ENABLED       = "false"
+        MONITORING_LOGS_ENABLED = "false"
+        LOG_LEVEL               = "debug"
+        LOG_FORMAT              = "console"
       }
 
       template {

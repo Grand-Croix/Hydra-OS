@@ -68,12 +68,12 @@ export interface IcmpServiceFactory {
   create(jobId: string): IcmpPingService;
 }
 
-export interface BrokkrLiveConnectivity {
+export interface HydraOsLiveConnectivity {
   testDeviceConnectivity(deviceId: string): Promise<{ connected: boolean }>;
 }
 
-export interface BrokkrLiveServiceFactory {
-  create(jobId: string): Promise<BrokkrLiveConnectivity>;
+export interface HydraOsLiveServiceFactory {
+  create(jobId: string): Promise<HydraOsLiveConnectivity>;
 }
 
 export interface ResultsRedisProvider {
@@ -94,7 +94,7 @@ export interface JobStorageConfigProvider {
 
 export interface DeviceHealthDeps {
   icmpFactory: IcmpServiceFactory;
-  brokkrLiveFactory: BrokkrLiveServiceFactory;
+  hydraOsLiveFactory: HydraOsLiveServiceFactory;
   resultsRedis: ResultsRedisProvider;
   resultsQueue: ResultsQueueProvider;
   jobStorage: JobStorageConfigProvider;
@@ -146,7 +146,7 @@ export class DeviceHealthService {
       checks.push(['ipmi_creds_power', this.checkIpmiCreds(bmcIp, username, password, deviceId)]);
     }
 
-    checks.push(['brokkr_live', this.checkBrokkrLive(deviceId)]);
+    checks.push(['brokkr_live', this.checkHydraOsLive(deviceId)]);
     checks.push(['pxe_link_clean', this.readPxeLinkClean(deviceId)]);
 
     const result: HealthCheckResult = {
@@ -421,11 +421,11 @@ export class DeviceHealthService {
     return marker.success ? !marker.data.degraded : null;
   }
 
-  private async checkBrokkrLive(deviceId: string): Promise<boolean> {
+  private async checkHydraOsLive(deviceId: string): Promise<boolean> {
     if (!deviceId || deviceId === NIL_DEVICE_ID) return false;
 
     try {
-      const service = await this.deps.brokkrLiveFactory.create(this.jobId);
+      const service = await this.deps.hydraOsLiveFactory.create(this.jobId);
       const result = await withTimeout(service.testDeviceConnectivity(deviceId), 5000);
       return result.connected;
     } catch {

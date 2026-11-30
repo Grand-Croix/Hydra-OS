@@ -23,25 +23,24 @@ A layer is a compressed tarball of filesystem content (zstd; gzip is also accept
 - A **base layer** is a complete minimal rootfs for one combination of distribution, version, and architecture, with a pinned kernel and GRUB. It is built from an upstream cloud image pinned by URL. Ubuntu images are also pinned by sha256 checksum. Debian publishes no per-file sha256, so its images are pinned by URL only. An unknown OS version fails the build closed, so upstream kernel drift cannot enter a build silently.
 - A **component layer** contains only the filesystem delta of one component's install, captured against a pristine base. Extracting it on top of the base adds only that component.
 
-Layers live in a public content-addressed store: one blob per unique sha256, at `blobs/sha256:<hash>`, shared by every release that references it. A release is a single JSON manifest listing each layer's hash, URL, and catalog metadata. Brokkr imports that manifest into its layer catalog. See [layer builds](/os-builds/layer-builds) for the pipeline and release flow.
+Layers live in a public content-addressed store: one blob per unique sha256, at `blobs/sha256:<hash>`, shared by every release that references it. A release is a single JSON manifest listing each layer's hash, URL, and catalog metadata. Hydra OS imports that manifest into its layer catalog. See [layer builds](/os-builds/layer-builds) for the pipeline and release flow.
 
 ### Layer kinds
 
-| Kind        | What it is                                                                                           | Where you see it                                                             |
-| ----------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `BASE`      | A bootable rootfs; the root of every stack                                                           | Base OS picker                                                               |
-| `COMPONENT` | A stackable customization (drivers, CUDA, Docker, …)                                                 | Customization picker                                                         |
-| `LEGACY`    | A pre-built monolithic image imported from the previous image store; rejects customizations entirely | Nowhere yet; catalog only (in development)                                   |
-| `LIVE`      | A bootable system image for rescue and discovery; never installed to disk                            | Rescue mode and discovery (no customer picker; the platform supplies the OS) |
+| Kind        | What it is                                                                | Where you see it                                                             |
+| ----------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `BASE`      | A bootable rootfs; the root of every stack                                | Base OS picker                                                               |
+| `COMPONENT` | A stackable customization (drivers, CUDA, Docker, …)                      | Customization picker                                                         |
+| `LIVE`      | A bootable system image for rescue and discovery; never installed to disk | Rescue mode and discovery (no customer picker; the platform supplies the OS) |
 
 ## How an install is assembled
 
-When you provision a server, Brokkr resolves your base OS and customization selections against the active layer build:
+When you provision a server, Hydra OS resolves your base OS and customization selections against the active layer build:
 
-1. Brokkr finds the sha-pinned artifact for the base and for each selected component, matched to the base's distribution, codename, and the device's architecture. A component you cannot see in the form either has no artifact for that combination or is filtered out by the device's hardware eligibility (GPU model, TEE capability).
-2. Components sort by **family stack order** (`base → legacy → driver → runtime → platform → toolkit → framework → application → diagnostic`), with ties broken alphabetically by slug. Each entry gets an integer `stack_position`; lower applies first.
-3. The [Brokkr Live Agent](/infrastructure/host-agent) on the device downloads each blob by its content address, verifies the sha256 after download, and extracts it onto the target disk in order. Later layers overwrite or add files; nothing is merged at runtime.
-4. The Brokkr Live Agent configures boot: GRUB, cloud-init, and fstab. GRUB installs with `--no-nvram` plus a fallback copy at `EFI/BOOT`, so the machine boots through the EFI fallback path. The agent never adds a firmware boot entry for the installed OS. The disk-wipe step earlier in the flow prunes stale entries instead. It walks the firmware boot order and deletes every listed entry except the one currently booted. The pruning is best-effort. If it fails, provisioning continues without it.
+1. Hydra OS finds the sha-pinned artifact for the base and for each selected component, matched to the base's distribution, codename, and the device's architecture. A component you cannot see in the form either has no artifact for that combination or is filtered out by the device's hardware eligibility (GPU model, TEE capability).
+2. Components sort by **family stack order** (`base → driver → runtime → platform → toolkit → framework → application → diagnostic`), with ties broken alphabetically by slug. Each entry gets an integer `stack_position`; lower applies first.
+3. The [Hydra OS Live Agent](/infrastructure/host-agent) on the device downloads each blob by its content address, verifies the sha256 after download, and extracts it onto the target disk in order. Later layers overwrite or add files; nothing is merged at runtime.
+4. The Hydra OS Live Agent configures boot: GRUB, cloud-init, and fstab. GRUB installs with `--no-nvram` plus a fallback copy at `EFI/BOOT`, so the machine boots through the EFI fallback path. The agent never adds a firmware boot entry for the installed OS. The disk-wipe step earlier in the flow prunes stale entries instead. It walks the firmware boot order and deletes every listed entry except the one currently booted. The pruning is best-effort. If it fails, provisioning continues without it.
 
 The wire payload for a GPU server looks like this:
 
@@ -73,7 +72,7 @@ Every layer belongs to a **group**, the unit the provisioning form renders. A gr
 
 ## Provenance
 
-At provision time, Brokkr writes one `DeploymentLayer` row per selected layer, recording the exact sha-pinned artifact assigned to the deployment. The base OS and any active rescue OS are recorded on the deployment itself. For any running server, you can identify exactly which bytes are installed, down to the hash. See the [deployment lifecycle](/deployments/lifecycle) for when these rows are written.
+At provision time, Hydra OS writes one `DeploymentLayer` row per selected layer, recording the exact sha-pinned artifact assigned to the deployment. The base OS and any active rescue OS are recorded on the deployment itself. For any running server, you can identify exactly which bytes are installed, down to the hash. See the [deployment lifecycle](/deployments/lifecycle) for when these rows are written.
 
 <Note>A reprovision replaces the `DeploymentLayer` rows in place. It does not keep per-reprovision history.</Note>
 

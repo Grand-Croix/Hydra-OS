@@ -141,7 +141,7 @@ describe('ZctrlResultsConsumer — power status updates', () => {
         { provide: RenderRequestDispatcher, useValue: { dispatch: vi.fn() } },
         {
           provide: DeviceTokensService,
-          useValue: { revokeBrokkrLiveTokensForDevice: vi.fn().mockResolvedValue(undefined) },
+          useValue: { revokeHydraOsLiveTokensForDevice: vi.fn().mockResolvedValue(undefined) },
         },
         { provide: RedisPubSubService, useValue: { publish } },
         {
@@ -395,7 +395,7 @@ describe('ZctrlResultsConsumer — power status updates', () => {
     };
 
     it.each([false, true])(
-      'a completed reboot of a device whose active deployment rescues into brokkr-live settles PoweringOn to On (engine handled: %s)',
+      'a completed reboot of a device whose active deployment rescues into Hydra OS Live settles PoweringOn to On (engine handled: %s)',
       async (engineHandled) => {
         const row: PowerRow = { powerStatus: ServerPowerStatus.PoweringOn };
         prisma.server.updateMany.mockImplementation(powerRowUpdateMany(row));

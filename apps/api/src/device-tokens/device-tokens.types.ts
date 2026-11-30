@@ -15,13 +15,13 @@ export interface DeploymentOsTokenMaterial {
   endpoint: string;
 }
 
-export interface BrokkrLiveTokenMaterial {
+export interface HydraOsLiveTokenMaterial {
   brokkr_live_token: string;
   endpoint: string;
   exp: number;
 }
 
-export interface IssuedDeviceToken<TMaterial extends DeploymentOsTokenMaterial | BrokkrLiveTokenMaterial> {
+export interface IssuedDeviceToken<TMaterial extends DeploymentOsTokenMaterial | HydraOsLiveTokenMaterial> {
   tokenId: string;
   displayId: string;
   plaintext: string | null;

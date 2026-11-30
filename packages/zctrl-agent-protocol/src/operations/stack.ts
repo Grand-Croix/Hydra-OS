@@ -177,7 +177,7 @@ export const runStep = {
     .object({
       mode: z
         .enum(['chroot', 'live'])
-        .describe('chroot: run inside the mounted target root. live: run on the brokkr-live root (unused in V1).'),
+        .describe('chroot: run inside the mounted target root. live: run on the Hydra OS Live root (unused in V1).'),
       target_path: TargetPath.optional().describe('Mounted target root; required for chroot mode.'),
       timeout_s: z.number().int().min(1).max(600).default(120).describe('Payload timeout in seconds.'),
       step: StepDispatch,

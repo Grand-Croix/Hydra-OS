@@ -1,5 +1,5 @@
 // Proves: the instance operator can create, edit and delete a provider and one of its provider networks, and the provider's Networks tab lists the network.
-// Setup: a fresh Admin of the operator org "Brokkr Org"; records are uniquely named and removed afterwards.
+// Setup: a fresh Admin of the operator org "Hydra OS Org"; records are uniquely named and removed afterwards.
 import { test } from '@e2e-dev/web';
 import { expect, secrets } from 'e2e';
 import { freshName, pickOption, removeNamed, slugOf, withOrgMember } from '../support/circuits.js';

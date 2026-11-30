@@ -1,4 +1,4 @@
-# Brokkr CLI — Architecture
+# Hydra OS CLI — Architecture
 
 High-level map of how the CLI works: where it runs, how it talks to the API, how it authenticates, and how it plugs into AI tools via MCP.
 
@@ -53,7 +53,7 @@ All three share the **same commands, same ts-rest contract, same auth rules**. O
                 │                              │  OR browser fetch()
                 ▼                              ▼
  ┌───────────────────────────────────────────────────────────────────────────┐
- │                       Brokkr API  (apps/api, NestJS)                      │
+ │                       Hydra OS API  (apps/api, NestJS)                    │
  │                      ts-rest contract @ /api/v1/*                         │
  └───────────────────────────────────────────────────────────────────────────┘
 ```
@@ -81,7 +81,7 @@ The three entry points differ only in **what renders the output** (Commander + c
 apps/cli/src/
 ├── index.ts              Entry — dispatches to TUI or CLI
 ├── program.ts            Commander setup, registers all commands
-├── browser-entry.ts      Browser bundle entry (runBrokkrCommand)
+├── browser-entry.ts      Browser bundle entry (runHydraOsCommand)
 │
 ├── commands/             One-shot commands (auth, env, org, dcim, deployments, …)
 ├── tui/                  Ink/React screens for the interactive UI
@@ -180,7 +180,7 @@ This is where **auth** and **bridge transport** plug in. Commands/TUI/MCP never 
           │     MCP  client → throw Error (don't kill the MCP server)      │
           └──────────────────────────┬─────────────────────────────────────┘
                                      ▼
-                               Brokkr API
+                               Hydra OS API
 ```
 
 ### Two auth paths, clearly separated
@@ -232,7 +232,7 @@ Important: the CLI **does not run inside the CheerpX Linux VM**. The VM is only 
  │  │                             │        │  dist/brokkr-browser.mjs│  │
  │  │ $ brokkr deployments        │        │  (@repo/cli/browser)    │  │
  │  │     │                       │        │        ▲                │  │
- │  │     │ wrapper writes tty:   │        │        │ runBrokkrCommand│  │
+ │  │     │ wrapper writes tty:   │        │        │ runHydraOsCommand│  │
  │  │     │ \x00BROKKR_CMD:       │   ①    │        │   (args, io)    │  │
  │  │     │   {"args64":..}\x00   ├────────┼────────┘                │  │
  │  │     ▼ (/dev/tty marker)     │        │        │                │  │
@@ -247,12 +247,12 @@ Important: the CLI **does not run inside the CheerpX Linux VM**. The VM is only 
  └─────────────────────────────────────────────────────┼────────────────┘
                                                        │ ③
                                                        ▼
-                                        Brokkr API (same origin)
+                                        Hydra OS API (same origin)
 ```
 
 Flow:
 
-1. **VM → browser (BROKKR_CMD).** The VM has a bash wrapper at `/brokkr/brokkr` that, when invoked, writes a null-delimited `BROKKR_CMD` marker to `/dev/tty` (never to stdout) holding a result id, the argv and whether its stdout and stderr are terminals. `useLinuxVM` in `packages/plugins/webvm-terminal/frontend/` intercepts it and calls `runBrokkrCommand(args, io, opts)` — which executes the ESM-bundled CLI directly in the web app's JS context.
+1. **VM → browser (BROKKR_CMD).** The VM has a bash wrapper at `/brokkr/brokkr` that, when invoked, writes a null-delimited `BROKKR_CMD` marker to `/dev/tty` (never to stdout) holding a result id, the argv and whether its stdout and stderr are terminals. `useLinuxVM` in `packages/plugins/webvm-terminal/frontend/` intercepts it and calls `runHydraOsCommand(args, io, opts)` — which executes the ESM-bundled CLI directly in the web app's JS context.
 2. **Browser → VM (output).** A stream that is a terminal goes straight to the VM terminal as the CLI writes it; a redirected or piped stream is captured. When the command ends, the browser writes `<id>.out`, `<id>.err` and then `<id>.rc` to the `/brokkr` DataDevice; the wrapper, which waits for `<id>.rc`, copies them to its own stdout and stderr and exits with that status. So `brokkr docs > file`, `| grep` and `$?` behave as for any other command.
 3. **CLI → API.** Because `BROKKR_BRIDGE=1` is baked into the bundle, `getConnectionMode()` returns `'bridge'`, and `createBridgeClient()` is used. The esbuild swap resolves `bridgeApiFetcher` to `bridge-transport.browser.ts`, which calls `fetch()` with `credentials: 'include'` — the browser's existing Better Auth session cookie authenticates the request.
 
@@ -268,10 +268,10 @@ Flow:
 
 Output is exported as `@repo/cli/browser` (`package.json` exports map → `dist/brokkr-browser.mjs`).
 
-### `runBrokkrCommand`
+### `runHydraOsCommand`
 
 ```ts
-runBrokkrCommand(
+runHydraOsCommand(
   args: string[],
   io: { stdout: (str: string) => void; stderr: (str: string) => void },
   opts?: { cols?: number; rows?: number; stdoutIsTTY?: boolean; stderrIsTTY?: boolean },
@@ -294,7 +294,7 @@ In addition to `BROKKR_CMD` (run the whole CLI), the VM→browser protocol also 
          │  stdio (JSON-RPC)
          ▼
  ┌─────────────────────────────────────┐
- │  Brokkr MCP server                  │
+ │  Hydra OS MCP server                │
  │  (apps/cli/src/mcp/index.ts)        │
  │                                     │
  │  Tools (one per domain):            │
@@ -312,7 +312,7 @@ In addition to `BROKKR_CMD` (run the whole CLI), the VM→browser protocol also 
                 │
                 │ HTTP fetch
                 ▼
-         Brokkr API (/api/v1/*)
+         Hydra OS API (/api/v1/*)
 ```
 
 The MCP server uses `getAuthenticatedMcpClient()` — same resolution order as the CLI, but:
@@ -357,5 +357,5 @@ If you wire an endpoint into the ts-rest contract, adding it to the CLI, TUI, an
 - **One CLI, three places it runs**: your laptop, the browser, and an AI assistant. Same code.
 - **Full type safety**: the CLI talks to the API using the exact same contract the web apps use. If the API changes shape, the CLI fails to compile.
 - **No duplication**: logic for "list deployments", "get device", etc. is written once and reused by the terminal UI, the scripted CLI commands, the in-browser terminal, and the AI-assistant integration.
-- **No separate CLI backend**: the CLI is a client; the Brokkr API is the single source of truth. Everything you can do in the CLI you can do in the web app and vice versa.
+- **No separate CLI backend**: the CLI is a client; the Hydra OS API is the single source of truth. Everything you can do in the CLI you can do in the web app and vice versa.
 - **AI integration is free**: because the CLI already exposes every operation as a typed function, wrapping them as MCP tools for Claude/Cursor is a one-file-per-domain exercise.

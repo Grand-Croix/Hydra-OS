@@ -12,7 +12,7 @@ import {
 const validValues: SsoSettingsFormValues = {
   issuer: 'https://idp.example.com',
   domain: 'example.com',
-  clientId: 'brokkr-sso',
+  clientId: 'hydraos-sso',
   clientSecret: 'super-secret',
   enabled: true,
   required: false,
@@ -28,7 +28,7 @@ const validValues: SsoSettingsFormValues = {
 const providerSource = {
   issuer: 'https://idp.example.com',
   domain: 'example.com',
-  clientId: 'brokkr-sso',
+  clientId: 'hydraos-sso',
   enabled: true,
   required: true,
   rolesClaimName: null,
@@ -197,7 +197,7 @@ describe('toUpsertBody', () => {
     expect(body).toEqual({
       issuer: 'https://idp.example.com',
       domain: 'example.com',
-      clientId: 'brokkr-sso',
+      clientId: 'hydraos-sso',
       clientSecret: 'super-secret',
       enabled: true,
       required: true,

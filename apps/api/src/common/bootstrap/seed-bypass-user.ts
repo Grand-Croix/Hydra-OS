@@ -2,6 +2,7 @@ import { INestApplicationContext } from '@nestjs/common';
 import { hashPassword } from '@repo/auth';
 import { requireSystemRoleId } from '@repo/auth/rbac';
 import { OrganizationMembershipRole, type TenantType } from '@repo/database';
+import { OPERATOR_ORG_SEED_NAME } from '@repo/utils';
 import { getErrorMessage } from 'src/common/error-utils';
 import { PrismaClient } from '../../prisma/prisma.client';
 import { OPERATOR_POLICY, type OperatorPolicy } from '../authz/operator-policy';
@@ -13,7 +14,6 @@ const SIM_USER_NAME = 'brokkr';
 const SIM_USER_FIRST_NAME = 'Brokkr';
 const SIM_USER_LAST_NAME = 'Local';
 const SIM_ORG_ID = '00000000-0000-0000-0000-000000000000';
-const SIM_ORG_NAME = 'Brokkr Org';
 
 const EXTRA_ORG_SPECS: OrgOwnerSpec[] = [
   {
@@ -238,7 +238,7 @@ export async function seedBypassUser(
 
   await seedOrgWithOwner(prisma, auth, rehashCredential, {
     orgId: SIM_ORG_ID,
-    orgName: SIM_ORG_NAME,
+    orgName: OPERATOR_ORG_SEED_NAME,
     tenantType: 'SupplyCustomer',
     isInstanceOperator: designationAllowed,
     email: SIM_USER_EMAIL,
@@ -249,7 +249,7 @@ export async function seedBypassUser(
   });
 
   for (const spec of SIM_ORG_USER_SPECS) {
-    await seedLocalMembership(prisma, auth, rehashCredential, SIM_ORG_ID, SIM_ORG_NAME, spec);
+    await seedLocalMembership(prisma, auth, rehashCredential, SIM_ORG_ID, OPERATOR_ORG_SEED_NAME, spec);
   }
 
   for (const spec of EXTRA_ORG_SPECS) {

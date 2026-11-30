@@ -321,7 +321,7 @@ print("ok")
   [ "$output" = "[]" ]
 }
 
-@test "mailpit auth carries the brokkr user once the bind leaves loopback under datastoreAuth" {
+@test "mailpit auth carries the seeded user once the bind leaves loopback under datastoreAuth" {
   run nix eval --impure --json --expr \
     'let p = import ./devenv/modules/ports.nix; in p.mkMailpitAuthEnv { offLoopback = true; datastoreAuth = true; password = "pw123"; }'
   [ "$status" -eq 0 ]

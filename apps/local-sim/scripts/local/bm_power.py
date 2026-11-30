@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 """Power + boot-source-to-PXE primitive for the bare-metal bench box: boot the real box into
-brokkr-live via its BMC, Redfish-primary with an IPMI fallback. A Redfish 401/403 is auth (stays a
+Hydra OS Live via its BMC, Redfish-primary with an IPMI fallback. A Redfish 401/403 is auth (stays a
 seal-reseed error, no IPMI fallback); a transport-unreachable/non-auth error falls back to ipmitool.
 ``action="auto"`` reads PowerState first (Off → on, On → reset) so an unconditional reset can't fail
 on an off INVENTORY box. :func:`assert_target` fires before any transport so a stale fleet.yml can't
@@ -413,7 +413,7 @@ def boot_into_live(
     *,
     timeout: int = 60,
 ) -> str:
-    """Guard, then set PXE boot-source + power the box into brokkr-live; returns a power-state
+    """Guard, then set PXE boot-source + power the box into Hydra OS Live; returns a power-state
     string. ``action="auto"`` reads PowerState first (Off → "on", On → "reset"); Redfish-first with
     an IPMI fallback on any non-auth Redfish failure — a 401/403 propagates as a seal-reseed error."""
     assert_target(node, expected_uuid)
@@ -426,7 +426,7 @@ def boot_into_live(
         resolved = _resolve_auto_action_redfish(base, auth, system_path, timeout) if action == "auto" else action
         set_boot_pxe_redfish(base, auth, system_path, timeout)
         state = bm_reset_redfish(base, auth, system_path, resolved, timeout)
-        log.info(f"{node.name}: redfish {resolved} → brokkr-live (state={state})")
+        log.info(f"{node.name}: redfish {resolved} → Hydra OS Live (state={state})")
         return state
     except RedfishAuthError:
         raise
@@ -435,7 +435,7 @@ def boot_into_live(
         resolved = _resolve_auto_action_ipmi(node, creds, timeout) if action == "auto" else action
         set_boot_pxe_ipmi(node, creds, timeout)
         state = bm_reset_ipmi(node, creds, resolved, timeout)
-        log.info(f"{node.name}: ipmi {resolved} → brokkr-live (state={state})")
+        log.info(f"{node.name}: ipmi {resolved} → Hydra OS Live (state={state})")
         return state
 
 
@@ -477,7 +477,7 @@ def _wait_for_data_ip(dsn: str, boot_mac: str, timeout: int, interval: int = 10)
 def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="python -m local.bm_power",
-        description="Set PXE boot-source + power a bare-metal box into brokkr-live "
+        description="Set PXE boot-source + power a bare-metal box into Hydra OS Live "
         "(Redfish-first, IPMI fallback), with a wrong-machine guard.",
     )
     parser.add_argument("node", help="Bare-metal node name OR its pxe_mac (colon form)")

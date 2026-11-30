@@ -9,7 +9,7 @@ import { retryServerErrors } from '@/lib/errors';
 import { routeTree } from './routeTree.gen';
 
 import 'driver.js/dist/driver.css';
-import './brokkr.css';
+import './hydraos.css';
 import './styles/tour.css';
 
 const queryClient = new QueryClient({

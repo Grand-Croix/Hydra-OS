@@ -1,4 +1,4 @@
-import type { BrokkrEventHandler, BrokkrEventMap, BrokkrEventName, PluginEventBus } from '@hydrahost/plugin-sdk';
+import type { HydraOsEventHandler, HydraOsEventMap, HydraOsEventName, PluginEventBus } from '@hydrahost/plugin-sdk';
 import { Injectable, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 
@@ -10,8 +10,8 @@ import { LoggerService } from '../logger/logger.service';
 @Injectable()
 export class HostPluginEventBus implements PluginEventBus {
   private readonly wrappedHandlers = new Map<
-    BrokkrEventName,
-    WeakMap<BrokkrEventHandler<BrokkrEventName>, ((payload: unknown) => void)[]>
+    HydraOsEventName,
+    WeakMap<HydraOsEventHandler<HydraOsEventName>, ((payload: unknown) => void)[]>
   >();
 
   constructor(
@@ -20,15 +20,15 @@ export class HostPluginEventBus implements PluginEventBus {
     @Optional() private readonly context?: ContextService,
   ) {}
 
-  emit<E extends BrokkrEventName>(event: E, payload: BrokkrEventMap[E]): void {
+  emit<E extends HydraOsEventName>(event: E, payload: HydraOsEventMap[E]): void {
     this.emitter.emit(event, payload);
   }
 
-  on<E extends BrokkrEventName>(event: E, handler: BrokkrEventHandler<E>, opts?: { pluginId?: string }): () => void {
+  on<E extends HydraOsEventName>(event: E, handler: HydraOsEventHandler<E>, opts?: { pluginId?: string }): () => void {
     const pluginId = opts?.pluginId ?? 'unknown';
     const wrapped = (payload: unknown): void => {
       try {
-        const result = handler(payload as BrokkrEventMap[E]);
+        const result = handler(payload as HydraOsEventMap[E]);
         if (result instanceof Promise) {
           result.catch((error) => {
             this.logger.error(
@@ -50,7 +50,7 @@ export class HostPluginEventBus implements PluginEventBus {
       perEvent = new WeakMap();
       this.wrappedHandlers.set(event, perEvent);
     }
-    const key = handler as BrokkrEventHandler<BrokkrEventName>;
+    const key = handler as HydraOsEventHandler<HydraOsEventName>;
     const wrappedList = perEvent.get(key);
     if (wrappedList) {
       wrappedList.push(wrapped);
@@ -66,9 +66,9 @@ export class HostPluginEventBus implements PluginEventBus {
     return this.context?.requestId ?? 'none';
   }
 
-  off<E extends BrokkrEventName>(event: E, handler: BrokkrEventHandler<E>): void {
+  off<E extends HydraOsEventName>(event: E, handler: HydraOsEventHandler<E>): void {
     const perEvent = this.wrappedHandlers.get(event);
-    const key = handler as BrokkrEventHandler<BrokkrEventName>;
+    const key = handler as HydraOsEventHandler<HydraOsEventName>;
     const wrappedList = perEvent?.get(key);
     if (!perEvent || !wrappedList || wrappedList.length === 0) return;
     const wrapped = wrappedList.shift();
@@ -77,8 +77,8 @@ export class HostPluginEventBus implements PluginEventBus {
   }
 
   private removeWrapped(
-    event: BrokkrEventName,
-    key: BrokkrEventHandler<BrokkrEventName>,
+    event: HydraOsEventName,
+    key: HydraOsEventHandler<HydraOsEventName>,
     wrapped: (payload: unknown) => void,
   ): void {
     const perEvent = this.wrappedHandlers.get(event);

@@ -1793,11 +1793,11 @@ describe('DhcpServerService zctrl-only + renumber + per-subnet source IP', () =>
 
   it('(a) a br-brokkr-only host derives a serverId and applies atoms', async () => {
     vi.useFakeTimers();
-    const brBrokkr = {
+    const bridgeIface = {
       ...iface('br-brokkr', '10.0.0.5'),
       interfaceType: 'container' as const,
     };
-    const dataPlaneIfaces = [brBrokkr];
+    const dataPlaneIfaces = [bridgeIface];
     const sockets: FakeSocket[] = [];
     const replySockets: FakeSocket[] = [];
     const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };

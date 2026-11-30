@@ -9,7 +9,7 @@ describe('completion install/uninstall (bash/zsh)', () => {
   const originalUserProfile = process.env.USERPROFILE;
 
   beforeEach(() => {
-    home = mkdtempSync(join(tmpdir(), 'brokkr-completion-'));
+    home = mkdtempSync(join(tmpdir(), 'hydraos-completion-'));
     process.env.HOME = home;
     process.env.USERPROFILE = home;
   });
@@ -111,7 +111,7 @@ describe('completion install/uninstall (fish)', () => {
   const originalUserProfile = process.env.USERPROFILE;
 
   beforeEach(() => {
-    home = mkdtempSync(join(tmpdir(), 'brokkr-completion-fish-'));
+    home = mkdtempSync(join(tmpdir(), 'hydraos-completion-fish-'));
     process.env.HOME = home;
     process.env.USERPROFILE = home;
   });

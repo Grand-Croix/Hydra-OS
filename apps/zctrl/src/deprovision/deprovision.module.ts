@@ -1,10 +1,10 @@
 import { Module, type OnModuleInit } from '@nestjs/common';
 
-import { BrokkrLiveModule } from '../brokkr-live/brokkr-live.module';
-import { BrokkrLiveCheckStep } from '../brokkr-live/steps/brokkr-live-check.step';
 import { CollectionModule } from '../collection/collection.module';
 import { CollectHardwareStep } from '../collection/steps/collect-hardware.step';
-import { WaitForBrokkrLiveStep } from '../collection/steps/wait-for-brokkr-live.step';
+import { WaitForHydraOsLiveStep } from '../collection/steps/wait-for-hydraos-live.step';
+import { HydraOsLiveModule } from '../hydraos-live/hydraos-live.module';
+import { HydraOsLiveCheckStep } from '../hydraos-live/steps/hydraos-live-check.step';
 import { EFI_BOOT_SERVICE_FACTORY } from '../lifecycle-deploy/efi-boot.service.js';
 import { LifecycleDeployModule } from '../lifecycle-deploy/lifecycle-deploy.module.js';
 import { WipeDisksStep } from '../lifecycle-deploy/steps/wipe-disks.step';
@@ -25,7 +25,7 @@ import { buildDeprovisionSaga } from './deprovision.workflow';
 import { EfiCleanupStep } from './steps/efi-cleanup.step';
 
 @Module({
-  imports: [OobModule, BrokkrLiveModule, CollectionModule, LifecycleDeployModule],
+  imports: [OobModule, HydraOsLiveModule, CollectionModule, LifecycleDeployModule],
   providers: [
     {
       provide: EfiCleanupStep,
@@ -45,7 +45,7 @@ import { EfiCleanupStep } from './steps/efi-cleanup.step';
 })
 export class DeprovisionModule implements OnModuleInit {
   constructor(
-    private readonly brokkrLiveCheck: BrokkrLiveCheckStep,
+    private readonly hydraOsLiveCheck: HydraOsLiveCheckStep,
     private readonly disableOsBoot: DisableOsBootStep,
     private readonly ensureSolEnabled: EnsureSolEnabledStep,
     private readonly solActivation: SolActivationStep,
@@ -55,7 +55,7 @@ export class DeprovisionModule implements OnModuleInit {
     private readonly pcVerifyBootDevice: PcVerifyBootDeviceStep,
     private readonly pcPowerOn: PcPowerOnStep,
     private readonly pcVerifyPowerOn: PcVerifyPowerOnStep,
-    private readonly waitForBrokkrLive: WaitForBrokkrLiveStep,
+    private readonly waitForHydraOsLive: WaitForHydraOsLiveStep,
     private readonly wipeDisks: WipeDisksStep,
     private readonly efiCleanup: EfiCleanupStep,
     private readonly collectHardware: CollectHardwareStep,
@@ -64,7 +64,7 @@ export class DeprovisionModule implements OnModuleInit {
   onModuleInit(): void {
     registerSagaDef(
       buildDeprovisionSaga({
-        brokkrLiveCheck: this.brokkrLiveCheck,
+        hydraOsLiveCheck: this.hydraOsLiveCheck,
         disableOsBoot: this.disableOsBoot,
         ensureSolEnabled: this.ensureSolEnabled,
         solActivation: this.solActivation,
@@ -74,7 +74,7 @@ export class DeprovisionModule implements OnModuleInit {
         pcVerifyBootDevice: this.pcVerifyBootDevice,
         pcPowerOn: this.pcPowerOn,
         pcVerifyPowerOn: this.pcVerifyPowerOn,
-        waitForBrokkrLive: this.waitForBrokkrLive,
+        waitForHydraOsLive: this.waitForHydraOsLive,
         wipeDisks: this.wipeDisks,
         efiCleanup: this.efiCleanup,
         collectHardware: this.collectHardware,

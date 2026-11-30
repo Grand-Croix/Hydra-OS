@@ -15,7 +15,7 @@ import { RunsController } from '../runs.controller';
 import { RunsService } from '../runs.service';
 
 vi.mock('../../results-root', async (importOriginal) => {
-  vi.stubEnv('LOCAL_BROKKR_ALLURE', mkdtempSync(join(tmpdir(), 'lab-runs-ctrl-results-')));
+  vi.stubEnv('LOCAL_HYDRAOS_ALLURE', mkdtempSync(join(tmpdir(), 'lab-runs-ctrl-results-')));
   return importOriginal<typeof import('../../results-root')>();
 });
 

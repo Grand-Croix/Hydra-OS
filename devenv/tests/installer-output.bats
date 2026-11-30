@@ -23,7 +23,7 @@ stub_key() {
   run env BROKKR_INSTALL_LIB=1 sh -c '. ./install.sh; echo SOURCED_OK'
   [ "$status" -eq 0 ]
   [[ "$output" == *"SOURCED_OK"* ]]
-  [[ "$output" != *"Brokkr local-stack installer"* ]]
+  [[ "$output" != *"Hydra OS local-stack installer"* ]]
 }
 
 @test "colors are empty when stdout is not a terminal" {

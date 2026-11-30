@@ -159,7 +159,7 @@ describe('ZctrlResultsConsumer — Commission Job lifecycle', () => {
         {
           provide: DeviceTokensService,
           useValue: {
-            revokeBrokkrLiveTokensForDevice: vi.fn().mockResolvedValue(undefined),
+            revokeHydraOsLiveTokensForDevice: vi.fn().mockResolvedValue(undefined),
             promoteDeploymentOsTokenForJob: vi.fn().mockResolvedValue(true),
           },
         },
@@ -210,7 +210,6 @@ describe('ZctrlResultsConsumer — Commission Job lifecycle', () => {
           deviceId: PLAN,
           deploymentId: null,
           organizationId: null,
-          device: null,
           durationMs: null,
         },
       ],

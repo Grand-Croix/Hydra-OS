@@ -66,7 +66,7 @@ function TerminationActions({ circuit, side }: { circuit: Circuit; side: Circuit
   ) : null;
 }
 
-/** Its cable and far end; a side on a provider network cannot be cabled (NetBox `CableTermination.clean`). */
+/** Its cable and far end; a side on a provider network cannot be cabled. */
 function TerminationConnection({ circuit, termination }: { circuit: Circuit; termination: CircuitTermination }) {
   const refresh = useRefreshCircuits();
   if (termination.providerNetwork) return <span className="text-text-muted">Not cabled (provider network)</span>;

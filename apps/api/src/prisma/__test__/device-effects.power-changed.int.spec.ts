@@ -1,5 +1,5 @@
 // Proves the device-effects extension emits device.power_changed once per real powerStatus change, with the scoped
-// source and the device as written, and never for a no-op write. Needs DATABASE_URL.
+// source, and never for a no-op write. Needs DATABASE_URL.
 import { createPrismaClientOptions, PrismaClient, ServerLifecycleStatus, ServerPowerStatus } from '@repo/database';
 import { randomUUID } from 'crypto';
 import { withPowerChangeSource } from 'src/devices/device-status-effects/power-change-source';
@@ -38,14 +38,6 @@ describe.skipIf(!connectionString)('device effects extension device.power_change
     return device.id;
   }
 
-  const deviceAt = (powerStatus: ServerPowerStatus | null) =>
-    expect.objectContaining({
-      serverId: expect.any(String),
-      lifecycleStatus: ServerLifecycleStatus.INVENTORY,
-      powerStatus,
-      cpuCount: 0,
-    });
-
   function powerEvents(deviceId: string) {
     return emit.mock.calls.filter(([event, payload]) => event === 'device.power_changed' && payload.deviceId === deviceId);
   }
@@ -71,16 +63,7 @@ describe.skipIf(!connectionString)('device effects extension device.power_change
     );
 
     expect(powerEvents(deviceId)).toEqual([
-      [
-        'device.power_changed',
-        {
-          deviceId,
-          from: ServerPowerStatus.PoweringOff,
-          to: ServerPowerStatus.Off,
-          source: 'bridge',
-          device: deviceAt(ServerPowerStatus.Off),
-        },
-      ],
+      ['device.power_changed', { deviceId, from: ServerPowerStatus.PoweringOff, to: ServerPowerStatus.Off, source: 'bridge' }],
     ]);
   });
 
@@ -125,13 +108,7 @@ describe.skipIf(!connectionString)('device effects extension device.power_change
     expect(powerEvents(deviceId)).toEqual([
       [
         'device.power_changed',
-        {
-          deviceId,
-          from: ServerPowerStatus.On,
-          to: ServerPowerStatus.Rebooting,
-          source: 'power_command',
-          device: deviceAt(ServerPowerStatus.Rebooting),
-        },
+        { deviceId, from: ServerPowerStatus.On, to: ServerPowerStatus.Rebooting, source: 'power_command' },
       ],
     ]);
   });
@@ -142,10 +119,7 @@ describe.skipIf(!connectionString)('device effects extension device.power_change
     await client.server.update({ where: { deviceId }, data: { powerStatus: null } });
 
     expect(powerEvents(deviceId)).toEqual([
-      [
-        'device.power_changed',
-        { deviceId, from: ServerPowerStatus.PoweringOn, to: null, source: 'other', device: deviceAt(null) },
-      ],
+      ['device.power_changed', { deviceId, from: ServerPowerStatus.PoweringOn, to: null, source: 'other' }],
     ]);
   });
 

@@ -6,7 +6,7 @@ BEGIN;
 
 -- Manufacturers + device models (catalog for the Device-Models page)
 INSERT INTO "Manufacturer" (id, name, slug, "updatedAt")
-VALUES ('9edffaa3-4a6b-5816-a89e-ebf5b54908a6', 'Brokkr', 'brokkr', NOW())
+VALUES ('3267ad4e-7194-5581-8534-7ff8dc73f7bf', 'Hydra OS', 'hydra-os', NOW())
 ON CONFLICT (name) DO UPDATE SET
     slug = EXCLUDED.slug, "updatedAt" = NOW();
 INSERT INTO "Manufacturer" (id, name, slug, "updatedAt")
@@ -67,8 +67,9 @@ ON CONFLICT (id) DO UPDATE SET
     "contactType" = NULL, "isShippingContact" = FALSE, "deletedAt" = NULL, "updatedAt" = NOW();
 INSERT INTO "DeviceModel" (id, "manufacturerId", model, slug, "formFactor", "heightU", "maxPowerW", "isFullDepth",
     description, "updatedAt")
-VALUES ('7911aec0-a5d6-5e94-aa6f-c0f4066b900a', (SELECT id FROM "Manufacturer" WHERE name = 'Brokkr'),
-    'Sim Virtual Server', 'brokkr-sim-virtual-server', '2U', 2, 800, true, 'Simulated bare-metal server (qemu)', NOW())
+VALUES ('f23225a5-3a50-5c76-8182-48546ec77101', (SELECT id FROM "Manufacturer" WHERE name = 'Hydra OS'),
+    'Sim Virtual Server', 'hydra-os-sim-virtual-server', '2U', 2, 800, true, 'Simulated bare-metal server (qemu)',
+    NOW())
 ON CONFLICT ("manufacturerId", model) DO UPDATE SET
     "formFactor" = EXCLUDED."formFactor", "heightU" = EXCLUDED."heightU", "maxPowerW" = EXCLUDED."maxPowerW",
     description = EXCLUDED.description, "updatedAt" = NOW();
@@ -147,7 +148,7 @@ VALUES ('a4d37f64-3756-55c9-ad96-00d776b9951f', (SELECT id FROM "Manufacturer" W
 ON CONFLICT ("manufacturerId", model) DO UPDATE SET
     "formFactor" = EXCLUDED."formFactor", "heightU" = EXCLUDED."heightU", "maxPowerW" = EXCLUDED."maxPowerW",
     description = EXCLUDED.description, "updatedAt" = NOW();
-UPDATE "Device" SET "deviceModelId" = (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'Brokkr') AND model = 'Sim Virtual Server'), "updatedAt" = NOW()
+UPDATE "Device" SET "deviceModelId" = (SELECT id FROM "DeviceModel" WHERE "manufacturerId" = (SELECT id FROM "Manufacturer" WHERE name = 'Hydra OS') AND model = 'Sim Virtual Server'), "updatedAt" = NOW()
 WHERE id IN ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000004');
 
 -- DCIM rack roles + the one shared sim rack
@@ -2099,7 +2100,7 @@ ON CONFLICT ("tagId", "objectType", "objectId") DO NOTHING;
 
 -- BGP
 INSERT INTO "Asn" (id, asn, description, "organizationId", "updatedAt")
-VALUES ('6dc3acc2-87ed-58ae-8e11-6914c831944b', 65000, 'Brokkr sim (local)', '00000000-0000-0000-0000-000000000000',
+VALUES ('6dc3acc2-87ed-58ae-8e11-6914c831944b', 65000, 'Hydra OS sim (local)', '00000000-0000-0000-0000-000000000000',
     NOW())
 ON CONFLICT (asn) DO UPDATE SET
     description = EXCLUDED.description, "organizationId" = EXCLUDED."organizationId", "updatedAt" = NOW();

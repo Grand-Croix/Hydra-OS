@@ -1,14 +1,10 @@
 export const SANDBOX_REFUSED_KEYS = [
-  'OPENMETER_API_KEY',
-  'VAULT_APP_ROLE_ID',
-  'VAULT_SECRET_ID',
   'CLICKHOUSE_PASSWORD',
   'AIVEN_THANOS_PASSWORD',
   'SMTP_HOST',
   'SMTP_PASS',
   'S3_ACCESS_KEY_ID',
   'S3_SECRET_ACCESS_KEY',
-  'RESEND_API_KEY',
   'PYLON_API_TOKEN',
   'MAILGUN_API_KEY',
   'HUBSPOT_ACCESS_TOKEN',
@@ -23,8 +19,6 @@ export const SANDBOX_REFUSED_KEYS = [
   'RADAR_SECRET_KEY',
   'NOMAD_TOKEN',
   'NETRIS_PASSWORD',
-  'STRIPE_API_SECRET',
-  'PG_TOKEN',
 ] as const;
 
 /** Datastores a sandbox must have; the Nomad spec points them at the instance's own copies. */

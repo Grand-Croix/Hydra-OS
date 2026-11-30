@@ -1,7 +1,7 @@
 import {
   AgentUnitRenderStartupService,
   type AgentUnitRenderStartupLogger,
-} from '../brokkr-live/agent-unit-render-startup.service.js';
+} from '../hydraos-live/agent-unit-render-startup.service.js';
 import type { AgentUnitRenderStartupBlockingDeps } from '../startup/startup-services.js';
 
 export interface AgentUnitRenderStartupFactoryOptions {

@@ -31,7 +31,7 @@ describe('disk.ipxe.njk (real template) — PXE-04 grub gating', () => {
     // quotes, so a quoted value makes `chain ${bootload_url}` request the literal `"https://..."`
     // as a RELATIVE path (resolving to /api/"https://.../api/grub?...", a 404). The 404 then falls
     // through to sanboot and the node silently boots its local disk instead of BROKKR GRUB — which
-    // strands any saga waiting on Brokkr Live (deprovision/re-wipe) on a box with an installed OS.
+    // strands any saga waiting on Hydra OS Live (deprovision/re-wipe) on a box with an installed OS.
     expect(out).toContain('set bootload_url https://bridge.example/api/grub?platform=efi&arch=amd64');
     expect(out).not.toContain('set bootload_url "');
   });

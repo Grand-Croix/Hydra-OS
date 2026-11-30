@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from local.config import Settings, SimSettings, get_settings
+from local.config import Settings, get_settings
 
 _VALID_ZONE_ID = "00000000-0000-0000-0000-aaaaaaaa0001"
 
@@ -54,10 +54,6 @@ def test_sim_int_coercion_from_string_env(monkeypatch):
     assert isinstance(s.sim.slot, int)
 
 
-def test_sim_settings_carry_no_netbox_era_seed_knobs():
-    assert {"netbox_site_id", "netbox_location_id", "org_tenant_id"}.isdisjoint(SimSettings.model_fields)
-
-
 def test_paths_local_prefix(monkeypatch, tmp_path):
     monkeypatch.setenv("LOCAL_TEMPLATES_DIR", str(tmp_path / "tmpl"))
     monkeypatch.setenv("LOCAL_PYTHON_BIN", str(tmp_path / "bin"))
@@ -91,11 +87,11 @@ def test_bridge_ssh_key_path_defaults_to_bridge_api_pubkey():
     assert Settings().bridge.ssh_key_path == Path.home() / ".config/bridge-api/ssh-key.pub"
 
 
-def test_bridge_brokkr_live_img_path(monkeypatch, tmp_path):
+def test_bridge_hydraos_live_img_path(monkeypatch, tmp_path):
     monkeypatch.setenv("BRIDGE_PERSISTENT_STORAGE", str(tmp_path))
     s = Settings()
     assert s.bridge.initrd_builds_dir == tmp_path / "initrd-builds"
-    assert s.bridge.brokkr_live_img == tmp_path / "initrd-builds" / "brokkr-live.img"
+    assert s.bridge.hydraos_live_img == tmp_path / "initrd-builds" / "brokkr-live.img"
 
 
 def test_stores_groups_postgres_and_redis(monkeypatch):
@@ -109,8 +105,8 @@ def test_stores_groups_postgres_and_redis(monkeypatch):
 def test_hub_repo_path_expands_leading_tilde(monkeypatch):
     from pathlib import Path
 
-    monkeypatch.setenv("HUB_REPO_PATH", "~/some/where/brokkr-app")
-    assert Settings().bridge.api_repo == Path.home() / "some/where/brokkr-app"
+    monkeypatch.setenv("HUB_REPO_PATH", "~/some/where/hydra-os")
+    assert Settings().bridge.api_repo == Path.home() / "some/where/hydra-os"
 
 
 def test_local_state_expands_leading_tilde(monkeypatch):
@@ -123,8 +119,8 @@ def test_local_state_expands_leading_tilde(monkeypatch):
 def test_hub_repo_path_expands_home_var(monkeypatch):
     from pathlib import Path
 
-    monkeypatch.setenv("HUB_REPO_PATH", "$HOME/some/where/brokkr-app")
-    assert Settings().bridge.api_repo == Path.home() / "some/where/brokkr-app"
+    monkeypatch.setenv("HUB_REPO_PATH", "$HOME/some/where/hydra-os")
+    assert Settings().bridge.api_repo == Path.home() / "some/where/hydra-os"
 
 
 def test_local_state_expands_home_var(monkeypatch):
@@ -152,8 +148,8 @@ def test_api_repo_default_derives_from_checkout(monkeypatch):
 def test_api_repo_hub_repo_path_overrides_default(monkeypatch):
     from pathlib import Path
 
-    monkeypatch.setenv("HUB_REPO_PATH", "/some/other/brokkr-app")
-    assert Settings().bridge.api_repo == Path("/some/other/brokkr-app")
+    monkeypatch.setenv("HUB_REPO_PATH", "/some/other/hydra-os")
+    assert Settings().bridge.api_repo == Path("/some/other/hydra-os")
 
 
 def test_get_settings_is_cached():

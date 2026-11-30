@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Command } from 'commander';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const home = mkdtempSync(join(tmpdir(), 'brokkr-cli-home-'));
+const home = mkdtempSync(join(tmpdir(), 'hydraos-cli-home-'));
 vi.mock('node:os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:os')>();
   return { ...actual, homedir: () => home, default: { ...actual, homedir: () => home } };

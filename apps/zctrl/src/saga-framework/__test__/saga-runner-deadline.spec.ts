@@ -20,7 +20,7 @@ async function runWaitStep(execute: (ctx: SagaContext) => Promise<unknown>) {
   const rewindLog: Array<[string, string]> = [];
   const saga: SagaDef = {
     name: 'commission',
-    steps: [{ name: 'wait_for_brokkr_live', operation: 'Wait for Brokkr Live', maxAttempts: 1, execute }],
+    steps: [{ name: 'wait_for_brokkr_live', operation: 'Wait for Hydra OS Live', maxAttempts: 1, execute }],
   };
   const { manager, plans } = makeInMemoryPlanManager(makePlan([makeStep('wait_for_brokkr_live')]), rewindLog);
   const runner = new SagaRunnerService(manager, makeNotificationRecorder(notifications), silentLogger);
@@ -53,7 +53,7 @@ describe('SagaRunnerService step deadline publishing', () => {
       steps: [
         {
           name: 'wait_for_brokkr_live',
-          operation: 'Wait for Brokkr Live',
+          operation: 'Wait for Hydra OS Live',
           maxAttempts: 1,
           execute: async (ctx: SagaContext) => {
             await ctx.publishDeadline?.(DEADLINE);

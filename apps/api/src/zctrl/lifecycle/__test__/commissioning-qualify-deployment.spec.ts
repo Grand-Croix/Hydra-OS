@@ -108,7 +108,7 @@ describe('ZctrlCommissioningService — createQualifyDeployment guard paths', ()
     await expect(qualify()).rejects.toThrow(/run seed-from-manifest/);
   });
 
-  it('rejects when the Layer kind is not BASE or LEGACY', async () => {
+  it('rejects when the Layer kind is not BASE', async () => {
     mockDeviceFindUnique.mockResolvedValue(makeDevice());
     mockOsFindUnique.mockResolvedValue({ id: 'os-1' });
     vi.spyOn(LayerRecord, 'findBySlug').mockResolvedValue({ id: 'layer-1', kind: LayerKind.LIVE } as any);

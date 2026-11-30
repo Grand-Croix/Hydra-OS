@@ -1,5 +1,5 @@
 ---
-title: 'The Brokkr CLI'
+title: 'The Hydra OS CLI'
 description: 'Command-line interface for the {BRAND_NAME} hub: an interactive TUI, one-shot commands with --json output, and multi-environment profiles.'
 section: api
 order: 9
@@ -8,7 +8,7 @@ slug: api/cli
 
 import { BRAND_NAME } from '~/lib/branding';
 
-The Brokkr CLI manages deployments, servers, members, and webhooks in your {BRAND_NAME} organization. One package installs two binaries. `brokkr` runs as an interactive TUI for browsing or as one-shot commands with `--json` output for scripting. `brokkr-mcp` is an [MCP server](/api/ai-agents-and-mcp) that exposes the same operations to AI agents. Every list command returns the same envelope, so a script that parses deployment output works unchanged for servers, members, or API keys.
+The Hydra OS CLI manages deployments, servers, members, and webhooks in your {BRAND_NAME} organization. One package installs two binaries. `brokkr` runs as an interactive TUI for browsing or as one-shot commands with `--json` output for scripting. `brokkr-mcp` is an [MCP server](/api/ai-agents-and-mcp) that exposes the same operations to AI agents. Every list command returns the same envelope, so a script that parses deployment output works unchanged for servers, members, or API keys.
 
 ## Install and log in
 
@@ -20,7 +20,7 @@ npm install -g @hydrahost/brokkr-cli
 
 Authenticate in one of three ways.
 
-**Interactive login.** `brokkr login` prompts for email and password, and for a [2FA code](/brokkr-mfa) if your account has one. It then selects an organization. If you belong to only one organization, the CLI selects it automatically. Otherwise it prompts you to choose.
+**Interactive login.** `brokkr login` prompts for email and password, and for a [2FA code](/mfa) if your account has one. It then selects an organization. If you belong to only one organization, the CLI selects it automatically. Otherwise it prompts you to choose.
 
 ```bash
 brokkr login
@@ -28,7 +28,7 @@ brokkr whoami         # verify user, org, environment
 brokkr org select     # switch organizations later
 ```
 
-**API key via login.** [API keys](/brokkr-api-authentication) are org-scoped. The key embeds the organization, so `org select` is not needed.
+**API key via login.** [API keys](/api-authentication) are org-scoped. The key embeds the organization, so `org select` is not needed.
 
 ```bash
 HYDRAOS_API_KEY=brk_... brokkr login   # preferred: no argv leak
@@ -58,7 +58,7 @@ The CLI ships with three environment profiles: `local` (`http://localhost:3000`)
   "environments": {
     "local": { "apiUrl": "http://localhost:3000" },
     "brokkr": { "apiUrl": "https://brokkr.hydrahost.com" },
-    "myhub": { "apiUrl": "https://brokkr.example.com", "apiKey": "brk_..." }
+    "myhub": { "apiUrl": "https://hub.example.com", "apiKey": "brk_..." }
   }
 }
 ```
@@ -155,7 +155,7 @@ brokkr org create-webhook https://example.com/hook --events DEPLOYMENT_INTERRUPT
 brokkr org webhooks stats --json
 ```
 
-See [webhooks](/brokkr-api-webhooks) for event payloads and signature verification.
+See [webhooks](/api-webhooks) for event payloads and signature verification.
 
 ### CI
 
@@ -167,4 +167,4 @@ IP=$(brokkr deployments <id> --json | jq -r '.networking.ipv4')
 brokkr deployments:power <id> --action on --json | jq -e '.success'
 ```
 
-For the complete command reference with every flag and JSON schema, run `brokkr docs`. To call the hub without the CLI, see the [API overview](/brokkr-api-overview).
+For the complete command reference with every flag and JSON schema, run `brokkr docs`. To call the hub without the CLI, see the [API overview](/api-overview).

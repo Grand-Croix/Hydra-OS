@@ -72,13 +72,13 @@ docker compose logs -f brokkr-hub   # look for: Hub crypto loaded; hub_pub=<hex>
   fails the boot outright.
 </Note>
 
-Expose only ports 80 and 443 at your edge. `:3000` stays published on the LAN because provisioned servers phone home to `PHONE_HOME_BASE_URL` over the internal network. Postgres binds to loopback only. Redis is published beyond loopback so zone controllers can reach the bus. Keep Redis on a private network or VPN, and lock it down with Redis ACLs. See [{BRAND_NAME} security](/brokkr-security).
+Expose only ports 80 and 443 at your edge. `:3000` stays published on the LAN because provisioned servers phone home to `PHONE_HOME_BASE_URL` over the internal network. Postgres binds to loopback only. Redis is published beyond loopback so zone controllers can reach the bus. Keep Redis on a private network or VPN, and lock it down with Redis ACLs. See [{BRAND_NAME} security](/security).
 
 <Warning>Never forward `:3000`, `:5432`, or `:6379` to the internet.</Warning>
 
 ## First boot: rotate the admin credential
 
-On every boot, Brokkr ensures an operator organization and an admin Owner exist. This step is idempotent. The defaults are well known: `admin@brokkr.local` / `brokkr`. The password is written only on first creation. Changing `HYDRAOS_OPERATOR_PASSWORD` in `.env` after that does nothing. If you booted with the default, log in at `https://<your-FQDN>`. Rotate the password in the app immediately.
+On every boot, Hydra OS ensures an operator organization and an admin Owner exist. This step is idempotent. The defaults are well known: `admin@brokkr.local` / `brokkr`. The password is written only on first creation. Changing `HYDRAOS_OPERATOR_PASSWORD` in `.env` after that does nothing. If you booted with the default, log in at `https://<your-FQDN>`. Rotate the password in the app immediately.
 
 ## Create a zone, mint a token
 
@@ -139,15 +139,13 @@ The zone controller's REST surface is unauthenticated, so the image fails safe. 
 
 ## HTTPS boot with your own CA
 
-The provisioning boot path defaults to plain HTTP, which is acceptable on an isolated provisioning network. For verified HTTPS end to end, build the zone controller image yourself with your PEM root CA in `apps/zctrl/ca/`. The build threads the CA through every trust surface: iPXE's `TRUST=` store, the brokkr-live initrd trust bundle, and the runtime image's trust store. `*.crt` and `*.pem` files in that directory are gitignored, so no certificate is ever committed. The Brokkr Live Agent needs no extra wiring. It reads the system bundle the initrd feeds it.
+The provisioning boot path defaults to plain HTTP, which is acceptable on an isolated provisioning network. For verified HTTPS end to end, build the zone controller image yourself with your PEM root CA in `apps/zctrl/ca/`. The build threads the CA through every trust surface: iPXE's `TRUST=` store, the `brokkr-live` initrd trust bundle, and the runtime image's trust store. `*.crt` and `*.pem` files in that directory are gitignored, so no certificate is ever committed. The Hydra OS Live Agent needs no extra wiring. It reads the system bundle the initrd feeds it.
 
 Front the zone controller port with a TLS terminator that presents a certificate signed by that CA. Keep the `CHAIN_BASE_URL` build argument, `BRIDGE_URL`, and `BRIDGE_PORT` consistent. See [network boot](/network/network-boot).
 
 ## Add a second zone controller (HA)
 
 A second zone controller in the same zone needs the same `BRIDGE_AT_REST_KEY` and a unique `BRIDGE_HOSTNAME`. It does not re-enroll. When it joins a live zone, it loads the zone's crypto snapshot from the hub Redis cache. A registration token is consumed only when that cache is empty, which is the case for the first instance or after a flushed Redis. Deploy the zone controller the same way on a second machine in the zone. See [high availability](/zones/high-availability) for failover behavior.
-
-<Note>The `HA_ENABLED` variable in the repo's Compose files is vestigial. Nothing reads it.</Note>
 
 ## Per-zone Redis ACLs
 
@@ -187,7 +185,7 @@ The files below are a complete working set from a single-zone lab: the hub on on
 ### Hub: compose.yaml
 
 ```yaml
-# Brokkr hub: self-hosted production deployment.
+# Hydra OS hub: self-hosted production deployment.
 #
 # The control plane: Postgres + Redis + the hub app (which applies schema migrations at start),
 # fronted by nginx terminating TLS for your hub FQDN. Runs on ONE machine.
@@ -290,7 +288,7 @@ volumes:
 ### Hub: .env
 
 ```bash
-# Brokkr HUB environment: self-hosted production posture.
+# Hydra OS hub environment: self-hosted production posture.
 # Save as .env next to compose.yaml, then run the "generate secrets" block below.
 #
 # This posture runs with REAL authentication and serves the web UI. Every
@@ -323,8 +321,8 @@ BASE_URL=https://hub.example.com
 PHONE_HOME_BASE_URL=http://10.10.0.10:3000
 
 # ---- datastore credentials (compose assembles DATABASE_URL from these) ----
-PG_USER=brokkr
-PG_DB=brokkr
+PG_USER=hydraos
+PG_DB=hydraos
 PG_PASSWORD=CHANGE_ME_32_HEX
 # Only for an external TLS (rediss://) Redis. Path to the CA cert the hub trusts.
 # The bundled Redis below is plaintext on the internal network, so leave this unset.
@@ -347,7 +345,7 @@ HYDRAOS_HUB_PRIVATE_KEY=CHANGE_ME_BASE64_32_BYTES
 HYDRAOS_OPERATOR_EMAIL=admin@example.com
 HYDRAOS_OPERATOR_PASSWORD=CHANGE_ME_BEFORE_FIRST_BOOT
 # HYDRAOS_OPERATOR_ORG_ID=00000000-0000-0000-0000-000000000000
-# HYDRAOS_OPERATOR_ORG_NAME=Brokkr
+# HYDRAOS_OPERATOR_ORG_NAME=Operator
 
 # ---- published HOST ports (container-internal ports are fixed) ----
 # HUB_HOST_PORT=3000
@@ -364,7 +362,7 @@ HYDRAOS_OPERATOR_PASSWORD=CHANGE_ME_BEFORE_FIRST_BOOT
 ### Hub: nginx.conf
 
 ```nginx
-# TLS front door for the Brokkr hub. Terminates HTTPS for your hub FQDN and
+# TLS front door for the Hydra OS hub. Terminates HTTPS for your hub FQDN and
 # proxies to the hub app. Drop your certificate in ./certs/ as:
 #   certs/fullchain.pem   (leaf + intermediates)
 #   certs/privkey.pem
@@ -422,7 +420,7 @@ http {
 ### Zone controller: compose.yaml
 
 ```yaml
-# Brokkr zone controller (spoke): self-hosted production deployment.
+# Hydra OS zone controller (spoke): self-hosted production deployment.
 #
 # Runs on each SITE machine, next to the bare metal: it drives BMCs
 # (IPMI/Redfish) and PXE-boots machines on the provisioning network, and pulls
@@ -458,9 +456,7 @@ services:
       LOCAL_SIMULATION_ENABLED: 'false'
       # Run the leader-election/BullMQ/gRPC startup tasks that process jobs.
       BRIDGE_ORCHESTRATOR_ENABLED: 'true'
-      REDIS_ENABLED: 'true'
       REDIS_PREFIX: ${BROKKR_ZONE_ID:?set in .env}
-      JOB_STORAGE_BACKEND: redis
       # Serve boot artifacts to machines (iPXE over TFTP, kernel/initrd over HTTP).
       TFTP_ENABLED: 'true'
       PERSISTENT_STORAGE_PATH: /opt/brokkr/state
@@ -472,13 +468,7 @@ services:
       # your CA in apps/zctrl/ca/ and front the gRPC port with a terminator
       # presenting a cert that CA signed, then set GRPC_INSECURE=false in .env.
       GRPC_INSECURE: ${GRPC_INSECURE:-true}
-      HEARTBEAT_ENABLED: 'true'
-      HA_ENABLED: ${HA_ENABLED:-false}
-      MTLS_ENABLED: 'false'
-      VPN_ENABLED: 'false'
-      KAFKA_ENABLED: 'false'
       ANALYTICS_ENABLED: 'false'
-      CIFS_ENABLED: 'false'
       MONITORING_LOGS_ENABLED: 'false'
       LOG_LEVEL: ${LOG_LEVEL:-info}
       LOG_FORMAT: ${LOG_FORMAT:-console}
@@ -518,8 +508,8 @@ BRIDGE_URL=http://10.0.1.2:8080
 BRIDGE_PORT=8080
 BRIDGE_SYNC_ENABLED=true
 REDFISH_TLS_VERIFY=false
-DISCOVERY_BASE_URL=https://brokkr.assets.hydra.host/brokkr-live
-OS_LAYER_URL=https://brokkr.assets.hydra.host/os-layers/blobs
+DISCOVERY_BASE_URL=https://brokkr.assets.hydrahost.com/brokkr-live
+OS_LAYER_URL=https://brokkr.assets.hydrahost.com/os-layers/blobs
 DISCOVERY_ARCHITECTURES=amd64
 
 # match the plaintext gRPC listener (no nginx/TLS front in this lab)
@@ -531,7 +521,7 @@ GRPC_EXTERNAL_PORT=9082
 Production zone controllers run an nginx sidecar in front of the zone controller API. It adds two things the bare container does not have: a local caching proxy for OS layer blobs (one cold fetch per blob per site, whatever the fleet size) and an optional TLS front for the API and agent gRPC. The plain-HTTP posture below works as shipped; the TLS server block is commented out until you provide certificates.
 
 ```nginx
-# Brokkr zone controller nginx sidecar: iPXE ISO serve, R2 layer cache, optional TLS front.
+# Hydra OS zone controller nginx sidecar: iPXE ISO serve, R2 layer cache, optional TLS front.
 
 # Pinned: auto spawns one worker per host core and saturates the zone controller with keepalive churn.
 worker_processes 4;
@@ -592,7 +582,7 @@ http {
         # a MITM can corrupt but not forge. Only serve content-addressed paths.
         location /assets/ {
             # set must precede rewrite...break, which halts all rewrite-module directives.
-            set $r2_origin "brokkr.assets.hydra.host";
+            set $r2_origin "brokkr.assets.hydrahost.com";
             rewrite ^/assets/(.*)$ /os-layers/blobs/$1 break;
 
             proxy_pass https://$r2_origin;
@@ -676,7 +666,7 @@ http {
     #
     #
     #
-    #     # Brokkr Live Agent gRPC, path-scoped so the catch-all keeps HTTP/1.1.
+    #     # Hydra OS Live Agent gRPC, path-scoped so the catch-all keeps HTTP/1.1.
     #     location /brokkr.agent.v1.AgentService/ {
     #         grpc_pass grpc://127.0.0.1:9082;
     #

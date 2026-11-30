@@ -125,13 +125,13 @@ const envSchema = z
         message: `AGENT_WAIT_HARD_CAP_SECONDS (${env.AGENT_WAIT_HARD_CAP_SECONDS}) must be non-negative`,
       });
     }
-    const brokkrLiveBootWindowSeconds = env.BROKKR_LIVE_INITIAL_DELAY_SECONDS + env.BROKKR_LIVE_WAIT_SECONDS;
-    if (env.AGENT_WAIT_HARD_CAP_SECONDS > 0 && env.AGENT_WAIT_HARD_CAP_SECONDS <= brokkrLiveBootWindowSeconds) {
+    const hydraOsLiveBootWindowSeconds = env.BROKKR_LIVE_INITIAL_DELAY_SECONDS + env.BROKKR_LIVE_WAIT_SECONDS;
+    if (env.AGENT_WAIT_HARD_CAP_SECONDS > 0 && env.AGENT_WAIT_HARD_CAP_SECONDS <= hydraOsLiveBootWindowSeconds) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message:
-          `AGENT_WAIT_HARD_CAP_SECONDS (${env.AGENT_WAIT_HARD_CAP_SECONDS}) must exceed the brokkr-live boot window ` +
-          `(BROKKR_LIVE_INITIAL_DELAY_SECONDS + BROKKR_LIVE_WAIT_SECONDS = ${brokkrLiveBootWindowSeconds}) ` +
+          `AGENT_WAIT_HARD_CAP_SECONDS (${env.AGENT_WAIT_HARD_CAP_SECONDS}) must exceed the Hydra OS Live boot window ` +
+          `(BROKKR_LIVE_INITIAL_DELAY_SECONDS + BROKKR_LIVE_WAIT_SECONDS = ${hydraOsLiveBootWindowSeconds}) ` +
           'so slow-post hardware is not terminally failed while legitimately booting',
       });
     }
@@ -174,12 +174,12 @@ const envSchema = z
           `DEVICE_LOCK_TIMEOUT_SECONDS (${env.DEVICE_LOCK_TIMEOUT_SECONDS})`,
       });
     }
-    if (env.STRANDED_PLAN_RUNNING_STALE_SECONDS <= brokkrLiveBootWindowSeconds) {
+    if (env.STRANDED_PLAN_RUNNING_STALE_SECONDS <= hydraOsLiveBootWindowSeconds) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message:
-          `STRANDED_PLAN_RUNNING_STALE_SECONDS (${env.STRANDED_PLAN_RUNNING_STALE_SECONDS}) must exceed the brokkr-live boot window ` +
-          `(BROKKR_LIVE_INITIAL_DELAY_SECONDS + BROKKR_LIVE_WAIT_SECONDS = ${brokkrLiveBootWindowSeconds})`,
+          `STRANDED_PLAN_RUNNING_STALE_SECONDS (${env.STRANDED_PLAN_RUNNING_STALE_SECONDS}) must exceed the Hydra OS Live boot window ` +
+          `(BROKKR_LIVE_INITIAL_DELAY_SECONDS + BROKKR_LIVE_WAIT_SECONDS = ${hydraOsLiveBootWindowSeconds})`,
       });
     }
   });
@@ -231,8 +231,8 @@ export interface BullmqLockPolicyConfig {
 
 export interface BullmqTimingConfig {
   delayedPromoteIntervalSeconds: number;
-  brokkrLiveInitialDelaySeconds: number;
-  brokkrLiveWaitSeconds: number;
+  hydraOsLiveInitialDelaySeconds: number;
+  hydraOsLiveWaitSeconds: number;
 }
 
 export type ResolvedBullmqConfig = BullmqConfig & BullmqLockPolicyConfig & BullmqTimingConfig;
@@ -276,8 +276,8 @@ export function buildBullmqConfig(env: NodeJS.ProcessEnv = process.env): Resolve
     resultsQueuePrefix: (parsed.BULLMQ_RESULTS_PREFIX ?? 'results').trim(),
     collectionQueueName: (parsed.BULLMQ_COLLECTION_QUEUE_NAME ?? 'collection').trim(),
     collectionWorkerConcurrency: parsed.COLLECTION_WORKER_CONCURRENCY,
-    brokkrLiveInitialDelaySeconds: parsed.BROKKR_LIVE_INITIAL_DELAY_SECONDS,
-    brokkrLiveWaitSeconds: parsed.BROKKR_LIVE_WAIT_SECONDS,
+    hydraOsLiveInitialDelaySeconds: parsed.BROKKR_LIVE_INITIAL_DELAY_SECONDS,
+    hydraOsLiveWaitSeconds: parsed.BROKKR_LIVE_WAIT_SECONDS,
     strandedPlanResumeIntervalSeconds: parsed.STRANDED_PLAN_RESUME_INTERVAL_SECONDS,
     strandedPlanGraceSeconds: parsed.STRANDED_PLAN_GRACE_SECONDS,
     strandedPlanResumeBatchSize: parsed.STRANDED_PLAN_RESUME_BATCH_SIZE,

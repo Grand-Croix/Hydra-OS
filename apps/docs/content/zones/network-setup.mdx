@@ -1,6 +1,6 @@
 ---
 title: 'Zone network setup'
-description: "Configure an enrolled zone's networks. Brokkr reflects the zone controller's NICs into IPAM automatically. Add a gateway, a DHCP pool, and a MANAGEMENT role before servers can commission."
+description: "Configure an enrolled zone's networks. Hydra OS reflects the zone controller's NICs into IPAM automatically. Add a gateway, a DHCP pool, and a MANAGEMENT role before servers can commission."
 section: zones
 order: 2
 slug: zones/network-setup
@@ -8,21 +8,21 @@ slug: zones/network-setup
 
 import { BRAND_NAME } from '~/lib/branding';
 
-An enrolled zone needs its networks before servers can commission. {BRAND_NAME} reflects every addressed NIC on the zone controller into IPAM automatically, including each NIC's subnet. Three edits in Brokkr complete the setup: a gateway, a DHCP pool, and a `MANAGEMENT` role on the BMC subnet. The zone is then ready for hardware.
+An enrolled zone needs its networks before servers can commission. {BRAND_NAME} reflects every addressed NIC on the zone controller into IPAM automatically, including each NIC's subnet. Three edits in Hydra OS complete the setup: a gateway, a DHCP pool, and a `MANAGEMENT` role on the BMC subnet. The zone is then ready for hardware.
 
 ## What appears automatically
 
-Enrollment itself creates no network records. Brokkr reads each zone controller's presence record on a 30-second cycle and reflects its live network state into the zone:
+Enrollment itself creates no network records. Hydra OS reads each zone controller's presence record on a 30-second cycle and reflects its live network state into the zone:
 
 - **A zone controller device.** It carries an interface per NIC and the addresses each NIC holds.
-- **A prefix per connected subnet.** Each prefix is created `ACTIVE`, assigned to the zone, with no role set. If a prefix covering the subnet already exists in the zone, Brokkr creates nothing new.
-- **A gateway seed.** When the zone controller's default route leaves through a reflected subnet, Brokkr seeds that prefix's gateway IP from the route. The seed is bootstrap-only. Brokkr never overwrites a gateway you set yourself and never restores one you clear.
+- **A prefix per connected subnet.** Each prefix is created `ACTIVE`, assigned to the zone, with no role set. If a prefix covering the subnet already exists in the zone, Hydra OS creates nothing new.
+- **A gateway seed.** When the zone controller's default route leaves through a reflected subnet, Hydra OS seeds that prefix's gateway IP from the route. The seed is bootstrap-only. Hydra OS never overwrites a gateway you set yourself and never restores one you clear.
 
-Reflection is IPv4-only and sees only addresses. A NIC with no IPv4 address reports nothing, so Brokkr cannot see the NIC or its subnet until you address it.
+Reflection is IPv4-only and sees only addresses. A NIC with no IPv4 address reports nothing, so Hydra OS cannot see the NIC or its subnet until you address it.
 
 ## Address the zone controller host
 
-Reflection is one-way. Brokkr records the addresses a zone controller holds and never assigns them. The only address a zone controller ever adds to itself is a [VRRP VIP](/zones/high-availability). Before the steps below, give the zone controller's provisioning NIC a static address on the host. On Ubuntu with netplan:
+Reflection is one-way. Hydra OS records the addresses a zone controller holds and never assigns them. The only address a zone controller ever adds to itself is a [VRRP VIP](/zones/high-availability). Before the steps below, give the zone controller's provisioning NIC a static address on the host. On Ubuntu with netplan:
 
 ```yaml
 # /etc/netplan/61-provisioning.yaml
@@ -82,8 +82,8 @@ The zone controller does not fetch the discovery OS unless you enable sync. Set 
 ```bash
 # the zone controller unit's .env
 BRIDGE_SYNC_ENABLED=true
-DISCOVERY_BASE_URL=https://brokkr.assets.hydra.host/brokkr-live-light
-OS_LAYER_URL=https://brokkr.assets.hydra.host/os-layers/blobs
+DISCOVERY_BASE_URL=https://brokkr.assets.hydrahost.com/brokkr-live-light
+OS_LAYER_URL=https://brokkr.assets.hydrahost.com/os-layers/blobs
 BROKKR_LIVE_VERSION=1.1.8
 DISCOVERY_ARCHITECTURES=amd64
 ```
@@ -124,7 +124,7 @@ Everything else stays at its default in a zone with one zone controller:
 
 ## Verify
 
-Ask Brokkr what the zone controller will serve:
+Ask Hydra OS what the zone controller will serve:
 
 ```bash
 curl https://<hub>/api/v1/ipam/prefixes/<prefixId>/dhcp/serving \

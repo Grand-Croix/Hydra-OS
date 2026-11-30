@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { FAILURE_DETAIL_LEVELS } from '../failure-detail.js';
 import { ConsoleProfile, operations as consoleOperations } from '../operations/console.js';
 import { deployOS, installLuksScripts } from '../operations/deploy.js';
 import { operations } from '../operations/index.js';
@@ -367,6 +368,18 @@ describe('proto ↔ zod field parity (setup.* inputs)', () => {
     for (const kind of NETPLAN_TRIAL_KINDS) {
       expect(setupProto, `setup.proto must document trial kind "${kind}"`).toContain(`"${kind}"`);
     }
+  });
+
+  it('SetupFailureDetailLevel: proto members mirror the Zod level enum', () => {
+    for (const value of FAILURE_DETAIL_LEVELS) {
+      expect(setupProto, `setup.proto must declare SETUP_FAILURE_DETAIL_LEVEL_${value.toUpperCase()}`).toContain(
+        `SETUP_FAILURE_DETAIL_LEVEL_${value.toUpperCase()} =`,
+      );
+    }
+    const protoMembers = [...setupProto.matchAll(/SETUP_FAILURE_DETAIL_LEVEL_([A-Z0-9_]+) =/g)]
+      .map((m) => m[1]!.toLowerCase())
+      .filter((member) => member !== 'unspecified');
+    expect(protoMembers.sort()).toEqual([...FAILURE_DETAIL_LEVELS].sort());
   });
 
   it('SetupSecretKind: every Zod member has a SETUP_SECRET_KIND_* proto member', () => {

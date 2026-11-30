@@ -152,7 +152,7 @@ export const CableEndCircuitSchema = CircuitSummarySchema.extend({
 }).strict();
 export type CableEndCircuit = z.infer<typeof CableEndCircuitSchema>;
 
-// The direct far end of a port's cable (NetBox `link_peers`); the path through patch panels is the cable trace.
+// The direct far end of a port's cable; the path through patch panels is the cable trace.
 export const ConnectedEndpointSchema = z
   .object({
     cable: ConnectionCableSchema.describe('Cable joining this port to the far end'),
@@ -183,7 +183,7 @@ export const connectionFields = {
 export const ConnectionSchema = z.object(connectionFields);
 export type Connection = z.infer<typeof ConnectionSchema>;
 
-/** List filters every port kind shares; `cabled`, `connected` and `occupied` follow NetBox's cabled-object filters. */
+/** List filters every port kind shares; `cabled`, `connected` and `occupied` filter on the port's cabled state. */
 export const portListFilterFields = {
   deviceId: z.string().uuid().optional().describe('Filter by device UUID'),
   zoneId: z.string().uuid().optional().describe('Filter by the zone of the parent device'),
@@ -261,7 +261,7 @@ export const DcimInterfaceSchema = z.object({
   operstate: z.string().nullable().describe('Operational state reported by discovery (up, down, dormant)'),
   linkOperUp: z.boolean().nullable().describe('Whether the link is operationally up; null when never observed'),
   linkPhysicalUp: z.boolean().nullable().describe('Whether the physical link is up; null when never observed'),
-  deviceId: z.string().uuid().describe('Parent Brokkr device UUID'),
+  deviceId: z.string().uuid().describe('Parent Hydra OS device UUID'),
   device: DeviceRoleSummarySchema.describe('Parent device'),
   lagId: z.string().uuid().nullable().describe('LAG/bond parent interface UUID'),
   lag: InterfaceSummarySchema.nullable().describe('LAG/bond this interface is a member of'),
@@ -315,7 +315,7 @@ export const CreateDcimInterfaceRequestSchema = z.object({
   lldpNeighborPort: z.string().optional().describe('LLDP neighbor port identifier'),
   lldpNeighborDescr: z.string().optional().describe('LLDP neighbor description'),
   lldpNeighborMgmtIp: z.string().optional().describe('LLDP neighbor management IP'),
-  deviceId: z.string().uuid().describe('Parent Brokkr device UUID'),
+  deviceId: z.string().uuid().describe('Parent Hydra OS device UUID'),
   lagId: z.string().uuid().nullable().optional().describe('LAG/bond parent interface UUID'),
   parentId: z.string().uuid().nullable().optional().describe('Parent interface UUID'),
 });
@@ -736,7 +736,7 @@ export type DcimCableTrace = z.infer<typeof DcimCableTraceSchema>;
 
 export const CABLE_LABEL_BLANK_MESSAGE = 'Label cannot be blank';
 
-// The leading "#" is optional: the customer color picker and NetBox imports both store bare hex.
+// The leading "#" is optional: the customer color picker and imported rows both store bare hex.
 export const CABLE_COLOR_PATTERN = /^#?[0-9a-fA-F]{6}$/;
 export const CABLE_COLOR_MESSAGE = 'Color must be a 6-digit hex value';
 

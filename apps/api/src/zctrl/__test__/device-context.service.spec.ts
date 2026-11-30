@@ -136,7 +136,7 @@ describe('DeviceContextService', () => {
       );
     });
 
-    it('fails closed when there is no usable sealed BMC secret (no Vault/sim fallback)', async () => {
+    it('fails closed when there is no usable sealed BMC secret (no sim fallback)', async () => {
       deviceSecretService.getCurrentSealedByKind.mockResolvedValue(null);
 
       await expect(service.resolveFromDevice(makeDevice())).rejects.toThrow(/no usable BMC credential/);

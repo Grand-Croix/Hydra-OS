@@ -14,7 +14,7 @@ export const Horizontal: Story = {
   render: () => (
     <div className="w-80 font-mono">
       <div className="space-y-1">
-        <h4 className="text-text-primary text-sm font-medium">Brokkr UI</h4>
+        <h4 className="text-text-primary text-sm font-medium">Hydra OS UI</h4>
         <p className="text-text-muted text-sm">Terminal-styled component library.</p>
       </div>
       <Separator className="my-4" />

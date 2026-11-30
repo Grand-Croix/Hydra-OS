@@ -2,7 +2,14 @@ import { API_PREFIX } from '@repo/api-client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { collectModuleControllers, controllerRoutePaths } from '../common/controller-route-paths';
 
-const UNPREFIXED_ROUTES = new Set(['/api/events/devices', '/healthcheck', '/healthcheck/ready', '/version', '/whoami']);
+const UNPREFIXED_ROUTES = new Set([
+  '/api/events/devices',
+  '/api/events/notifications',
+  '/healthcheck',
+  '/healthcheck/ready',
+  '/version',
+  '/whoami',
+]);
 
 describe(`AppModule controllers register routes under the ${API_PREFIX} prefix`, () => {
   const savedEnv = { ...process.env };

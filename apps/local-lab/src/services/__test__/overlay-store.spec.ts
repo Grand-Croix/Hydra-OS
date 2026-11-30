@@ -190,7 +190,7 @@ const EVAL_SEED = {
     redis: { password: 'labredis' },
     mailpit: { password: 'labmail' },
   },
-  osLayerCache: { originHost: 'brokkr.assets.hydra.host', resolvers: '1.1.1.1 8.8.8.8' },
+  osLayerCache: { originHost: 'brokkr.assets.hydrahost.com', resolvers: '1.1.1.1 8.8.8.8' },
   lan: { mode: 'loopback', bindAddress: '', publicHost: '', datastoreAuth: true, expose: false },
 };
 const BASE_NETWORK = {

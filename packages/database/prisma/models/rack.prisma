@@ -13,7 +13,7 @@ enum RackFace {
 model Rack {
   id           String     @id @default(uuid())
   name         String
-  // The number the DC floor uses for the rack (NetBox `facility_id`); names are long coordinates.
+  // The number the DC floor uses for the rack; names are long coordinates.
   facilityId   String?
   status       RackStatus @default(ACTIVE)
   heightU      Int        @default(42)

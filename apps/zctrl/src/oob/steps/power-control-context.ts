@@ -4,7 +4,7 @@ import { bmcCredentials, type BmcCredentials } from '../../common/bmc.types';
 import type { SagaContext } from '../../saga-framework/saga.types';
 import { forwardedSecretSchema, openBmcSecret } from '../../zone-crypto/device-secret-open';
 
-export { skipIfBrokkrLiveReady, type SkipResult } from '../../saga-framework/brokkr-live-skip';
+export { skipIfHydraOsLiveReady, type SkipResult } from '../../saga-framework/hydraos-live-skip';
 
 const credSagaPayloadSchema = z.object({
   bmc_ip: z.string().min(1),

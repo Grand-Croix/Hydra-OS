@@ -10,7 +10,7 @@ import { BRAND_NAME } from '~/lib/branding';
 
 {BRAND_NAME} models the physical layer of a zone: rack units, cable runs, power feeds, and coolant loops. You can query the API for what a given interface is plugged into or which outlet feeds a power supply. The system enforces physical constraints. A database index guarantees that a port hosts at most one cable end. The API rejects a power outlet cabled to anything other than a power port, and it rejects a rack shrunk below its tallest mounted device.
 
-DCIM data is supplier-owned. {BRAND_NAME} is the sole source of truth. You manage the data through the API and the UI. There is no external DCIM sync. See the [API reference](/brokkr-api-dcim) for full endpoint schemas.
+DCIM data is supplier-owned. {BRAND_NAME} is the sole source of truth. You manage the data through the API and the UI. There is no external DCIM sync. See the [API reference](/api-dcim) for full endpoint schemas.
 
 ## Racks and elevations
 
@@ -98,7 +98,7 @@ Tags classify what infrastructure does. A tag has a name, slug, color, and descr
 
 ## GPU validation and listing health
 
-Operators run GPU validation on servers in inventory, and failures surface as unhealthy on inventory and listings. Brokkr (the hub) dispatches a `gpu_validation` job to the zone's zone controller. The zone controller prepares a scratch disk, runs the pinned gpuval suite on the device, and reports one report back.
+Operators run GPU validation on servers in inventory, and failures surface as unhealthy on inventory and listings. Hydra OS (the hub) dispatches a `gpu_validation` job to the zone's zone controller. The zone controller prepares a scratch disk, runs the pinned gpuval suite on the device, and reports one report back.
 
 - A server must be in inventory, and its disks must have been wiped since its last deployment.
 - Devices without NVIDIA GPUs, or that run in Confidential Compute mode, are skipped.

@@ -1,8 +1,9 @@
-import { BROKKR_LIVE_CHECK_OPERATION, BROKKR_LIVE_CHECK_STEP } from '../brokkr-live/steps/brokkr-live-check.step';
+import { HYDRAOS_LIVE_WAIT_OPERATION, HYDRAOS_LIVE_WAIT_STEP } from '../collection/steps/wait-for-hydraos-live.step';
+import { HYDRAOS_LIVE_CHECK_OPERATION, HYDRAOS_LIVE_CHECK_STEP } from '../hydraos-live/steps/hydraos-live-check.step';
 import type { SagaContext, SagaDef, SagaStepExecutor } from '../saga-framework/saga.types';
 
 export interface DeprovisionSagaStepServices {
-  brokkrLiveCheck: SagaStepExecutor;
+  hydraOsLiveCheck: SagaStepExecutor;
   disableOsBoot: SagaStepExecutor;
   ensureSolEnabled: SagaStepExecutor;
   solActivation: SagaStepExecutor;
@@ -12,7 +13,7 @@ export interface DeprovisionSagaStepServices {
   pcVerifyBootDevice: SagaStepExecutor;
   pcPowerOn: SagaStepExecutor;
   pcVerifyPowerOn: SagaStepExecutor;
-  waitForBrokkrLive: SagaStepExecutor;
+  waitForHydraOsLive: SagaStepExecutor;
   wipeDisks: SagaStepExecutor;
   efiCleanup: SagaStepExecutor;
   collectHardware: SagaStepExecutor;
@@ -23,9 +24,9 @@ export function buildDeprovisionSaga(steps: DeprovisionSagaStepServices): SagaDe
     name: 'deprovision',
     steps: [
       {
-        name: BROKKR_LIVE_CHECK_STEP,
-        operation: BROKKR_LIVE_CHECK_OPERATION,
-        execute: (ctx: SagaContext) => steps.brokkrLiveCheck.execute(ctx),
+        name: HYDRAOS_LIVE_CHECK_STEP,
+        operation: HYDRAOS_LIVE_CHECK_OPERATION,
+        execute: (ctx: SagaContext) => steps.hydraOsLiveCheck.execute(ctx),
       },
       {
         name: 'disable_os_boot',
@@ -73,9 +74,9 @@ export function buildDeprovisionSaga(steps: DeprovisionSagaStepServices): SagaDe
         execute: (ctx: SagaContext) => steps.pcVerifyPowerOn.execute(ctx),
       },
       {
-        name: 'wait_for_brokkr_live',
-        operation: 'Wait for Brokkr Live OS',
-        execute: (ctx: SagaContext) => steps.waitForBrokkrLive.execute(ctx),
+        name: HYDRAOS_LIVE_WAIT_STEP,
+        operation: HYDRAOS_LIVE_WAIT_OPERATION,
+        execute: (ctx: SagaContext) => steps.waitForHydraOsLive.execute(ctx),
       },
       {
         name: 'disk_wipe',

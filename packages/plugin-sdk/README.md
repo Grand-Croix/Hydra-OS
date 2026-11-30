@@ -1,6 +1,6 @@
 # @hydrahost/plugin-sdk
 
-Contract types and helpers for Brokkr plugins. A plugin builds against this SDK, and the Brokkr hub supplies the copy that the plugin runs with.
+Contract types and helpers for Hydra OS plugins. A plugin builds against this SDK, and the Hydra OS hub supplies the copy that the plugin runs with.
 
 ## Install
 
@@ -86,7 +86,7 @@ These exports are `@experimental`. A minor release can change or remove them, an
 - `StaffCandidate`, `StaffPolicy` and `organizationSsoProviderId`
 - `PluginAuditPayload`, and `requestId`, `isStaff`, `isOperatorAudience`, `permissions`, `hasPermission`, `requireStaff` and `buildAuditPayload` on `PluginRequestContext`. `PluginRequestContext` is stable, and these seven members are `@experimental`
 - `PLUGIN_AUDIT`, `PluginAudit`, `PluginAuditEntry` and `PluginAuditJsonValue`
-- `EventDevice`, the `device` field on the hub's job and device events
+- `PLUGIN_DEVICE_FACTS`, `PluginDeviceFacts` and `DeviceFacts`: read the device an event names
 
 ## Documentation
 

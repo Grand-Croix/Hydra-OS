@@ -14,7 +14,7 @@ import {
 } from './linux-api-bridge';
 import {
   BROKKR_BASHRC,
-  BROKKR_SCRIPT,
+  CLI_WRAPPER_SCRIPT,
   INITIAL_LOADING_STEPS,
   randomSpinnerVerb,
   TERMINAL_BANNER,
@@ -56,26 +56,26 @@ function loadCheerpXScript(): Promise<void> {
   });
 }
 
-export interface BrokkrCommandHandle {
+export interface HydraOsCommandHandle {
   /** Resolves with the command's exit status. */
   done: Promise<number>;
   sendInput: (data: string) => void;
   kill: () => void;
 }
 
-export interface BrokkrCommandIO {
+export interface HydraOsCommandIO {
   stdout: (s: string) => void;
   stderr: (s: string) => void;
 }
 
-export type BrokkrCommandHandler = (
+export type HydraOsCommandHandler = (
   args: string[],
-  io: BrokkrCommandIO,
+  io: HydraOsCommandIO,
   options: { cols: number; rows: number; stdoutIsTTY: boolean; stderrIsTTY: boolean },
-) => BrokkrCommandHandle;
+) => HydraOsCommandHandle;
 
 export interface UseLinuxVMOptions {
-  onCommand?: BrokkrCommandHandler;
+  onCommand?: HydraOsCommandHandler;
   getBashCompletion?: () => Promise<string>;
 }
 
@@ -90,7 +90,7 @@ export function useLinuxVM(options?: UseLinuxVMOptions) {
   const sendInputRef = useRef<((charCode: number) => void) | null>(null);
   const outputBufferRef = useRef('');
   const spinnerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const activeCommandRef = useRef<BrokkrCommandHandle | null>(null);
+  const activeCommandRef = useRef<HydraOsCommandHandle | null>(null);
   const activeCommandIsTuiRef = useRef(false);
 
   const [loadingState, setLoadingState] = useState<LoadingState>('idle');
@@ -193,13 +193,13 @@ export function useLinuxVM(options?: UseLinuxVMOptions) {
       const rootDevice = await CheerpX.OverlayDevice.create(baseDevice, overlayDevice);
       const dataDevice = await CheerpX.DataDevice.create();
 
-      await dataDevice.writeFile('/brokkr', BROKKR_SCRIPT);
+      await dataDevice.writeFile('/brokkr', CLI_WRAPPER_SCRIPT);
       let bashrc = BROKKR_BASHRC;
       if (getBashCompletion) {
         try {
           bashrc += '\n' + (await getBashCompletion());
         } catch (err) {
-          console.warn('brokkr: failed to load bash completion —', err);
+          console.warn('hydraos: failed to load bash completion —', err);
         }
       }
       await dataDevice.writeFile('/bashrc', bashrc);
@@ -363,7 +363,7 @@ export function useLinuxVM(options?: UseLinuxVMOptions) {
                 : (s: string) => {
                     captured[stream] += s;
                   };
-            let handle: BrokkrCommandHandle;
+            let handle: HydraOsCommandHandle;
             try {
               handle = handler(
                 args,

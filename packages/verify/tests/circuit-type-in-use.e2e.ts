@@ -1,5 +1,5 @@
 // Proves: a circuit type that a circuit uses can't be deleted, in the app or through the API.
-// Setup: a fresh Admin of "Brokkr Org" with a fresh circuit type and one circuit of that type.
+// Setup: a fresh Admin of "Hydra OS Org" with a fresh circuit type and one circuit of that type.
 import { test } from '@e2e-dev/web';
 import { expect, secrets } from 'e2e';
 import { freshName, slugOf, withCatalogRecord, withCircuit, withOrgMember } from '../support/circuits.js';

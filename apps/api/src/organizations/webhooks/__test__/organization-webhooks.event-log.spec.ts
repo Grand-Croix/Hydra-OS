@@ -22,7 +22,7 @@ vi.mock('src/webhook/webhook.types', async (importOriginal) => ({
 
 const ORG = 'org-1';
 const WEBHOOK_ID = '9f0f1d6e-0000-4000-8000-000000000001';
-const ENDPOINT = 'https://hooks.example.com/brokkr';
+const ENDPOINT = 'https://hooks.example.com/hydraos';
 
 const createDto = { endpoint: ENDPOINT, events: [] } as unknown as CreateWebhookDTO;
 const updateDto = { endpoint: ENDPOINT, events: [], isActive: true } as unknown as UpdateWebhookDTO;
@@ -255,7 +255,7 @@ describe('OrganizationWebhooksService event capture', () => {
 
   it('records nothing and opens no transaction when a non-https endpoint is refused', async () => {
     const { service, writes, client, run } = build();
-    const dto = { endpoint: 'http://hooks.example.com/brokkr', events: [] } as unknown as CreateWebhookDTO;
+    const dto = { endpoint: 'http://hooks.example.com/hydraos', events: [] } as unknown as CreateWebhookDTO;
 
     await run(() => expect(service.createWebhook(dto)).rejects.toBeInstanceOf(HttpException));
 
@@ -265,7 +265,7 @@ describe('OrganizationWebhooksService event capture', () => {
 
   it('records nothing and opens no transaction when a private-ip endpoint is refused', async () => {
     const { service, writes, client, run } = build();
-    const dto = { endpoint: 'https://10.0.0.5/brokkr', events: [] } as unknown as CreateWebhookDTO;
+    const dto = { endpoint: 'https://10.0.0.5/hydraos', events: [] } as unknown as CreateWebhookDTO;
 
     await run(() => expect(service.createWebhook(dto)).rejects.toBeInstanceOf(HttpException));
 

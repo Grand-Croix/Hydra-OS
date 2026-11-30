@@ -16,7 +16,7 @@ async function main(): Promise<void> {
 
   registerCoreOperations({
     agentVersion: AGENT_VERSION,
-    collectionSnapshotDir: '/tmp/brokkr-harness-snapshots',
+    collectionSnapshotDir: '/tmp/hydraos-harness-snapshots',
     deviceId: 'exec-cli',
     // eslint-disable-next-line turbo/no-undeclared-env-vars
     stacksEnabled: process.env['STACKS_ENABLED'] === 'true',

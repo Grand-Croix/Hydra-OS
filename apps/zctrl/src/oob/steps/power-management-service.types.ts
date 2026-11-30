@@ -1,5 +1,5 @@
-import type { WaitForBrokkrLiveOptions } from '../../brokkr-live/brokkr-live-readiness.service';
 import type { BmcCredentials } from '../../common/bmc.types';
+import type { WaitForHydraOsLiveOptions } from '../../hydraos-live/hydraos-live-readiness.service';
 
 export interface PowerManagementServiceLike {
   validateCredentials(creds: BmcCredentials): Promise<Record<string, unknown>>;
@@ -24,12 +24,12 @@ export interface PowerManagementServiceFactoryLike {
   create(jobId: string): Promise<PowerManagementServiceLike>;
 }
 
-export interface BrokkrLiveReadinessServiceLike {
-  waitForBrokkrLive(deviceId: string, opts?: WaitForBrokkrLiveOptions): Promise<boolean>;
+export interface HydraOsLiveReadinessServiceLike {
+  waitForHydraOsLive(deviceId: string, opts?: WaitForHydraOsLiveOptions): Promise<boolean>;
 }
 
-export interface BrokkrLiveReadinessServiceFactoryLike {
-  create(jobId: string): Promise<BrokkrLiveReadinessServiceLike>;
+export interface HydraOsLiveReadinessServiceFactoryLike {
+  create(jobId: string): Promise<HydraOsLiveReadinessServiceLike>;
 }
 
 export interface StepLoggerLike {

@@ -18,7 +18,7 @@ export type DiscoveryFlavorReason = (typeof DISCOVERY_FLAVOR_REASONS)[number];
 export const KERNEL_NETWORK_MODES = ['static', 'dhcp-fallback', 'dhcp'] as const;
 export type KernelNetworkMode = (typeof KERNEL_NETWORK_MODES)[number];
 
-// the names the brokkr-live chain fetches; the zone controller's brokkr_live.ipxe.njk hard-codes them
+// the names the `brokkr-live` chain fetches; the zone controller's brokkr_live.ipxe.njk hard-codes them
 export const DISCOVERY_IMAGE_FILES: readonly string[] = ['vmlinuz', 'initrd.img'];
 export const DISCOVERY_ISO_FILE = 'brokkr-discovery.iso';
 export const REQUIRED_DISCOVERY_FILES: readonly string[] = [...DISCOVERY_IMAGE_FILES, DISCOVERY_ISO_FILE];

@@ -30,8 +30,8 @@ describe('validateUsername', () => {
     expect(validateUsername('admin')).toBe('admin');
   });
 
-  it('accepts a vault secret macro', () => {
-    expect(validateUsername('{VAULT:"path":key}')).toBe('{VAULT:"path":key}');
+  it('accepts braces, quotes and colons', () => {
+    expect(validateUsername('{MACRO:"path":key}')).toBe('{MACRO:"path":key}');
   });
 
   it('rejects empty', () => {

@@ -28,7 +28,7 @@ The marketplace organizes inventory into categories. Each category targets a cla
 A GPU listing carries an on-demand price and, optionally, an interruptible price. Prices are quoted per GPU-hour where per-GPU pricing applies. The interruptible channel rents out hardware between committed tenants:
 
 - A listing can be flagged interruptible-only, offer both channels side by side, or omit the interruptible price and sell on demand only.
-- A device occupied by an interruptible deployment stays listed. Only another interruptible request can take it over. Brokkr rejects an on-demand provision of an occupied host.
+- A device occupied by an interruptible deployment stays listed. Only another interruptible request can take it over. Hydra OS rejects an on-demand provision of an occupied host.
 - By default, an eviction becomes a pending request that an operator explicitly authorizes or rejects. Operators can configure evictions to execute immediately instead.
 - After an eviction executes, the sitting tenant gets a notice window before the device is reclaimed. The window is 5 minutes by default, or the deployment's own notice period when it carries one.
 
@@ -38,11 +38,11 @@ The inventory API exposes the same channels programmatically with a pipe-delimit
 filters=category:eq:h100|status:eq:on demand|interruptibleReady:eq:true
 ```
 
-Read [Inventory API](/brokkr-api-inventory) and [Renting servers](/deployments/renting).
+Read [Inventory API](/api-inventory) and [Renting servers](/deployments/renting).
 
 ## Confidential computing
 
-Tenants request a Trusted Execution Environment (TEE) in three ways: a TEE flag on the provision, a TEE variant of the operating system, or the TEE setup customization layer. All three converge on the same gate. Brokkr rejects the provision with `TEE is not supported on this device` unless the device is TEE-capable, before any job dispatches to the zone.
+Tenants request a Trusted Execution Environment (TEE) in three ways: a TEE flag on the provision, a TEE variant of the operating system, or the TEE setup customization layer. All three converge on the same gate. Hydra OS rejects the provision with `TEE is not supported on this device` unless the device is TEE-capable, before any job dispatches to the zone.
 
 The gate checks the TEE capability recorded for the device at discovery. Discovery grants the capability only when the device passes a full hardware verification chain: CPU family and model allowlists, BIOS version allowlists (plus CPLD version where the vendor requires one), and a GPU vBIOS that matches NVIDIA's published attestation list.
 

@@ -53,7 +53,7 @@ describe('routes/download — initrd', () => {
   });
 
   describe('TestDownloadInitrd (GET /api/initrd)', () => {
-    it('serves the default brokkr-live initrd via sendFileAttachment', async () => {
+    it('serves the default live initrd via sendFileAttachment', async () => {
       const { controller, orch } = makeController();
       orch.resolveDefaultDownload.mockResolvedValueOnce({
         initrdFile: '/tmp/brokkr-live.img',

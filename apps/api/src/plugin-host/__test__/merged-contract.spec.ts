@@ -228,11 +228,10 @@ describe('generateApiDocument OS slug enum injection', () => {
     } as unknown as PrismaClient;
   }
 
-  it('injects only BASE layer slugs into the OS enum, filtering out LEGACY, LIVE, COMPONENT, and INTERNAL', async () => {
+  it('injects only BASE layer slugs into the OS enum, filtering out LIVE, COMPONENT, and INTERNAL', async () => {
     const allLayers = [
       { slug: 'ubuntu-22.04', kind: 'BASE' },
       { slug: 'debian-12', kind: 'BASE' },
-      { slug: 'centos-legacy', kind: 'LEGACY' },
       { slug: 'rescue-live', kind: 'LIVE' },
       { slug: 'nvidia-driver', kind: 'COMPONENT' },
       { slug: 'internal-bootstrap', kind: 'INTERNAL' },
@@ -241,7 +240,7 @@ describe('generateApiDocument OS slug enum injection', () => {
     const doc = await generateApiDocument(mockPrisma, ['public']);
     const allEnums = collectEnums(doc);
 
-    const nonBaseSlugs = ['centos-legacy', 'rescue-live', 'nvidia-driver', 'internal-bootstrap'];
+    const nonBaseSlugs = ['rescue-live', 'nvidia-driver', 'internal-bootstrap'];
     const flatEnums = allEnums.flat();
     for (const slug of nonBaseSlugs) {
       expect(flatEnums).not.toContain(slug);

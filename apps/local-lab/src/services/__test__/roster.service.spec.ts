@@ -46,7 +46,7 @@ describe('RosterService catalog-driven membership', () => {
         'processes:',
         '  hub-api:',
         '    namespace: hub',
-        '    description: Brokkr API',
+        '    description: Hydra OS API',
         '    readiness_probe:',
         '      http_get:',
         '        port: 3000',
@@ -120,7 +120,7 @@ describe('RosterService catalog-driven membership', () => {
     expect(byId.get('hub-api')).toMatchObject({ group: 'hub', port: 3000, canStop: true });
     expect(byId.get('hub-api-1')).toMatchObject({
       group: 'hub',
-      label: 'Brokkr API 1',
+      label: 'Hydra OS API 1',
       port: 3000 + PORTS.hubApi.step,
     });
     expect(byId.get('observability')).toMatchObject({ group: 'observability', label: 'Observability', port: 9999 });
@@ -200,7 +200,7 @@ describe('RosterService.list — process telemetry', () => {
         'processes:',
         '  hub-api:',
         '    namespace: hub',
-        '    description: Brokkr API',
+        '    description: Hydra OS API',
         '    readiness_probe:',
         '      http_get:',
         '        port: 3000',

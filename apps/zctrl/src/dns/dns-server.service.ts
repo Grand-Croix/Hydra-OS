@@ -96,6 +96,9 @@ export interface DnsServerDeps {
   onStop?: () => void | Promise<void>;
 }
 
+// Served name: booting machines resolve `brokkr.<domain>`.
+export const BOOT_HOST_LABEL = 'brokkr';
+
 export function toDnsLabel(hostname: string): string {
   if (!hostname) return '';
   return hostname.split('.')[0].toLowerCase().replace(/_/g, '-');
@@ -103,9 +106,9 @@ export function toDnsLabel(hostname: string): string {
 
 export function buildOwnedNames(host: string, ownedDomain = 'lan', hostnames: string[] = []): Set<string> {
   const domain = ownedDomain || 'lan';
-  const names = new Set<string>([`brokkr.${domain}`]);
+  const names = new Set<string>([`${BOOT_HOST_LABEL}.${domain}`]);
   const label = toDnsLabel(host);
-  if (label && label !== 'brokkr') {
+  if (label && label !== BOOT_HOST_LABEL) {
     names.add(`${label}.${domain}`);
   }
   for (const h of hostnames) {

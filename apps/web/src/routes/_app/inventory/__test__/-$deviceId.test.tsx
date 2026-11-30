@@ -27,7 +27,7 @@ function layer(
 }
 
 const catalog: Record<string, CustomizationLayer[]> = {
-  'ubuntu-noble-vanilla': [
+  'ubuntu-24.04': [
     layer('gpuDriver', 'SINGLE_SELECT', [
       { value: 'nvidia-driver-580', label: 'Driver 580' },
       { value: 'nvidia-driver-595', label: 'Driver 595' },
@@ -41,7 +41,7 @@ const catalog: Record<string, CustomizationLayer[]> = {
       { value: 'ollama', label: 'Ollama' },
     ]),
   ],
-  'ubuntu-jammy-vanilla': [
+  'ubuntu-22.04': [
     layer('gpuDriver', 'SINGLE_SELECT', [{ value: 'nvidia-driver-580', label: 'Driver 580' }]),
     layer('tee', 'SINGLE_SELECT', [{ value: 'tee-setup', label: 'TEE Setup' }]),
   ],
@@ -88,7 +88,7 @@ function CustomizationLayersHarness({
 describe('InventoryDevicePage customization form wiring', () => {
   describe('CustomizationLayers renders for an OS with component layers', () => {
     it('renders the customization picker for an OS with layers', () => {
-      render(<CustomizationLayersHarness initialOs="ubuntu-noble-vanilla" availableComponentLayersByBase={catalog} />);
+      render(<CustomizationLayersHarness initialOs="ubuntu-24.04" availableComponentLayersByBase={catalog} />);
 
       expect(screen.getByText('OS Customizations')).toBeInTheDocument();
       expect(screen.getByText('GpuDriver')).toBeInTheDocument();
@@ -159,12 +159,12 @@ describe('InventoryDevicePage customization form wiring', () => {
 
     it('maps base layers to name-sorted {label, value} options when present', () => {
       const osOptions = baseLayersToOsOptions([
-        { name: 'Ubuntu 24.04', slug: 'ubuntu-noble-vanilla' },
-        { name: 'Debian 12', slug: 'debian-bookworm-vanilla' },
+        { name: 'Ubuntu 24.04', slug: 'ubuntu-24.04' },
+        { name: 'Debian 12', slug: 'debian-12' },
       ]);
       expect(osOptions).toEqual([
-        { label: 'Debian 12', value: 'debian-bookworm-vanilla' },
-        { label: 'Ubuntu 24.04', value: 'ubuntu-noble-vanilla' },
+        { label: 'Debian 12', value: 'debian-12' },
+        { label: 'Ubuntu 24.04', value: 'ubuntu-24.04' },
       ]);
     });
   });

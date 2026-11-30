@@ -32,7 +32,7 @@ const SANDBOX_OMITS = new Set([
 // Twelve knob defaults derive from config.stack.slot and the four override layers are ordinary
 // modules, so an in-place eval would bake this developer's slot and overlay into a committed file.
 function withSandbox(run) {
-  const dir = mkdtempSync(join(tmpdir(), 'brokkr-config-reference-'));
+  const dir = mkdtempSync(join(tmpdir(), 'hydraos-config-reference-'));
   try {
     for (const entry of readdirSync(ROOT)) {
       if (SANDBOX_OMITS.has(entry) || /^\.env($|\.)/.test(entry)) continue;

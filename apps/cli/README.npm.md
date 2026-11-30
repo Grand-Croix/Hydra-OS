@@ -1,4 +1,4 @@
-# Brokkr CLI
+# Hydra OS CLI
 
 Command-line interface and MCP server for managing [Hydrahost](https://brokkr.hydrahost.com) infrastructure — baremetal devices, deployments, zone controllers, reservations, organizations, and more.
 
@@ -15,7 +15,7 @@ This puts two executables on your PATH:
 
 The installer also auto-registers shell tab-completion for bash / zsh / fish. To opt out, install with `BROKKR_SKIP_POSTINSTALL=1 npm install -g @hydrahost/brokkr-cli` or run `brokkr completion uninstall` afterwards.
 
-Requires Node.js >= 18. By default the CLI talks to the production Brokkr API at `https://brokkr.hydrahost.com`.
+Requires Node.js >= 18. By default the CLI talks to the production Hydra OS API at `https://brokkr.hydrahost.com`.
 
 ### Clean uninstall / reinstall
 
@@ -53,12 +53,12 @@ Upgrade the hub before you install this CLI release. `brokkr dcim zctrls`, its d
 
 ## Ways of working
 
-Brokkr supports four ways of working — use whichever fits the task.
+Hydra OS supports four ways of working — use whichever fits the task.
 
 - **One-shot commands with `--json` output** — the primary, scripting-friendly path. Most humans, CI jobs, and AI agents should use this. Every list command accepts `--json`, `--page`, `--page-size`, `--sort`, `--search`, and command-specific `--filter` flags.
 - **Interactive prompts** — when you run a command like `brokkr login` or `brokkr org create-api-key` without all the required values, it prompts for the missing pieces. Pass every value as a flag and the same command runs headlessly with zero prompts.
 - **Interactive TUI** — run `brokkr` with no arguments to browse deployments, devices, zones, members, and more in a keyboard-navigable terminal UI. The TUI is read-only — all writes go through one-shot commands.
-- **MCP server** — `brokkr-mcp` speaks the Model Context Protocol over stdio, exposing Brokkr operations as tools for Claude Code and other agents. See [MCP server](#mcp-server-for-claude-code) below.
+- **MCP server** — `brokkr-mcp` speaks the Model Context Protocol over stdio, exposing Hydra OS operations as tools for Claude Code and other agents. See [MCP server](#mcp-server-for-claude-code) below.
 
 ## Scripting
 
@@ -85,7 +85,7 @@ Restart your shell (or `source ~/.zshrc` / `source ~/.bashrc`) after installing.
 
 ## MCP server for Claude Code
 
-Installing the CLI also installs the MCP server — they ship in the same package. Register `brokkr-mcp` to expose Brokkr operations as tools Claude can call directly.
+Installing the CLI also installs the MCP server — they ship in the same package. Register `brokkr-mcp` to expose Hydra OS operations as tools Claude can call directly.
 
 **Global (all projects):**
 
@@ -109,7 +109,7 @@ The MCP server shares auth state with the CLI. Either run `brokkr login` first, 
 
 ## Browser / in-app terminal
 
-You can also use Brokkr directly from a terminal embedded in `brokkr.hydrahost.com` — no local install required. The browser terminal authenticates using your existing Brokkr login session; no `HYDRAOS_API_KEY` or config files needed.
+You can also use Hydra OS directly from a terminal embedded in `brokkr.hydrahost.com` — no local install required. The browser terminal authenticates using your existing Hydra OS login session; no `HYDRAOS_API_KEY` or config files needed.
 
 The in-app terminal is gated by a per-org feature flag in production. If you don't see it, ask a workspace admin to enable it for your organization.
 

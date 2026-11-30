@@ -2,7 +2,7 @@
 
 Public CLI toolkit: small, framework-free helpers for building one-shot CLI
 commands — output/`--json` rendering, pagination, config/session paths,
-`@clack/prompts` wrappers, and a spinner. Used by `apps/cli` (Brokkr CLI) and
+`@clack/prompts` wrappers, and a spinner. Used by `apps/cli` (Hydra OS CLI) and
 by `@hydrahost/admin-cli`.
 
 ## Open-core boundary

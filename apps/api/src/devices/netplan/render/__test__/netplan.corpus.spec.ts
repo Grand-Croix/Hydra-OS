@@ -30,7 +30,7 @@ describe('netplan corpus fixtures carry no real data', () => {
       interfaces: [{ name: 'eno1', enabled: true, macAddress: 'b8:3f:d2:00:00:01' }],
       address: '198.51.100.7/24',
       id: 'c6b81dec-ed81-4b80-970d-182ae445cf7b',
-      v6: '2604:4300::1/64',
+      v6: '2606:2800:220:1::1/64',
       note: 'node.example.com',
     });
     expect(leaks).toHaveLength(7);

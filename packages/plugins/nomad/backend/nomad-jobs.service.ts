@@ -24,6 +24,8 @@ import type {
   NomadStopResult,
   NomadSubmitResult,
   NomadValidateResult,
+  NomadVarExistsRequest,
+  NomadVarExistsResult,
   NomadVariables,
   NomadVarUpsertRequest,
   NomadVarUpsertResult,
@@ -269,6 +271,28 @@ export class NomadJobsService {
       return { status: 'written', path, error: null };
     } catch (error) {
       return { status: 'error', path, error: errorMessage(error) };
+    }
+  }
+
+  /** Metadata-only existence check: one prefix list per path, matched exactly; Items are never fetched. */
+  async varExists(input: NomadVarExistsRequest): Promise<NomadVarExistsResult> {
+    const { namespace } = input;
+    const paths = [...new Set(input.paths)];
+    try {
+      const found = await Promise.all(
+        paths.map(async (path) => {
+          const stubs = await this.client.listVariables({ prefix: path, namespace });
+          return stubs.some((stub) => stub.Path === path);
+        }),
+      );
+      return {
+        status: 'ok',
+        present: paths.filter((_path, index) => found[index]),
+        missing: paths.filter((_path, index) => !found[index]),
+        error: null,
+      };
+    } catch (error) {
+      return { status: 'error', present: [], missing: [], error: errorMessage(error) };
     }
   }
 

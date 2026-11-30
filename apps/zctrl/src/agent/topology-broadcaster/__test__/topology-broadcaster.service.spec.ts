@@ -428,7 +428,7 @@ function asServiceDefinition(def: AnyDefinition): ServiceDefinition {
 
 describe('TopologyUpdate proto round-trip (keepCase:false)', () => {
   const PROTO_ROOT = path.resolve(__dirname, '..', '..', '..', '..', '..', '..', 'proto');
-  const PROTO_PATH = path.join(PROTO_ROOT, 'brokkr', 'agent', 'v1', 'agent.proto');
+  const PROTO_PATH = path.join(PROTO_ROOT, 'brokkr/agent/v1/agent.proto');
   const packageDef = loadSync(PROTO_PATH, {
     keepCase: false,
     longs: String,

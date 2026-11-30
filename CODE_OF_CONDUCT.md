@@ -2,7 +2,7 @@
 
 ## Our Pledge
 
-Brokkr adopts the [Contributor Covenant](https://www.contributor-covenant.org),
+Hydra OS adopts the [Contributor Covenant](https://www.contributor-covenant.org),
 version 2.1, as its Code of Conduct. We are committed to providing a welcoming
 and harassment-free experience for everyone who participates in this project,
 regardless of background or identity.

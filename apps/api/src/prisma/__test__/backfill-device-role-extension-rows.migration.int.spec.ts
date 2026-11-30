@@ -51,7 +51,7 @@ async function extensionRows(table: string, deviceIds: string[]): Promise<{ id: 
 
 describe.skipIf(skip)('backfill device role extension rows migration', () => {
   beforeAll(async () => {
-    database = await createFreshDatabase('brokkr_role_extension_backfill');
+    database = await createFreshDatabase('hydraos_role_extension_backfill');
     pg = new Client({ connectionString: database.url });
     await pg.connect();
   }, 180_000);

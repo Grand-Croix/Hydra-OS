@@ -37,7 +37,7 @@ const POOLER_MESSAGE =
   'Plugin "hello-world" needs search_path "plugin_hello_world", but the connection reports "public". A pooler in transaction mode drops the startup option. Point DATABASE_URL at Postgres directly, or use session mode.';
 
 function factory(env: Record<string, string> = {}): PluginSchemaDbFactory {
-  return new PluginSchemaDbFactory(new ConfigService({ DATABASE_URL: 'postgresql://hub@db:5432/brokkr', ...env }));
+  return new PluginSchemaDbFactory(new ConfigService({ DATABASE_URL: 'postgresql://hub@db:5432/hydraos', ...env }));
 }
 
 describe('PluginSchemaDbFactory', () => {
@@ -85,9 +85,9 @@ describe('PluginSchemaDbFactory', () => {
     factory({ HYDRAOS_PLUGIN_SCHEMA_DB_POOL_MAX: '5' }).clientFor('hello-world', 'plugin_hello_world');
     factory({ HYDRAOS_PLUGIN_SCHEMA_DB_POOL_MAX: 'many' }).clientFor('hello-world', 'plugin_hello_world');
     expect(state.adapters).toEqual([
-      { connectionString: 'postgresql://hub@db:5432/brokkr', options: '-c search_path=plugin_hello_world', max: 2 },
-      { connectionString: 'postgresql://hub@db:5432/brokkr', options: '-c search_path=plugin_hello_world', max: 5 },
-      { connectionString: 'postgresql://hub@db:5432/brokkr', options: '-c search_path=plugin_hello_world', max: 2 },
+      { connectionString: 'postgresql://hub@db:5432/hydraos', options: '-c search_path=plugin_hello_world', max: 2 },
+      { connectionString: 'postgresql://hub@db:5432/hydraos', options: '-c search_path=plugin_hello_world', max: 5 },
+      { connectionString: 'postgresql://hub@db:5432/hydraos', options: '-c search_path=plugin_hello_world', max: 2 },
     ]);
   });
 

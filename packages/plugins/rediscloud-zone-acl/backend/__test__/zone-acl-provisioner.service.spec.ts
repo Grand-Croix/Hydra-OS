@@ -636,7 +636,7 @@ describe('ZoneAclProvisionerService.listExistingZoneAcls', () => {
     client.listAclUsers.mockResolvedValue([
       { id: 30, name: 'brokkr-spoke-z1' },
       { id: 31, name: 'brokkr-spoke-z2' },
-      { id: 99, name: 'grafana-brokkr-prod' },
+      { id: 99, name: 'grafana-hydraos-prod' },
     ]);
     client.listAclRoles.mockResolvedValue([
       {

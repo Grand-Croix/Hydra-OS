@@ -8,7 +8,7 @@ import type {
   VersionInfo,
 } from '../leader-election/leader-election.service.js';
 import { OsNetworkInterfaceEnumerator } from '../leader-election/local-interface-enumerator.js';
-import { DEFAULT_BROKKR_LIVE_VERSION } from '../sync/sync.config.js';
+import { DEFAULT_HYDRAOS_LIVE_VERSION } from '../sync/sync.config.js';
 import { getZctrlVersion } from '../zctrl-status/zctrl.config.js';
 
 export const LEADER_CACHE = Symbol('LEADER_CACHE');
@@ -64,7 +64,7 @@ export const leaderInterfaceEnumeratorProvider: Provider = {
 export function buildLeaderElectionVersionInfo(env: NodeJS.ProcessEnv = process.env): () => VersionInfo {
   return () => ({
     brokkrWorkerVersion: getZctrlVersion(),
-    brokkrLiveVersion: env.BROKKR_LIVE_VERSION ?? DEFAULT_BROKKR_LIVE_VERSION,
+    brokkrLiveVersion: env.BROKKR_LIVE_VERSION ?? DEFAULT_HYDRAOS_LIVE_VERSION,
   });
 }
 

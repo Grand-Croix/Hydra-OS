@@ -632,7 +632,7 @@ function ExecModal({
           </IconButton>
         </div>
         <p className="text-text-dim text-[11px]">
-          Runs one SSH command with the operator key and blocks until it finishes. Defaults to the root (brokkr-live)
+          Runs one SSH command with the operator key and blocks until it finishes. Defaults to the root (Hydra OS Live)
           user; pass ubuntu/debian to reach a deployed OS.
         </p>
         {hostGate.dialog}

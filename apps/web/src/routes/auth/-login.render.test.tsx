@@ -121,13 +121,13 @@ describe('LoginPage sso flow', () => {
   it('follows the idp redirect url via the manual data.url fallback', async () => {
     stubAssignableLocation();
     ssoMock.mockResolvedValue({
-      data: { url: 'https://idp.example.com/authorize?client_id=brokkr-sso' },
+      data: { url: 'https://idp.example.com/authorize?client_id=hydraos-sso' },
       error: null,
     });
     await renderLogin();
     await enterSsoModeWithEmail('user@example.com');
     fireEvent.click(screen.getByRole('button', { name: 'Continue with SSO' }));
-    await waitFor(() => expect(window.location.href).toBe('https://idp.example.com/authorize?client_id=brokkr-sso'));
+    await waitFor(() => expect(window.location.href).toBe('https://idp.example.com/authorize?client_id=hydraos-sso'));
     expect(navigateMock).not.toHaveBeenCalled();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });

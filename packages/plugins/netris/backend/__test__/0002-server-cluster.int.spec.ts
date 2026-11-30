@@ -1,20 +1,19 @@
 // Proves 0002 applies through the plugin migrator and that the service's server_cluster SQL matches the table.
 // Needs DATABASE_URL on a disposable, Prisma-migrated Postgres; each test drops plugin_netris and its migration rows.
-import { join } from 'path';
-
 import { PluginMigrator } from '@hydrahost/plugin-runtime';
 import { Client } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { netrisManifest } from '../../plugin';
 import { NetrisDeviceService } from '../netris-device.service';
+import { migrationsDir, migrationVersions } from './migration-versions';
 
 const connectionString = process.env.DATABASE_URL;
 if (connectionString === undefined || connectionString === '') {
   throw new Error('DATABASE_URL is required for the netris migration integration test');
 }
 
-const manifest = { ...netrisManifest, migrationsDir: join(__dirname, '..', '..', 'database', 'migrations') };
+const manifest = { ...netrisManifest, migrationsDir };
 const quiet = { log: () => undefined, warn: () => undefined };
 
 let pg: Client;
@@ -61,7 +60,7 @@ describe('0002 server_cluster', () => {
       'SELECT version FROM _brokkr_plugin_migrations WHERE plugin_id = $1 ORDER BY version',
       [manifest.id],
     );
-    expect(applied.rows.map((row) => row.version)).toEqual(['0001', '0002', '0003']);
+    expect(applied.rows.map((row) => row.version)).toEqual(migrationVersions());
     expect((await pg.query("SELECT to_regclass('plugin_netris.server_cluster') AS t")).rows[0]?.t).toBe(
       'plugin_netris.server_cluster',
     );

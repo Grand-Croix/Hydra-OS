@@ -280,6 +280,25 @@ describe('dispatcher error codes', () => {
     expect(response.error).toEqual({ code: 'STACKS_DISABLED', message: 'stacks are disabled' });
   });
 
+  it('sends the pre-built details of a CodedOperationError verbatim, lifting nothing else', async () => {
+    const err = Object.assign(new CodedOperationError('OPERATION_FAILED', 'step failed', { level: 'summary' }), {
+      stderr: 'must not be lifted',
+    });
+    const response = await failureFor(err);
+    expect(response.error).toEqual({
+      code: 'OPERATION_FAILED',
+      message: 'step failed',
+      details: { level: 'summary' },
+    });
+  });
+
+  it('replaces oversized pre-built details with a truncation marker', async () => {
+    const response = await failureFor(
+      new CodedOperationError('OPERATION_FAILED', 'step failed', { journal: 'x'.repeat(40 * 1024) }),
+    );
+    expect(response.error?.details).toEqual({ truncated: true, details_json_length: expect.any(Number) });
+  });
+
   it('still maps a plain Error to OPERATION_FAILED with stderr details', async () => {
     const err = Object.assign(new Error('boom'), { stderr: 'bad things' });
     const response = await failureFor(err);

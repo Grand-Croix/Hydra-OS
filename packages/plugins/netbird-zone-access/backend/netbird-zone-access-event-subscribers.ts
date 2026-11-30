@@ -1,4 +1,4 @@
-import { type BrokkrEventMap, PLUGIN_EVENT_BUS, type PluginEventBus } from '@hydrahost/plugin-sdk';
+import { type HydraOsEventMap, PLUGIN_EVENT_BUS, type PluginEventBus } from '@hydrahost/plugin-sdk';
 import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { getErrorMessage } from '@repo/utils';
 
@@ -38,7 +38,7 @@ export class NetbirdZoneAccessEventSubscribers implements OnModuleInit, OnModule
     this.unsubscribers.length = 0;
   }
 
-  private async handleZoneCreated(event: BrokkrEventMap['zone.created']): Promise<void> {
+  private async handleZoneCreated(event: HydraOsEventMap['zone.created']): Promise<void> {
     try {
       await this.reconciler.reconcileZone(event.id);
     } catch (error) {
@@ -46,7 +46,7 @@ export class NetbirdZoneAccessEventSubscribers implements OnModuleInit, OnModule
     }
   }
 
-  private async handleZoneDeactivated(event: BrokkrEventMap['zone.deactivated']): Promise<void> {
+  private async handleZoneDeactivated(event: HydraOsEventMap['zone.deactivated']): Promise<void> {
     try {
       await this.reconciler.reconcileZone(event.id);
     } catch (error) {

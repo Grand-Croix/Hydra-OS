@@ -50,7 +50,7 @@ model PowerOutlet {
   device   Device @relation(fields: [deviceId], references: [id])
   deviceId String
 
-  // The inlet that feeds this outlet; must sit on the same device (NetBox `PowerOutlet.power_port`).
+  // The inlet that feeds this outlet; must sit on the same device.
   powerPort   PowerPort? @relation(fields: [powerPortId], references: [id], onDelete: SetNull)
   powerPortId String?
 

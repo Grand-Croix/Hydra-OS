@@ -1,8 +1,8 @@
-import type { EventDevice } from '@hydrahost/plugin-sdk';
+import type {} from '@hydrahost/plugin-sdk';
 import type { BillingFrequency, JobType, RequestSource } from '@repo/database';
 
 declare module '@hydrahost/plugin-sdk' {
-  interface BrokkrEventMap {
+  interface HydraOsEventMap {
     'lifecycle.dispatched': {
       jobId: string;
       jobType: JobType;
@@ -12,7 +12,6 @@ declare module '@hydrahost/plugin-sdk' {
       organizationId: string | null;
       source: RequestSource;
       performedBy: string;
-      device: EventDevice | null;
     };
 
     'cluster.attached': {
@@ -82,7 +81,6 @@ declare module '@hydrahost/plugin-sdk' {
       deviceId: string;
       deploymentName: string;
       delayMs: number;
-      device: EventDevice | null;
     };
 
     'provision.started': {
@@ -97,7 +95,6 @@ declare module '@hydrahost/plugin-sdk' {
       deviceName: string;
       deviceClass: string;
       supplierOrganizationId: string | null;
-      device: EventDevice | null;
     };
 
     'lifecycle.deferred': {
@@ -113,7 +110,6 @@ declare module '@hydrahost/plugin-sdk' {
       cause: 'gate' | 'fabric';
       /** Plugin id the host gate bus attested for a gate deferral; null for a fabric hold. */
       deferredBy: string | null;
-      device: EventDevice | null;
     };
   }
 }
@@ -124,7 +120,6 @@ interface LifecycleOutcome {
   deviceId: string | null;
   deploymentId: string | null;
   organizationId: string | null;
-  device: EventDevice | null;
 }
 
 interface LifecycleTiming {

@@ -34,9 +34,9 @@ function term(slug: string, label?: string): string {
 export const ORIENTATION_STEPS: TourStep[] = [
   {
     route: OVERVIEW,
-    title: 'Welcome to brokkr·sim',
+    title: 'Welcome to Hydra OS Sim',
     description:
-      "This is the testing control center for the brokkr fleet. You are on <b>Overview</b>, the page the cockpit opens on. Take ~10 minutes and I'll walk you through the layout — every sidebar section and the controls you'll use most on the Stack page. " +
+      "This is the testing control center for the Hydra OS fleet. You are on <b>Overview</b>, the page the cockpit opens on. Take ~10 minutes and I'll walk you through the layout — every sidebar section and the controls you'll use most on the Stack page. " +
       'Underlined words are wiki links — <b>hover</b> one for a quick definition, or <b>click</b> it to open the wiki in a new tab. ' +
       'Use <b>Space</b> or <b>→</b> to advance, <b>←</b> to go back, and <b>Esc</b> (or <b>Skip</b>) to leave — it remembers where you stopped.',
   },
@@ -51,7 +51,7 @@ export const ORIENTATION_STEPS: TourStep[] = [
   {
     route: STACK,
     element: '[data-tour="brand"]',
-    title: 'Home — brokkr·sim',
+    title: 'Home — Hydra OS Sim',
     description:
       'The brand mark anchors the header. Everything you do happens inside this single-page cockpit; there is no page reload as you move between sections.',
     side: 'bottom',
@@ -71,7 +71,7 @@ export const ORIENTATION_STEPS: TourStep[] = [
     element: '[data-tour="getting-started-button"]',
     title: 'Get started — self-hosting',
     description:
-      'Opens the <b>self-hosting guide</b>: a step-by-step doc for standing up Brokkr on your own infrastructure for real. Think of it as the reading material — "how to deploy for keeps" — separate from this in-app walkthrough.',
+      'Opens the <b>self-hosting guide</b>: a step-by-step doc for standing up Hydra OS on your own infrastructure for real. Think of it as the reading material — "how to deploy for keeps" — separate from this in-app walkthrough.',
     side: 'bottom',
     align: 'start',
   },
@@ -80,7 +80,7 @@ export const ORIENTATION_STEPS: TourStep[] = [
     element: '[data-tour="wiki-button"]',
     title: 'The wiki',
     description:
-      'Every term in this tour — and a glossary of brokkr concepts — lives here. It stays clickable during the tour, so open it anytime for definitions and how-tos.',
+      'Every term in this tour — and a glossary of Hydra OS concepts — lives here. It stays clickable during the tour, so open it anytime for definitions and how-tos.',
     side: 'bottom',
     align: 'end',
   },

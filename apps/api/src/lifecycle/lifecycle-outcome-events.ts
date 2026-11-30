@@ -1,4 +1,4 @@
-import type { EventDevice, PluginEventBus } from '@hydrahost/plugin-sdk';
+import type { PluginEventBus } from '@hydrahost/plugin-sdk';
 import { JobType, LifecycleJobPhase } from '@repo/database';
 import type { LifecycleFailureReason, LifecycleJobRecord } from '@repo/lifecycle';
 
@@ -20,7 +20,6 @@ export function emitLifecycleOutcome(
   eventBus: PluginEventBus,
   job: LifecycleJobRecord,
   cause: LifecycleFailureCause,
-  device: EventDevice | null,
 ): void {
   const outcome = {
     jobId: job.data.id,
@@ -28,7 +27,6 @@ export function emitLifecycleOutcome(
     deviceId: job.data.deviceId,
     deploymentId: job.data.deploymentId,
     organizationId: job.data.organizationId,
-    device,
     durationMs: jobDurationMs(job),
   };
   switch (job.data.phase) {
@@ -59,7 +57,6 @@ export function emitCommissionOutcome(
   eventBus: PluginEventBus,
   jobId: string,
   outcome: { status: 'completed' } | { status: 'failed'; reason: LifecycleFailureReason; error: string },
-  device: EventDevice | null,
 ): void {
   const base = {
     jobId,
@@ -67,7 +64,6 @@ export function emitCommissionOutcome(
     deviceId: jobId,
     deploymentId: null,
     organizationId: null,
-    device,
     durationMs: null,
   };
   if (outcome.status === 'completed') eventBus.emit('lifecycle.completed', base);

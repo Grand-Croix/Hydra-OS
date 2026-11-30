@@ -8,7 +8,7 @@ import { registerStorageOperations } from './operations/storage/index';
 import { registerSystemOperations } from './operations/system';
 
 registerSystemOperations();
-registerCollectionOperations('wipe-harness-0.0.0', '/tmp/brokkr-harness-snapshots');
+registerCollectionOperations('wipe-harness-0.0.0', '/tmp/hydraos-harness-snapshots');
 registerStorageOperations();
 
 const CTX: HandlerContext = {

@@ -58,7 +58,7 @@ export interface PatchPanelHop {
   position: number;
 }
 
-/** NetBox `CablePath`: a circuit carries the path from the side it was entered on to its peer side. */
+/** A circuit carries the path from the side it was entered on to its peer side. */
 export interface CircuitHop {
   circuit: { id: string; cid: string };
   fromSide: CircuitTerminationSide;
@@ -204,7 +204,7 @@ const frontPortEnd = (device: TraceEnd['device'], port: { id: string; name: stri
 });
 
 // Crosses a patch panel: a front port continues from its rear port, pushing its position; a rear port pops the
-// position to pick the front port (NetBox before 4.5).
+// position to pick the front port.
 async function passThrough({ client }: Lookups, port: TraceEnd, positions: number[]): Promise<Step | TraceStopReason> {
   const { device } = port;
   if (port.port.type === 'FRONT_PORT') {
@@ -246,7 +246,7 @@ const PEER_SIDE: Record<CircuitTerminationSide, CircuitTerminationSide> = { A: '
 
 type CircuitStep = { hop: CircuitHop; next: TraceEnd } | 'providerNetwork' | 'noCircuitPeer';
 
-/** Crosses a circuit to its peer side; a peer on a provider network completes the path there, as in NetBox. */
+/** Crosses a circuit to its peer side; a peer on a provider network completes the path there. */
 async function crossCircuit({ client }: Lookups, side: TraceEnd): Promise<CircuitStep> {
   if (!side.circuit) return 'noCircuitPeer';
   const toSide = PEER_SIDE[side.circuit.termSide];
@@ -335,7 +335,7 @@ async function pathThroughFrontPort(
   return segmentCount ? { origin: destination(backPath), destination: destination(forward), segmentCount } : null;
 }
 
-/** NetBox's related paths: every path through a patch-panel port; none for an endpoint. `path` is the origin's own walk. */
+/** Related paths: every path through a patch-panel port; none for an endpoint. `path` is the origin's own walk. */
 async function relatedPaths(lookups: Lookups, origin: TraceEnd, path: CablePath): Promise<RelatedCablePath[]> {
   if (origin.port.type === 'FRONT_PORT') {
     const step = await passThrough(lookups, origin, []);

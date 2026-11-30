@@ -12,7 +12,7 @@ The open-source edition (**BOSS**) and the **managed edition** are built from on
 
 ## One codebase, one seam
 
-Every edition difference passes through five core contracts in Brokkr (the hub). A global module binds each policy token to a delegate. At call time, the delegate asks the contract registry for the bound provider. It uses the core default only when no provider holds the contract:
+Every edition difference passes through five core contracts in Hydra OS (the hub). A global module binds each policy token to a delegate. At call time, the delegate asks the contract registry for the bound provider. It uses the core default only when no provider holds the contract:
 
 | Token                   | Contract                           | Core default (owner fallback)                                                     | What it controls                                                |
 | ----------------------- | ---------------------------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------------- |
@@ -59,7 +59,7 @@ The first variable turns the managed edition off. The second replaces the manage
 
 ## The instance operator in BOSS
 
-In BOSS, you are the operator. On every boot, Brokkr designates exactly one organization as the **instance operator**. It creates (or adopts) a supply organization, flags it as the operator, and seeds an admin user with the Owner role. The same transaction demotes any previous holder of the flag, so there is never more than one operator organization. Changing `HYDRAOS_OPERATOR_ORG_ID` on a later boot re-designates the operator to the new organization.
+In BOSS, you are the operator. On every boot, Hydra OS designates exactly one organization as the **instance operator**. It creates (or adopts) a supply organization, flags it as the operator, and seeds an admin user with the Owner role. The same transaction demotes any previous holder of the flag, so there is never more than one operator organization. Changing `HYDRAOS_OPERATOR_ORG_ID` on a later boot re-designates the operator to the new organization.
 
 <Warning>
   The seeded admin credential is a well-known first-boot login. Set `HYDRAOS_OPERATOR_PASSWORD` before the first boot of
@@ -79,7 +79,7 @@ The open-source tree gives the operator organization no separate admin panel. **
 
 ## The single-supplier cap
 
-BOSS is built for one operator selling their own capacity. The supply-tenancy policy caps supply organizations at one. Brokkr enforces the cap inside a transaction under a Postgres advisory lock, so concurrent creates cannot race past it. A create beyond the cap is rejected: `This instance has reached its supply-organization limit.`
+BOSS is built for one operator selling their own capacity. The supply-tenancy policy caps supply organizations at one. Hydra OS enforces the cap inside a transaction under a Postgres advisory lock, so concurrent creates cannot race past it. A create beyond the cap is rejected: `This instance has reached its supply-organization limit.`
 
 Self-service organization creation is demand-only. The one supply organization is the operator organization that the bootstrap created. See [organizations and tenancy](/organizations/orgs-and-tenancy) for the tenancy model and [selling capacity](/deployments/selling-capacity) for the supply side.
 
@@ -110,5 +110,5 @@ None of these paths appear in `.public-paths`, so none of them reach the public 
 
 ## Next steps
 
-- To learn the platform, start with the [{BRAND_NAME} overview](/brokkr-overview) and [components](/brokkr-components).
+- To learn the platform, start with the [{BRAND_NAME} overview](/overview) and [components](/components).
 - To run BOSS, follow the [installation overview](/installation-overview) and the [quickstart](/get-started/quickstart).

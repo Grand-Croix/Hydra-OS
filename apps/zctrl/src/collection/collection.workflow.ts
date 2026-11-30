@@ -1,7 +1,8 @@
 import type { SagaContext, SagaDef, SagaStepExecutor } from '../saga-framework/saga.types';
+import { HYDRAOS_LIVE_WAIT_OPERATION, HYDRAOS_LIVE_WAIT_STEP } from './steps/wait-for-hydraos-live.step';
 
 export interface CollectionSagaStepServices {
-  waitForBrokkrLive: SagaStepExecutor;
+  waitForHydraOsLive: SagaStepExecutor;
   collectHardware: SagaStepExecutor;
   probeSerialPort: SagaStepExecutor;
 }
@@ -11,9 +12,9 @@ export function buildInventoryCollectionSaga(steps: CollectionSagaStepServices):
     name: 'inventory_collection',
     steps: [
       {
-        name: 'wait_for_brokkr_live',
-        operation: 'Wait for Brokkr Live OS',
-        execute: (ctx: SagaContext) => steps.waitForBrokkrLive.execute(ctx),
+        name: HYDRAOS_LIVE_WAIT_STEP,
+        operation: HYDRAOS_LIVE_WAIT_OPERATION,
+        execute: (ctx: SagaContext) => steps.waitForHydraOsLive.execute(ctx),
       },
       {
         name: 'collect_hardware',

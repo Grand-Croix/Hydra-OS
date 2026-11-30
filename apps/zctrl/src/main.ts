@@ -132,7 +132,7 @@ export async function startProductionServer(
 
   await app.listen(port, host);
   await logInfo(`zone controller listening on ${host}:${port}`, { jobId, appClassName: 'main' });
-  await logInfo('Brokkr Zone Controller application ready', { jobId });
+  await logInfo('Hydra OS Zone Controller application ready', { jobId });
 
   await shutdownTrigger;
 

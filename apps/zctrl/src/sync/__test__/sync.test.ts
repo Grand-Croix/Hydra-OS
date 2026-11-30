@@ -11,14 +11,14 @@ import { zctrlInstanceVersion } from '../../common/redis/redis-keys.js';
 import { getDiscoverySyncRecord, resetDiscoverySyncRecordForTests } from '../../composition/discovery-sync-holder.js';
 import { resetDiscoveryFileConfig } from '../../download/discovery.config.js';
 import { resetLeaderConfigForTests } from '../../leader-election/leader-election.config.js';
-import type { FetchLike } from '../brokkr-live-https-sync.service.js';
+import type { FetchLike } from '../hydraos-live-https-sync.service.js';
 import {
-  BrokkrLiveHTTPSSyncService,
+  HydraOsLiveHTTPSSyncService,
   buildArchCacheDir,
   classifyDownloadVerification,
   decideCacheAction,
   HTTPSSyncError,
-} from '../brokkr-live-https-sync.service.js';
+} from '../hydraos-live-https-sync.service.js';
 import type { SyncVersionCache } from '../discovery-sync.js';
 import { discoverySyncVersionKey, resetDiscoverySyncQueueForTests, syncDiscoveryImages } from '../discovery-sync.js';
 import { resetPersistentStorageConfig, resetStorageConfig, resetSyncConfig } from '../sync.config.js';
@@ -120,11 +120,11 @@ describe('pure sync helpers', () => {
   });
 });
 
-describe('BrokkrLiveHTTPSSyncService', () => {
+describe('HydraOsLiveHTTPSSyncService', () => {
   let baseDir: string;
 
   beforeEach(async () => {
-    baseDir = await mkdtemp(join(tmpdir(), 'brokkr-sync-'));
+    baseDir = await mkdtemp(join(tmpdir(), 'hydraos-sync-'));
     process.env.PERSISTENT_STORAGE_PATH = baseDir;
     process.env.HTTPS_RETRY_ATTEMPTS = '2';
     process.env.HTTPS_RETRY_DELAY = '0';
@@ -178,7 +178,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       );
     };
 
-    await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('light');
+    await new HydraOsLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('light');
 
     expect(requested).toEqual([
       'https://assets.test/brokkr-live/latest-prod-light/arm64/manifest.json',
@@ -198,7 +198,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       '/amd64/brokkr-live-amd64.iso': () => new Response(isoContent, { status: 200 }),
     });
 
-    const service = new BrokkrLiveHTTPSSyncService('job-1', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-1', fetchFn);
     const synced = await service.syncDiscoveryImages('full');
 
     expect(synced).toBe(1);
@@ -227,7 +227,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       return Promise.resolve(new Response('not found', { status: 404 }));
     };
 
-    const service = new BrokkrLiveHTTPSSyncService('job-1', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-1', fetchFn);
     const synced = await service.syncDiscoveryImages('full');
 
     expect(requested.some((u) => u.endsWith('/riscv64/manifest.json'))).toBe(true);
@@ -250,7 +250,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       return Promise.resolve(new Response('not found', { status: 404 }));
     };
 
-    const service = new BrokkrLiveHTTPSSyncService('job-1', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-1', fetchFn);
     const synced = await service.syncDiscoveryImages('full');
 
     expect(requested.some((u) => u.includes('/../'))).toBe(false);
@@ -267,7 +267,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       '/amd64/brokkr-live-amd64.iso': () => new Response('blob', { status: 200 }),
     });
 
-    const service = new BrokkrLiveHTTPSSyncService('job-1', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-1', fetchFn);
     await expect(service.syncDiscoveryImages('full')).rejects.toThrow('sha256sum mismatch');
 
     const archDir = join(baseDir, 'brokkr-live', 'full', 'amd64');
@@ -286,7 +286,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       '/amd64/f.iso': () => new Response(content, { status: 200 }),
     });
 
-    const service = new BrokkrLiveHTTPSSyncService('job-1', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-1', fetchFn);
     await expect(service.syncDiscoveryImages('full')).rejects.toThrow('Size mismatch');
   });
 
@@ -304,7 +304,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       },
     });
 
-    const service = new BrokkrLiveHTTPSSyncService('job-1', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-1', fetchFn);
     await expect(service.syncDiscoveryImages('full')).rejects.toThrow(HTTPSSyncError);
 
     expect(downloadAttempts).toBe(0);
@@ -325,7 +325,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
         '/amd64/sim.iso': () => new Response(content, { status: 200 }),
       });
 
-      const service = new BrokkrLiveHTTPSSyncService('job-1', fetchFn);
+      const service = new HydraOsLiveHTTPSSyncService('job-1', fetchFn);
       await service.syncDiscoveryImages('full');
 
       const archDir = join(baseDir, 'brokkr-live', 'full', 'amd64');
@@ -353,7 +353,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       },
     });
 
-    const service = new BrokkrLiveHTTPSSyncService('job-1', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-1', fetchFn);
     await expect(service.syncDiscoveryImages('full')).rejects.toThrow(HTTPSSyncError);
 
     expect(downloadAttempts).toBe(0);
@@ -366,7 +366,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
 
   it('skips an architecture whose manifest is unavailable', async () => {
     const fetchFn = makeFetch({});
-    const service = new BrokkrLiveHTTPSSyncService('job-1', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-1', fetchFn);
     expect(await service.syncDiscoveryImages('full')).toBe(0);
   });
 
@@ -386,11 +386,11 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       },
     });
 
-    const first = new BrokkrLiveHTTPSSyncService('job-1', fetchFn);
+    const first = new HydraOsLiveHTTPSSyncService('job-1', fetchFn);
     await first.syncDiscoveryImages('full');
     expect(downloads).toBe(1);
 
-    const second = new BrokkrLiveHTTPSSyncService('job-1', fetchFn);
+    const second = new HydraOsLiveHTTPSSyncService('job-1', fetchFn);
     await second.syncDiscoveryImages('full');
     expect(downloads).toBe(1);
   });
@@ -407,7 +407,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       '/amd64/f.iso': () => new Response(isoContent, { status: 200 }),
     });
 
-    const service = new BrokkrLiveHTTPSSyncService('job-1', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-1', fetchFn);
     await service.syncDiscoveryImages('full');
 
     const files = await readdir(archDir);
@@ -452,7 +452,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       return Promise.resolve(new Response('not found', { status: 404 }));
     };
 
-    const service = new BrokkrLiveHTTPSSyncService('job-1', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-1', fetchFn);
     expect(await service.syncDiscoveryImages('full')).toBe(1);
 
     const archDir = join(baseDir, 'brokkr-live', 'full', 'amd64');
@@ -478,7 +478,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       return Promise.resolve(new Response('not found', { status: 404 }));
     };
 
-    const service = new BrokkrLiveHTTPSSyncService('job-1', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-1', fetchFn);
     expect(await service.syncDiscoveryImages('full')).toBe(1);
     const archDir = join(baseDir, 'brokkr-live', 'full', 'amd64');
     expect(await readFile(join(archDir, 'f.iso'), 'utf-8')).toBe(full);
@@ -507,7 +507,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       return Promise.resolve(new Response('not found', { status: 404 }));
     };
 
-    const service = new BrokkrLiveHTTPSSyncService('job-1', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-1', fetchFn);
     expect(await service.syncDiscoveryImages('full')).toBe(1);
     expect(bodyDownloads).toBe(0);
     expect(await readFile(join(archDir, 'f.iso'), 'utf-8')).toBe(full);
@@ -535,7 +535,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       return Promise.resolve(new Response('not found', { status: 404 }));
     };
 
-    const service = new BrokkrLiveHTTPSSyncService('job-1', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-1', fetchFn);
     expect(await service.syncDiscoveryImages('full')).toBe(1);
     expect(ranges[0]).toBe('bytes=6-');
     expect(await readFile(join(archDir, 'f.iso'), 'utf-8')).toBe(full);
@@ -563,7 +563,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       return Promise.resolve(new Response('not found', { status: 404 }));
     };
 
-    const service = new BrokkrLiveHTTPSSyncService('job-1', fetchFn);
+    const service = new HydraOsLiveHTTPSSyncService('job-1', fetchFn);
     expect(await service.syncDiscoveryImages('full')).toBe(1);
     expect(ranges[0]).toBeUndefined();
     expect(await readFile(join(archDir, 'f.iso'), 'utf-8')).toBe(full);
@@ -591,7 +591,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       return Promise.resolve(new Response('unexpected', { status: 500 }));
     };
 
-    const synced = await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+    const synced = await new HydraOsLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
 
     expect(synced).toBe(1);
     expect(requested.filter((u) => !u.endsWith('/manifest.json'))).toEqual([]);
@@ -609,7 +609,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
     resetDiscoveryFileConfig();
     const fetchFn = makeFetch({});
 
-    await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+    await new HydraOsLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
 
     expect(await readFile(join(legacyDir, 'stale'), 'utf-8')).toBe('x');
   });
@@ -679,7 +679,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       );
       const { fetchFn, count } = countingFetch(() => GOOD);
 
-      await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+      await new HydraOsLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
 
       expect(count()).toBe(1);
       expect(await readFile(dest(), 'utf-8')).toBe(GOOD);
@@ -699,7 +699,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       );
       const { fetchFn, count } = countingFetch(() => GOOD);
 
-      await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+      await new HydraOsLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
 
       expect(count()).toBe(1);
       expect(await readFile(dest(), 'utf-8')).toBe(GOOD);
@@ -717,11 +717,11 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       );
       const { fetchFn, count } = countingFetch(() => GOOD);
 
-      await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+      await new HydraOsLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
       expect(count()).toBe(0);
       expect(await readFile(dest(), 'utf-8')).toBe('evil-bytes');
 
-      await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full', { verifyOnDisk: true });
+      await new HydraOsLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full', { verifyOnDisk: true });
       expect(count()).toBe(1);
       expect(await readFile(dest(), 'utf-8')).toBe(GOOD);
       expect(errorLinesNaming('vmlinuz')).toHaveLength(1);
@@ -740,7 +740,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
         },
       );
 
-      await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+      await new HydraOsLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
 
       expect(destExistedDuringFetch).toBe(false);
       expect(metadataKeysDuringFetch).toEqual([]);
@@ -751,7 +751,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       let body = 'evil-bytes';
       const { fetchFn, count } = countingFetch(() => body);
 
-      await expect(new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full')).rejects.toBeInstanceOf(
+      await expect(new HydraOsLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full')).rejects.toBeInstanceOf(
         HTTPSSyncError,
       );
       expect(existsSync(dest())).toBe(false);
@@ -759,7 +759,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
 
       body = GOOD;
       vi.mocked(logError).mockClear();
-      await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+      await new HydraOsLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
 
       expect(count()).toBe(2);
       expect(await readFile(dest(), 'utf-8')).toBe(GOOD);
@@ -776,7 +776,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
         },
       );
 
-      await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+      await new HydraOsLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
 
       expect(count()).toBe(1);
       expect(destExistedDuringFetch).toBe(true);
@@ -793,7 +793,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
         '/amd64/vmlinuz': () => new Response(GOOD, { status: 200 }),
       });
 
-      await expect(new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full')).rejects.toThrow(
+      await expect(new HydraOsLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full')).rejects.toThrow(
         'expected_size must be a number',
       );
       expect(await readFile(dest(), 'utf-8')).toBe(GOOD);
@@ -803,7 +803,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       await seed(GOOD, { sha256sum: sha256Hex(GOOD) });
       const { fetchFn, count } = countingFetch(() => GOOD);
 
-      await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+      await new HydraOsLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
 
       expect(count()).toBe(0);
       const entry = (await readMetadata()).vmlinuz;
@@ -812,7 +812,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
       expect(infoLinesNaming('sha256 verified on disk')).toHaveLength(1);
 
       vi.mocked(logInfo).mockClear();
-      await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+      await new HydraOsLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
 
       expect(count()).toBe(0);
       expect(infoLinesNaming('size+mtime match')).toHaveLength(1);
@@ -834,7 +834,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
         '/amd64/b': () => new Response('b-corrupt', { status: 200 }),
       });
 
-      await expect(new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full')).rejects.toBeInstanceOf(
+      await expect(new HydraOsLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full')).rejects.toBeInstanceOf(
         HTTPSSyncError,
       );
 
@@ -846,7 +846,7 @@ describe('BrokkrLiveHTTPSSyncService', () => {
     it('writes metadata atomically, leaving no temp file and valid json', async () => {
       const { fetchFn } = countingFetch(() => GOOD);
 
-      await new BrokkrLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
+      await new HydraOsLiveHTTPSSyncService('job-1', fetchFn).syncDiscoveryImages('full');
 
       expect(await readdir(archDir())).not.toContain('.cache_metadata.json.tmp');
       expect((await readMetadata()).vmlinuz?.sha256sum).toBe(sha256Hex(GOOD));
@@ -909,7 +909,7 @@ describe('syncDiscoveryImages orchestration', () => {
     };
     const cache = new FakeVersionCache();
 
-    await syncDiscoveryImages(cache, 'job-1', { syncService: new BrokkrLiveHTTPSSyncService('job-1', fetchFn) });
+    await syncDiscoveryImages(cache, 'job-1', { syncService: new HydraOsLiveHTTPSSyncService('job-1', fetchFn) });
 
     expect(requested.filter((u) => u.endsWith('/manifest.json')).map((u) => new URL(u).pathname)).toEqual([
       '/brokkr-live/9.9.9-light/amd64/manifest.json',

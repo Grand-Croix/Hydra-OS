@@ -62,7 +62,7 @@ Query the IPAM changelog at `GET /api/v1/ipam/changelog`. Results are page-numbe
 
 ## Webhook delivery forensics
 
-Every webhook delivery is stored as a persistent row. The row records the exact payload sent, the attempt count, the HTTP status and response body returned by the receiver, the error message on failure, and the next scheduled retry. {BRAND_NAME} retries a failed delivery automatically up to 4 times, for 5 attempts in total, on a backoff that steps from one to four minutes. A minutely cron with distributed locking drives the retries, so concurrent hub instances never double-send. You can also retry a delivery manually, which reactivates a disabled webhook. See [Webhooks](/brokkr-api-webhooks).
+Every webhook delivery is stored as a persistent row. The row records the exact payload sent, the attempt count, the HTTP status and response body returned by the receiver, the error message on failure, and the next scheduled retry. {BRAND_NAME} retries a failed delivery automatically up to 4 times, for 5 attempts in total, on a backoff that steps from one to four minutes. A minutely cron with distributed locking drives the retries, so concurrent hub instances never double-send. You can also retry a delivery manually, which reactivates a disabled webhook. See [Webhooks](/api-webhooks).
 
 <Note>
   Delivery rows in a terminal state (succeeded or exhausted) are cleaned up nightly once they are older than 30 days.

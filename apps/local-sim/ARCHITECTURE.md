@@ -43,7 +43,7 @@ Two planes, both host-routable:
 
 The BMC plane is pure loopback (no real interface). The data plane is a real bridge interface the host can route to.
 
-## 2. Boot pipeline: from `fleet:init` + `fleet:up` to a running brokkr-live
+## 2. Boot pipeline: from `fleet:init` + `fleet:up` to a running Hydra OS Live
 
 The sim doesn't TFTP-PXE-boot and doesn't use Redfish virtual media. It **direct-loads a per-VM iPXE EFI binary** via qemu's `<kernel>`; iPXE brings up the NIC with its static IP and **chains to the spoke's `/api/chain`**, which renders the boot script server-side (kernel + multi-layer initrd for discovery, or grub-from-disk for a provisioned device). No firmware-side PXE/TFTP, no `<initrd>`/`<cmdline>` in the libvirt XML, no per-VM cpio assembly on the host side.
 
@@ -59,7 +59,7 @@ The flow splits into two CLI subcommands: **`fleet:init`** (slow path — build 
 ├── ipxe-cpu-1.ipxe         ← embed-script sidecar (byte-compared on rebuild for idempotency)
 └── ...
 
-/tmp/brokkr-dev/initrd-builds/          (persistent_storage; native cpio builds)
+/tmp/hydraos-dev/initrd-builds/          (persistent_storage; native cpio builds)
 ├── brokkr-live.img         ← discovery overlay (cpio newc from $SPOKE_REPO_PATH/boot/initrd-live)
 └── bridge-agent.img        ← agent bundle + its systemd unit
 
@@ -111,7 +111,7 @@ sequenceDiagram
   Spoke-->>IPXE: rendered iPXE script — kernel + 3 initrd layers (discovery) OR grub-from-disk
   IPXE->>Spoke: HTTP GET the artifacts the script names (cache hits — warmed in Phase 1)
   IPXE->>Qemu: chainload kernel + initrds; casper boots; static netplan applied
-  Qemu-->>U: brokkr-live at 192.168.200.10, SSH-reachable from the host
+  Qemu-->>U: Hydra OS Live at 192.168.200.10, SSH-reachable from the host
 ```
 
 ### 2.3 The boot decision lives in the spoke's `/api/chain`, not the embed script
@@ -177,8 +177,8 @@ The boot decision is made **entirely server-side by the spoke's `/api/chain`**. 
 ```mermaid
 flowchart TD
   Chain(["iPXE: chain /api/chain##params"]) --> Spoke{"spoke reads<br/>Hub.Device.status<br/>+ GPT on disk"}
-  Spoke -->|"DEPROVISIONING"| Deprovision["discovery chain<br/>→ brokkr-live re-enters + wipes"]
-  Spoke -->|"inventory / no install"| Disc["discovery chain<br/>→ kernel + 3 initrd layers → brokkr-live"]
+  Spoke -->|"DEPROVISIONING"| Deprovision["discovery chain<br/>→ Hydra OS Live re-enters + wipes"]
+  Spoke -->|"inventory / no install"| Disc["discovery chain<br/>→ kernel + 3 initrd layers → Hydra OS Live"]
   Spoke -->|"provisioned (install present)"| Grub["grub-from-disk chain<br/>→ /api/grub → /dev/sda → installed OS"]
   Deprovision --> Done(["spoke returns rendered iPXE script"])
   Disc --> Done
@@ -241,7 +241,7 @@ On **Linux** this whole layer is replaced by a flat L2 kernel bridge `br-brokkr`
 The earlier design DHCP'd in both phases with `/etc/bootptab` pinning the IP. That broke for installed-Ubuntu: systemd-networkd sends a **DUID-based** client identifier (RFC 4361) but bootpd's `/etc/bootptab` is keyed by **MAC**, so the binding never matched and the OS landed on a random pool IP. vmnet auto-spawns bootpd with no knob to replace it (can't drop in dnsmasq for MAC-keyed reservations). The fix makes DHCP irrelevant:
 
 - `seed/netplan.py:sim_static_netplan` shapes a static eth0 netplan (match by `data_mac`, `set-name: eth0`); the `50-devices` generator writes it to `Hub.Server.netplanOverride`; the spoke renders it into `device.netplan` on-miss.
-- The spoke bakes that netplan into the discovery initrd (`/brokkr/etc/netplan/zz-brokkr.yaml`) so brokkr-live is static the moment networkd comes up, AND writes the **same** netplan into the installed OS's cloud-init `network-config` so the post-install boot keeps the IP.
+- The spoke bakes that netplan into the discovery initrd (`/brokkr/etc/netplan/zz-brokkr.yaml`) so Hydra OS Live is static the moment networkd comes up, AND writes the **same** netplan into the installed OS's cloud-init `network-config` so the post-install boot keeps the IP.
 - `50-devices` also pins `Hub.Device.primaryIp4` to the same value.
 
 Result: `cpu-1` always has eth0 = `192.168.200.10` across both phases, regardless of which DHCP client-id the guest would have sent.

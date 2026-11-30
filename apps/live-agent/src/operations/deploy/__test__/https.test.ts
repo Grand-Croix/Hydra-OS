@@ -150,7 +150,7 @@ beforeEach(async () => {
   runMock.mockReset();
   clearOperationsForTests();
   registerHttpsLayerOp();
-  target = await mkdtemp(join(tmpdir(), 'brokkr-https-test-'));
+  target = await mkdtemp(join(tmpdir(), 'hydraos-https-test-'));
   progress = [];
   ctx = makeCtx(new AbortController().signal);
   fsp.rmCalls.length = 0;

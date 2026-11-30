@@ -56,7 +56,7 @@ linked_turbo() {
 }
 
 install_run() {
-  run bash -c 'cd "$1" && bash "$2/devenv/scripts/brokkr-pnpm-install.sh"' _ "$FIXTURE" "$ROOT"
+  run bash -c 'cd "$1" && bash "$2/devenv/scripts/hydraos-pnpm-install.sh"' _ "$FIXTURE" "$ROOT"
 }
 
 pnpm_install_calls() {
@@ -157,7 +157,7 @@ workspace_member_manifests() {
 }
 
 probe_manifests() {
-  grep -E '^[[:space:]]*newer_pkg=\$\(find ' "$ROOT/devenv/scripts/brokkr-pnpm-install.sh" |
+  grep -E '^[[:space:]]*newer_pkg=\$\(find ' "$ROOT/devenv/scripts/hydraos-pnpm-install.sh" |
     grep -oE '[^[:space:](]+/package\.json' | sort
 }
 

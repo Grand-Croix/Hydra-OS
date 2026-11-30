@@ -11,7 +11,7 @@ export * from './core/index.js';
 // dispatcher (runs the dispatch contract in-memory) and the real X.509 CA.
 export { SimulatedDispatcher } from './dispatch/simulated.js';
 
-// Inventory seam: the interface + the brokkr-API-backed client + fleet types.
+// Inventory seam: the interface + the hub-backed client + fleet types.
 // (The zone-controller-Redis "break-in" is intentionally NOT part of the engine
 // — boss supplies a native org-scoped InventoryClient/FleetAllocator instead.)
 export * from './inventory/client.js';

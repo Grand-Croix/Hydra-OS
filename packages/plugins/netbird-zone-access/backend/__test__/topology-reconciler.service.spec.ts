@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { LEDGER_KINDS } from '../../ledger-kinds';
 import { type NetbirdZoneAccessConfig, ReconcileKindSchema } from '../../schemas';
-import type { BridgeIdentity, BrokkrStateReader, ZoneRow } from '../brokkr-state.reader';
+import type { BridgeIdentity, HydraOsStateReader, ZoneRow } from '../hydraos-state.reader';
 import type { NetbirdApiClient } from '../netbird-api.client';
 import type { LedgerRepository } from '../netbird-ledger.repository';
 import { NetbirdLocks, zoneLockKey } from '../netbird-locks';
@@ -294,7 +294,7 @@ function build(
 ) {
   return new TopologyReconcilerService(
     netbird as unknown as NetbirdApiClient,
-    state as unknown as BrokkrStateReader,
+    state as unknown as HydraOsStateReader,
     ledger as unknown as LedgerRepository,
     resources as unknown as NetworkResourceRepository,
     config,
@@ -325,9 +325,9 @@ function writes(netbird: Netbird) {
   ];
 }
 
-const BROKKR_APP_SUPPORT = 'support,ai-infra,dc-ops';
+const LEGACY_APP_SUPPORT = 'support,ai-infra,dc-ops';
 
-function brokkrAppAccount(netbird: Netbird) {
+function legacyAppAccount(netbird: Netbird) {
   const zoneGroupRef = { id: 'g-zone-live', name: ZONE_NAME, peers_count: 1, resources_count: 2, issued: 'api' };
   const people = ['support', 'ai-infra', 'dc-ops'].map((name) => ({
     id: `grp-team-${name}`,
@@ -410,7 +410,7 @@ function brokkrAppAccount(netbird: Netbird) {
   ]);
 }
 
-const BROKKR_APP_LEDGER = {
+const LEGACY_APP_LEDGER = {
   zoneGroup: 'g-zone-live',
   network: 'net-live',
   router: 'router-live',
@@ -418,12 +418,12 @@ const BROKKR_APP_LEDGER = {
   bridgeRole: 'a1b2c3',
 };
 
-const BROKKR_APP_RESOURCES = [
+const LEGACY_APP_RESOURCES = [
   { address: '10.0.0.0/24', externalId: 'res-mgmt' },
   { address: '192.168.0.0/24', externalId: 'res-common' },
 ];
 
-const BROKKR_APP_ZONE = {
+const LEGACY_APP_ZONE = {
   zones: [VPC_ZONE],
   management: [{ cidr: '10.0.0.0/24', label: 'BMC Management' }],
   vpc: ['192.168.0.0/24'],
@@ -553,13 +553,13 @@ describe('TopologyReconcilerService', () => {
 
   describe('against the objects brokkr-app created', () => {
     it('plans no change when the ledger came over with them', async () => {
-      brokkrAppAccount(netbird);
+      legacyAppAccount(netbird);
       const service = build(
         netbird,
-        makeState(BROKKR_APP_ZONE),
-        makeLedger(BROKKR_APP_LEDGER),
-        makeNetworkResources(BROKKR_APP_RESOURCES),
-        { ...CONFIG, sharedGroupSupport: BROKKR_APP_SUPPORT },
+        makeState(LEGACY_APP_ZONE),
+        makeLedger(LEGACY_APP_LEDGER),
+        makeNetworkResources(LEGACY_APP_RESOURCES),
+        { ...CONFIG, sharedGroupSupport: LEGACY_APP_SUPPORT },
       );
 
       const result = await service.planZone(ZONE.id);
@@ -575,10 +575,10 @@ describe('TopologyReconcilerService', () => {
     });
 
     it('adopts every object by name with no ledger and plans no write to NetBird', async () => {
-      brokkrAppAccount(netbird);
-      const service = build(netbird, makeState(BROKKR_APP_ZONE), makeLedger(), undefined, {
+      legacyAppAccount(netbird);
+      const service = build(netbird, makeState(LEGACY_APP_ZONE), makeLedger(), undefined, {
         ...CONFIG,
-        sharedGroupSupport: BROKKR_APP_SUPPORT,
+        sharedGroupSupport: LEGACY_APP_SUPPORT,
       });
 
       const result = await service.planZone(ZONE.id);
@@ -589,12 +589,12 @@ describe('TopologyReconcilerService', () => {
     });
 
     it('records the live ids in the ledger and sends no write when it adopts them', async () => {
-      brokkrAppAccount(netbird);
+      legacyAppAccount(netbird);
       const ledger = makeLedger();
       const resources = makeNetworkResources();
-      const service = build(netbird, makeState(BROKKR_APP_ZONE), ledger, resources, {
+      const service = build(netbird, makeState(LEGACY_APP_ZONE), ledger, resources, {
         ...CONFIG,
-        sharedGroupSupport: BROKKR_APP_SUPPORT,
+        sharedGroupSupport: LEGACY_APP_SUPPORT,
       });
 
       const result = await service.reconcileZone(ZONE.id);
@@ -615,7 +615,7 @@ describe('TopologyReconcilerService', () => {
     });
 
     it('deletes the retired objects of a zone brokkr-app built before the zone controller-only layout', async () => {
-      brokkrAppAccount(netbird);
+      legacyAppAccount(netbird);
       const listed = await netbird.listNetworkResources('net-live');
       netbird.listNetworkResources.mockResolvedValue(
         listed.map((resource: { groups: Array<{ id: string }> }) => ({
@@ -623,10 +623,10 @@ describe('TopologyReconcilerService', () => {
           groups: [...resource.groups, { id: 'g-legacy-hosts' }],
         })),
       );
-      const ledger = makeLedger({ ...BROKKR_APP_LEDGER, ...LEGACY_ROWS });
-      const service = build(netbird, makeState(BROKKR_APP_ZONE), ledger, makeNetworkResources(BROKKR_APP_RESOURCES), {
+      const ledger = makeLedger({ ...LEGACY_APP_LEDGER, ...LEGACY_ROWS });
+      const service = build(netbird, makeState(LEGACY_APP_ZONE), ledger, makeNetworkResources(LEGACY_APP_RESOURCES), {
         ...CONFIG,
-        sharedGroupSupport: BROKKR_APP_SUPPORT,
+        sharedGroupSupport: LEGACY_APP_SUPPORT,
       });
 
       const result = await service.planZone(ZONE.id);
@@ -640,7 +640,7 @@ describe('TopologyReconcilerService', () => {
         { op: 'delete', target: 'group', id: 'g-legacy-hosts' },
       ]);
       expect(result.deletedKinds).toEqual(['policyBridgeHosts', 'policyHydraAdmins', 'bridgeGroup', 'hostsGroup']);
-      expect(ledger.store.size).toBe(Object.keys(BROKKR_APP_LEDGER).length + Object.keys(LEGACY_ROWS).length);
+      expect(ledger.store.size).toBe(Object.keys(LEGACY_APP_LEDGER).length + Object.keys(LEGACY_ROWS).length);
     });
   });
 

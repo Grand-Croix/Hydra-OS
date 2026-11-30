@@ -19,7 +19,7 @@ export function isEligibleInterface(iface: InterfaceEligibilityFields): boolean 
 
 const PUBLIC_NAMESERVERS = ['1.1.1.1', '8.8.8.8'];
 
-// brokkr-live reaches zone controllers through the /etc/hosts its initrd ships with, so nameservers never need to be zone controllers
+// Hydra OS Live reaches zone controllers through the /etc/hosts its initrd ships with, so nameservers never need to be zone controllers
 export function zoneNameservers(ctx: DeviceContext): string[] {
   const resolvers = ctx.device.zone?.dnsUpstreamResolvers ?? [];
   return resolvers.length > 0 ? resolvers : PUBLIC_NAMESERVERS;
@@ -40,7 +40,7 @@ export function extractMask(cidr: string): string {
 }
 
 /**
- * True iff `addressWithMask` is an IPv4 address. Brokkr does not support
+ * True iff `addressWithMask` is an IPv4 address. Hydra OS does not support
  * IPv6 in netplan rendering — the DeviceContextBuilder filters IPv6 at the
  * SQL boundary, but this helper provides defense in depth for any IPv6 IP
  * that somehow reaches the planner.

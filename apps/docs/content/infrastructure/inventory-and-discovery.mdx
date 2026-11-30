@@ -14,10 +14,10 @@ import { BRAND_NAME } from '~/lib/branding';
 
 Discovery is a pipeline from the device to the registry:
 
-1. Brokkr (the hub) schedules an inventory collection, and the zone controller (the zone's spoke) dispatches `collection.collectAll` to the device's [Brokkr Live Agent](/infrastructure/host-agent) over gRPC.
-2. The Brokkr Live Agent runs all 25 collectors in parallel. Each collector's output is validated against its Zod schema before it leaves the device. A collector that returns a malformed payload reports a failure and sends no data.
+1. Hydra OS (the hub) schedules an inventory collection, and the zone controller (the zone's spoke) dispatches `collection.collectAll` to the device's [Hydra OS Live Agent](/infrastructure/host-agent) over gRPC.
+2. The Hydra OS Live Agent runs all 25 collectors in parallel. Each collector's output is validated against its Zod schema before it leaves the device. A collector that returns a malformed payload reports a failure and sends no data.
 3. Each collector emits an individual result with its status and duration. One failing collector does not fail the run, and the other 24 still land.
-4. The zone controller forwards the bundle to Brokkr, where a per-collector handler parses each payload again and translates it into registry mutations. Five collectors have no hub handler yet and are archived without reaching the registry (see below). Six composers then run over the assembled bundle. Four combine payloads to derive facts no single collector reports: TEE capability, storage layouts, network type, and per-interface IP addresses with NAT mappings. One builds the IPMI management interface record from the BMC payload. One moves a `DEPROVISIONING` or `OFFLINE` server's lifecycle status back to `INVENTORY`.
+4. The zone controller forwards the bundle to Hydra OS, where a per-collector handler parses each payload again and translates it into registry mutations. Five collectors have no hub handler yet and are archived without reaching the registry (see below). Six composers then run over the assembled bundle. Four combine payloads to derive facts no single collector reports: TEE capability, storage layouts, network type, and per-interface IP addresses with NAT mappings. One builds the IPMI management interface record from the BMC payload. One moves a `DEPROVISIONING` or `OFFLINE` server's lifecycle status back to `INVENTORY`.
 5. A single database transaction commits everything, with automatic retry on deadlock or serialization failure.
 
 Callers can also request an explicit subset of collectors instead of the full default set.
@@ -66,22 +66,22 @@ Every discovery pass that clears ingress writes a `DiscoveryRun` record. The rec
   handlers ship, a default run reports `PARTIAL` rather than `SUCCEEDED`.
 </Note>
 
-Raw payloads are archived to object storage under a per-run prefix (`{deviceId}/{timestamp}/`), and the run record keeps a pointer to the exact bytes behind each registry row. Archival is best-effort. When object storage is unconfigured or an upload fails, discovery logs a warning. It commits the registry mutations anyway. The zone controller splits each collector's output by top-level key before it reaches Brokkr, so the archive holds one JSON file per field rather than one per collector. `ghw` alone yields ten files (`ghw_baseboard.json` through `ghw_product.json`), and the `memory` payload lands as `dmidecode_memory.json`. A full default run writes about 36 files.
+Raw payloads are archived to object storage under a per-run prefix (`{deviceId}/{timestamp}/`), and the run record keeps a pointer to the exact bytes behind each registry row. Archival is best-effort. When object storage is unconfigured or an upload fails, discovery logs a warning. It commits the registry mutations anyway. The zone controller splits each collector's output by top-level key before it reaches Hydra OS, so the archive holds one JSON file per field rather than one per collector. `ghw` alone yields ten files (`ghw_baseboard.json` through `ghw_product.json`), and the `memory` payload lands as `dmidecode_memory.json`. A full default run writes about 36 files.
 
 ## Running collectors by hand
 
-For field debugging, you can run any collector directly through the Brokkr Live Agent's own handler. The agent build emits an `exec-cli.js` entry point next to the agent bundle (`main.js`):
+For field debugging, you can run any collector directly through the Hydra OS Live Agent's own handler. The agent build emits an `exec-cli.js` entry point next to the agent bundle (`main.js`):
 
 ```bash
 node exec-cli.js collection.secure_boot '{}'
 node exec-cli.js collection.ib_data '{}'
 ```
 
-The entry point validates the input, runs the real handler, and prints the JSON result. It exercises the same code path as production discovery without involving the zone controller or Brokkr.
+The entry point validates the input, runs the real handler, and prints the JSON result. It exercises the same code path as production discovery without involving the zone controller or Hydra OS.
 
 <Note>
   Deployed devices receive only `main.js`, installed at `/opt/brokkr/agent` by default. `exec-cli.js` is not part of the
   device install, so run it from an agent build checkout.
 </Note>
 
-The Brokkr Live Agent also snapshots every full collection run to `/var/lib/brokkr/collections/<collector>.json` (owner-only permissions, best-effort). When a registry value looks wrong, read the snapshot first. The snapshot shows what the machine reported on the last pass.
+The Hydra OS Live Agent also snapshots every full collection run to `/var/lib/brokkr/collections/<collector>.json` (owner-only permissions, best-effort). When a registry value looks wrong, read the snapshot first. The snapshot shows what the machine reported on the last pass.

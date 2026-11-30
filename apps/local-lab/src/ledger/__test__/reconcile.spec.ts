@@ -15,7 +15,7 @@ import { RunStore } from '../run-store';
 import { StateDirLock } from '../state-dir-lock';
 
 vi.mock('../../results-root', async (importOriginal) => {
-  vi.stubEnv('LOCAL_BROKKR_ALLURE', mkdtempSync(join(tmpdir(), 'lab-reconcile-results-')));
+  vi.stubEnv('LOCAL_HYDRAOS_ALLURE', mkdtempSync(join(tmpdir(), 'lab-reconcile-results-')));
   return importOriginal<typeof import('../../results-root')>();
 });
 

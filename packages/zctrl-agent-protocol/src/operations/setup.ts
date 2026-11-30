@@ -1,10 +1,21 @@
 import { z } from 'zod';
+import { ZCTRL_HOSTNAME_PATTERN } from '../hostname.js';
+
+export { ZCTRL_HOSTNAME_PATTERN };
 
 import { Sha256Hex } from './agent.js';
+
+import { FailureDetailLevel } from '../failure-detail.js';
 
 // setup.* — zone controller bootstrap setup jobs (the DEB replacement); payloads carry secrets
 // and ride
 // ONLY on the agent channel (never Nomad payloads or logs). Handlers are idempotent; see setup.proto.
+
+// Every setup input carries it: the hub chooses how much host text a failure may return, and an
+// agent that predates the field simply strips it. Absent = DEFAULT_FAILURE_DETAIL_LEVEL.
+const failure_detail_level = FailureDetailLevel.optional().describe(
+  'How much host text a failure of this job returns (summary | stderr | journal); absent means stderr.',
+);
 
 export const NON_KEYPAIR_SECRET_KINDS = ['user_password', 'ipmi_password'] as const;
 
@@ -28,6 +39,7 @@ export const deliverZoneFacts = {
         'Name of the per-zone JWT role used for workload identity; equals the AppRole role_id. ' +
           'Feeds create_from_role in the Nomad vault {} stanza.',
       ),
+    failure_detail_level,
   }),
   output: z.object({
     applied: z.literal(true).describe('Present and true exactly when the facts were persisted on the host.'),
@@ -40,6 +52,7 @@ export const deliverStaticSecrets = {
     ipmi_password: z.string().min(1).describe('IPMI/BMC password (IPMI_PASSWORD in the DEB era).'),
     ssh_private_key: z.string().min(1).describe('Root SSH private key, PEM-encoded.'),
     ssh_public_key: z.string().min(1).describe('Root SSH public key (authorized_keys line format).'),
+    failure_detail_level,
   }),
   output: z.object({
     applied: z.literal(true).describe('Present and true exactly when the secrets were persisted on the host.'),
@@ -50,6 +63,7 @@ export const deliverNetbirdSetupKey = {
   input: z.object({
     setup_key: z.string().min(1).describe('NetBird setup key the zone controller enrolls with.'),
     management_url: z.string().url().describe('NetBird management URL (NB_MANAGEMENT_URL in the DEB era).'),
+    failure_detail_level,
   }),
   output: z.object({
     applied: z.literal(true).describe('Present and true exactly when the key was persisted on the host.'),
@@ -75,6 +89,7 @@ export const deliverNomadCerts = {
       .describe(
         'Expiry of the leaf certificate (ISO 8601). Re-delivered on the next reconnect once past half its lifetime, or via an explicit rotation dispatch.',
       ),
+    failure_detail_level,
   }),
   output: z.object({
     applied: z.literal(true).describe('Present and true exactly when the material was installed on the host.'),
@@ -94,6 +109,7 @@ export const collectNetworkPath = {
       .string()
       .min(1)
       .describe('Hub address to route-lookup: an IP literal or a hostname the agent resolves first.'),
+    failure_detail_level,
   }),
   output: z.object({
     interface: z
@@ -163,6 +179,7 @@ export const deliverNetworkConfig = {
       .describe(
         'Name of the protected (hub-path) interface for the reachability probe and bond detection; may be empty.',
       ),
+    failure_detail_level,
   }),
   output: z.object({
     applied: z.literal(true).describe('Present and true exactly when the delivered config converged on the host.'),
@@ -236,7 +253,9 @@ export const NetplanTrialState = z.object({
 });
 
 export const inspectNetworkConfig = {
-  input: z.object({}).describe('No parameters: the agent reports the netplan state it already holds.'),
+  input: z
+    .object({ failure_detail_level })
+    .describe('The agent reports the netplan state it already holds; the only field is the failure detail level.'),
   output: z.object({
     netplan: NetplanFilePair.describe('File A: hub-staged render vs the installed 00-hydra.yaml.'),
     protected_netplan: NetplanFilePair.describe(
@@ -263,11 +282,13 @@ export const rotateSecret = {
         .string()
         .min(1)
         .describe('Public half of the keypair rotation (authorized_keys line format).'),
+      failure_detail_level,
     }),
     z.object({
       secret: z.enum(NON_KEYPAIR_SECRET_KINDS).describe('Which static secret a setup.rotateSecret job replaces.'),
       new_value: z.string().min(1).describe('The new secret value.'),
       new_public_value: z.undefined().describe('Forbidden for non-keypair kinds.'),
+      failure_detail_level,
     }),
   ]),
   output: z.object({
@@ -276,8 +297,6 @@ export const rotateSecret = {
       .describe('Present and true exactly when the secret was replaced and dependent services were reloaded.'),
   }),
 } as const;
-
-export const ZCTRL_HOSTNAME_PATTERN = /^bridge-[a-f0-9]{5}-[a-f0-9]{5}$/;
 
 export const BootstrapHostVolume = z.object({
   vol_name: z
@@ -331,6 +350,7 @@ export const bootstrapHost = {
     client_meta: z
       .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string())
       .describe('Extra client meta entries rendered into the nomad.hcl meta {} block.'),
+    failure_detail_level,
   }),
   output: z.object({
     applied: z.literal(true).describe('Present and true exactly when every non-deferred step converged.'),

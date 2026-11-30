@@ -36,7 +36,7 @@ interface TokenHashCorpus {
 
 const corpus = loadCorpus<TokenHashCorpus>({
   name: 'agent-token-hash-v1',
-  sha256: 'b778856456c5b71458af806a26e36ebfa09e4792ffd322a585aab9b1a30bf13f',
+  sha256: 'c992d7242a0194c8ee9da10103d6019be29c38eb4eb3ec7b47f9c307e3467aaa',
   minVectors: {},
 });
 

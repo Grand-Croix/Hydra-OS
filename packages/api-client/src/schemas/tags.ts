@@ -152,7 +152,7 @@ export type TagAssignmentListQuery = z.infer<typeof TagAssignmentListQuerySchema
 export const TagAssignmentListResponseSchema = createPaginatedResponseSchema(TaggedObjectSchema);
 export type TagAssignmentListResponse = z.infer<typeof TagAssignmentListResponseSchema>;
 
-// Accepts `?tagId=a` and `?tagId=a&tagId=b`; a list narrows to objects carrying every tag (NetBox semantics).
+// Accepts `?tagId=a` and `?tagId=a&tagId=b`; a list narrows to objects carrying every tag.
 export const TagIdFilterSchema = z
   .union([z.string().uuid(), z.array(z.string().uuid()).max(20)])
   .transform((value) => (Array.isArray(value) ? value : [value]))

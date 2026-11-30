@@ -7,7 +7,7 @@ import { OrganizationMenuItems } from './organization-menu-items';
 
 const orgs = [
   { id: 'org-demand', name: 'Demand Org' },
-  { id: 'org-brokkr', name: 'Brokkr Org' },
+  { id: 'org-acme', name: 'Acme Org' },
 ];
 
 function renderOpenMenu({ disabled = false, organizations = orgs } = {}) {
@@ -18,7 +18,7 @@ function renderOpenMenu({ disabled = false, organizations = orgs } = {}) {
       <DropdownMenuContent>
         <OrganizationMenuItems
           organizations={organizations}
-          activeOrgId="org-brokkr"
+          activeOrgId="org-acme"
           disabled={disabled}
           onSelect={onSelect}
         />
@@ -33,7 +33,7 @@ describe('OrganizationMenuItems', () => {
     renderOpenMenu();
 
     const rows = screen.getAllByRole('menuitem');
-    expect(rows.map((row) => row.textContent)).toEqual(['Brokkr Org⌘1', 'Demand Org⌘2']);
+    expect(rows.map((row) => row.textContent)).toEqual(['Acme Org⌘1', 'Demand Org⌘2']);
   });
 
   it('switches to the hinted organization on Meta+2 and closes the menu, like a click on that row', async () => {
@@ -52,7 +52,7 @@ describe('OrganizationMenuItems', () => {
 
     fireEvent.keyDown(screen.getByRole('menu'), { key: '1', ctrlKey: true });
 
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith('org-brokkr');
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('org-acme');
   });
 
   it('ignores a bare digit, a shifted chord and a digit past the last row', () => {

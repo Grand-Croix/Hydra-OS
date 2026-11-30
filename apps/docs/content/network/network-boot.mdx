@@ -74,7 +74,7 @@ The zone controller rejects requests with an unsupported build architecture befo
 | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | Unknown device                                                  | Discovery boot into the discovery OS; the identifiers are registered as a pending device                                               |
 | Known device, record not yet published                          | Retry: wait 5 seconds, re-chain with the same identifiers and an incremented retry count; after 5 retries, fall back to discovery boot |
-| Provisioning with a customer iPXE script                        | Phone home with credentials minted by Brokkr, clear them, then chainload the customer's script URL                                     |
+| Provisioning with a customer iPXE script                        | Phone home with credentials minted by Hydra OS, clear them, then chainload the customer's script URL                                   |
 | Rescue requested, or no OS installed, or discovery OS installed | Discovery boot (a missing OS also triggers inventory collection)                                                                       |
 | OS installed                                                    | Disk boot: chainload GRUB from the zone controller where the platform supports it, otherwise boot the local disk directly              |
 
@@ -89,7 +89,7 @@ A discovery boot loads a kernel plus a stack of initrds:
 ```text
 initrd.img                          distro initramfs (per architecture)
 brokkr-live.img                     the discovery OS (shared)
-bridge-agent.img                    the Brokkr Live Agent (shared)
+bridge-agent.img                    the Hydra OS Live Agent (shared)
 brokkr-discovery-<device-id>.img    built on demand for this device
 ```
 
@@ -98,7 +98,7 @@ The zone controller assembles the last image per request. It copies a template t
 - **Agent credentials** (`agent.yaml`): device ID, zone ID, the gRPC endpoint of every zone controller in the zone, and a bearer token. Commissioned devices receive a device-scoped token whose expiry slides on agent activity. Machines that are not yet commissioned receive a per-MAC discovery token with a fixed expiry. See [Secrets and device tokens](/security/secrets-and-device-tokens).
 - **Network identity**: the device's netplan rendered to `etc/netplan/zz-brokkr.yaml`, plus `/etc/hosts` entries mapping zone controller hostnames to IPs reachable from the device's own subnet.
 - **SSH access**: the zone controller's SSH public keys in root's `authorized_keys`.
-- **CA trust**: the Brokkr Live Agent pins TLS to the system CA bundle. The discovery OS image carries the platform CAs in its trust store, and an initramfs hook re-runs `update-ca-certificates` when the initrd stack adds new certificates.
+- **CA trust**: the Hydra OS Live Agent pins TLS to the system CA bundle. The discovery OS image carries the platform CAs in its trust store, and an initramfs hook re-runs `update-ca-certificates` when the initrd stack adds new certificates.
 
 A rescue boot serves the same images. While the deployment is in rescue, the per-device image also carries the deployment's SSH keys in root's `authorized_keys`, and the zone controller caches it apart from the normal image.
 

@@ -13,25 +13,25 @@ describe('AnimatedSidebarLogo', () => {
 
   it('shows the default wordmark when no brand is configured', () => {
     const { container } = render(<AnimatedSidebarLogo />);
-    expect(container.querySelector('svg[viewBox="0 0 1290 352"]')).toBeInTheDocument();
+    expect(container.querySelector('svg[viewBox="0 0 1662 352"]')).toBeInTheDocument();
   });
 
   it('shows the configured brand logo', () => {
     configureUiBrand({ name: 'Test', Logo: TestLogo, ascii: ['TEST'] });
     const { container } = render(<AnimatedSidebarLogo />);
     expect(screen.getByTestId('brand-logo')).toBeInTheDocument();
-    expect(container.querySelector('svg[viewBox="0 0 1290 352"]')).not.toBeInTheDocument();
+    expect(container.querySelector('svg[viewBox="0 0 1662 352"]')).not.toBeInTheDocument();
   });
 
-  it('collapses to B when no brand is configured', () => {
+  it('collapses to H when no brand is configured', () => {
     render(<AnimatedSidebarLogo collapsed />);
-    expect(screen.getByText('B')).toBeInTheDocument();
+    expect(screen.getByText('H')).toBeInTheDocument();
   });
 
-  it('collapses to B when only a brand name is configured', () => {
-    configureUiBrand({ name: 'Hydra' });
+  it('collapses to H when only a brand name is configured', () => {
+    configureUiBrand({ name: 'Acme' });
     render(<AnimatedSidebarLogo collapsed />);
-    expect(screen.getByText('B')).toBeInTheDocument();
+    expect(screen.getByText('H')).toBeInTheDocument();
   });
 
   it('collapses to the brand initial when a brand logo is configured', () => {

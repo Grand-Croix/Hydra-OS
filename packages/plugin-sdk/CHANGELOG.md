@@ -12,6 +12,13 @@ A minor release can raise the floor of an optional peer to the version that the 
 
 ### Added
 
+- Optional `text` on `EmailMessage`: the plain-text part of an outbound email. A transport or caller that omits it is
+  unaffected.
+- Optional `threadKey` on `PluginNotificationPublishInput`: a later notification with the same key for the same
+  user replaces the earlier one in the inbox, and an unread earlier one is marked read. A plugin that omits it is
+  unaffected.
+- `provisionThreadKey(deploymentId)`: the thread key of a deployment's provisioning notifications, so a plugin's
+  notification about that deployment lands in the same inbox row as the hub's.
 - `PLUGIN_COMMISSIONING_REQUESTS`: a host token that runs a route of the hub's commissioning
   contract in any zone, as that zone's org. The plugin gates its own callers.
 - Optional `roleGrants` on the plugin manifest: system role slug (`member`, `reader`, `operator`,
@@ -41,6 +48,9 @@ A minor release can raise the floor of an optional peer to the version that the 
   The five `Symbol.for('@hydrahost/plugin-sdk/<deprecated token name>')` registry keys
   and the `bridge.*` event names do not change, so a plugin built on the earlier SDK
   resolves the same providers.
+- Hydra OS names for the event and gate types: `HydraOsEventMap`, `HydraOsEventName`, `HydraOsEventHandler`,
+  `HydraOsGateMap`, `HydraOsGateName`, `HydraOsGateHandler`. Augment `HydraOsEventMap` and `HydraOsGateMap`
+  to declare events and gates. The event names and gate names do not change.
 - `setPrefixVrrpVip` (`PluginSetPrefixVrrpVipInput`, with `PluginVrrpBinding`) and `clearPrefixVrrpVip`
   (`PluginClearPrefixVrrpVipInput`) on `PluginIpamProvisioning`: assign or clear a prefix's VRRP VIP
   and its zone controller bindings. The host implements `PLUGIN_IPAM_PROVISIONING`, so a plugin that calls the
@@ -48,8 +58,9 @@ A minor release can raise the floor of an optional peer to the version that the 
 
 ### Experimental
 
-- `EventDevice`: the `device` field on the hub's job and device events. A plugin that emits one of
-  these events must pass it.
+- `PLUGIN_DEVICE_FACTS`, `PluginDeviceFacts` and `DeviceFacts`: the hub reads the device an event
+  names for a plugin with no database access. `read` gives null for a missing device and throws
+  when the read fails.
 - Optional `pathAliases` on the plugin manifest (`PluginPathAlias`, `PATH_ALIAS_METHODS`): old paths
   below `/api/v1/admin/` or at or below `/api/v1/<domain>` that the host rewrites to a route of the plugin until `endsOn`, with
   `Deprecation` and `Sunset` headers before that day and a 410 answer from it. A wrong entry stops

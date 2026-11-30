@@ -106,7 +106,7 @@ export interface HubDb {
 
   /**
    * Return IDs of all non-certificate SSH keys, ordered by name.
-   * Excludes Vault-signed cert pubkeys (`*-cert-v01@openssh.com`) that would
+   * Excludes certificate pubkeys (`*-cert-v01@openssh.com`) that would
    * silently fail auth against the deployed sshd.
    */
   listSshKeyIds(): Promise<string[]>;

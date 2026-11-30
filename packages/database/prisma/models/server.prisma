@@ -55,7 +55,7 @@ enum TeeCapability {
 model Server {
   id String @id @default(uuid())
 
-  // compute-server | storage-server | marketplace-hosts | ufm | … (NetBox role slugs, free text)
+  // compute-server | storage-server | marketplace-hosts | ufm | … (free text)
   serverRole String?
 
   // ── Lifecycle ──────────────────────────────────────────────────────

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const API_URL = 'https://brokkr.test';
+const API_URL = 'https://hydraos.test';
 const STORED_COOKIE = 'better-auth.session_token=stored';
 const CONFIG_KEY = 'brk_config_key';
 const ORG = { id: 'org-1', name: 'Hydra Host', tenantType: 'SupplyCustomer', role: 'Owner' };
@@ -18,7 +18,7 @@ describe('launchTui credential', () => {
   }
 
   beforeEach(() => {
-    home = mkdtempSync(join(tmpdir(), 'brokkr-tui-launch-'));
+    home = mkdtempSync(join(tmpdir(), 'hydraos-tui-launch-'));
     mkdirSync(join(home, '.config', 'brokkr'), { recursive: true });
     vi.stubEnv('HOME', home);
     vi.stubEnv('BROKKR_BRIDGE', undefined);

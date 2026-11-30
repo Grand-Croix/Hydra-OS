@@ -25,13 +25,13 @@ import {
 
 const hex = (s: string): Buffer => Buffer.from(s, 'hex');
 
-const QUERY_BROKKR_LAN_A = hex('1234010000010000000000000662726f6b6b72036c616e0000010001');
+const QUERY_BOOT_HOST_A = hex('1234010000010000000000000662726f6b6b72036c616e0000010001');
 
-const QUERY_BROKKR_LAN_AAAA = hex('1234010000010000000000000662726f6b6b72036c616e00001c0001');
+const QUERY_BOOT_HOST_AAAA = hex('1234010000010000000000000662726f6b6b72036c616e00001c0001');
 
 const QUERY_EXAMPLE_COM_A = hex('abcd01000001000000000000076578616d706c6503636f6d0000010001');
 
-const QUERY_BROKKR_LAN_A_UPPERCASE = hex('1234010000010000000000000642524f4b4b52034c414e0000010001');
+const QUERY_BOOT_HOST_A_UPPERCASE = hex('1234010000010000000000000642524f4b4b52034c414e0000010001');
 
 const EXPECTED_A_RESPONSE_192_168_1_5 = hex(
   '123485800001000100000000' +
@@ -53,7 +53,7 @@ const EXPECTED_NXDOMAIN_EXAMPLE = hex('abcd85830001000000000000' + '076578616d70
 
 describe('parseQuery', () => {
   it('extracts txnId, qname, qtype, rd', () => {
-    const { txnId, qname, qtype, recursionDesired } = parseQuery(QUERY_BROKKR_LAN_A);
+    const { txnId, qname, qtype, recursionDesired } = parseQuery(QUERY_BOOT_HOST_A);
     expect(txnId).toBe(0x1234);
     expect(qname).toBe('brokkr.lan');
     expect(qtype).toBe(QTYPE_A);
@@ -61,13 +61,13 @@ describe('parseQuery', () => {
   });
 
   it('parses AAAA qtype', () => {
-    const { qname, qtype } = parseQuery(QUERY_BROKKR_LAN_AAAA);
+    const { qname, qtype } = parseQuery(QUERY_BOOT_HOST_AAAA);
     expect(qname).toBe('brokkr.lan');
     expect(qtype).toBe(QTYPE_AAAA);
   });
 
   it('normalizes qname to lowercase', () => {
-    const { qname } = parseQuery(QUERY_BROKKR_LAN_A_UPPERCASE);
+    const { qname } = parseQuery(QUERY_BOOT_HOST_A_UPPERCASE);
     expect(qname).toBe('brokkr.lan');
   });
 
@@ -125,20 +125,20 @@ describe('parseQuery', () => {
   });
 
   it('reads qclass (IN by default)', () => {
-    const { qclass } = parseQuery(QUERY_BROKKR_LAN_A);
+    const { qclass } = parseQuery(QUERY_BOOT_HOST_A);
     expect(qclass).toBe(1);
   });
 
   it('extracts opcode 0 for a standard query', () => {
-    expect(parseQuery(QUERY_BROKKR_LAN_A).opcode).toBe(0);
+    expect(parseQuery(QUERY_BOOT_HOST_A).opcode).toBe(0);
   });
 
   it('extracts the 4-bit opcode from the flags word (IQUERY=1, STATUS=2)', () => {
-    const iquery = Buffer.from(QUERY_BROKKR_LAN_A);
+    const iquery = Buffer.from(QUERY_BOOT_HOST_A);
     iquery.writeUInt16BE(0x0900, 2);
     expect(parseQuery(iquery).opcode).toBe(1);
 
-    const status = Buffer.from(QUERY_BROKKR_LAN_A);
+    const status = Buffer.from(QUERY_BOOT_HOST_A);
     status.writeUInt16BE(0x1100, 2);
     expect(parseQuery(status).opcode).toBe(2);
   });
@@ -180,17 +180,17 @@ describe('parseQuery', () => {
 
 describe('buildAResponse', () => {
   it('byte-exact response for known query', () => {
-    const response = buildAResponse(QUERY_BROKKR_LAN_A, ['192.168.1.5'], 60);
+    const response = buildAResponse(QUERY_BOOT_HOST_A, ['192.168.1.5'], 60);
     expect(response.equals(EXPECTED_A_RESPONSE_192_168_1_5)).toBe(true);
   });
 
   it('preserves transaction id', () => {
-    const response = buildAResponse(QUERY_BROKKR_LAN_A, ['10.0.0.1'], 300);
-    expect(response.subarray(0, 2).equals(QUERY_BROKKR_LAN_A.subarray(0, 2))).toBe(true);
+    const response = buildAResponse(QUERY_BOOT_HOST_A, ['10.0.0.1'], 300);
+    expect(response.subarray(0, 2).equals(QUERY_BOOT_HOST_A.subarray(0, 2))).toBe(true);
   });
 
   it('sets QR, AA, RA bits and NOERROR rcode', () => {
-    const response = buildAResponse(QUERY_BROKKR_LAN_A, ['10.0.0.1'], 60);
+    const response = buildAResponse(QUERY_BOOT_HOST_A, ['10.0.0.1'], 60);
     const flags = response.readUInt16BE(2);
     expect(flags & 0x8000).toBeTruthy();
     expect(flags & 0x0400).toBeTruthy();
@@ -199,7 +199,7 @@ describe('buildAResponse', () => {
   });
 
   it('echoes rd flag from query', () => {
-    const responseRd = buildAResponse(QUERY_BROKKR_LAN_A, ['10.0.0.1'], 60);
+    const responseRd = buildAResponse(QUERY_BOOT_HOST_A, ['10.0.0.1'], 60);
     expect(responseRd.readUInt16BE(2) & 0x0100).toBeTruthy();
 
     const noRdQuery = hex('1234000000010000000000000662726f6b6b72036c616e0000010001');
@@ -208,45 +208,45 @@ describe('buildAResponse', () => {
   });
 
   it('has one question and one answer', () => {
-    const response = buildAResponse(QUERY_BROKKR_LAN_A, ['192.168.1.5'], 60);
+    const response = buildAResponse(QUERY_BOOT_HOST_A, ['192.168.1.5'], 60);
     expect(response.readUInt16BE(4)).toBe(1);
     expect(response.readUInt16BE(6)).toBe(1);
   });
 
   it('answer uses name compression pointer', () => {
-    const response = buildAResponse(QUERY_BROKKR_LAN_A, ['192.168.1.5'], 60);
+    const response = buildAResponse(QUERY_BOOT_HOST_A, ['192.168.1.5'], 60);
     expect(response.subarray(28, 30).equals(hex('c00c'))).toBe(true);
   });
 
   it('ttl is encoded as uint32 be', () => {
-    const response = buildAResponse(QUERY_BROKKR_LAN_A, ['192.168.1.5'], 3600);
+    const response = buildAResponse(QUERY_BOOT_HOST_A, ['192.168.1.5'], 3600);
     expect(response.readUInt32BE(34)).toBe(3600);
   });
 
   it('rdata is packed ipv4', () => {
-    const response = buildAResponse(QUERY_BROKKR_LAN_A, ['172.16.12.14'], 60);
+    const response = buildAResponse(QUERY_BOOT_HOST_A, ['172.16.12.14'], 60);
     expect(response.subarray(40, 44).equals(Buffer.from([172, 16, 12, 14]))).toBe(true);
   });
 
   it('rejects non-A qtype', () => {
-    expect(() => buildAResponse(QUERY_BROKKR_LAN_AAAA, ['192.168.1.5'], 60)).toThrow(/expected A/);
+    expect(() => buildAResponse(QUERY_BOOT_HOST_AAAA, ['192.168.1.5'], 60)).toThrow(/expected A/);
   });
 
   it('rejects empty ip list', () => {
-    expect(() => buildAResponse(QUERY_BROKKR_LAN_A, [], 60)).toThrow(/at least one/);
+    expect(() => buildAResponse(QUERY_BOOT_HOST_A, [], 60)).toThrow(/at least one/);
   });
 });
 
 describe('buildAResponse (multi-IP)', () => {
   it('has n answers', () => {
     const ips = ['10.0.0.1', '10.0.0.2', '10.0.0.3'];
-    const response = buildAResponse(QUERY_BROKKR_LAN_A, ips, 60);
+    const response = buildAResponse(QUERY_BOOT_HOST_A, ips, 60);
     expect(response.readUInt16BE(6)).toBe(3);
   });
 
   it('preserves order', () => {
     const ips = ['10.0.0.5', '172.16.12.14', '192.168.1.1'];
-    const response = buildAResponse(QUERY_BROKKR_LAN_A, ips, 60);
+    const response = buildAResponse(QUERY_BOOT_HOST_A, ips, 60);
     ips.forEach((ip, i) => {
       const answerStart = 28 + i * 16;
       const rdata = response.subarray(answerStart + 12, answerStart + 16);
@@ -257,7 +257,7 @@ describe('buildAResponse (multi-IP)', () => {
 
   it('uses name compression for every answer', () => {
     const ips = ['10.0.0.1', '10.0.0.2'];
-    const response = buildAResponse(QUERY_BROKKR_LAN_A, ips, 60);
+    const response = buildAResponse(QUERY_BOOT_HOST_A, ips, 60);
     for (let i = 0; i < ips.length; i++) {
       const answerStart = 28 + i * 16;
       expect(response.subarray(answerStart, answerStart + 2).equals(hex('c00c'))).toBe(true);
@@ -265,7 +265,7 @@ describe('buildAResponse (multi-IP)', () => {
   });
 
   it('single ip in list matches single-ip shape', () => {
-    const response = buildAResponse(QUERY_BROKKR_LAN_A, ['192.168.1.5'], 60);
+    const response = buildAResponse(QUERY_BOOT_HOST_A, ['192.168.1.5'], 60);
     expect(response.equals(EXPECTED_A_RESPONSE_192_168_1_5)).toBe(true);
   });
 });
@@ -294,25 +294,25 @@ describe('buildNxdomain', () => {
 
 describe('buildEmptyNoError', () => {
   it('byte-exact response for aaaa query', () => {
-    const response = buildEmptyNoError(QUERY_BROKKR_LAN_AAAA);
+    const response = buildEmptyNoError(QUERY_BOOT_HOST_AAAA);
     expect(response.equals(EXPECTED_EMPTY_AAAA_RESPONSE)).toBe(true);
   });
 
   it('ancount is zero', () => {
-    const response = buildEmptyNoError(QUERY_BROKKR_LAN_AAAA);
+    const response = buildEmptyNoError(QUERY_BOOT_HOST_AAAA);
     expect(response.readUInt16BE(6)).toBe(0);
   });
 
   it('rcode is noerror and aa set', () => {
-    const response = buildEmptyNoError(QUERY_BROKKR_LAN_AAAA);
+    const response = buildEmptyNoError(QUERY_BOOT_HOST_AAAA);
     const flags = response.readUInt16BE(2);
     expect(flags & 0x0f).toBe(0);
     expect(flags & 0x0400).toBeTruthy();
   });
 
   it('question is echoed', () => {
-    const response = buildEmptyNoError(QUERY_BROKKR_LAN_AAAA);
-    expect(response.subarray(12).equals(QUERY_BROKKR_LAN_AAAA.subarray(12))).toBe(true);
+    const response = buildEmptyNoError(QUERY_BOOT_HOST_AAAA);
+    expect(response.subarray(12).equals(QUERY_BOOT_HOST_AAAA.subarray(12))).toBe(true);
   });
 });
 
@@ -335,7 +335,7 @@ describe('buildServfail', () => {
 
 describe('buildNotImplemented', () => {
   const iquery = ((): Buffer => {
-    const q = Buffer.from(QUERY_BROKKR_LAN_A);
+    const q = Buffer.from(QUERY_BOOT_HOST_A);
     q.writeUInt16BE(0x0900, 2);
     return q;
   })();
@@ -413,11 +413,11 @@ describe('buildNotImplementedHeaderOnly', () => {
 
 describe('readOpcode', () => {
   it('reads opcode 0 from a standard query header', () => {
-    expect(readOpcode(QUERY_BROKKR_LAN_A)).toBe(0);
+    expect(readOpcode(QUERY_BOOT_HOST_A)).toBe(0);
   });
 
   it('reads the opcode nibble from bits 11-14 of the flags word', () => {
-    const status = Buffer.from(QUERY_BROKKR_LAN_A);
+    const status = Buffer.from(QUERY_BOOT_HOST_A);
     status.writeUInt16BE(0x1100, 2);
     expect(readOpcode(status)).toBe(2);
   });
@@ -425,7 +425,7 @@ describe('readOpcode', () => {
 
 describe('truncateForUdp', () => {
   const oversize = ((): Buffer => {
-    const base = buildAResponse(QUERY_BROKKR_LAN_A, ['192.168.1.5'], 60);
+    const base = buildAResponse(QUERY_BOOT_HOST_A, ['192.168.1.5'], 60);
     const padding = Buffer.alloc(600, 0);
     const buf = Buffer.concat([base, padding]);
     buf.writeUInt16BE(50, 6);
@@ -433,7 +433,7 @@ describe('truncateForUdp', () => {
   })();
 
   it('returns short responses unchanged (<= 512)', () => {
-    const small = buildAResponse(QUERY_BROKKR_LAN_A, ['192.168.1.5'], 60);
+    const small = buildAResponse(QUERY_BOOT_HOST_A, ['192.168.1.5'], 60);
     expect(truncateForUdp(small)).toBe(small);
   });
 
@@ -454,13 +454,13 @@ describe('truncateForUdp', () => {
     const out = truncateForUdp(oversize);
     expect(out.readUInt16BE(0)).toBe(0x1234);
     expect(out.readUInt16BE(4)).toBe(1);
-    expect(out.subarray(12).equals(QUERY_BROKKR_LAN_A.subarray(12))).toBe(true);
+    expect(out.subarray(12).equals(QUERY_BOOT_HOST_A.subarray(12))).toBe(true);
   });
 });
 
 describe('round-trip', () => {
   it('response echoes a parseable question', () => {
-    const response = buildAResponse(QUERY_BROKKR_LAN_A, ['192.168.1.5'], 60);
+    const response = buildAResponse(QUERY_BOOT_HOST_A, ['192.168.1.5'], 60);
     const asQuery = Buffer.from(response);
     asQuery.writeUInt16BE(response.readUInt16BE(2) & ~0x8000, 2);
     const { txnId, qname, qtype } = parseQuery(asQuery);
@@ -480,8 +480,8 @@ describe('clampTtl', () => {
 });
 
 describe('clampAnswerTtls', () => {
-  const withAnswerTtl = (ttl: number): Buffer => buildAResponse(QUERY_BROKKR_LAN_A, ['192.168.1.5'], ttl);
-  const answerTtlOffset = QUERY_BROKKR_LAN_A.length + 6;
+  const withAnswerTtl = (ttl: number): Buffer => buildAResponse(QUERY_BOOT_HOST_A, ['192.168.1.5'], ttl);
+  const answerTtlOffset = QUERY_BOOT_HOST_A.length + 6;
 
   it('returns the same Buffer ref when both bounds are disabled (min=0,max=0)', () => {
     const buf = withAnswerTtl(60);
@@ -519,7 +519,7 @@ describe('clampAnswerTtls', () => {
   });
 
   it('returns the original buffer when an RR is truncated (all-or-nothing)', () => {
-    const buf = withAnswerTtl(9999).subarray(0, QUERY_BROKKR_LAN_A.length + 4);
+    const buf = withAnswerTtl(9999).subarray(0, QUERY_BOOT_HOST_A.length + 4);
     expect(clampAnswerTtls(buf, { min: 0, max: 100 })).toBe(buf);
   });
 
@@ -537,7 +537,7 @@ const QUERY_PTR_1_168_192 = hex(
   'abcd0100000100000000000001310331363803313932' + '07696e2d61646472046172706100000c0001',
 );
 
-const QUERY_BROKKR_LAN_PTR = hex(
+const QUERY_BOOT_HOST_PTR = hex(
   '12340100000100000000000001350131033136380331393207696e2d61646472046172706100000c0001',
 );
 
@@ -549,7 +549,7 @@ describe('QTYPE_PTR export', () => {
 
 describe('buildAAAAResponse', () => {
   it('builds a valid AAAA response for a single IPv6 address', () => {
-    const response = buildAAAAResponse(QUERY_BROKKR_LAN_AAAA, ['2001:0db8:0000:0000:0000:0000:0000:0001'], 60);
+    const response = buildAAAAResponse(QUERY_BOOT_HOST_AAAA, ['2001:0db8:0000:0000:0000:0000:0000:0001'], 60);
     const flags = response.readUInt16BE(2);
     expect(flags & 0x8000).toBeTruthy();
     expect(flags & 0x0400).toBeTruthy();
@@ -557,7 +557,7 @@ describe('buildAAAAResponse', () => {
     expect(flags & 0x0f).toBe(0);
     expect(response.readUInt16BE(4)).toBe(1);
     expect(response.readUInt16BE(6)).toBe(1);
-    const questionLen = QUERY_BROKKR_LAN_AAAA.length - 12;
+    const questionLen = QUERY_BOOT_HOST_AAAA.length - 12;
     const answerStart = 12 + questionLen;
     expect(response.readUInt16BE(answerStart + 10)).toBe(16);
     const rdata = response.subarray(answerStart + 12, answerStart + 12 + 16);
@@ -568,9 +568,9 @@ describe('buildAAAAResponse', () => {
 
   it('builds a response with multiple AAAA answers', () => {
     const ips = ['2001:db8::1', '2001:db8::2', 'fe80::1'];
-    const response = buildAAAAResponse(QUERY_BROKKR_LAN_AAAA, ips, 120);
+    const response = buildAAAAResponse(QUERY_BOOT_HOST_AAAA, ips, 120);
     expect(response.readUInt16BE(6)).toBe(3);
-    const questionLen = QUERY_BROKKR_LAN_AAAA.length - 12;
+    const questionLen = QUERY_BOOT_HOST_AAAA.length - 12;
     for (let i = 0; i < ips.length; i++) {
       const answerStart = 12 + questionLen + i * 28;
       expect(response.subarray(answerStart, answerStart + 2).equals(hex('c00c'))).toBe(true);
@@ -580,18 +580,18 @@ describe('buildAAAAResponse', () => {
   });
 
   it('throws DnsParseError if called with wrong qtype', () => {
-    expect(() => buildAAAAResponse(QUERY_BROKKR_LAN_A, ['::1'], 60)).toThrow(DnsParseError);
-    expect(() => buildAAAAResponse(QUERY_BROKKR_LAN_A, ['::1'], 60)).toThrow(/expected AAAA/);
+    expect(() => buildAAAAResponse(QUERY_BOOT_HOST_A, ['::1'], 60)).toThrow(DnsParseError);
+    expect(() => buildAAAAResponse(QUERY_BOOT_HOST_A, ['::1'], 60)).toThrow(/expected AAAA/);
   });
 
   it('throws DnsParseError if called with empty answerIps', () => {
-    expect(() => buildAAAAResponse(QUERY_BROKKR_LAN_AAAA, [], 60)).toThrow(DnsParseError);
-    expect(() => buildAAAAResponse(QUERY_BROKKR_LAN_AAAA, [], 60)).toThrow(/at least one/);
+    expect(() => buildAAAAResponse(QUERY_BOOT_HOST_AAAA, [], 60)).toThrow(DnsParseError);
+    expect(() => buildAAAAResponse(QUERY_BOOT_HOST_AAAA, [], 60)).toThrow(/at least one/);
   });
 
   it('handles full-form IPv6 address', () => {
-    const response = buildAAAAResponse(QUERY_BROKKR_LAN_AAAA, ['2001:0db8:0000:0000:0000:0000:0000:0001'], 60);
-    const questionLen = QUERY_BROKKR_LAN_AAAA.length - 12;
+    const response = buildAAAAResponse(QUERY_BOOT_HOST_AAAA, ['2001:0db8:0000:0000:0000:0000:0000:0001'], 60);
+    const questionLen = QUERY_BOOT_HOST_AAAA.length - 12;
     const rdata = response.subarray(12 + questionLen + 12, 12 + questionLen + 12 + 16);
     expect(rdata.readUInt16BE(0)).toBe(0x2001);
     expect(rdata.readUInt16BE(2)).toBe(0x0db8);
@@ -602,8 +602,8 @@ describe('buildAAAAResponse', () => {
   });
 
   it('handles abbreviated (::) IPv6 address', () => {
-    const response = buildAAAAResponse(QUERY_BROKKR_LAN_AAAA, ['::1'], 60);
-    const questionLen = QUERY_BROKKR_LAN_AAAA.length - 12;
+    const response = buildAAAAResponse(QUERY_BOOT_HOST_AAAA, ['::1'], 60);
+    const questionLen = QUERY_BOOT_HOST_AAAA.length - 12;
     const rdata = response.subarray(12 + questionLen + 12, 12 + questionLen + 12 + 16);
     for (let i = 0; i < 7; i++) {
       expect(rdata.readUInt16BE(i * 2)).toBe(0);
@@ -612,15 +612,15 @@ describe('buildAAAAResponse', () => {
   });
 
   it('preserves transaction id', () => {
-    const response = buildAAAAResponse(QUERY_BROKKR_LAN_AAAA, ['::1'], 60);
+    const response = buildAAAAResponse(QUERY_BOOT_HOST_AAAA, ['::1'], 60);
     expect(response.readUInt16BE(0)).toBe(0x1234);
   });
 
   it('echoes rd flag from query', () => {
-    const responseRd = buildAAAAResponse(QUERY_BROKKR_LAN_AAAA, ['::1'], 60);
+    const responseRd = buildAAAAResponse(QUERY_BOOT_HOST_AAAA, ['::1'], 60);
     expect(responseRd.readUInt16BE(2) & 0x0100).toBeTruthy();
 
-    const noRdQuery = Buffer.from(QUERY_BROKKR_LAN_AAAA);
+    const noRdQuery = Buffer.from(QUERY_BOOT_HOST_AAAA);
     noRdQuery.writeUInt16BE(0x0000, 2);
     noRdQuery.writeUInt16BE(1, 4);
     const responseNoRd = buildAAAAResponse(noRdQuery, ['::1'], 60);
@@ -628,15 +628,15 @@ describe('buildAAAAResponse', () => {
   });
 
   it('ttl is encoded as uint32 be', () => {
-    const response = buildAAAAResponse(QUERY_BROKKR_LAN_AAAA, ['::1'], 3600);
-    const questionLen = QUERY_BROKKR_LAN_AAAA.length - 12;
+    const response = buildAAAAResponse(QUERY_BOOT_HOST_AAAA, ['::1'], 3600);
+    const questionLen = QUERY_BOOT_HOST_AAAA.length - 12;
     expect(response.readUInt32BE(12 + questionLen + 6)).toBe(3600);
   });
 
   it('uses name compression pointer for every answer', () => {
     const ips = ['::1', '::2'];
-    const response = buildAAAAResponse(QUERY_BROKKR_LAN_AAAA, ips, 60);
-    const questionLen = QUERY_BROKKR_LAN_AAAA.length - 12;
+    const response = buildAAAAResponse(QUERY_BOOT_HOST_AAAA, ips, 60);
+    const questionLen = QUERY_BOOT_HOST_AAAA.length - 12;
     for (let i = 0; i < ips.length; i++) {
       const answerStart = 12 + questionLen + i * 28;
       expect(response.subarray(answerStart, answerStart + 2).equals(hex('c00c'))).toBe(true);
@@ -644,28 +644,28 @@ describe('buildAAAAResponse', () => {
   });
 
   it('rr type is AAAA (28)', () => {
-    const response = buildAAAAResponse(QUERY_BROKKR_LAN_AAAA, ['::1'], 60);
-    const questionEnd = QUERY_BROKKR_LAN_AAAA.length;
+    const response = buildAAAAResponse(QUERY_BOOT_HOST_AAAA, ['::1'], 60);
+    const questionEnd = QUERY_BOOT_HOST_AAAA.length;
     expect(response.readUInt16BE(questionEnd + 2)).toBe(28);
   });
 
   it('rdlength is 16', () => {
-    const response = buildAAAAResponse(QUERY_BROKKR_LAN_AAAA, ['::1'], 60);
-    const questionEnd = QUERY_BROKKR_LAN_AAAA.length;
+    const response = buildAAAAResponse(QUERY_BOOT_HOST_AAAA, ['::1'], 60);
+    const questionEnd = QUERY_BOOT_HOST_AAAA.length;
     expect(response.readUInt16BE(questionEnd + 10)).toBe(16);
   });
 
   it('rdata contains packed ipv6 bytes', () => {
-    const response = buildAAAAResponse(QUERY_BROKKR_LAN_AAAA, ['2001:db8::1'], 60);
-    const rdataStart = QUERY_BROKKR_LAN_AAAA.length + 12;
+    const response = buildAAAAResponse(QUERY_BOOT_HOST_AAAA, ['2001:db8::1'], 60);
+    const rdataStart = QUERY_BOOT_HOST_AAAA.length + 12;
     expect(response.readUInt16BE(rdataStart)).toBe(0x2001);
     expect(response.readUInt16BE(rdataStart + 2)).toBe(0x0db8);
     expect(response.readUInt16BE(rdataStart + 14)).toBe(0x0001);
   });
 
   it('each answer record is exactly 28 bytes', () => {
-    const response = buildAAAAResponse(QUERY_BROKKR_LAN_AAAA, ['::1', '::2'], 60);
-    const questionLen = QUERY_BROKKR_LAN_AAAA.length - 12;
+    const response = buildAAAAResponse(QUERY_BOOT_HOST_AAAA, ['::1', '::2'], 60);
+    const questionLen = QUERY_BOOT_HOST_AAAA.length - 12;
     const totalLen = 12 + questionLen + 2 * 28;
     expect(response.length).toBe(totalLen);
   });
@@ -673,7 +673,7 @@ describe('buildAAAAResponse', () => {
 
 describe('buildPtrResponse', () => {
   it('builds a valid PTR response', () => {
-    const response = buildPtrResponse(QUERY_BROKKR_LAN_PTR, ['server-1.lan'], 60);
+    const response = buildPtrResponse(QUERY_BOOT_HOST_PTR, ['server-1.lan'], 60);
     const flags = response.readUInt16BE(2);
     expect(flags & 0x8000).toBeTruthy();
     expect(flags & 0x0400).toBeTruthy();
@@ -681,7 +681,7 @@ describe('buildPtrResponse', () => {
     expect(flags & 0x0f).toBe(0);
     expect(response.readUInt16BE(4)).toBe(1);
     expect(response.readUInt16BE(6)).toBe(1);
-    const questionLen = QUERY_BROKKR_LAN_PTR.length - 12;
+    const questionLen = QUERY_BOOT_HOST_PTR.length - 12;
     const answerStart = 12 + questionLen;
     expect(response.readUInt16BE(answerStart + 2)).toBe(12);
     const rdlength = response.readUInt16BE(answerStart + 10);
@@ -691,8 +691,8 @@ describe('buildPtrResponse', () => {
   });
 
   it('handles multi-label hostnames', () => {
-    const response = buildPtrResponse(QUERY_BROKKR_LAN_PTR, ['server-1.zone.lan'], 60);
-    const questionLen = QUERY_BROKKR_LAN_PTR.length - 12;
+    const response = buildPtrResponse(QUERY_BOOT_HOST_PTR, ['server-1.zone.lan'], 60);
+    const questionLen = QUERY_BOOT_HOST_PTR.length - 12;
     const answerStart = 12 + questionLen;
     const rdlength = response.readUInt16BE(answerStart + 10);
     const rdata = response.subarray(answerStart + 12, answerStart + 12 + rdlength);
@@ -701,8 +701,8 @@ describe('buildPtrResponse', () => {
   });
 
   it('handles trailing-dot hostnames', () => {
-    const response = buildPtrResponse(QUERY_BROKKR_LAN_PTR, ['server-1.lan.'], 60);
-    const questionLen = QUERY_BROKKR_LAN_PTR.length - 12;
+    const response = buildPtrResponse(QUERY_BOOT_HOST_PTR, ['server-1.lan.'], 60);
+    const questionLen = QUERY_BOOT_HOST_PTR.length - 12;
     const answerStart = 12 + questionLen;
     const rdlength = response.readUInt16BE(answerStart + 10);
     const rdata = response.subarray(answerStart + 12, answerStart + 12 + rdlength);
@@ -711,33 +711,33 @@ describe('buildPtrResponse', () => {
   });
 
   it('throws DnsParseError if called with wrong qtype', () => {
-    expect(() => buildPtrResponse(QUERY_BROKKR_LAN_A, ['server-1.lan'], 60)).toThrow(DnsParseError);
-    expect(() => buildPtrResponse(QUERY_BROKKR_LAN_A, ['server-1.lan'], 60)).toThrow(/expected PTR/);
+    expect(() => buildPtrResponse(QUERY_BOOT_HOST_A, ['server-1.lan'], 60)).toThrow(DnsParseError);
+    expect(() => buildPtrResponse(QUERY_BOOT_HOST_A, ['server-1.lan'], 60)).toThrow(/expected PTR/);
   });
 
   it('preserves transaction id', () => {
-    const response = buildPtrResponse(QUERY_BROKKR_LAN_PTR, ['server-1.lan'], 60);
+    const response = buildPtrResponse(QUERY_BOOT_HOST_PTR, ['server-1.lan'], 60);
     expect(response.readUInt16BE(0)).toBe(0x1234);
   });
 
   it('uses name compression pointer', () => {
-    const response = buildPtrResponse(QUERY_BROKKR_LAN_PTR, ['server-1.lan'], 60);
-    const questionLen = QUERY_BROKKR_LAN_PTR.length - 12;
+    const response = buildPtrResponse(QUERY_BOOT_HOST_PTR, ['server-1.lan'], 60);
+    const questionLen = QUERY_BOOT_HOST_PTR.length - 12;
     const answerStart = 12 + questionLen;
     expect(response.subarray(answerStart, answerStart + 2).equals(hex('c00c'))).toBe(true);
   });
 
   it('ttl is encoded as uint32 be', () => {
-    const response = buildPtrResponse(QUERY_BROKKR_LAN_PTR, ['server-1.lan'], 7200);
-    const questionLen = QUERY_BROKKR_LAN_PTR.length - 12;
+    const response = buildPtrResponse(QUERY_BOOT_HOST_PTR, ['server-1.lan'], 7200);
+    const questionLen = QUERY_BOOT_HOST_PTR.length - 12;
     expect(response.readUInt32BE(12 + questionLen + 6)).toBe(7200);
   });
 
   it('echoes rd flag from query', () => {
-    const responseRd = buildPtrResponse(QUERY_BROKKR_LAN_PTR, ['server-1.lan'], 60);
+    const responseRd = buildPtrResponse(QUERY_BOOT_HOST_PTR, ['server-1.lan'], 60);
     expect(responseRd.readUInt16BE(2) & 0x0100).toBeTruthy();
 
-    const noRdQuery = Buffer.from(QUERY_BROKKR_LAN_PTR);
+    const noRdQuery = Buffer.from(QUERY_BOOT_HOST_PTR);
     noRdQuery.writeUInt16BE(0x0000, 2);
     noRdQuery.writeUInt16BE(1, 4);
     const responseNoRd = buildPtrResponse(noRdQuery, ['server-1.lan'], 60);
@@ -875,7 +875,7 @@ describe('encodeDnsName', () => {
   });
 
   it('rejects an empty label', () => {
-    expect(() => encodeDnsName('brokkr..lan')).toThrow(DnsParseError);
+    expect(() => encodeDnsName('boot..lan')).toThrow(DnsParseError);
   });
 
   it('rejects a label longer than 63 bytes', () => {

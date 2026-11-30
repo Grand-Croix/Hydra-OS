@@ -1,6 +1,6 @@
-# Brokkr CLI
+# Hydra OS CLI
 
-Command-line interface for managing Brokkr infrastructure. Ships as an npm package with two binaries — `brokkr` (the CLI) and `brokkr-mcp` (an MCP server for AI agents) — and also builds to an ES module that runs inside the web app's embedded browser terminal.
+Command-line interface for managing Hydra OS infrastructure. Ships as an npm package with two binaries — `brokkr` (the CLI) and `brokkr-mcp` (an MCP server for AI agents) — and also builds to an ES module that runs inside the web app's embedded browser terminal.
 
 This README is for contributors working in the monorepo. End-user documentation lives in [`README.npm.md`](./README.npm.md) and is published to npmjs.com.
 
@@ -11,8 +11,8 @@ This README is for contributors working in the monorepo. End-user documentation 
 | **One-shot CLI**        | `brokkr <cmd> [flags]`, typically with `--json`                                | The primary, scripting-friendly mode. Used by humans, CI, and agents.                                                                  |
 | **Interactive prompts** | Any input command with missing values (`brokkr login`, `brokkr org invite`, …) | `@clack/prompts`-backed TTY prompts fill in missing arguments. The same commands run headlessly when you pass all values as flags.     |
 | **Interactive TUI**     | `brokkr` with no arguments                                                     | Ink/React read-only navigation of deployments, devices, zones, etc. Data visualization only — all writes go through one-shot commands. |
-| **MCP server**          | `brokkr-mcp` over stdio                                                        | Exposes Brokkr operations as tools for Claude Code and other MCP clients.                                                              |
-| **Browser / WebVM**     | `dist/brokkr-browser.mjs`, via `@repo/cli/browser`                             | ESM bundle the web app loads into an in-browser terminal. Runs in bridge mode using the user's Brokkr session cookie.                  |
+| **MCP server**          | `brokkr-mcp` over stdio                                                        | Exposes Hydra OS operations as tools for Claude Code and other MCP clients.                                                            |
+| **Browser / WebVM**     | `dist/brokkr-browser.mjs`, via `@repo/cli/browser`                             | ESM bundle the web app loads into an in-browser terminal. Runs in bridge mode using the user's Hydra OS session cookie.                |
 
 The [`LLM_CLI_REFERENCE.md`](./LLM_CLI_REFERENCE.md) in this directory is the authoritative command reference with every flag and JSON schema. `brokkr docs` prints it from any installed build.
 
@@ -133,11 +133,11 @@ When making API requests, the CLI resolves credentials in this order:
 
 ## Environments
 
-| Name     | API URL                             | Notes                                                                                                                                                                                               |
-| -------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `local`  | `http://localhost:3000`             | Default when running the CLI from the monorepo.                                                                                                                                                     |
-| `brokkr` | `https://brokkr.hydrahost.com`      | Default when installed from npm (`BROKKR_DEFAULT_ENV=brokkr`).                                                                                                                                      |
-| `vm`     | _(bridge mode — no direct API URL)_ | Auto-selected inside the browser bundle. Auth flows through the browser's Brokkr session cookie rather than disk files. Toggled by `BROKKR_BRIDGE=1`, which `build-browser.mjs` sets at build time. |
+| Name     | API URL                             | Notes                                                                                                                                                                                                 |
+| -------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `local`  | `http://localhost:3000`             | Default when running the CLI from the monorepo.                                                                                                                                                       |
+| `brokkr` | `https://brokkr.hydrahost.com`      | Default when installed from npm (`BROKKR_DEFAULT_ENV=brokkr`).                                                                                                                                        |
+| `vm`     | _(bridge mode — no direct API URL)_ | Auto-selected inside the browser bundle. Auth flows through the browser's Hydra OS session cookie rather than disk files. Toggled by `BROKKR_BRIDGE=1`, which `build-browser.mjs` sets at build time. |
 
 ## Configuration files
 
@@ -211,7 +211,7 @@ Tool registrations live in `src/mcp/tools/` (`deployments.ts`, `dcim.ts`, `org.t
 
 ## Browser / WebVM bundle
 
-`build:browser` produces `dist/brokkr-browser.mjs`, a single ESM bundle with every Node.js builtin replaced by browser shims (`src/shims/`). The web app loads it via the `@repo/cli/browser` subpath export and drives it through `runBrokkrCommand` in `src/browser-entry.ts`, which proxies stdout/stderr/stdin to an xterm terminal.
+`build:browser` produces `dist/brokkr-browser.mjs`, a single ESM bundle with every Node.js builtin replaced by browser shims (`src/shims/`). The web app loads it via the `@repo/cli/browser` subpath export and drives it through `runHydraOsCommand` in `src/browser-entry.ts`, which proxies stdout/stderr/stdin to an xterm terminal.
 
 The browser bundle hard-sets `BROKKR_BRIDGE=1`, so it always runs in bridge mode: auth comes from the browser's Better Auth session cookie, and the browser transport forwards API calls as `fetch()` requests instead of going through the Node-only child-process transport.
 
@@ -221,17 +221,17 @@ The in-browser terminal is gated in production by a per-org feature flag — end
 
 The full reference with every flag and JSON schema lives in [`LLM_CLI_REFERENCE.md`](./LLM_CLI_REFERENCE.md) (also available at runtime via `brokkr docs`). Summary of the top-level groups:
 
-| Group                        | Key commands                                                                                                                                                                                                                                     |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Auth                         | `login`, `logout`, `whoami`                                                                                                                                                                                                                      |
-| Environments                 | `env list`, `env use <name>`                                                                                                                                                                                                                     |
-| Organizations                | `org select`, `org current`, `org members`, `org invitations`, `org api-keys`, `org webhooks`, `org billing`, `org settings`, plus `org invite`, `org create-api-key`, `org create-webhook`, `org update-settings`, `org set-default-payment`, … |
-| Account                      | `account profile`, `account ssh-keys` (and their mutation subcommands)                                                                                                                                                                           |
-| Deployments                  | `deployments` (list/detail), `deployments:power`, `deployments:rescue`, `deployments:lock`, `deployments:rename`, `deployments:deprovision`, `deployments:reprovision`, `deployments:create-project`, `deployments:delete-project`               |
-| DC management (`dcim` group) | `dcim datacenters`, `dcim devices`, `dcim decommissioned-devices`, `dcim zctrls`, plus device mutations `dcim devices:provision`, `dcim devices:decommission`, `dcim devices:settings`, `dcim devices:listing`                                   |
-| Inventory                    | `inventory`, `inventory:rent`                                                                                                                                                                                                                    |
-| Docs                         | `docs` (prints the full LLM reference)                                                                                                                                                                                                           |
-| Completion                   | `completion install`, `completion uninstall`, `completion script`                                                                                                                                                                                |
+| Group                        | Key commands                                                                                                                                                                                                                       |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Auth                         | `login`, `logout`, `whoami`                                                                                                                                                                                                        |
+| Environments                 | `env list`, `env use <name>`                                                                                                                                                                                                       |
+| Organizations                | `org select`, `org current`, `org members`, `org invitations`, `org api-keys`, `org webhooks`, `org settings`, plus `org invite`, `org create-api-key`, `org create-webhook`, `org update-settings`, …                             |
+| Account                      | `account profile`, `account ssh-keys` (and their mutation subcommands)                                                                                                                                                             |
+| Deployments                  | `deployments` (list/detail), `deployments:power`, `deployments:rescue`, `deployments:lock`, `deployments:rename`, `deployments:deprovision`, `deployments:reprovision`, `deployments:create-project`, `deployments:delete-project` |
+| DC management (`dcim` group) | `dcim datacenters`, `dcim devices`, `dcim decommissioned-devices`, `dcim zctrls`, plus device mutations `dcim devices:provision`, `dcim devices:decommission`, `dcim devices:settings`, `dcim devices:listing`                     |
+| Inventory                    | `inventory`, `inventory:rent`                                                                                                                                                                                                      |
+| Docs                         | `docs` (prints the full LLM reference)                                                                                                                                                                                             |
+| Completion                   | `completion install`, `completion uninstall`, `completion script`                                                                                                                                                                  |
 
 Every list command accepts `--json`, `--page`, `--page-size`, `--sort`, `--search`, plus any command-specific `--filter-*` flags. Every detail command accepts `--json`.
 
@@ -247,7 +247,7 @@ Upgrade the hub before you install this CLI release. `brokkr dcim zctrls`, its d
 src/
   index.ts              Entry point — routes to TUI when no args, otherwise CLI
   program.ts            Commander program; help text adapts to bridge vs. local mode
-  browser-entry.ts      Browser bundle entry point (exports runBrokkrCommand)
+  browser-entry.ts      Browser bundle entry point (exports runHydraOsCommand)
   commands/             One-shot CLI commands (auth, env, dcim, deployments, org, account, inventory, docs, completion)
   completion/           Shell completion scripts (bash/zsh/fish) + install logic + walk-tree candidate generator
   config/               Environment and session config (env.ts, store.ts)

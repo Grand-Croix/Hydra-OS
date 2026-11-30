@@ -94,12 +94,12 @@ function flattenServicesMap(services: unknown): Row[] | null {
 
 const REPORT_MARKDOWN_KEY = 'report_markdown';
 
-interface BrokkrSupportReportData {
+interface SupportReportData {
   markdown: string;
   filename: string;
 }
 
-function brokkrSupportReport(data: Record<string, unknown>): BrokkrSupportReportData | null {
+function parseSupportReport(data: Record<string, unknown>): SupportReportData | null {
   const report = data[REPORT_MARKDOWN_KEY];
   if (data.source !== 'brokkr-support' || typeof report !== 'string') return null;
   const parts = ['brokkr-support', data.playbook, data.hostname, data.collected_at]
@@ -131,7 +131,7 @@ const reportComponents: Components = {
   td: ({ children }) => <td className="border px-2 py-1 align-top">{children}</td>,
 };
 
-function BrokkrSupportReport({ markdown, filename }: BrokkrSupportReportData) {
+function SupportReport({ markdown, filename }: SupportReportData) {
   const { copy, copied } = useCopyToClipboard();
 
   return (
@@ -168,7 +168,7 @@ export function DiagnosticDataView({ data }: { data: unknown }) {
     return <p className="text-muted-foreground text-sm">No structured payload was recorded.</p>;
   }
 
-  const report = brokkrSupportReport(data);
+  const report = parseSupportReport(data);
   const servicesRows = flattenServicesMap(data.services);
   const scalarEntries = Object.entries(data).filter(
     ([key, value]) => isPrimitive(value) && !(report !== null && key === REPORT_MARKDOWN_KEY),
@@ -200,7 +200,7 @@ export function DiagnosticDataView({ data }: { data: unknown }) {
           ))}
         </dl>
       )}
-      {report !== null && <BrokkrSupportReport markdown={report.markdown} filename={report.filename} />}
+      {report !== null && <SupportReport markdown={report.markdown} filename={report.filename} />}
       {objectEntries.map(([key, value]) => (
         <section key={key} className="space-y-2">
           <h4 className="text-muted-foreground text-xs font-medium">{formatColumnHeader(key)}</h4>

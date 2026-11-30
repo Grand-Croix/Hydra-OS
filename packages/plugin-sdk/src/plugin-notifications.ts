@@ -13,7 +13,14 @@ export interface PluginNotificationPublishInput {
   title: string;
   body: string;
   href?: string;
+  // Collapses later events for the same server action into one inbox row.
+  threadKey?: string;
   channels: PluginNotificationChannels;
+}
+
+/** Thread key for a deployment's provisioning events, shared by the hub and plugins so their rows collapse together. */
+export function provisionThreadKey(deploymentId: string): string {
+  return `provision:${deploymentId}`;
 }
 
 export interface PluginNotifications {

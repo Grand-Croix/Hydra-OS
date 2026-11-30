@@ -8,13 +8,13 @@ export const CONCEPT_ENTRIES: WikiEntry[] = [
     slug: 'local-environment',
     title: 'The local environment',
     brief:
-      'The whole brokkr·sim simulation running on your machine — every service, datastore, and the simulated fleet together.',
+      'The whole Hydra OS Sim simulation running on your machine — every service, datastore, and the simulated fleet together.',
     category: 'Concepts',
     related: ['environment', 'services', 'fleet', 'bring-up', 'running-the-stack'],
     body: (
       <>
         <P>
-          The <Term>local environment</Term> is the entire brokkr·sim simulation as it runs on your own machine: the
+          The <Term>local environment</Term> is the entire Hydra OS Sim simulation as it runs on your own machine: the
           control-plane <WikiLink slug="services">services</WikiLink> (<WikiLink slug="hub">hub</WikiLink>,{' '}
           <WikiLink slug="spoke">spoke</WikiLink>/bridge), the backing <WikiLink slug="datastore">datastores</WikiLink>{' '}
           (<WikiLink slug="postgres">Postgres</WikiLink> and <WikiLink slug="redis">Redis</WikiLink>), and the simulated{' '}
@@ -49,7 +49,7 @@ export const CONCEPT_ENTRIES: WikiEntry[] = [
       <>
         <P>
           A <Term>fleet</Term> is the collection of simulated machines a test{' '}
-          <WikiLink slug="scenario">scenario</WikiLink> runs against. In brokkr·sim that means one or more{' '}
+          <WikiLink slug="scenario">scenario</WikiLink> runs against. In Hydra OS Sim that means one or more{' '}
           <WikiLink slug="hub">hub</WikiLink> nodes (the control plane) and one or more{' '}
           <WikiLink slug="spoke">spoke</WikiLink> nodes (the bridges that act on the hardware), plus the simulated
           servers the spoke manages.
@@ -67,13 +67,13 @@ export const CONCEPT_ENTRIES: WikiEntry[] = [
   {
     slug: 'hub',
     title: 'Hub',
-    brief: 'The brokkr control plane — the central app and API operators use to orchestrate the spokes.',
+    brief: 'The Hydra OS control plane — the central app and API operators use to orchestrate the spokes.',
     category: 'Concepts',
     related: ['spoke', 'fleet', 'services'],
     body: (
       <>
         <P>
-          The <Term>hub</Term> is brokkr's control plane: the central application (API + web UIs) that operators
+          The <Term>hub</Term> is the Hydra OS control plane: the central application (API + web UIs) that operators
           interact with and that orchestrates the <WikiLink slug="spoke">spokes</WikiLink>. In the real product this is
           the flagship — it holds the desired state of the <WikiLink slug="fleet">fleet</WikiLink> and tells the spokes
           what to do.
@@ -109,7 +109,7 @@ export const CONCEPT_ENTRIES: WikiEntry[] = [
           rest of a machine's lifecycle.
         </P>
         <P>
-          In production a spoke talks to real servers. In brokkr·sim it talks to simulated ones instead — the BMCs and
+          In production a spoke talks to real servers. In Hydra OS Sim it talks to simulated ones instead — the BMCs and
           power controls are faked against libvirt/qemu <WikiLink slug="vm">VMs</WikiLink> — but the spoke software
           itself is real, so the orchestration paths you exercise are genuine.
         </P>
@@ -135,7 +135,7 @@ export const CONCEPT_ENTRIES: WikiEntry[] = [
           on a host machine, so you can create and destroy as many as you like.
         </P>
         <P>
-          In brokkr·sim, every "server" in your <WikiLink slug="fleet">fleet</WikiLink> is a VM managed by{' '}
+          In Hydra OS Sim, every "server" in your <WikiLink slug="fleet">fleet</WikiLink> is a VM managed by{' '}
           <Term>libvirt/qemu</Term> (common open-source virtualization tools). On top of each VM we attach a{' '}
           <WikiLink slug="bmc">fake IPMI/Redfish BMC</WikiLink> — a simulated "baseboard management controller", the
           little always-on chip real servers use for remote power and console control. To the{' '}
@@ -175,7 +175,7 @@ export const CONCEPT_ENTRIES: WikiEntry[] = [
           OS.
         </P>
         <P>
-          In brokkr·sim the BMC is simulated. Each <WikiLink slug="vm">VM</WikiLink> in the{' '}
+          In Hydra OS Sim the BMC is simulated. Each <WikiLink slug="vm">VM</WikiLink> in the{' '}
           <WikiLink slug="fleet">fleet</WikiLink> gets a fake IPMI endpoint (via OpenIPMI's <Term>ipmi_sim</Term>) and a
           fake Redfish endpoint (via <Term>sushy</Term>), so the spoke can drive it exactly like real hardware — without
           any real servers involved.

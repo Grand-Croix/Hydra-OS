@@ -1,6 +1,6 @@
 # Security Policy
 
-We take the security of Brokkr seriously. Brokkr ships cryptographic and
+We take the security of Hydra OS seriously. Hydra OS ships cryptographic and
 authentication code, so we ask that you report vulnerabilities privately and
 responsibly so we can fix them before they are disclosed publicly.
 
@@ -42,7 +42,7 @@ These are targets, not contractual guarantees; complex issues may take longer.
 
 ## Supported Versions
 
-Brokkr is under active development and is released from the default branch.
+Hydra OS is under active development and is released from the default branch.
 Security fixes are applied to the latest released version on that branch.
 
 | Version        | Supported          |
@@ -119,7 +119,7 @@ Run `task secrets:scan` before publishing or when in doubt.
 
 ## Open/Closed Boundary
 
-Brokkr is open-core. This repository is a filtered mirror of Hydra Host's internal
+Hydra OS is open-core. This repository is a filtered mirror of Hydra Host's internal
 monorepo: the open BOSS core is published here, and two separate categories are stripped
 before publish and never reach this tree. The first is the proprietary managed surface —
 the managed-edition package, the standalone admin panel, and the internal deploy/CI

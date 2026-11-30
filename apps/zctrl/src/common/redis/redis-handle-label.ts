@@ -2,7 +2,7 @@ import { isRecord } from '@repo/utils';
 
 // stamped on the ioredis socket so the shutdown handle dump can name which client leaked; without
 // it the dump shows several indistinguishable TCP sockets to the same Redis host:port.
-const HANDLE_LABEL_KEY = '__brokkrRedisLabel';
+const HANDLE_LABEL_KEY = '__hydraosRedisLabel';
 
 export function labelRedisStream(stream: object | null | undefined, label: string): void {
   if (stream === null || stream === undefined) return;

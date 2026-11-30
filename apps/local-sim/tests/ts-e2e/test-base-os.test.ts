@@ -219,7 +219,7 @@ describe('base-os matrix', { timeout: 3_600_000 }, () => {
           console.log(`[${i + 1}/${slugs.length}] verify ${slug} on booted OS`);
 
           // PROVISIONED implies phone-home fired, but the VM still has to reboot
-          // off brokkr-live into the installed disk (a real boot) and sshd may
+          // off Hydra OS Live into the installed disk (a real boot) and sshd may
           // bind a beat later -- settle on the OS before probing.
           const boot = await pollUntil(
             () => classifyBoot(ip, slug),

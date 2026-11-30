@@ -80,7 +80,7 @@ export const fleetRoutes = {
       user: z
         .string()
         .optional()
-        .describe("SSH user; default 'root' (brokkr-live), pass 'ubuntu'/'debian' for the deployed OS"),
+        .describe("SSH user; default 'root' (`brokkr-live`), pass 'ubuntu'/'debian' for the deployed OS"),
       timeout_s: z.number().int().min(1).max(300).optional().describe('SSH timeout (default 30s, max 300s)'),
     }),
     responses: { 200: ExecResultSchema, 404: ErrorBodySchema, 400: ErrorBodySchema },

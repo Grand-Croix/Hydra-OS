@@ -56,8 +56,8 @@ vi.mock('@repo/ui/components/input-otp', () => ({
 
 import { SetupTwoFactorPage } from '../setup-two-factor';
 
-const PENDING_URI = 'otpauth://totp/Brokkr:user@example.com?secret=PENDINGSECRET&issuer=Brokkr';
-const FRESH_URI = 'otpauth://totp/Brokkr:user@example.com?secret=FRESHSECRET&issuer=Brokkr';
+const PENDING_URI = 'otpauth://totp/Acme:user@example.com?secret=PENDINGSECRET&issuer=Acme';
+const FRESH_URI = 'otpauth://totp/Acme:user@example.com?secret=FRESHSECRET&issuer=Acme';
 
 async function submitPassword() {
   fireEvent.change(screen.getByLabelText('Confirm your password'), { target: { value: 'a-good-password' } });

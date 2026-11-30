@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { THEME_OPTIONS } from '../theme';
 
-const cssPath = fileURLToPath(new URL('../../../styles/brokkr-theme.css', import.meta.url));
+const cssPath = fileURLToPath(new URL('../../../styles/hydraos-theme.css', import.meta.url));
 const css = readFileSync(cssPath, 'utf8');
 
 const blockRe = /^\[data-theme='([^']+)'\]\s*\{([^}]*)\}/gm;
@@ -15,7 +15,7 @@ for (const match of css.matchAll(blockRe)) {
   cssThemes.set(name, body);
 }
 
-describe('THEME_OPTIONS drift guard (brokkr-theme.css)', () => {
+describe('THEME_OPTIONS drift guard (hydraos-theme.css)', () => {
   it('parses at least one data-theme block (parser sanity)', () => {
     expect(cssThemes.size).toBeGreaterThan(0);
   });

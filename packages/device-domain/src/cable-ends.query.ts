@@ -290,7 +290,7 @@ export async function resolveCableEnds(
   return (cableId) => byCable.get(cableId) ?? NO_ENDS;
 }
 
-/** NetBox `CableTermination.clean()`: a circuit side that ends on a provider network may not be cabled. */
+/** A circuit side that ends on a provider network may not be cabled. */
 export async function hasProviderNetworkCircuitSide(
   client: Pick<PrismaClient, 'circuitTermination'>,
   terminations: Array<{ terminationType: CableTerminationType; terminationId: string }>,
@@ -318,7 +318,7 @@ export async function hasCableEnd(
   return Boolean(found);
 }
 
-/** NetBox `COMPATIBLE_TERMINATION_TYPES`: which port kinds may sit on the two ends of one cable. */
+/** Which port kinds may sit on the two ends of one cable. */
 export const CABLE_TERMINATION_COMPATIBILITY: Record<CableTerminationType, CableTerminationType[]> = {
   CONSOLE_PORT: ['CONSOLE_SERVER_PORT', 'FRONT_PORT', 'REAR_PORT'],
   CONSOLE_SERVER_PORT: ['CONSOLE_PORT', 'FRONT_PORT', 'REAR_PORT'],

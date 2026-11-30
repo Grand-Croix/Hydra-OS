@@ -138,7 +138,7 @@ export function toIpAddressRead({
   };
 }
 
-/** NetBox parity: the NAT inside address is another live address of the same organization; null when valid. */
+/** The NAT inside address is another live address of the same organization; null when valid. */
 export async function natInsideError(
   client: Pick<PrismaClient, 'ipAddress'>,
   id: string | null,

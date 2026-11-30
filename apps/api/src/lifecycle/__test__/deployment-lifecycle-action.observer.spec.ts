@@ -1,11 +1,11 @@
-import { PLUGIN_EVENT_BUS, type BrokkrEventMap } from '@hydrahost/plugin-sdk';
+import { PLUGIN_EVENT_BUS, type HydraOsEventMap } from '@hydrahost/plugin-sdk';
 import { Test } from '@nestjs/testing';
 import { DeploymentLifecycleActionType, JobType, RequestSource } from '@repo/database';
 import { DeploymentRecord } from 'src/deployments/deployment.record';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DeploymentLifecycleActionObserver } from '../observers/deployment-lifecycle-action.observer';
 
-type DispatchedEvent = BrokkrEventMap['lifecycle.dispatched'];
+type DispatchedEvent = HydraOsEventMap['lifecycle.dispatched'];
 
 describe('DeploymentLifecycleActionObserver', () => {
   let handler!: (e: DispatchedEvent) => unknown;
@@ -26,7 +26,6 @@ describe('DeploymentLifecycleActionObserver', () => {
     organizationId: 'org-1',
     source: RequestSource.API,
     performedBy: 'user-1',
-    device: null,
   };
 
   beforeEach(async () => {

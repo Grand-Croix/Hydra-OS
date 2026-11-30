@@ -1,4 +1,4 @@
-# Brokkr Architecture
+# Hydra OS Architecture
 
 Two views of the system:
 
@@ -17,7 +17,7 @@ schema see [`packages/database/SCHEMA_DIAGRAM.md`](../packages/database/SCHEMA_D
 
 _hub · spoke · agent_
 
-Brokkr is **hub-and-spoke**:
+Hydra OS is **hub-and-spoke**:
 
 - **Hub** (`apps/api`) — the customer-facing NestJS backend + React SPA. Owns the database,
   auth, billing, and the provisioning sagas. Enqueues work to zones over **BullMQ** (shared

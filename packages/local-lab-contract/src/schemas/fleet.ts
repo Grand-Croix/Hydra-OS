@@ -728,7 +728,7 @@ export type LayersManifestRequire = z.infer<typeof LayersManifestRequireSchema>;
 export const LayersManifestLayerSchema = z
   .object({
     name: z.string().describe('Layer name — unique within its group; the dependency-graph node id'),
-    kind: z.string().describe("Layer kind (e.g. 'base' | 'component' | 'legacy') — drives the viewer's kind dot"),
+    kind: z.string().describe("Layer kind (e.g. 'base' | 'component') — drives the viewer's kind dot"),
     group: z.string().describe('Slug of the group this layer belongs to'),
     arch: z.string().describe('CPU architecture this artifact targets (e.g. amd64, arm64)'),
     display_name: z.string().optional().describe('Human-friendly label; falls back to name when absent'),

@@ -6,7 +6,7 @@ export type PluginIpamRole = 'PRIMARY' | 'MANAGEMENT';
 export interface PluginCreatePrefixInput {
   /** Owning organization — host scopes the write via `runAsSystem`. */
   organizationId: string;
-  /** Brokkr zone UUID to attach the prefix to. */
+  /** Hydra OS zone UUID to attach the prefix to. */
   zoneId: string;
   /** CIDR network block (e.g. `10.0.0.0/24`). */
   prefix: string;

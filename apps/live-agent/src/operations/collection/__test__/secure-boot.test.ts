@@ -114,7 +114,7 @@ describe('collection.secure_boot', () => {
     expect(result).toEqual({ secure_boot: { firmware: 'bios', sb_enabled: null } });
   });
 
-  it('parses sb-enabled state with Microsoft UEFI CA in db and a Brokkr cert in MOK', async () => {
+  it('parses sb-enabled state with Microsoft UEFI CA in db and a brokkr-signing cert in MOK', async () => {
     const dbOutput = `[key 1]
 SHA1 Fingerprint=AA:BB:CC
 SHA256 Fingerprint=DE:AD:BE:EF

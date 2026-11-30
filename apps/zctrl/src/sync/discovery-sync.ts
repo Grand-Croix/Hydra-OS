@@ -9,7 +9,7 @@ import { loadRedisConfig, ttlOrNone } from '../common/redis/redis-client/redis.c
 import { zctrlInstanceVersion } from '../common/redis/redis-keys.js';
 import { setDiscoverySyncRecord, type DiscoverySyncOutcome } from '../composition/discovery-sync-holder.js';
 import { getLeaderConfig } from '../leader-election/leader-election.config.js';
-import { createBrokkrLiveHttpsSyncService } from './brokkr-live-https-sync.service.js';
+import { createHydraOsLiveHttpsSyncService } from './hydraos-live-https-sync.service.js';
 import { getStorageConfig, getSyncConfig } from './sync.config.js';
 import { logInfo, logWarning } from './sync.logger.js';
 
@@ -50,8 +50,8 @@ export function discoverySyncVersionKey(flavor: DiscoveryFlavor, baseUrl: string
   return `${VERSION_KEY_PREFIX}:${flavor}:${urlHash}`;
 }
 
-function getSyncValidationPath(flavor: DiscoveryFlavor, brokkrLiveHttpsDir: string): string {
-  return join(brokkrLiveHttpsDir, flavor);
+function getSyncValidationPath(flavor: DiscoveryFlavor, hydraOsLiveHttpsDir: string): string {
+  return join(hydraOsLiveHttpsDir, flavor);
 }
 
 async function hasFilesRecursive(path: string): Promise<boolean> {
@@ -102,7 +102,7 @@ async function checkSyncedVersion(
     const cachedVersion = await cache.get(key, jobId);
     if (cachedVersion !== currentVersion) return false;
 
-    const validationPath = getSyncValidationPath(flavor, getStorageConfig().brokkrLiveHttpsDir);
+    const validationPath = getSyncValidationPath(flavor, getStorageConfig().hydraOsLiveHttpsDir);
     if (!(await isDirectory(validationPath)) || !(await hasFilesRecursive(validationPath))) {
       logWarning(`Sync version ${currentVersion} cached for ${flavor} but ${validationPath} has no files, re-syncing`, {
         appClassName: APP_CLASS_NAME,
@@ -224,7 +224,7 @@ async function syncEachFlavor(
       jobId,
     });
 
-    syncService ??= createBrokkrLiveHttpsSyncService(jobId);
+    syncService ??= createHydraOsLiveHttpsSyncService(jobId);
     const syncedCount = options.verifyOnDisk
       ? await syncService.syncDiscoveryImages(flavor, { verifyOnDisk: true })
       : await syncService.syncDiscoveryImages(flavor);

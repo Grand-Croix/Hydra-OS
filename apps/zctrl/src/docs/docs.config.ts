@@ -130,8 +130,8 @@ const REDOC_THEME: Record<string, unknown> = {
 let cached: DocsConfig | undefined;
 
 export function buildDocsConfig(env: NodeJS.ProcessEnv = process.env): DocsConfig {
-  const apiTitle = 'Brokkr Proxy API';
-  const apiContactName = 'Brokkr API Support';
+  const apiTitle = 'Hydra OS Zone Controller API';
+  const apiContactName = 'Hydra OS API Support';
   const apiContactUrl = 'https://hydrahost.com';
   const docsAssetsPath = join(resolveAssetsDir(env), 'docs');
   return {

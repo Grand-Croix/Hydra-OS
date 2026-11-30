@@ -24,7 +24,7 @@ export const contractFragment = c.router(
       responses: { 200: ReconcileResultSchema },
       summary: 'Reconcile RedisCloud zone ACLs',
       description:
-        'Triggers an immediate reconcile of RedisCloud ACL users/roles/rules against active brokkr zones; creates missing and deactivates orphaned entries. Idempotent.',
+        'Triggers an immediate reconcile of RedisCloud ACL users/roles/rules against active Hydra OS zones; creates missing and deactivates orphaned entries. Idempotent.',
       metadata: { visibility: 'internal' as const },
     },
     rediscloudZoneAclCredential: {

@@ -31,7 +31,7 @@ describe('DeploymentRecord', () => {
       createdAt: new Date(),
       updatedAt: new Date(),
       type: 'SELF_SERVICE',
-      serverId: 'brokkr-server-1',
+      serverId: 'hydraos-server-1',
       baseLayerId: null,
       rescueLayerId: null,
       reservationId: 'res-1',
@@ -154,9 +154,9 @@ describe('DeploymentRecord', () => {
 
     it('findActiveByDeviceId filters by Server.deviceId via relational where + auto-injects customerId from context', async () => {
       mockDelegate.findFirst.mockResolvedValue(null);
-      await DeploymentRecord.findActiveByDeviceId('brokkr-device-1');
+      await DeploymentRecord.findActiveByDeviceId('hydraos-device-1');
       expect(mockDelegate.findFirst).toHaveBeenCalledWith({
-        where: { endDate: null, server: { deviceId: 'brokkr-device-1' }, customerId: 'customer-1' },
+        where: { endDate: null, server: { deviceId: 'hydraos-device-1' }, customerId: 'customer-1' },
       });
     });
 
@@ -194,11 +194,11 @@ describe('DeploymentRecord', () => {
     it('findAggregateUnscoped pre-bakes the include and bypasses tenant injection', async () => {
       mockDelegate.findFirst.mockResolvedValue(null);
       await DeploymentRecord.findAggregateUnscoped({
-        where: { endDate: null, serverId: 'brokkr-server-1', customerId: 'other-customer' },
+        where: { endDate: null, serverId: 'hydraos-server-1', customerId: 'other-customer' },
       });
       expect(mockDelegate.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { endDate: null, serverId: 'brokkr-server-1', customerId: 'other-customer' },
+          where: { endDate: null, serverId: 'hydraos-server-1', customerId: 'other-customer' },
           include: expect.any(Object),
         }),
       );
@@ -216,7 +216,7 @@ describe('DeploymentRecord', () => {
         createdAt: new Date(),
         updatedAt: new Date(),
         type: 'SELF_SERVICE',
-        serverId: 'brokkr-server-1',
+        serverId: 'hydraos-server-1',
         baseLayerId: null,
         rescueLayerId: null,
         reservationId: 'res-1',
@@ -326,7 +326,7 @@ describe('DeploymentRecord', () => {
         nickname: 'Saga-created',
         customIpxeScript: false,
         sshKeyIds: ['key-a'],
-        deviceId: 'brokkr-device-1',
+        deviceId: 'hydraos-device-1',
         baseLayerId: 'layer-1',
         deployerId: 'user-1',
         customerId: 'other-org',
@@ -339,7 +339,7 @@ describe('DeploymentRecord', () => {
         expect.objectContaining({
           data: expect.objectContaining({
             customer: { connect: { id: 'other-org' } },
-            server: { connect: { deviceId: 'brokkr-device-1' } },
+            server: { connect: { deviceId: 'hydraos-device-1' } },
             baseLayer: { connect: { id: 'layer-1' } },
           }),
         }),
@@ -403,7 +403,7 @@ describe('DeploymentRecord', () => {
         createdAt: new Date(),
         updatedAt: new Date(),
         type: 'SELF_SERVICE',
-        serverId: 'brokkr-server-1',
+        serverId: 'hydraos-server-1',
         baseLayerId: null,
         rescueLayerId: null,
         reservationId: 'res-1',

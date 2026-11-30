@@ -8,7 +8,7 @@ slug: extend/bridge-and-agent-plugins
 
 import { BRAND_NAME } from '~/lib/branding';
 
-The same plugin package that extends {BRAND_NAME}'s control plane (the hub) can run a module inside each zone's zone controller (the zone gateway) and register operations on the Brokkr Live Agent on each device. The host namespaces every key and operation name, so a plugin cannot collide with the core or with another plugin.
+The same plugin package that extends {BRAND_NAME}'s control plane (the hub) can run a module inside each zone's zone controller (the zone gateway) and register operations on the Hydra OS Live Agent on each device. The host namespaces every key and operation name, so a plugin cannot collide with the core or with another plugin.
 
 ## The zone controller module
 
@@ -112,7 +112,7 @@ The execution contract is strict in both directions:
 
 On the zone controller, the flag takes effect at that instance's next restart. The restart imports the module, validates the config, and brings the plugin live on that instance. The plugin is live in the zone once every zone controller in the zone restarts with the flag set.
 
-On the Brokkr Live Agent, plugins are statically imported into the agent's plugin registry and bundled at compile time. There is no dynamic loading on devices. The registry checks the same environment variable as the zone controller, `BRIDGE_PLUGIN_HELLO_WORLD_ENABLED` for this plugin. Each registry entry names its own flag rather than deriving it from the plugin id.
+On the Hydra OS Live Agent, plugins are statically imported into the agent's plugin registry and bundled at compile time. There is no dynamic loading on devices. The registry checks the same environment variable as the zone controller, `BRIDGE_PLUGIN_HELLO_WORLD_ENABLED` for this plugin. Each registry entry names its own flag rather than deriving it from the plugin id.
 
 <Note>
   The zone controller does not forward `BRIDGE_PLUGIN_*` variables to the agent's environment, so the environment toggle
@@ -126,4 +126,4 @@ Enabling an agent plugin means building a new agent version and rolling it out t
 - [Plugins overview](/extend/plugins-overview): how the zone controller and agent tiers fit into a single plugin package
 - [Writing your first plugin](/extend/writing-a-plugin): the hub-side manifest, schema, and endpoint walkthrough
 - [Events, gates, and host services](/extend/events-gates-and-host-services): the hub's larger event and gate surface
-- [The Brokkr Live Agent](/infrastructure/host-agent): what the agent is and how it stays connected
+- [The Hydra OS Live Agent](/infrastructure/host-agent): what the agent is and how it stays connected

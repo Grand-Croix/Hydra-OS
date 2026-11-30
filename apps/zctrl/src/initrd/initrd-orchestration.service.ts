@@ -32,7 +32,7 @@ import {
 } from '../zctrl-network/zctrl-registry-reader.js';
 
 import { agentBootstrapAppendix } from './agent-bootstrap-appendix.js';
-import { createBrokkrDiscoveryInitrdService } from './brokkr-discovery-initrd.service.js';
+import { createHydraOsDiscoveryInitrdService } from './hydraos-discovery-initrd.service.js';
 import {
   type AgentBootstrapGrant,
   createInitrdServingService,
@@ -222,8 +222,8 @@ export class InitrdOrchestrationService {
         const fetched = await deviceService.getDeviceById(deviceId);
         return Object.keys(fetched).length === 0 ? null : fetched;
       },
-      buildBrokkrDiscoveryInitrd: async (buildJobId, deviceId, deviceData, outputName, clientIp, rescueKeys) => {
-        const buildService = await createBrokkrDiscoveryInitrdService(buildJobId, {
+      buildHydraOsDiscoveryInitrd: async (buildJobId, deviceId, deviceData, outputName, clientIp, rescueKeys) => {
+        const buildService = await createHydraOsDiscoveryInitrdService(buildJobId, {
           fetchLiveNetplanForInitrd: (id, netplanJobId) =>
             fetchLiveNetplanForInitrd(this.netplanAtom, id, { jobId: netplanJobId }),
           createZctrlIpResolutionService: async () => this.zctrlIpResolver,
@@ -234,7 +234,7 @@ export class InitrdOrchestrationService {
           agentTokens: this.agentTokens,
           agentBootstrap,
         });
-        await buildService.buildBrokkrDiscoveryInitrd(
+        await buildService.buildHydraOsDiscoveryInitrd(
           buildJobId,
           deviceId,
           deviceData,

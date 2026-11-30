@@ -61,7 +61,7 @@ export class CollectHardwareStep {
     const waitResult = toRecord(ctx.stepResults.wait_for_brokkr_live);
     const deviceReady = !!checkResult?.ready || !!waitResult?.os_ready;
     if (!deviceReady) {
-      await this.logger.warning(`Skipping collection — Brokkr Live not reachable on device ${deviceId}`, { jobId });
+      await this.logger.warning(`Skipping collection — Hydra OS Live not reachable on device ${deviceId}`, { jobId });
       return { collected: false, reason: 'device not reachable' };
     }
 

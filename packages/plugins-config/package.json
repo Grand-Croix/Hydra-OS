@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "private": true,
-  "description": "Brokkr plugin registry. The single edit point for installing, configuring, and disabling plugins. Imported by both apps/api and apps/web so backend and frontend stay in sync.",
+  "description": "Hydra OS plugin registry. The single edit point for installing, configuring, and disabling plugins. Imported by both apps/api and apps/web so backend and frontend stay in sync.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

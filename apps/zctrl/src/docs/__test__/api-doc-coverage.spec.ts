@@ -51,7 +51,7 @@ describe('zctrl OpenAPI document covers the mounted HTTP routes', () => {
     await moduleRef.close();
 
     spec = buildOpenApiSpec({
-      title: 'Brokkr Proxy API',
+      title: 'Hydra OS Zone Controller API',
       version: 'test',
       info: {},
       servers: [],

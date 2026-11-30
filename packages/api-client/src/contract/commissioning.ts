@@ -33,7 +33,7 @@ const c = initContract();
 const zoneParams = z.object({ zoneId: z.string().describe('Zone UUID to commission devices into') });
 const deviceParams = z.object({
   zoneId: z.string().describe('Zone UUID to commission devices into'),
-  deviceId: z.string().describe('Brokkr Device UUID of the commissioning device (role=null)'),
+  deviceId: z.string().describe('Hydra OS Device UUID of the commissioning device (role=null)'),
 });
 const attemptParams = z.object({
   zoneId: z.string().describe('Zone UUID the enrich attempt ran in'),
@@ -149,7 +149,7 @@ export const commissioningRoutes = c.router({
     description:
       'Cancels an enrich attempt by its Enrichment lifecycle job id: marks the zone controller saga plan cancelled and ' +
       'best-effort removes queued jobs from both the lifecycle and collection queues so a device that never booted ' +
-      'brokkr-live stops being retried.',
+      '`brokkr-live` stops being retried.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 
@@ -199,7 +199,7 @@ export const commissioningRoutes = c.router({
     },
     summary: 'Commission discovered devices',
     description:
-      'Creates a role=null Brokkr Device per device (the commissioning record — promoted to Server at Acknowledge) with IPMI/NIC interfaces and IPs, and enqueues the commission saga to the zone controller.',
+      'Creates a role=null Hydra OS Device per device (the commissioning record — promoted to Server at Acknowledge) with IPMI/NIC interfaces and IPs, and enqueues the commission saga to the zone controller.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 

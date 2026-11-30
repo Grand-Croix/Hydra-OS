@@ -215,7 +215,7 @@ describe('WaitForLiveContactStep', () => {
         stepResults: {
           ...POWER_ON,
           ...UNMEASURED,
-          wait_for_ipxe_chain: { skipped: true, reason: 'Brokkr Live already running' },
+          wait_for_ipxe_chain: { skipped: true, reason: 'Hydra OS Live already running' },
         },
       }),
     );

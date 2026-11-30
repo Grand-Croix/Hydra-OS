@@ -286,7 +286,7 @@ export class ResultsService {
         REMOVE_OPTS,
       );
       await this.logger.info(
-        `Brokkr Live phone-home forwarded to hub for device ${args.deviceId} (boot_id=${args.bootId})`,
+        `Hydra OS Live phone-home forwarded to hub for device ${args.deviceId} (boot_id=${args.bootId})`,
       );
       return true;
     } catch (exc) {

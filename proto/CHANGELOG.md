@@ -58,6 +58,29 @@ are mirrored by hand.
   `@repo/zctrl-agent-protocol` with message-name and field-parity drift
   coverage, including the three sub-messages.
 
+## 2026-11-10 — operator-selectable failure detail for setup jobs (protocol_version 1, additive)
+
+- New enum `SetupFailureDetailLevel` (`SUMMARY` 1, `STDERR` 2, `JOURNAL` 3;
+  JSON wire: `"summary"` | `"stderr"` | `"journal"`). Every `Setup*Input`
+  gains `optional SetupFailureDetailLevel failure_detail_level = 15`: how much
+  host text a failure of that job may return to the hub.
+  - `summary`: the error line plus the last non-empty stderr line.
+  - `stderr`: plus the bounded stderr tail of the failed command.
+  - `journal`: plus a scrubbed excerpt (about 8 KiB) of the journal of the
+    systemd unit tied to the failed step. Units come from a fixed allowlist in
+    the agent; the hub sends only the enum, never a unit name or a command.
+- `SetupInspectNetworkConfigInput` (added by the read-only netplan inspection above) carries the
+  same field 15, so it is no longer an empty message.
+- Compatibility: absent or `UNSPECIFIED` means `STDERR`. An old agent strips
+  the unknown JSON key and keeps its current behaviour; a new agent that gets
+  no field collects at `stderr`.
+- `OperationError.details_json` for a failed setup job now follows one shape
+  (all keys optional): `level`, `step`, `summary`, `stderr`, `exit_code`,
+  `journal_unit`, `journal`. The agent scrubs every string before transport
+  (payload secrets by exact match, PEM blocks, bearer/authorization headers,
+  secret-named pairs and flags, Vault/NetBird token shapes, long hex/base64
+  blobs). Consumers must keep tolerating the older `{ stderr, exit_code, cause }`.
+
 ## 2026-11-07 — two-stage network config delivery (protocol_version 1, additive)
 
 - New `setup.collectNetworkPath` operation (`SetupCollectNetworkPathInput`/
@@ -151,7 +174,7 @@ are mirrored by hand.
   gated by `netplan generate`). `SetupDeliverNetworkConfigOutput` reports
   `applied` plus an ordered per-step changed/unchanged report
   (`SetupNetworkConfigStep` / `SetupNetworkConfigStepStatusKind`).
-- Zod counterpart registered in `@repo/bridge-agent-protocol`
+- Zod counterpart registered in `@repo/zctrl-agent-protocol`
   (`setup.deliverNetworkConfig`) with field-parity drift coverage.
 
 ## 2026-09-12 — agent bootstrap mode (protocol_version 1, additive)
@@ -163,7 +186,7 @@ are mirrored by hand.
   client (pinned package installs, host prep, full nomad.hcl render when
   no config exists). Dispatched first in the setup bundle; idempotent
   with per-step changed/unchanged/deferred reporting.
-- Zod counterpart registered in `@repo/bridge-agent-protocol`
+- Zod counterpart registered in `@repo/zctrl-agent-protocol`
   (`setup.bootstrapHost`), including the strict bare
   `bridge-{zone-uuid last 5}-{device-uuid last 5}` hostname gate at parse
   time (2026-10 naming decision; the env-suffixed FQDN form is retired).
@@ -178,7 +201,7 @@ are mirrored by hand.
   `Input`/`Output` pairs) plus the `SetupSecretKind` enum.
 - Payloads ride as JSON-encoded `bytes` in the existing `WorkRequest`
   envelope like every other operation; no `AgentService` change.
-- Zod counterparts registered in `@repo/bridge-agent-protocol`
+- Zod counterparts registered in `@repo/zctrl-agent-protocol`
   (`setup.deliverZoneFacts`, …); agent handlers are Phase-4 stubs that
   fail closed with `OPERATION_FAILED`.
 
@@ -210,4 +233,4 @@ are mirrored by hand.
 stream), `ReportResult`, `ReportProgress`, `ReportPartialResult`,
 `FetchBundle` (server stream), `ReportLogs`, `RenewToken`, `PhoneHome`.
 Operation payloads ride as JSON-encoded `bytes` validated against
-`@repo/bridge-agent-protocol`.
+`@repo/zctrl-agent-protocol`.

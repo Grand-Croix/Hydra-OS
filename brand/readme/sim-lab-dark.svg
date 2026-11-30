@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="880" viewBox="0 0 1600 880" role="img" aria-label="From evaluation to production. 1: the sim lab boots the control center, hub, zone controller, and a simulated fleet with IPMI and Redfish BMCs on one machine, with one-click test scenarios. 2: your real servers join the lab. 3: production runs the same hub and zone controller, one zone controller per zone, deployed with Docker Compose, Helm, or Nomad.">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7b6dff"/></marker><marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8b8fa0"/></marker></defs>
+<rect x="0.5" y="0.5" width="1599" height="879" rx="18" fill="#0f1117" stroke="#2d313c"/>
+<g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<rect x="40" y="36" width="1090" height="488" rx="14" fill="#151821" stroke="#2d313c" stroke-width="1.5"/>
+<circle cx="76" cy="74" r="17" fill="#7b6dff"/>
+<text x="76" y="81" font-size="19" font-weight="700" text-anchor="middle" fill="#ffffff">1</text>
+<text x="106" y="82" font-size="22" font-weight="700" fill="#f0f1f5">Sim lab</text>
+<rect x="204" y="58" width="110" height="34" rx="17" fill="#7b6dff"/>
+<text x="259" y="81" font-size="17" font-weight="700" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">task up</text>
+<text x="332" y="81" font-size="16" fill="#8b8fa0">one laptop or Linux host · no hardware, no external services</text>
+<rect x="64" y="116" width="316" height="86" rx="10" fill="#221f45" stroke="#7b6dff" stroke-width="1.5"/>
+<text x="222.0" y="155.0" font-size="20" font-weight="700" text-anchor="middle" fill="#f0f1f5">Control center</text>
+<text x="222.0" y="181.0" font-size="15" text-anchor="middle" fill="#d0d3dc">scenarios · consoles · topology</text>
+<rect x="421" y="116" width="316" height="86" rx="10" fill="#221f45" stroke="#7b6dff" stroke-width="1.5"/>
+<text x="579.0" y="155.0" font-size="20" font-weight="700" text-anchor="middle" fill="#f0f1f5">Hub</text>
+<text x="579.0" y="181.0" font-size="15" text-anchor="middle" fill="#d0d3dc">API and web UI</text>
+<rect x="778" y="116" width="316" height="86" rx="10" fill="#221f45" stroke="#7b6dff" stroke-width="1.5"/>
+<text x="936.0" y="155.0" font-size="20" font-weight="700" text-anchor="middle" fill="#f0f1f5">Zone controller</text>
+<text x="936.0" y="181.0" font-size="15" text-anchor="middle" fill="#d0d3dc">BMC control · network boot</text>
+<line x1="740" y1="159.0" x2="773" y2="159.0" stroke="#7b6dff" stroke-width="2.5" marker-end="url(#a)"/>
+<line x1="936.0" y1="205" x2="936.0" y2="241" stroke="#7b6dff" stroke-width="2.5" marker-end="url(#a)"/>
+<rect x="64" y="246" width="1042" height="176" rx="10" fill="#1b1a33" stroke="#2d313c"/>
+<text x="84" y="276" font-size="17" font-weight="700" fill="#f0f1f5">Simulated fleet</text>
+<text x="232" y="276" font-size="15" fill="#8b8fa0">qemu virtual machines, each with its own BMC</text>
+<rect x="84.0" y="296" width="228" height="108" rx="8" fill="#151821" stroke="#2d313c"/>
+<text x="102.0" y="328" font-size="18" font-weight="700" fill="#f0f1f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">cpu-1</text>
+<text x="102.0" y="351" font-size="14" fill="#8b8fa0">qemu VM</text>
+<rect x="98.0" y="364" width="200" height="28" rx="14" fill="#221f45"/>
+<text x="198.0" y="383" font-size="13.5" text-anchor="middle" fill="#d0d3dc">BMC · IPMI · Redfish</text>
+<rect x="342.0" y="296" width="228" height="108" rx="8" fill="#151821" stroke="#2d313c"/>
+<text x="360.0" y="328" font-size="18" font-weight="700" fill="#f0f1f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">cpu-2</text>
+<text x="360.0" y="351" font-size="14" fill="#8b8fa0">qemu VM</text>
+<rect x="356.0" y="364" width="200" height="28" rx="14" fill="#221f45"/>
+<text x="456.0" y="383" font-size="13.5" text-anchor="middle" fill="#d0d3dc">BMC · IPMI · Redfish</text>
+<rect x="600.0" y="296" width="228" height="108" rx="8" fill="#151821" stroke="#2d313c"/>
+<text x="618.0" y="328" font-size="18" font-weight="700" fill="#f0f1f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">cpu-3</text>
+<text x="618.0" y="351" font-size="14" fill="#8b8fa0">qemu VM</text>
+<rect x="614.0" y="364" width="200" height="28" rx="14" fill="#221f45"/>
+<text x="714.0" y="383" font-size="13.5" text-anchor="middle" fill="#d0d3dc">BMC · IPMI · Redfish</text>
+<rect x="858.0" y="296" width="228" height="108" rx="8" fill="#151821" stroke="#2d313c"/>
+<text x="876.0" y="328" font-size="18" font-weight="700" fill="#f0f1f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">cpu-4</text>
+<text x="876.0" y="351" font-size="14" fill="#8b8fa0">qemu VM</text>
+<rect x="872.0" y="364" width="200" height="28" rx="14" fill="#221f45"/>
+<text x="972.0" y="383" font-size="13.5" text-anchor="middle" fill="#d0d3dc">BMC · IPMI · Redfish</text>
+<text x="64" y="470" font-size="16" font-weight="700" fill="#f0f1f5">One-click scenarios</text>
+<rect x="230" y="448" width="124" height="32" rx="16" fill="#181b24" stroke="#7b6dff" stroke-width="1.3"/>
+<text x="292" y="469" font-size="13.5" text-anchor="middle" fill="#d0d3dc">Lifecycle: full</text>
+<rect x="362" y="448" width="97" height="32" rx="16" fill="#181b24" stroke="#7b6dff" stroke-width="1.3"/>
+<text x="410" y="469" font-size="13.5" text-anchor="middle" fill="#d0d3dc">Rescue boot</text>
+<rect x="467" y="448" width="90" height="32" rx="16" fill="#181b24" stroke="#7b6dff" stroke-width="1.3"/>
+<text x="512" y="469" font-size="13.5" text-anchor="middle" fill="#d0d3dc">Cloud-init</text>
+<rect x="565" y="448" width="138" height="32" rx="16" fill="#181b24" stroke="#7b6dff" stroke-width="1.3"/>
+<text x="634" y="469" font-size="13.5" text-anchor="middle" fill="#d0d3dc">Layer Composition</text>
+<rect x="710" y="448" width="97" height="32" rx="16" fill="#181b24" stroke="#7b6dff" stroke-width="1.3"/>
+<text x="759" y="469" font-size="13.5" text-anchor="middle" fill="#d0d3dc">Disk layout</text>
+<rect x="815" y="448" width="124" height="32" rx="16" fill="#181b24" stroke="#7b6dff" stroke-width="1.3"/>
+<text x="877" y="469" font-size="13.5" text-anchor="middle" fill="#d0d3dc">Spoke: failover</text>
+<rect x="947" y="448" width="144" height="32" rx="16" fill="#181b24" stroke="#7b6dff" stroke-width="1.3"/>
+<text x="1019" y="469" font-size="13.5" text-anchor="middle" fill="#d0d3dc">VRRP: VIP failover</text>
+<rect x="1170" y="36" width="390" height="488" rx="14" fill="none" stroke="#8b8fa0" stroke-width="1.8" stroke-dasharray="8 7"/>
+<circle cx="1206" cy="74" r="17" fill="#7b6dff"/>
+<text x="1206" y="81" font-size="19" font-weight="700" text-anchor="middle" fill="#ffffff">2</text>
+<text x="1236" y="82" font-size="22" font-weight="700" fill="#f0f1f5">Real servers</text>
+<text x="1194" y="116" font-size="15" fill="#8b8fa0">the lab's bare-metal plane · Linux host</text>
+<rect x="1198" y="146" width="334" height="92" rx="7" fill="#151821" stroke="#2d313c"/>
+<rect x="1208" y="158" width="276" height="12" rx="3" fill="#221f45"/>
+<circle cx="1508" cy="164" r="3.6" fill="#7b6dff"/>
+<rect x="1208" y="180" width="276" height="12" rx="3" fill="#221f45"/>
+<circle cx="1508" cy="186" r="3.6" fill="#7b6dff"/>
+<rect x="1208" y="202" width="276" height="12" rx="3" fill="#221f45"/>
+<circle cx="1508" cy="208" r="3.6" fill="#7b6dff"/>
+<rect x="1198" y="258" width="334" height="92" rx="7" fill="#151821" stroke="#2d313c"/>
+<rect x="1208" y="270" width="276" height="12" rx="3" fill="#221f45"/>
+<circle cx="1508" cy="276" r="3.6" fill="#7b6dff"/>
+<rect x="1208" y="292" width="276" height="12" rx="3" fill="#221f45"/>
+<circle cx="1508" cy="298" r="3.6" fill="#7b6dff"/>
+<rect x="1208" y="314" width="276" height="12" rx="3" fill="#221f45"/>
+<circle cx="1508" cy="320" r="3.6" fill="#7b6dff"/>
+<text x="1365.0" y="388" font-size="16" text-anchor="middle" fill="#d0d3dc">power over Redfish · PXE boot</text>
+<text x="1365.0" y="412" font-size="16" text-anchor="middle" fill="#d0d3dc">commissioned into inventory</text>
+<text x="1365.0" y="448" font-size="14" text-anchor="middle" fill="#8b8fa0">driven by the same zone controller</text>
+<path d="M1097,159.0 H1164" fill="none" stroke="#8b8fa0" stroke-width="2" stroke-dasharray="7 6" marker-end="url(#m)"/>
+<line x1="800.0" y1="530" x2="800.0" y2="594" stroke="#7b6dff" stroke-width="3" marker-end="url(#a)"/>
+<rect x="814.0" y="544" width="400" height="26" fill="#0f1117"/>
+<text x="818.0" y="563" font-size="16" fill="#8b8fa0">same hub and zone controller, deployed for real</text>
+<rect x="40" y="600" width="1520" height="244" rx="14" fill="#151821" stroke="#2d313c" stroke-width="1.5"/>
+<circle cx="76" cy="638" r="17" fill="#7b6dff"/>
+<text x="76" y="645" font-size="19" font-weight="700" text-anchor="middle" fill="#ffffff">3</text>
+<text x="106" y="646" font-size="22" font-weight="700" fill="#f0f1f5">Production</text>
+<text x="236" y="646" font-size="16" fill="#8b8fa0">Docker Compose · Helm · Nomad</text>
+<rect x="64" y="676" width="300" height="124" rx="10" fill="#221f45" stroke="#7b6dff" stroke-width="1.5"/>
+<text x="214.0" y="734.0" font-size="20" font-weight="700" text-anchor="middle" fill="#f0f1f5">Hub</text>
+<text x="214.0" y="760.0" font-size="15" text-anchor="middle" fill="#d0d3dc">central site · Postgres · Redis</text>
+<rect x="444" y="676" width="440" height="124" rx="10" fill="#1b1a33" stroke="#2d313c"/>
+<text x="462" y="704" font-size="16" font-weight="700" fill="#f0f1f5">Zone 1</text>
+<rect x="462" y="718" width="150" height="64" rx="8" fill="#221f45" stroke="#7b6dff" stroke-width="1.5"/>
+<text x="537" y="746" font-size="15" font-weight="700" text-anchor="middle" fill="#f0f1f5">Zone</text>
+<text x="537" y="766" font-size="15" font-weight="700" text-anchor="middle" fill="#f0f1f5">controller</text>
+<line x1="616" y1="750" x2="646" y2="750" stroke="#7b6dff" stroke-width="2.5" marker-end="url(#a)"/>
+<rect x="654" y="706" width="64" height="82" rx="7" fill="#151821" stroke="#2d313c"/>
+<rect x="664" y="718" width="26" height="12" rx="3" fill="#221f45"/>
+<circle cx="703" cy="724" r="3.6" fill="#7b6dff"/>
+<rect x="664" y="740" width="26" height="12" rx="3" fill="#221f45"/>
+<circle cx="703" cy="746" r="3.6" fill="#7b6dff"/>
+<rect x="664" y="762" width="26" height="12" rx="3" fill="#221f45"/>
+<circle cx="703" cy="768" r="3.6" fill="#7b6dff"/>
+<rect x="728" y="706" width="64" height="82" rx="7" fill="#151821" stroke="#2d313c"/>
+<rect x="738" y="718" width="26" height="12" rx="3" fill="#221f45"/>
+<circle cx="777" cy="724" r="3.6" fill="#7b6dff"/>
+<rect x="738" y="740" width="26" height="12" rx="3" fill="#221f45"/>
+<circle cx="777" cy="746" r="3.6" fill="#7b6dff"/>
+<rect x="738" y="762" width="26" height="12" rx="3" fill="#221f45"/>
+<circle cx="777" cy="768" r="3.6" fill="#7b6dff"/>
+<rect x="802" y="706" width="64" height="82" rx="7" fill="#151821" stroke="#2d313c"/>
+<rect x="812" y="718" width="26" height="12" rx="3" fill="#221f45"/>
+<circle cx="851" cy="724" r="3.6" fill="#7b6dff"/>
+<rect x="812" y="740" width="26" height="12" rx="3" fill="#221f45"/>
+<circle cx="851" cy="746" r="3.6" fill="#7b6dff"/>
+<rect x="812" y="762" width="26" height="12" rx="3" fill="#221f45"/>
+<circle cx="851" cy="768" r="3.6" fill="#7b6dff"/>
+<rect x="912" y="676" width="440" height="124" rx="10" fill="#1b1a33" stroke="#2d313c"/>
+<text x="930" y="704" font-size="16" font-weight="700" fill="#f0f1f5">Zone 2</text>
+<rect x="930" y="718" width="150" height="64" rx="8" fill="#221f45" stroke="#7b6dff" stroke-width="1.5"/>
+<text x="1005" y="746" font-size="15" font-weight="700" text-anchor="middle" fill="#f0f1f5">Zone</text>
+<text x="1005" y="766" font-size="15" font-weight="700" text-anchor="middle" fill="#f0f1f5">controller</text>
+<line x1="1084" y1="750" x2="1114" y2="750" stroke="#7b6dff" stroke-width="2.5" marker-end="url(#a)"/>
+<rect x="1122" y="706" width="64" height="82" rx="7" fill="#151821" stroke="#2d313c"/>
+<rect x="1132" y="718" width="26" height="12" rx="3" fill="#221f45"/>
+<circle cx="1171" cy="724" r="3.6" fill="#7b6dff"/>
+<rect x="1132" y="740" width="26" height="12" rx="3" fill="#221f45"/>
+<circle cx="1171" cy="746" r="3.6" fill="#7b6dff"/>
+<rect x="1132" y="762" width="26" height="12" rx="3" fill="#221f45"/>
+<circle cx="1171" cy="768" r="3.6" fill="#7b6dff"/>
+<rect x="1196" y="706" width="64" height="82" rx="7" fill="#151821" stroke="#2d313c"/>
+<rect x="1206" y="718" width="26" height="12" rx="3" fill="#221f45"/>
+<circle cx="1245" cy="724" r="3.6" fill="#7b6dff"/>
+<rect x="1206" y="740" width="26" height="12" rx="3" fill="#221f45"/>
+<circle cx="1245" cy="746" r="3.6" fill="#7b6dff"/>
+<rect x="1206" y="762" width="26" height="12" rx="3" fill="#221f45"/>
+<circle cx="1245" cy="768" r="3.6" fill="#7b6dff"/>
+<rect x="1270" y="706" width="64" height="82" rx="7" fill="#151821" stroke="#2d313c"/>
+<rect x="1280" y="718" width="26" height="12" rx="3" fill="#221f45"/>
+<circle cx="1319" cy="724" r="3.6" fill="#7b6dff"/>
+<rect x="1280" y="740" width="26" height="12" rx="3" fill="#221f45"/>
+<circle cx="1319" cy="746" r="3.6" fill="#7b6dff"/>
+<rect x="1280" y="762" width="26" height="12" rx="3" fill="#221f45"/>
+<circle cx="1319" cy="768" r="3.6" fill="#7b6dff"/>
+<line x1="367" y1="738.0" x2="439" y2="738.0" stroke="#7b6dff" stroke-width="2.5" marker-end="url(#a)"/>
+<path d="M404,738.0 V820 H1132.0 V805" fill="none" stroke="#7b6dff" stroke-width="2.2" marker-end="url(#a)"/>
+<rect x="1380" y="676" width="156" height="124" rx="10" fill="none" stroke="#8b8fa0" stroke-width="1.6" stroke-dasharray="7 6"/>
+<text x="1458.0" y="744.0" font-size="16" text-anchor="middle" fill="#8b8fa0">+ more zones</text>
+</g></svg>

@@ -892,7 +892,7 @@ def _make_console_logs_readable(fleet: Fleet) -> None:
 # ===== cmd_down =====
 
 
-def brokkr_tagged_domains(tag: str | None = None) -> list[str]:
+def hydraos_tagged_domains(tag: str | None = None) -> list[str]:
     """Names of all defined libvirt domains carrying this slot's managed tag.
 
     ``virsh metadata --uri`` exits 0 with empty output when absent, so presence is
@@ -1016,7 +1016,7 @@ def _vm_nuke_extras(fleet: Fleet | None) -> None:
 
     # Orphaned managed domains (removed from the fleet, still defined) — scoped to this
     # slot's tag so a sibling stack's domains are never swept.
-    for dom in brokkr_tagged_domains():
+    for dom in hydraos_tagged_domains():
         log.info(f"nuke orphaned domain {dom} (removed from fleet, still defined)")
         if virsh("domstate", dom, capture=True, check=False).stdout.strip() == "running":
             virsh("destroy", dom, check=False, capture=True)

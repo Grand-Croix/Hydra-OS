@@ -18,8 +18,8 @@ const KEK = 'a'.repeat(64);
 const REQUIRED = {
   apiKey: 'api-key',
   apiSecret: 'api-secret',
-  subscriptionName: 'brokkr-subscription',
-  databaseName: 'brokkr-database',
+  subscriptionName: 'hydraos-subscription',
+  databaseName: 'hydraos-database',
   kek: KEK,
 };
 
@@ -42,8 +42,8 @@ describe('RedisCloudZoneAclConfigSchema environment defaults', () => {
   it('reads its settings from the environment when the file gives none', () => {
     vi.stubEnv('REDISCLOUD_API_KEY', 'api-key');
     vi.stubEnv('REDISCLOUD_API_SECRET', 'api-secret');
-    vi.stubEnv('REDISCLOUD_SUBSCRIPTION_NAME', 'brokkr-subscription');
-    vi.stubEnv('REDISCLOUD_DATABASE_NAME', 'brokkr-database');
+    vi.stubEnv('REDISCLOUD_SUBSCRIPTION_NAME', 'hydraos-subscription');
+    vi.stubEnv('REDISCLOUD_DATABASE_NAME', 'hydraos-database');
     vi.stubEnv('REDISCLOUD_ZONE_ACL_KEK', KEK);
     vi.stubEnv('REDISCLOUD_API_BASE_URL', 'https://redis.example.com/v1');
 

@@ -6,7 +6,6 @@ describe('live os catalog rules', () => {
     expect(manifestEntryToDbKind({ kind: 'component', group: 'liveOS' })).toBe('LIVE');
     expect(manifestEntryToDbKind({ kind: 'component', group: 'gpuDriver' })).toBe('COMPONENT');
     expect(manifestEntryToDbKind({ kind: 'base', group: 'baseOS' })).toBe('BASE');
-    expect(manifestEntryToDbKind({ kind: 'legacy', group: 'legacy' })).toBe('LEGACY');
   });
 
   it('uses the values layer-forge publishes for the group', () => {

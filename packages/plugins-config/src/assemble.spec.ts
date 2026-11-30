@@ -8,7 +8,7 @@ import type { DiscoveredPackage } from './discover.js';
 import { type HydraosConfigEntry, labelEntry, type LoadedHydraosConfig, mergeLayer } from './hydraos-config.js';
 
 declare module '@hydrahost/plugin-sdk' {
-  interface BrokkrGateMap {
+  interface HydraOsGateMap {
     'test.gate': { deviceId: string };
   }
 }

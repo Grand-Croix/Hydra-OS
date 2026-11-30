@@ -1,7 +1,7 @@
 import type {} from '@hydrahost/plugin-sdk';
 
 declare module '@hydrahost/plugin-sdk' {
-  interface BrokkrGateMap {
+  interface HydraOsGateMap {
     'provision.authorize': {
       jobId: string;
       deviceId: string;

@@ -113,8 +113,7 @@ env.sh
 .claude/settings.local.json
 .mcp.json
 
-# Reference templates pulled from NetBox during the rendering rewrite.
-# Kept locally for analysis but not tracked — production templates have
+# Reference templates kept locally for analysis but not tracked — production templates have
 # real credentials baked into cloud-init lines.
 /config-templates/
 

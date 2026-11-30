@@ -36,7 +36,7 @@ teardown() {
   run nix eval --impure --raw --expr \
     'let p = import ./devenv/modules/spoke-paths.nix; in builtins.toJSON (p.forSlot 2)'
   [ "$status" -eq 0 ]
-  [ "$output" = '{"agent":"/opt/brokkr/agent-s2","storage":"/tmp/brokkr-dev-s2"}' ]
+  [ "$output" = '{"agent":"/opt/brokkr/agent-s2","storage":"/tmp/hydraos-dev-s2"}' ]
 }
 
 @test "slot 2 derives env values across the stack" {
@@ -55,7 +55,7 @@ teardown() {
   run devenv eval processes.fleet.process-compose.environment
   [[ "$output" == *'BRIDGE_ENDPOINT=http://127.0.0.1:21020'* ]]
   [[ "$output" == *'HUB_ENDPOINT=http://127.0.0.1:21100'* ]]
-  [[ "$output" == *'BRIDGE_PERSISTENT_STORAGE=/tmp/brokkr-dev-s2'* ]]
+  [[ "$output" == *'BRIDGE_PERSISTENT_STORAGE=/tmp/hydraos-dev-s2'* ]]
   run devenv eval ports
   [[ "$output" == *'"base": 21100'* ]]
   [[ "$output" == *'"postgres": 21014'* ]]

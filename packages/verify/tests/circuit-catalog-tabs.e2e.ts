@@ -1,5 +1,5 @@
 // Proves: a provider's Networks and Circuits tabs and a circuit type's Circuits tab list their children.
-// Setup: a fresh Admin of "Brokkr Org" reading the seeded provider, network, type and circuit (55-dcim.py).
+// Setup: a fresh Admin of "Hydra OS Org" reading the seeded provider, network, type and circuit (55-dcim.py).
 import { test } from '@e2e-dev/web';
 import { expect, secrets } from 'e2e';
 import { catalog, SEEDED, withOrgMember } from '../support/circuits.js';

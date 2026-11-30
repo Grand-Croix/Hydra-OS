@@ -22,7 +22,7 @@ const envSchema = z.object({
 });
 
 export interface RedfishConfig {
-  brokkrEnv: string;
+  hydraOsEnv: string;
   localSimulationEnabled: boolean;
   realRedfishPort: number;
   simRedfishPort: number;
@@ -33,7 +33,7 @@ export interface RedfishConfig {
 export function buildRedfishConfig(env: NodeJS.ProcessEnv = process.env): RedfishConfig {
   const parsed = envSchema.parse(env);
   return {
-    brokkrEnv: parsed.BROKKR_ENV ?? parsed.HH_ENV ?? parsed.ENVIRONMENT ?? '',
+    hydraOsEnv: parsed.BROKKR_ENV ?? parsed.HH_ENV ?? parsed.ENVIRONMENT ?? '',
     localSimulationEnabled: (parsed.LOCAL_SIMULATION_ENABLED ?? 'false').toLowerCase() === 'true',
     realRedfishPort: parsePort(parsed.NETWORK_REDFISH_PORT, 443),
     simRedfishPort: parsePort(parsed.SIM_REDFISH_PORT, 8443),
@@ -78,8 +78,8 @@ export function resetRedfishTlsVerificationDisabledWarningForTest(): void {
 
 export { isTlsCertVerificationError, redfishTlsVerificationFailureHint } from '@repo/monitoring-common';
 
-export function getBrokkrEnv(env: NodeJS.ProcessEnv = process.env): string {
-  return buildRedfishConfig(env).brokkrEnv;
+export function getHydraOsEnv(env: NodeJS.ProcessEnv = process.env): string {
+  return buildRedfishConfig(env).hydraOsEnv;
 }
 
 export function isLocalSimulationEnabled(env: NodeJS.ProcessEnv = process.env): boolean {

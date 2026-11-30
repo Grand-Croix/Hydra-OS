@@ -687,7 +687,7 @@ export class AgentServicer {
     return {};
   }
 
-  /** Identity comes from the device-bound token. The hub treats this strictly as a Brokkr Live callback, never "provisioned" — the deployed OS's HTTP phone-home is the sole provisioned signal. */
+  /** Identity comes from the device-bound token. The hub treats this strictly as a Hydra OS Live callback, never "provisioned" — the deployed OS's HTTP phone-home is the sole provisioned signal. */
   async PhoneHome(request: PhoneHomeRequestMsg, context: ServicerContextLike): Promise<PhoneHomeAck> {
     const subject = this.deps.authContext.currentSubject();
     if (!isSubjectDevice(subject)) {

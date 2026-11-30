@@ -41,13 +41,11 @@ import { PowerControlOperation } from '../operations/power-control.operation';
 import { ProvisionOperation } from '../operations/provision.operation';
 import { RebootOperation } from '../operations/reboot.operation';
 import { ReprovisionOperation } from '../operations/reprovision.operation';
-import { EVENT_DEVICE_ROW } from './test-helpers';
 
 function makeMockClient() {
   let row: Record<string, unknown> = {};
   let nextJobId = 0;
   return {
-    device: { findUnique: vi.fn().mockResolvedValue(null) },
     lifecycleJob: {
       create: vi.fn((args: { data: Record<string, unknown> }) => {
         row = {
@@ -414,9 +412,8 @@ describe('LifecycleService', () => {
     expect(client.server.updateMany).not.toHaveBeenCalled();
   });
 
-  it('fails the job and rethrows when dispatch throws, emitting only lifecycle.failed with the device', async () => {
+  it('fails the job and rethrows when dispatch throws, emitting only lifecycle.failed', async () => {
     rebootOperation.dispatch.mockRejectedValueOnce(new Error('zone controller pickup timeout'));
-    client.device.findUnique.mockResolvedValueOnce(EVENT_DEVICE_ROW);
     await expect(
       service.requestReboot({
         deviceId: 'device-1',
@@ -433,11 +430,9 @@ describe('LifecycleService', () => {
           aborted: false,
           reason: 'dispatch_failed',
           error: 'zone controller pickup timeout',
-          device: expect.objectContaining({ serverId: 'server-1', gpuModel: 'NVIDIA H100 80GB HBM3', gpuCount: 1 }),
         }),
       ],
     ]);
-    expect(client.device.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'device-1' } }));
   });
 
   it('reprovision assembles context and dispatches (no gate; reuses the reservation)', async () => {

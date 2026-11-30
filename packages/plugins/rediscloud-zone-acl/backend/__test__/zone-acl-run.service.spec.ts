@@ -110,7 +110,7 @@ async function makeService(
           apiSecret: 'secret',
           apiBaseUrl: 'https://api.redislabs.com/v1',
           subscriptionName: 'pro-prod',
-          databaseName: 'brokkr-prod',
+          databaseName: 'hydraos-prod',
           kek: 'a'.repeat(64),
           mode: 'apply',
         },
@@ -457,7 +457,7 @@ describe('ZoneAclRunService.status', () => {
     expect(status).toMatchObject({
       configured: true,
       subscriptionName: 'pro-prod',
-      databaseName: 'brokkr-prod',
+      databaseName: 'hydraos-prod',
       databaseStatus: 'active-change-pending',
       databaseStatusError: null,
       running: run,

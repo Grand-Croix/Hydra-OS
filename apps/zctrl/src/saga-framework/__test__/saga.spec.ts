@@ -800,7 +800,7 @@ describe('SagaRunner — error handling', () => {
 
   it('reverts the step to PENDING and rethrows on ShutdownRequested', async () => {
     const draining = async (_ctx: SagaContext): Promise<unknown> => {
-      throw new ShutdownRequested('Brokkr Live readiness wait for device 42 aborted: zone controller shutting down');
+      throw new ShutdownRequested('Hydra OS Live readiness wait for device 42 aborted: zone controller shutting down');
     };
     const saga: SagaDef = {
       name: 'drained-mid-step',

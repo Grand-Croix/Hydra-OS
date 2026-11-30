@@ -54,6 +54,14 @@ describe('breach-check plugin', () => {
   });
 });
 
+describe('two-factor plugin', () => {
+  it('labels new authenticator enrollments Hydra OS', () => {
+    const auth = createAuthClient({ prismaClient: {} as PrismaClient });
+    const twoFactor = auth.options.plugins?.find((candidate) => candidate.id === 'two-factor');
+    expect(twoFactor?.options).toMatchObject({ issuer: 'Hydra OS' });
+  });
+});
+
 describe('OAuth token encryption', () => {
   it('encrypts OAuth tokens at rest as a backstop for customer SSO', () => {
     const auth = createAuthClient({ prismaClient: {} as PrismaClient });

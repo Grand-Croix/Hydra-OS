@@ -1,6 +1,6 @@
 # Radar geocoding plugin
 
-Adds Radar address autocomplete and timezone lookup to Brokkr's zone address forms. The plugin proxies Radar requests through the API service, so the Radar secret key is never exposed to the browser.
+Adds Radar address autocomplete and timezone lookup to Hydra OS's zone address forms. The plugin proxies Radar requests through the API service, so the Radar secret key is never exposed to the browser.
 
 ## Configuration
 

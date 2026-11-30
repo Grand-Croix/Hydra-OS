@@ -2,7 +2,7 @@
 #
 # Postgres + Redis + a one-shot DB migration + the customer/operator app
 # (:3000), in LOCAL_SIMULATION_ENABLED mode. Bridges run on separate site
-# machines and connect back to THIS machine's Redis (see ../bridge/). No Vault.
+# machines and connect back to THIS machine's Redis (see ../bridge/).
 #
 #   cp .env.example .env        # then edit if needed
 #   docker compose up -d

@@ -109,7 +109,7 @@ describe('ib_data in a VPC zone typed InfiniBand (integration, live DB)', () => 
     await prisma.$disconnect();
   });
 
-  it('writes mlx5 rows with GUID and type, leaving the NetBox eth rows untouched', async () => {
+  it('writes mlx5 rows with GUID and type, leaving the existing eth rows untouched', async () => {
     const rows = await rowsByName();
     expect(rows.mlx5_0).toMatchObject({
       guid: guidOf(0),

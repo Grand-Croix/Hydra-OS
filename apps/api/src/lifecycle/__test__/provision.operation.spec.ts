@@ -125,16 +125,6 @@ describe('ProvisionOperation', () => {
       });
     });
 
-    it('rejects a LEGACY OS layer (legacy bundles are no longer installable)', async () => {
-      repo.fetchProvisionableDevice.mockResolvedValue({
-        device: { server: {}, storageDrives: [] },
-        sshKeys: [{ id: 'key-1', key: 'k' }],
-        baseLayer: { id: 'layer-1', slug: 'ubuntu-22', kind: LayerKind.LEGACY },
-      });
-
-      await expect(operation.assembleContext(input)).rejects.toBeInstanceOf(BadRequestException);
-    });
-
     it('rejects an identity mismatch with the bound context', async () => {
       await expect(operation.assembleContext({ ...input, userId: 'someone-else' })).rejects.toBeInstanceOf(
         ForbiddenException,

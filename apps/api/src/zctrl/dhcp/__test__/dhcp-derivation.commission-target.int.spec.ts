@@ -46,7 +46,7 @@ describe('DhcpDerivationService commission-job iPXE target (real migrated Postgr
   };
 
   beforeAll(async () => {
-    database = await createFreshDatabase('brokkr_dhcp_commission_target');
+    database = await createFreshDatabase('hydraos_dhcp_commission_target');
     prisma = new PrismaClient(createPrismaClientOptions({ connectionString: database.url }));
     await prisma.$connect();
     const moduleRef = await Test.createTestingModule({

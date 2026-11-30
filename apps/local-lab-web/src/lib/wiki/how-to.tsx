@@ -375,17 +375,17 @@ EOF`}
     body: (
       <>
         <P>
-          <Term>brokkr-lab</Term> is an MCP server that exposes this control center to an AI agent. The agent talks to
+          <Term>hydraos-lab</Term> is an MCP server that exposes this control center to an AI agent. The agent talks to
           the same API the cockpit uses, so it can read the stack, drive the fleet, run scenarios, and query the
           datastores without you pasting output back and forth.
         </P>
         <H>Register it</H>
         <P>
-          There is no manual add step. Every checkout gets the <Code>brokkr-lab</Code> entry from tracked devenv. The
+          There is no manual add step. Every checkout gets the <Code>hydraos-lab</Code> entry from tracked devenv. The
           stack must be up, because the server is a client of the running control center, and it resolves its own{' '}
           <WikiLink slug="stack-slot">slot</WikiLink> from the host registry — so a second checkout needs no edits.
         </P>
-        <CommandCheck command="claude mcp list" hint="brokkr-lab is listed once the devenv is loaded." />
+        <CommandCheck command="claude mcp list" hint="hydraos-lab is listed once the devenv is loaded." />
         <H>What it exposes</H>
         <UL>
           <LI>Status and stack control, service and datastore lifecycle.</LI>

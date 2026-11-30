@@ -12,12 +12,12 @@ Preserve keeps the contents of a data disk group across an OS reinstall. Check *
 
 Preserve is a per-group flag (`wipe: false`) on the [disk layout](/deployments/disk-layouts) you submit with a reprovision. Each stage that could destroy data enforces the flag:
 
-| Stage            | Protection                                                                                                                                       |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Installer config | The zone controller excludes the preserved group from the curtin storage config, so curtin never partitions, formats, or mounts its disks.       |
-| Holder teardown  | The Brokkr Live Agent skips preserved disks and leaves up any RAID array or LVM volume group with a member on a preserved disk.                  |
-| Selective wipe   | Only `wipe: true` groups are sanitized. A wipe target that shares a RAID or LVM stack with a preserved disk is excluded and recorded as skipped. |
-| Re-wiring        | After the install, the Brokkr Live Agent probes each preserved group by UUID and appends `nofail` entries to the new OS's fstab (and crypttab).  |
+| Stage            | Protection                                                                                                                                        |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Installer config | The zone controller excludes the preserved group from the curtin storage config, so curtin never partitions, formats, or mounts its disks.        |
+| Holder teardown  | The Hydra OS Live Agent skips preserved disks and leaves up any RAID array or LVM volume group with a member on a preserved disk.                 |
+| Selective wipe   | Only `wipe: true` groups are sanitized. A wipe target that shares a RAID or LVM stack with a preserved disk is excluded and recorded as skipped.  |
+| Re-wiring        | After the install, the Hydra OS Live Agent probes each preserved group by UUID and appends `nofail` entries to the new OS's fstab (and crypttab). |
 
 ## Mark a group as Preserve
 
@@ -25,8 +25,8 @@ Set Preserve on the reprovision form.
 
 <Note>
   Disk names can change between boots. Verify that the serial or WWN shown in the disk list matches the disks that hold
-  your data before you preserve a group. The form submits the WWN or serial when discovery captured one, and the Brokkr
-  Live Agent resolves each identifier against name, serial, and WWN on the live machine.
+  your data before you preserve a group. The form submits the WWN or serial when discovery captured one, and the Hydra
+  OS Live Agent resolves each identifier against name, serial, and WWN on the live machine.
 </Note>
 
 1. Start a reprovision and open the **Disk Layouts** card.
@@ -43,17 +43,17 @@ Checking Preserve hides the layout and format selectors. The group keeps its exi
 
 ## How the wipe avoids preserved data
 
-Reprovision runs a selective wipe. The Brokkr Live Agent tears down the device-mapper, LVM, and RAID stacks on the `wipe: true` disks. It then sanitizes the disks and verifies the result (see [disk sanitization](/security/disk-sanitization)). Three guards keep the wipe away from preserved groups:
+Reprovision runs a selective wipe. The Hydra OS Live Agent tears down the device-mapper, LVM, and RAID stacks on the `wipe: true` disks. It then sanitizes the disks and verifies the result (see [disk sanitization](/security/disk-sanitization)). Three guards keep the wipe away from preserved groups:
 
-- **Stack-aware teardown.** Teardown runs top-down: crypt, then LVM, then RAID. The LVM and RAID passes skip any volume group or array whose members touch a preserved disk. Stopping the array or removing the group would destroy the preserved member's data path. Crypt mappers are always closed. Closing a dm-crypt mapping destroys no data, and [re-wiring](#preserved-encrypted-volumes) restores the preserved mapper through crypttab after the install. The guards fail closed. If the Brokkr Live Agent cannot enumerate an array's members or a volume group's physical volumes, it leaves the stack up instead of guessing.
+- **Stack-aware teardown.** Teardown runs top-down: crypt, then LVM, then RAID. The LVM and RAID passes skip any volume group or array whose members touch a preserved disk. Stopping the array or removing the group would destroy the preserved member's data path. Crypt mappers are always closed. Closing a dm-crypt mapping destroys no data, and [re-wiring](#preserved-encrypted-volumes) restores the preserved mapper through crypttab after the install. The guards fail closed. If the Hydra OS Live Agent cannot enumerate an array's members or a volume group's physical volumes, it leaves the stack up instead of guessing.
 - **Shared-stack exclusion.** A `wipe: true` disk that shares a surviving RAID or LVM stack with a preserved disk is dropped from the wipe set and reported as skipped. Raw-wiping one member corrupts the whole array.
-- **NVMe sanitize suppression.** A single `nvme sanitize` command erases every namespace on the controller, including namespaces that were never a wipe target. If any namespace on a controller sits outside the wipe set (preserved or never listed in a group), the Brokkr Live Agent removes controller-wide Sanitize from that controller's method ladder and falls back to namespace-scoped `nvme format` and `blkdiscard`.
+- **NVMe sanitize suppression.** A single `nvme sanitize` command erases every namespace on the controller, including namespaces that were never a wipe target. If any namespace on a controller sits outside the wipe set (preserved or never listed in a group), the Hydra OS Live Agent removes controller-wide Sanitize from that controller's method ladder and falls back to namespace-scoped `nvme format` and `blkdiscard`.
 
 The sanitization report records every preserved disk with the reason `wipe=false in disk_layouts`, so the wipe accounting stays complete.
 
 ## Re-wiring into the new OS
 
-After curtin applies the new layout, the Brokkr Live Agent creates each preserved mountpoint inside the installed system. It probes the group's device with `blkid` and appends an fstab entry keyed on the filesystem UUID:
+After curtin applies the new layout, the Hydra OS Live Agent creates each preserved mountpoint inside the installed system. It probes the group's device with `blkid` and appends an fstab entry keyed on the filesystem UUID:
 
 ```text
 # /data0 preserved disk
@@ -64,7 +64,7 @@ Every preserved entry mounts with `nofail`. A missing or slow disk logs an error
 
 ## Preserved encrypted volumes
 
-A preserved group that carries LUKS encryption survives with its passphrase unchanged. The Brokkr Live Agent detects the LUKS container on the group's leaf device, including whole-disk containers and LUKS on a RAID array. It claims a RAID-backed container by its header UUID, so detection succeeds even after mdadm renumbers the arrays. It wires the container into the new OS:
+A preserved group that carries LUKS encryption survives with its passphrase unchanged. The Hydra OS Live Agent detects the LUKS container on the group's leaf device, including whole-disk containers and LUKS on a RAID array. It claims a RAID-backed container by its header UUID, so detection succeeds even after mdadm renumbers the arrays. It wires the container into the new OS:
 
 ```text
 # crypttab: preserved mappers use pcrypt-N, never colliding with curtin's crypt-N

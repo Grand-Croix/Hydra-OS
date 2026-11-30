@@ -2,10 +2,10 @@ import { render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { configureUiBrand, resetUiBrandForTests } from '../../lib/brand';
-import { ASCII_LOGOS } from '../ascii-art/logos';
+import { HYDRA_ASCII_LOGOS } from '../ascii-art/logos';
 import { AsciiLogo, AsciiLogoCompact } from '../logos/ascii-logo';
 
-const firstLine = ASCII_LOGOS[0].split('\n')[0];
+const firstLine = HYDRA_ASCII_LOGOS[0].split('\n')[0];
 
 describe.each([
   ['AsciiLogo', AsciiLogo],

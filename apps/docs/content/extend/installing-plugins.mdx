@@ -71,7 +71,7 @@ The SPA also compares versions. It skips a plugin UI and logs one warning when t
 This route is for a plugin package in this repository's tree, such as a new package under `packages/plugins/`. Add it as a dependency of `@hydrahost/plugins-config`, and the hub finds it through its `hydraos` key:
 
 ```bash
-pnpm --filter @hydrahost/plugins-config add @example/brokkr-plugin-foo@workspace:*
+pnpm --filter @hydrahost/plugins-config add @example/plugin-foo@workspace:*
 ```
 
 The command edits the tracked `package.json` of `@hydrahost/plugins-config` and the lockfile, so commit the change with the package. It is not the install route for a community plugin.
@@ -109,7 +109,7 @@ The operator file has two tiers:
 import { defineConfig } from './packages/plugins-config/src/config.ts';
 
 export default defineConfig({
-  plugins: [{ package: '@example/brokkr-plugin-foo', settings: {} }],
+  plugins: [{ package: '@example/plugin-foo', settings: {} }],
 });
 ```
 
@@ -118,7 +118,7 @@ export default defineConfig({
   "$schema": "/app/packages/plugins-config/dist/hydraos.config.schema.json",
   "plugins": [
     {
-      "package": "@example/brokkr-plugin-foo",
+      "package": "@example/plugin-foo",
       "enabled": true,
       "settings": {}
     }
@@ -140,7 +140,7 @@ Unknown keys fail at the top level and in each entry. A misspelled `plugin` or `
 
 `package` is an npm package name. Relative paths, absolute paths, and `node:` or `file:` URLs are rejected. An unset `enabled` falls back to the default in the package's `hydraos` key, and `settings` defaults to `{}`.
 
-The package must have a `hydraos` key in its `package.json`. The `backend` field of the key names a subpath, and the default export of that subpath must be a plugin manifest whose `id` matches the key's `id`. When the key names a frontend entry, that entry must export `<name>FrontendManifest`. `<name>` is the camelCase form of the package name without its scope. A leading `plugin-` is dropped, so `@scope/plugin-foo` exports `fooFrontendManifest` and `@scope/brokkr-plugin-foo` exports `brokkrPluginFooFrontendManifest`.
+The package must have a `hydraos` key in its `package.json`. The `backend` field of the key names a subpath, and the default export of that subpath must be a plugin manifest whose `id` matches the key's `id`. When the key names a frontend entry, that entry must export `<name>FrontendManifest`. `<name>` is the camelCase form of the package name without its scope. A leading `plugin-` is dropped, so `@scope/plugin-foo` exports `fooFrontendManifest` and `@scope/acme-plugin-foo` exports `acmePluginFooFrontendManifest`.
 
 An enabled plugin that declares a config schema has `settings` parsed against it. A mismatch fails startup with the plugin id and the schema issues. `enabled: false` keeps the plugin unmounted and skips that parse. A package that the operator file or a preset lists fails startup when it is not installed or has no `hydraos` key, even when it is disabled. A package listed twice in one file, a duplicate id, or any other load error also fails startup. One case does not: a package whose state is already `false` before it loads. That is when the highest layer that sets its `enabled` sets `false`, or when no layer sets `enabled` and its key default is off. Such a package logs one warning that names it and registers as a disabled entry. A **When configured** default does not count. See `hydraos.config.example.json`.
 
@@ -176,7 +176,7 @@ Keep secrets out of the file. Set them as environment variables (see [Environmen
 ```json
 {
   "extends": ["./base.json", "@example/hydraos-preset"],
-  "plugins": [{ "package": "@example/brokkr-plugin-foo", "settings": { "region": "eu" } }]
+  "plugins": [{ "package": "@example/plugin-foo", "settings": { "region": "eu" } }]
 }
 ```
 
@@ -445,4 +445,4 @@ The script automates only the database side. It ends by printing the manual foll
 - [Writing a plugin](/extend/writing-a-plugin) shows how to build and register your own.
 - [Events, gates, and host services](/extend/events-gates-and-host-services) lists what plugins can hook into.
 - [Plugin CSP and documents](/extend/plugin-csp-and-documents) covers the sources a plugin adds and the pages it serves.
-- [Zone controller and agent plugins](/extend/bridge-and-agent-plugins) covers extending the zone controller and the Brokkr Live Agent.
+- [Zone controller and agent plugins](/extend/bridge-and-agent-plugins) covers extending the zone controller and the Hydra OS Live Agent.

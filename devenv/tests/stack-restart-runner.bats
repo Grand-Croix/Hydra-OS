@@ -158,15 +158,15 @@ done'
 
 @test "the runner deregisters its launchd job when the chain ends" {
   write_job '' 0
-  run bash devenv/scripts/stack-restart-runner.sh "$JOB" launchctl brokkr-stack-restart-0
+  run bash devenv/scripts/stack-restart-runner.sh "$JOB" launchctl hydraos-stack-restart-0
   [ "$status" -eq 0 ]
-  [ "$(tail -n 1 "$ORDER")" = "launchctl remove brokkr-stack-restart-0" ]
+  [ "$(tail -n 1 "$ORDER")" = "launchctl remove hydraos-stack-restart-0" ]
 }
 
 @test "a respawn finds the job consumed, runs nothing and deregisters itself" {
-  run bash devenv/scripts/stack-restart-runner.sh "$JOB" launchctl brokkr-stack-restart-0
+  run bash devenv/scripts/stack-restart-runner.sh "$JOB" launchctl hydraos-stack-restart-0
   [ "$status" -eq 0 ]
-  [ "$(cat "$ORDER")" = "launchctl remove brokkr-stack-restart-0" ]
+  [ "$(cat "$ORDER")" = "launchctl remove hydraos-stack-restart-0" ]
 }
 
 @test "an unknown launcher is refused before anything runs" {

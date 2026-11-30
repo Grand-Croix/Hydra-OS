@@ -53,7 +53,7 @@ export const DiscoveryFlavorStateSchema = z.object({
 export type DiscoveryFlavorState = z.infer<typeof DiscoveryFlavorStateSchema>;
 
 export const DiscoveryProvenanceSchema = z.object({
-  version: z.string().describe('brokkr-live version being synced (BROKKR_LIVE_VERSION)'),
+  version: z.string().describe('`brokkr-live` version being synced (BROKKR_LIVE_VERSION)'),
   baseUrl: z
     .string()
     .describe('Flavor-less DISCOVERY_BASE_URL the spoke syncs from; the light tree hangs off <baseUrl>-light'),
@@ -84,7 +84,7 @@ export type DiscoverySync = z.infer<typeof DiscoverySyncSchema>;
 
 export const StorageStateSchema = z.object({
   totalBytes: z.number().int().nonnegative().describe('Sum of all category sizes in bytes'),
-  provenance: DiscoveryProvenanceSchema.describe('brokkr-live version/origin/arches + last-synced'),
+  provenance: DiscoveryProvenanceSchema.describe('`brokkr-live` version/origin/arches + last-synced'),
   discoveryReachable: z
     .boolean()
     .describe('Whether the bridge discovery inventory responded this poll (false = spoke unreachable, state unknown)'),

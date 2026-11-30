@@ -5,14 +5,14 @@ import { Dispatcher } from '@repo/agent-channel-server';
 import { BootWatchModule } from '../boot-watch/boot-watch.module';
 import { WaitForDhcpOfferStep } from '../boot-watch/steps/wait-for-dhcp-offer.step';
 import { WaitForIpxeChainStep } from '../boot-watch/steps/wait-for-ipxe-chain.step';
-import { BrokkrLiveModule } from '../brokkr-live/brokkr-live.module';
-import { BrokkrLiveCheckStep } from '../brokkr-live/steps/brokkr-live-check.step';
 import { CollectionModule } from '../collection/collection.module';
-import { WaitForBrokkrLiveStep } from '../collection/steps/wait-for-brokkr-live.step';
+import { WaitForHydraOsLiveStep } from '../collection/steps/wait-for-hydraos-live.step';
 import { RedisService } from '../common/redis/redis.service';
 import { readAtom as readAtomFromCache } from '../device-record/atom/atom-fetcher.js';
 import { NetplanAtomService } from '../device-record/netplan/netplan-atom.service';
 import { createDeviceService } from '../devices/device.service.js';
+import { HydraOsLiveModule } from '../hydraos-live/hydraos-live.module';
+import { HydraOsLiveCheckStep } from '../hydraos-live/steps/hydraos-live-check.step';
 import { createDeployOrchestrationService } from '../lifecycle-deploy/deploy-orchestration.service.js';
 import { LifecycleDeployModule } from '../lifecycle-deploy/lifecycle-deploy.module.js';
 import { WaitForAgentSessionStep } from '../lifecycle-deploy/steps/wait-for-agent-session.step';
@@ -79,7 +79,7 @@ function buildDeployFactory(
 }
 
 @Module({
-  imports: [OobModule, BrokkrLiveModule, CollectionModule, LifecycleDeployModule, BootWatchModule],
+  imports: [OobModule, HydraOsLiveModule, CollectionModule, LifecycleDeployModule, BootWatchModule],
   providers: [
     {
       provide: ArmCustomIpxeBootStep,
@@ -140,7 +140,7 @@ function buildDeployFactory(
 })
 export class ProvisionModule implements OnModuleInit {
   constructor(
-    private readonly brokkrLiveCheck: BrokkrLiveCheckStep,
+    private readonly hydraOsLiveCheck: HydraOsLiveCheckStep,
     private readonly pcPowerOff: PcPowerOffStep,
     private readonly pcVerifyPowerOff: PcVerifyPowerOffStep,
     private readonly pcSetBootDevice: PcSetBootDeviceStep,
@@ -149,7 +149,7 @@ export class ProvisionModule implements OnModuleInit {
     private readonly pcVerifyPowerOn: PcVerifyPowerOnStep,
     private readonly waitForDhcpOffer: WaitForDhcpOfferStep,
     private readonly waitForIpxeChain: WaitForIpxeChainStep,
-    private readonly waitForBrokkrLive: WaitForBrokkrLiveStep,
+    private readonly waitForHydraOsLive: WaitForHydraOsLiveStep,
     private readonly disableOsBoot: DisableOsBootStep,
     private readonly teeConfig: TeeConfigStep,
     private readonly waitForAgentSession: WaitForAgentSessionStep,
@@ -168,7 +168,7 @@ export class ProvisionModule implements OnModuleInit {
     registerSagaDef(
       buildProvisionSaga({
         disarmCustomIpxeBoot: this.disarmCustomIpxeBoot,
-        brokkrLiveCheck: this.brokkrLiveCheck,
+        hydraOsLiveCheck: this.hydraOsLiveCheck,
         pcPowerOff: this.pcPowerOff,
         pcVerifyPowerOff: this.pcVerifyPowerOff,
         pcSetBootDevice: this.pcSetBootDevice,
@@ -177,7 +177,7 @@ export class ProvisionModule implements OnModuleInit {
         pcVerifyPowerOn: this.pcVerifyPowerOn,
         waitForDhcpOffer: this.waitForDhcpOffer,
         waitForIpxeChain: this.waitForIpxeChain,
-        waitForBrokkrLive: this.waitForBrokkrLive,
+        waitForHydraOsLive: this.waitForHydraOsLive,
         disableOsBoot: this.disableOsBoot,
         teeConfig: this.teeConfig,
         waitForAgentSession: this.waitForAgentSession,

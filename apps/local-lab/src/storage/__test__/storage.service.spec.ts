@@ -62,7 +62,7 @@ describe('listFiles', () => {
 
 describe('originHostFromBaseUrl', () => {
   it('extracts the host', () => {
-    expect(originHostFromBaseUrl('https://brokkr.assets.hydra.host/brokkr-live')).toBe('brokkr.assets.hydra.host');
+    expect(originHostFromBaseUrl('https://brokkr.assets.hydrahost.com/brokkr-live')).toBe('brokkr.assets.hydrahost.com');
   });
   it('returns empty string on garbage', () => {
     expect(originHostFromBaseUrl('not a url')).toBe('');

@@ -10,26 +10,26 @@
 let
   helpers = import ./lib.nix;
 
-  # Read from the file, not config.brokkrEnvPins: a config path derived from an option's value is
+  # Read from the file, not config.hydraOsEnvPins: a config path derived from an option's value is
   # infinite recursion. The assertion below keeps the two reads agreeing.
   pinFile = ../../env.local.nix;
   fromFile = attr: if builtins.pathExists pinFile then (import pinFile).${attr} or { } else { };
-  filePins = fromFile "brokkrEnvPins";
-  fileVars = fromFile "brokkrEnvPinVars";
+  filePins = fromFile "hydraOsEnvPins";
+  fileVars = fromFile "hydraOsEnvPinVars";
 
   # No builtins.getEnv: the supervised process the control center evals from has a different
   # environment than the terminal, so a getEnv pin would resolve two ways.
   canonicalVar = path: "BROKKR_CFG_" + builtins.replaceStrings [ "." ] [ "__" ] path;
   varOf = path: fileVars.${path} or (canonicalVar path);
-  fail = path: msg: throw "brokkrEnvPins: ${varOf path} pins '${path}', which ${msg}.";
+  fail = path: msg: throw "hydraOsEnvPins: ${varOf path} pins '${path}', which ${msg}.";
 
   optAt = parts: if lib.hasAttrByPath parts options then lib.getAttrFromPath parts options else null;
 
   # This module's own options are not pinnable: a pin on one of them would make the config paths
   # depend on the very value they are derived from.
   reserved = [
-    "brokkrEnvPins"
-    "brokkrEnvPinVars"
+    "hydraOsEnvPins"
+    "hydraOsEnvPinVars"
     "envPins"
     "assertions"
   ];
@@ -160,13 +160,13 @@ let
 in
 {
   options = {
-    brokkrEnvPins = lib.mkOption {
+    hydraOsEnvPins = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
       default = { };
       description = "Dotted knob path → raw string value, written into ./env.local.nix by devenv/scripts/render-env-pins.sh. Coerced here by the target option's own declared type.";
     };
 
-    brokkrEnvPinVars = lib.mkOption {
+    hydraOsEnvPinVars = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
       default = { };
       description = "Dotted knob path → the environment variable that set it, so a message names the variable to unset rather than the canonical form the developer may not have used.";
@@ -216,13 +216,13 @@ in
   config = lib.foldl' lib.recursiveUpdate {
     assertions = [
       {
-        assertion = config.brokkrEnvPins == filePins && config.brokkrEnvPinVars == fileVars;
-        message = "brokkrEnvPins/brokkrEnvPinVars may only be set by ./env.local.nix (devenv/scripts/render-env-pins.sh writes it) — a definition anywhere else is read but never applied.";
+        assertion = config.hydraOsEnvPins == filePins && config.hydraOsEnvPinVars == fileVars;
+        message = "hydraOsEnvPins/hydraOsEnvPinVars may only be set by ./env.local.nix (devenv/scripts/render-env-pins.sh writes it) — a definition anywhere else is read but never applied.";
       }
     ]
     ++ map (e: {
       assertion = false;
-      message = "brokkrEnvPins: ${e.var} may not pin '${e.path}' — ${e.refusal}. Unset it to bring the stack up.";
+      message = "hydraOsEnvPins: ${e.var} may not pin '${e.path}' — ${e.refusal}. Unset it to bring the stack up.";
     }) refused;
 
     envPins = map (e: { inherit (e) path var; }) entries;

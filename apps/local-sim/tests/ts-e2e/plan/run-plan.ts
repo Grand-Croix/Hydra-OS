@@ -42,12 +42,12 @@ export async function resolveDataIp(clients: PlanClients, deviceId: string): Pro
   if (bootOs.installed !== null && bootOs.rescue === null) {
     throw new Error(
       `device ${explicitId} still has an open deployment (installed_os=${bootOs.installed}) -- ` +
-        'the next PXE would boot the installed OS instead of brokkr-live; the pre-test reset should ' +
+        'the next PXE would boot the installed OS instead of Hydra OS Live; the pre-test reset should ' +
         'have closed it',
     );
   }
 
-  // Only now boot the box into brokkr-live (boot-source PXE + power) so eth0 DHCPs and the
+  // Only now boot the box into Hydra OS Live (boot-source PXE + power) so eth0 DHCPs and the
   // agent connects. Mirrors the production commission path.
   await powerBmIntoDiscovery(bootMac, explicitId);
 

@@ -724,7 +724,7 @@ describe('NetplanService', () => {
   });
 
   // -------------------------------------------------------------------------
-  // IPv6 IPs on a device are silently ignored — Brokkr is IPv4-only.
+  // IPv6 IPs on a device are silently ignored — Hydra OS is IPv4-only.
   // Defense in depth for the planner; the SQL queries in the builder filter
   // IPv6 at the source.
   // -------------------------------------------------------------------------

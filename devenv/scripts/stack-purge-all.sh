@@ -17,11 +17,11 @@ while IFS= read -r entry; do
   if [ "$slot" = 0 ]; then
     slot0=1
   else
-    rm -rf "/tmp/brokkr-dev-s$slot" "$HOME/.local/share/local-s$slot" "/opt/brokkr/agent-s$slot"
+    rm -rf "/tmp/hydraos-dev-s$slot" "$HOME/.local/share/local-s$slot" "/opt/brokkr/agent-s$slot"
   fi
 done < <(stack_registry_list)
 if [ "$slot0" = 1 ]; then
-  rm -rf /tmp/brokkr-dev "$HOME/.local/share/local" /opt/brokkr/agent
+  rm -rf /tmp/hydraos-dev "$HOME/.local/share/local" /opt/brokkr/agent
 fi
 rm -f "$(registry_dir)"/stack-*.json
 echo "✓ stack-purge-all — all registered stacks down; per-slot host-global state wiped."

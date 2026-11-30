@@ -26,7 +26,7 @@ RestartSec=5
 #     devices, ATA Secure Erase (CAP_SYS_ADMIN, direct /dev/sd*, /dev/nvme*).
 #   * Storage preparation — curtin, mdadm, cryptsetup, LVM tooling all
 #     require root; chroot + bind-mounts into /target require CAP_SYS_ADMIN.
-#   * OS deployment — restic/tar extraction into /target, GRUB install,
+#   * OS deployment — tar extraction into /target, GRUB install,
 #     EFI boot-entry manipulation via efibootmgr, all require root.
 #   * Kernel / module operations — some probes read /proc/kallsyms;
 #     storage flows may load kernel modules; none of this is compatible

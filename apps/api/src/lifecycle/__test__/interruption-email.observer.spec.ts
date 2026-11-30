@@ -64,6 +64,7 @@ describe('InterruptionEmailObserver', () => {
         userIds: ['u-a', 'u-b'],
         organizationId: 'org-1',
         href: '/deployments/dep-1',
+        threadKey: 'interruption:dep-1',
         channels: { inApp: true, email: true },
       }),
     );
@@ -96,6 +97,7 @@ describe('InterruptionEmailObserver', () => {
       title: 'Deployment interruption complete',
       body: 'Your deployment has been interrupted. Deployment: box.',
       href: '/deployments/dep-1',
+      threadKey: 'interruption:dep-1',
       channels: { inApp: true, email: true },
     });
   });
@@ -119,6 +121,7 @@ describe('InterruptionEmailObserver', () => {
         idempotencyKey: 'interruption-queued:incoming-org:host-device:300000',
         userIds: ['incoming-user'],
         organizationId: 'incoming-org',
+        threadKey: 'interruption:incoming-org:host-device',
         channels: { inApp: true, email: true },
       }),
     );

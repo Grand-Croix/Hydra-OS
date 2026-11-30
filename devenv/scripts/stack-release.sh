@@ -45,7 +45,7 @@ stack_teardown_slot() {
   # derives the same rule for the live config, stack-purge-all.sh for foreign checkouts' slots).
   [ "$slot" = 0 ] || suffix="-s$slot"
   local_state="$HOME/.local/share/local$suffix"
-  storage="/tmp/brokkr-dev$suffix"
+  storage="/tmp/hydraos-dev$suffix"
   agent="/opt/brokkr/agent$suffix"
 
   # probe the helper, not the allowlisted /usr/bin/true: a sibling checkout's drop-in allowlists that

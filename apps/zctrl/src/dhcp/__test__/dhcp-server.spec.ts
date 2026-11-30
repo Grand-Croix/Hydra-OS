@@ -860,7 +860,7 @@ describe('DhcpEngine PXE', () => {
 });
 
 describe('DhcpEngine T1/T2 timers (options 58/59)', () => {
-  it('emits Kea-parity renewal (lease*0.25) and rebinding (lease*0.5) alongside the lease time', () => {
+  it('emits renewal (lease*0.25) and rebinding (lease*0.5) alongside the lease time', () => {
     const engine = buildEngine({ leaseTtlSeconds: 800 });
     const offer = decodeReply(engine.handle(request(DHCPDISCOVER), SERVER_ID)!.reply);
     expect(offer.options.get(OPT_LEASE_TIME)!.readUInt32BE(0)).toBe(800);

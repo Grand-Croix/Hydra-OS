@@ -12,7 +12,7 @@ import { BRAND_NAME } from '~/lib/branding';
 
 ## When sanitization runs
 
-Sanitization is a built-in step of the [deployment lifecycle](/deployments/lifecycle). The Brokkr Live Agent (the agent) executes it on the device, which runs under Brokkr Live for the wipe:
+Sanitization is a built-in step of the [deployment lifecycle](/deployments/lifecycle). The Hydra OS Live Agent (the agent) executes it on the device, which runs under Hydra OS Live for the wipe:
 
 | Lifecycle event | Mode      | Scope                                                                                                                                                        |
 | --------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -36,7 +36,7 @@ The wipe step fails closed. Only an explicit pass verdict lets the saga continue
 4. On each wipe target, the agent writes validation markers: 1,000 random 512-byte patterns at evenly spaced sectors.
 5. The agent maps each disk to its storage controller, then wipes disks concurrently, walking each disk's method ladder until one method succeeds.
 6. The agent verifies each wiped disk by re-reading the marker sectors.
-7. The agent assembles the sanitization report and returns it to the zone controller, which persists it through Brokkr.
+7. The agent assembles the sanitization report and returns it to the zone controller, which persists it through Hydra OS.
 
 ## Method ladders
 
@@ -109,7 +109,7 @@ Every wipe produces a structured report. It records per-disk identity (model, se
 }
 ```
 
-Brokkr persists one report per device and job, keyed to the lifecycle action that triggered it (`provision`, `commission`, or `deprovision`). Retries upsert: a later passing report replaces an earlier failed one for the same job, and a failed retry never overwrites a stored pass.
+Hydra OS persists one report per device and job, keyed to the lifecycle action that triggered it (`provision`, `commission`, or `deprovision`). Retries upsert: a later passing report replaces an earlier failed one for the same job, and a failed retry never overwrites a stored pass.
 
 <Note>A read API and UI for browsing reports are in development. Reports currently live in the hub database.</Note>
 
@@ -117,4 +117,4 @@ Brokkr persists one report per device and job, keyed to the lifecycle action tha
 
 Techniques are labeled with their NIST SP 800-88r2 category, either Purge or Clear. The report cites NIST SP 800-88r2 (September 2025), IEEE 2883 (2022), and ISO/IEC 27040 (2024). The agent records `blkdiscard` as best-effort rather than assigning it a standards category, so the report reflects what actually ran.
 
-Sanitization complements [disk encryption](/disk-encryption). It does not replace it. Encrypt data volumes during a tenancy and sanitize all media at its end. For the wider security model, see [{BRAND_NAME} security](/brokkr-security).
+Sanitization complements [disk encryption](/disk-encryption). It does not replace it. Encrypt data volumes during a tenancy and sanitize all media at its end. For the wider security model, see [{BRAND_NAME} security](/security).

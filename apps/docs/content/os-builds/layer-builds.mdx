@@ -12,7 +12,7 @@ An OS release in {BRAND_NAME} is one JSON manifest plus a set of immutable blobs
 
 ## The release manifest
 
-The build pipeline publishes each release as a **release manifest**, a single JSON document at `os-layers/releases/<version>` in the blob store. A sibling pointer at `os-layers/releases/latest` names the current release and its manifest URL. The manifest drives the layer catalog. Brokkr never scans the bucket, and a manifest import is the only write path. The importer also reconciles a fixed set of system layers (rescue OS, discovery, custom iPXE) on every run. The manifest does not carry these layers.
+The build pipeline publishes each release as a **release manifest**, a single JSON document at `os-layers/releases/<version>` in the blob store. A sibling pointer at `os-layers/releases/latest` names the current release and its manifest URL. The manifest drives the layer catalog. Hydra OS never scans the bucket, and a manifest import is the only write path. The importer also reconciles a fixed set of system layers (rescue OS, discovery, custom iPXE) on every run. The manifest does not carry these layers.
 
 The manifest is a cross-repo contract with a pinned schema. The importer accepts `schema_version: 7` exactly and rejects unknown fields, so a pipeline-side schema change fails the import instead of importing partially.
 
@@ -26,7 +26,7 @@ The manifest is a cross-repo contract with a pinned schema. The importer accepts
 | `groups[]`                                                | UI groups (`slug`, `name`, `SINGLE_SELECT` or `MULTI_SELECT`).                                         |
 | `layers[]`                                                | One entry per layer artifact.                                                                          |
 
-Each `layers[]` entry carries the artifact identity (`kind`, `name`, `sha256`, `size`, `filename`, `url`), its target (`os_distro`, `os_version`, `os_codename`, `arch`), and catalog metadata (`group`, `family`, `display_name`, `requires[]`). The `arch` value is `amd64` or `arm64`. Kinds are constrained: `base` entries must have `group: baseOS`, `legacy` entries `group: legacy`, and `component` entries one of the component-capable groups. Read [The Layer Model](/os-builds/layers) for the layer kinds and [Customizations](/os-builds/customizations) for how `groups` and `requires[]` drive the provisioning form.
+Each `layers[]` entry carries the artifact identity (`kind`, `name`, `sha256`, `size`, `filename`, `url`), its target (`os_distro`, `os_version`, `os_codename`, `arch`), and catalog metadata (`group`, `family`, `display_name`, `requires[]`). The `arch` value is `amd64` or `arm64`. Kinds are constrained: `base` entries must have `group: baseOS`, and `component` entries one of the component-capable groups. Read [The Layer Model](/os-builds/layers) for the layer kinds and [Customizations](/os-builds/customizations) for how `groups` and `requires[]` drive the provisioning form.
 
 The per-entry build provenance, `source_version` and `built_by_pipeline_id`, is optional too. The importer accepts each field absent or `null` and stores no value for it.
 
@@ -78,7 +78,7 @@ The digest is carried through every step of the chain:
 1. The pipeline names each blob by the sha256 of its bytes.
 2. The manifest carries that sha256. The importer validates that it is 64 hex characters and stores it per artifact.
 3. The provision payload carries each layer's sha256 to the zone controller. The zone controller resolves the download URL from `OS_LAYER_URL` and sends both to the agent.
-4. The Brokkr Live Agent verifies the digest after fetching and before extracting. A mismatch aborts the deploy.
+4. The Hydra OS Live Agent verifies the digest after fetching and before extracting. A mismatch aborts the deploy.
 
 The agent stages each download to a temporary file and deletes the file on a mismatch. A corrupted or tampered blob never reaches the provisioned filesystem.
 

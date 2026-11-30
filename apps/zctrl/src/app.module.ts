@@ -36,7 +36,6 @@ import {
   cooldownKey as autoCollectionCooldownKey,
   AutoCollectionService,
 } from './auto-collection/auto-collection.service.js';
-import { BrokkrLiveModule } from './brokkr-live/brokkr-live.module.js';
 import { getBullmqConfig } from './bullmq/bullmq.config.js';
 import { BullmqModule } from './bullmq/bullmq.module.js';
 import { BULLMQ_QUEUE_FACTORY, BullmqQueueService } from './bullmq/queue.service.js';
@@ -112,6 +111,7 @@ import { DiscoveryModule } from './download/discovery.module.js';
 import { GrubModule } from './download/grub.module.js';
 import { EnrichViaPxeModule } from './enrich-via-pxe/enrich-via-pxe.module.js';
 import { GpuValidationModule } from './gpu-validation/gpu-validation.module.js';
+import { HydraOsLiveModule } from './hydraos-live/hydraos-live.module.js';
 import { InitrdModule } from './initrd/initrd.module.js';
 import { IpxeModule } from './ipxe/ipxe.module.js';
 import { JobLogSinkModule } from './job-logs/job-log-sink.module.js';
@@ -590,7 +590,7 @@ class AgentUpgradeServiceModule {}
     dispatchModule,
     OobModule,
     CollectionModule,
-    BrokkrLiveModule,
+    HydraOsLiveModule,
     LifecycleDeployModule,
     GpuValidationModule,
     DeprovisionModule,

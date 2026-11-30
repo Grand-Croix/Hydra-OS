@@ -27,14 +27,14 @@ describe('LayerRecord', () => {
       mockDelegate.findMany.mockResolvedValue([
         { slug: 'ubuntu-noble', kind: LayerKind.BASE },
         { slug: 'cuda-12.6', kind: LayerKind.COMPONENT },
-        { slug: 'debian-bookworm-hpc', kind: LayerKind.LEGACY },
+        { slug: 'brokkr-live', kind: LayerKind.LIVE },
       ]);
 
       const map = await LayerRecord.findAllKindsBySlug();
       expect(map.size).toBe(3);
       expect(map.get('ubuntu-noble')).toBe(LayerKind.BASE);
       expect(map.get('cuda-12.6')).toBe(LayerKind.COMPONENT);
-      expect(map.get('debian-bookworm-hpc')).toBe(LayerKind.LEGACY);
+      expect(map.get('brokkr-live')).toBe(LayerKind.LIVE);
     });
 
     it('returns an empty Map when no layers are seeded', async () => {
@@ -45,7 +45,7 @@ describe('LayerRecord', () => {
   });
 
   describe('findLayerSummaries', () => {
-    it.each([LayerKind.BASE, LayerKind.LEGACY])(
+    it.each([LayerKind.BASE, LayerKind.LIVE])(
       'returns %s-only summaries projected and ordered by slug',
       async (kind) => {
         const rows = [{ id: 'l-1', slug: 'ubuntu-noble', name: 'Ubuntu Noble', family: 'base' }];

@@ -25,12 +25,6 @@ BridgePluginSagaDef
 BridgePluginSagaStep
 BridgePluginSagaStepError
 BridgePluginSagas
-BrokkrEventHandler
-BrokkrEventMap
-BrokkrEventName
-BrokkrGateHandler
-BrokkrGateMap
-BrokkrGateName
 ClusterAttachRequest
 ClusterAttachResult
 ClusterDetachRequest
@@ -55,6 +49,12 @@ GateRegistrationDeniedError
 GpuValidationProfile
 GpuValidationTier
 HOST_PLUGIN_ID
+HydraOsEventHandler
+HydraOsEventMap
+HydraOsEventName
+HydraOsGateHandler
+HydraOsGateMap
+HydraOsGateName
 HydraosBrandMeta
 HydraosPackageMeta
 IS_PUBLIC_KEY
@@ -265,6 +265,7 @@ operatorOrgIdDefault
 operatorOrgIdFrom
 parsePluginSagaName
 pluginSagaName
+provisionThreadKey
 readHydraosPackageMeta
 
 ## exports ./nest
@@ -498,6 +499,7 @@ export interface EmailMessage {
     to: string | string[];
     subject: string;
     html: string;
+    text?: string;
     from?: string;
 }
 export interface EmailSender {
@@ -520,18 +522,18 @@ export declare function collectEnvNames(schema: z.ZodTypeAny, options?: {
 
 ## dist/events.d.ts
 
-export interface BrokkrEventMap {
+export interface HydraOsEventMap {
 }
-export type BrokkrEventName = keyof BrokkrEventMap & string;
-export type BrokkrEventHandler<E extends BrokkrEventName> = (payload: BrokkrEventMap[E]) => void | Promise<void>;
+export type HydraOsEventName = keyof HydraOsEventMap & string;
+export type HydraOsEventHandler<E extends HydraOsEventName> = (payload: HydraOsEventMap[E]) => void | Promise<void>;
 export declare const PLUGIN_EVENT_BUS: unique symbol;
 export declare const HOST_PLUGIN_ID = "host";
 export interface PluginEventBus {
-    emit<E extends BrokkrEventName>(event: E, payload: BrokkrEventMap[E]): void;
-    on<E extends BrokkrEventName>(event: E, handler: BrokkrEventHandler<E>, opts?: {
+    emit<E extends HydraOsEventName>(event: E, payload: HydraOsEventMap[E]): void;
+    on<E extends HydraOsEventName>(event: E, handler: HydraOsEventHandler<E>, opts?: {
         pluginId?: string;
     }): () => void;
-    off<E extends BrokkrEventName>(event: E, handler: BrokkrEventHandler<E>): void;
+    off<E extends HydraOsEventName>(event: E, handler: HydraOsEventHandler<E>): void;
 }
 
 ## dist/firewall-renderer.d.ts
@@ -574,10 +576,10 @@ export declare function defineFrontendPluginsConfig<const T extends readonly Fro
 
 ## dist/gates.d.ts
 
-export interface BrokkrGateMap {
+export interface HydraOsGateMap {
 }
-export type BrokkrGateName = keyof BrokkrGateMap & string;
-export type BrokkrGateHandler<G extends BrokkrGateName> = (payload: BrokkrGateMap[G]) => void | Promise<void>;
+export type HydraOsGateName = keyof HydraOsGateMap & string;
+export type HydraOsGateHandler<G extends HydraOsGateName> = (payload: HydraOsGateMap[G]) => void | Promise<void>;
 export declare const PLUGIN_GATE_BUS: unique symbol;
 export type LifecycleGateRejectionKind = 'client' | 'server';
 export declare class LifecycleGateRejection extends Error {
@@ -591,14 +593,14 @@ export declare class LifecycleGateDeferral extends Error {
 }
 export declare class GateRegistrationDeniedError extends Error {
     readonly pluginId: string;
-    readonly gate: BrokkrGateName;
-    constructor(pluginId: string, gate: BrokkrGateName);
+    readonly gate: HydraOsGateName;
+    constructor(pluginId: string, gate: HydraOsGateName);
 }
 export interface GateRegisterOptions {
     priority?: number;
 }
 export interface PluginGateBus {
-    register<G extends BrokkrGateName>(gate: G, handler: BrokkrGateHandler<G>, opts?: GateRegisterOptions): () => void;
+    register<G extends HydraOsGateName>(gate: G, handler: HydraOsGateHandler<G>, opts?: GateRegisterOptions): () => void;
 }
 
 ## dist/inventory-visibility-filter.d.ts
@@ -1138,7 +1140,7 @@ export interface PluginManifest<TConfigSchema extends z.ZodTypeAny | undefined =
         default: Type<unknown>;
     } | Type<unknown>>;
     configSchema?: TConfigSchema;
-    allowedGates?: readonly BrokkrGateName[];
+    allowedGates?: readonly HydraOsGateName[];
     permissions?: readonly PluginPermissionDefinition[];
     roleGrants?: PluginRoleGrants;
     bridgeModule?: () => Promise<{
@@ -1162,8 +1164,10 @@ export interface PluginNotificationPublishInput {
     title: string;
     body: string;
     href?: string;
+    threadKey?: string;
     channels: PluginNotificationChannels;
 }
+export declare function provisionThreadKey(deploymentId: string): string;
 export interface PluginNotifications {
     publish(input: PluginNotificationPublishInput): Promise<void>;
 }
@@ -1500,7 +1504,7 @@ export type BridgeAgentDispatch = ZoneControllerAgentDispatch;
 ## dist/zctrl-events.d.ts
 
 declare module './events' {
-    interface BrokkrEventMap {
+    interface HydraOsEventMap {
         'bridge.leadership.changed': {
             instanceId: string;
             isLeader: boolean;

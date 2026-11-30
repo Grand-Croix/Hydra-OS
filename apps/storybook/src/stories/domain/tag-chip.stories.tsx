@@ -12,7 +12,7 @@ const meta = {
     docs: {
       description: {
         component:
-          'Link chip for a tag: tag icon, name, and a left bar in the tag color. Colors may be bare hex (NetBox) or `#`-prefixed. The app maps `tags[]` to these via `TagChips`, which adds the `/tags/$tagId` route and a `+N` overflow chip.',
+          'Link chip for a tag: tag icon, name, and a left bar in the tag color. Colors may be bare hex or `#`-prefixed. The app maps `tags[]` to these via `TagChips`, which adds the `/tags/$tagId` route and a `+N` overflow chip.',
       },
     },
   },

@@ -59,7 +59,7 @@ function AppBreadcrumb() {
   return <BreadcrumbTypewriter crumbs={crumbs} />;
 }
 
-function BrokkrShell() {
+function LabShell() {
   const [open, setOpen] = useState(true);
   const health = useApiHealth();
   useRefetchErroredOnReconnect(health.link);
@@ -123,7 +123,7 @@ export const Route = createRootRoute({
     <ToastProvider>
       <ApplyConfirmProvider>
         <TourBootstrap />
-        <BrokkrShell />
+        <LabShell />
       </ApplyConfirmProvider>
     </ToastProvider>
   ),

@@ -1,6 +1,6 @@
 ---
 title: 'Quickstart'
-description: 'Boot a simulated bare-metal fleet on a laptop with one command: Brokkr, a zone controller, the control center, and per-VM BMCs that speak real IPMI and Redfish.'
+description: 'Boot a simulated bare-metal fleet on a laptop with one command: Hydra OS, a zone controller, the control center, and per-VM BMCs that speak real IPMI and Redfish.'
 section: get-started
 order: 1
 slug: get-started/quickstart
@@ -8,19 +8,19 @@ slug: get-started/quickstart
 
 import { BRAND_NAME } from '~/lib/branding';
 
-This quickstart boots a simulated bare-metal cloud on your laptop. One command, `task up`, brings up Brokkr (the hub), a zone controller (the spoke), a simulated fleet of qemu virtual machines, and the control center that drives the fleet. Each virtual machine has its own BMC that speaks real IPMI and real Redfish. No physical hardware is required. The provision, power-cycle, reprovision, and deprovision lifecycles run the same lifecycle code {BRAND_NAME} runs against physical hardware. The only skipped step is the netplan publish, which needs network infrastructure the sim does not have.
+This quickstart boots a simulated bare-metal cloud on your laptop. One command, `task up`, brings up Hydra OS (the hub), a zone controller (the spoke), a simulated fleet of qemu virtual machines, and the control center that drives the fleet. Each virtual machine has its own BMC that speaks real IPMI and real Redfish. No physical hardware is required. The provision, power-cycle, reprovision, and deprovision lifecycles run the same lifecycle code {BRAND_NAME} runs against physical hardware. The only skipped step is the netplan publish, which needs network infrastructure the sim does not have.
 
 ## What comes up
 
 | Component       | What it is                                                                           | Where                              |
 | --------------- | ------------------------------------------------------------------------------------ | ---------------------------------- |
-| Brokkr          | The control plane: API and customer web UI                                           | `:3000`, `:5173`                   |
+| Hydra OS        | The control plane: API and customer web UI                                           | `:3000`, `:5173`                   |
 | Zone controller | The zone gateway that talks to BMCs and serves boot artifacts                        | `:8000`                            |
 | Simulated fleet | Four qemu VMs (`cpu-1` through `cpu-4`), 2 vCPUs / 2 GB RAM / 40 GB sparse disk each | data plane `192.168.200.10`+       |
 | BMCs            | One per VM: IPMI (OpenIPMI `ipmi_sim`) and Redfish (`sushy-emulator`)                | `192.168.105.10`+ `:623` / `:8443` |
 | Control center  | Web UI: power and console the VMs, run lifecycle tests                               | `http://localhost:5175`            |
 
-Postgres, Redis, and an OS-layer cache come up natively alongside the stack. The bring-up does not use Docker Compose or external infrastructure. It also does not need Vault. Every secret resolves from local defaults.
+Postgres, Redis, and an OS-layer cache come up natively alongside the stack. The bring-up does not use Docker Compose or external infrastructure. Every secret resolves from local defaults.
 
 ## Prerequisites
 
@@ -35,8 +35,8 @@ Everything else in the toolchain (Node, Python, qemu) comes from a declarative N
 Everything below runs from a checkout of the {BRAND_NAME} repository:
 
 ```bash
-git clone https://github.com/Hydra-Host/Hydra-OS.git brokkr
-cd brokkr
+git clone https://github.com/Hydra-Host/Hydra-OS.git hydra-os
+cd hydra-os
 ```
 
 ## Boot the stack
@@ -44,7 +44,7 @@ cd brokkr
 ```bash
 bash apps/local-sim/provisioning/bootstrap.sh   # one-time host bootstrap (Nix, direnv, virt stack)
 exec $SHELL                                     # fresh shell so the direnv hook loads
-cd brokkr                                       # re-enter the checkout; direnv builds and loads the toolchain (first time is slow)
+cd hydra-os                                       # re-enter the checkout; direnv builds and loads the toolchain (first time is slow)
 task setup                                      # create the SSH key the provisioner needs (idempotent)
 task up                                         # everything: datastores + hub + zone controller + control center + fleet
 ```
@@ -121,4 +121,4 @@ task reset    # DESTRUCTIVE: down + wipe datastores + fleet overlays
 - Read the [sim lab guide](/get-started/sim-lab) for fleet topology, the boot path, and multi-zone setups.
 - To provision physical machines, read [Provision your first servers](/get-started/first-servers).
 - To deploy the control plane for production, start with the [installation overview](/installation-overview) and the [Docker Compose stacks](/self-host/docker-compose).
-- Read [components](/brokkr-components) for the architecture behind the stack you booted.
+- Read [components](/components) for the architecture behind the stack you booted.

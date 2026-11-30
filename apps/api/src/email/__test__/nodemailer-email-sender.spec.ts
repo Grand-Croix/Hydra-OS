@@ -41,9 +41,17 @@ describe('NodemailerEmailSender', () => {
 
   it('sends via sendMail using the configured default From', async () => {
     await make(FULL).send({ to: 'a@example.com', subject: 'Hi', html: '<p>x</p>' });
-    expect(sendMail).toHaveBeenCalledWith(
-      expect.objectContaining({ from: 'noreply@example.com', to: 'a@example.com', subject: 'Hi', html: '<p>x</p>' }),
-    );
+    expect(sendMail).toHaveBeenCalledWith({
+      from: 'noreply@example.com',
+      to: 'a@example.com',
+      subject: 'Hi',
+      html: '<p>x</p>',
+    });
+  });
+
+  it('forwards optional plain-text body when provided', async () => {
+    await make(FULL).send({ to: 'a@example.com', subject: 'Hi', html: '<p>x</p>', text: 'x' });
+    expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({ html: '<p>x</p>', text: 'x' }));
   });
 
   it('honors an explicit From override', async () => {

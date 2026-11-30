@@ -2,7 +2,7 @@
 //
 // The core engine performs NO I/O of its own. It talks to the outside world
 // only through these interfaces: a Dispatcher (how a resolved step slice reaches
-// an agent), a Logger, and a Clock. The standalone adapter and the Brokkr plugin
+// an agent), a Logger, and a Clock. The standalone adapter and the Hydra OS plugin
 // each supply their own implementations; the engine never knows which it is in.
 //
 // In production the Dispatcher is backed by the gRPC AgentControl.Session stream

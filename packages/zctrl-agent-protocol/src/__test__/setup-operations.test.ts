@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
+import { FAILURE_DETAIL_LEVELS } from '../failure-detail';
 
 import {
   bootstrapHost,
@@ -10,6 +13,7 @@ import {
   deliverZoneFacts,
   inspectNetworkConfig,
   NETWORK_CONFIG_TRIAL_TIMEOUT_DEFAULT_S,
+  operations,
   rotateSecret,
 } from '../operations/setup';
 
@@ -327,5 +331,76 @@ describe('setup.bootstrapHost input constraints', () => {
   it('rejects a shared volume with a relative path', () => {
     const bad = { ...BOOTSTRAP_OK, shared_volumes: [{ vol_name: 'x', path: 'relative/path', read_only: false }] };
     expect(bootstrapHost.input.safeParse(bad).success).toBe(false);
+  });
+});
+
+// One valid payload per setup input; the failure-detail cases below run against each.
+const SETUP_INPUT_SAMPLES: Record<string, { schema: z.ZodTypeAny; sample: Record<string, unknown> }> = {
+  deliverZoneFacts: {
+    schema: deliverZoneFacts.input,
+    sample: {
+      zone_uuid: '123e4567-e89b-12d3-a456-426614174000',
+      nomad_node_pool: 'pool',
+      nomad_datacenter: 'dc',
+      nomad_create_from_role: 'role',
+    },
+  },
+  deliverStaticSecrets: {
+    schema: deliverStaticSecrets.input,
+    sample: { user_password: 'p', ipmi_password: 'i', ssh_private_key: 'k', ssh_public_key: 'ssh-ed25519 AAAA x' },
+  },
+  deliverNetbirdSetupKey: {
+    schema: deliverNetbirdSetupKey.input,
+    sample: { setup_key: 'k', management_url: 'https://nb.example.com' },
+  },
+  collectNetworkPath: { schema: collectNetworkPath.input, sample: { hub_address: '10.0.0.1' } },
+  inspectNetworkConfig: { schema: inspectNetworkConfig.input, sample: {} },
+  deliverNetworkConfig: {
+    schema: deliverNetworkConfig.input,
+    sample: { netplan_yaml: 'network: {}', hosts_entries: [] },
+  },
+  rotateSecret: { schema: rotateSecret.input, sample: { secret: 'user_password', new_value: 'v' } },
+  bootstrapHost: {
+    schema: bootstrapHost.input,
+    sample: {
+      zone_uuid: '7f6e9d3c-1b2a-4c5d-8e9f-0a1b2c3d4e5f',
+      nomad_node_pool: 'brokkr-bridge',
+      nomad_datacenter: 'd4e5f',
+      nomad_create_from_role: 'role-1',
+      hostname: 'bridge-d4e5f-1a2b3',
+      vault_address: 'https://vault.example.com',
+      nomad_hosts: ['nomad.example.com'],
+      shared_volumes: [],
+      ca_certificates: [],
+      client_meta: {},
+    },
+  },
+};
+
+describe('setup inputs: failure_detail_level', () => {
+  it('has a sample for every setup operation (deliverNomadCerts is checked on its own)', () => {
+    expect(new Set([...Object.keys(SETUP_INPUT_SAMPLES), 'deliverNomadCerts'])).toEqual(
+      new Set(Object.keys(operations)),
+    );
+  });
+
+  for (const [name, { schema, sample }] of Object.entries(SETUP_INPUT_SAMPLES)) {
+    it(`${name}: accepts each level, keeps absence absent, and rejects an unknown level`, () => {
+      for (const level of FAILURE_DETAIL_LEVELS) {
+        expect(schema.parse({ ...sample, failure_detail_level: level }).failure_detail_level).toBe(level);
+      }
+      expect(schema.parse(sample)).not.toHaveProperty('failure_detail_level');
+      expect(schema.safeParse({ ...sample, failure_detail_level: 'everything' }).success).toBe(false);
+    });
+  }
+
+  it('deliverNomadCerts carries the field too', () => {
+    expect(deliverNomadCerts.input.shape.failure_detail_level.safeParse('journal').success).toBe(true);
+  });
+
+  it('an agent that predates the field strips it instead of refusing the job', () => {
+    const old = deliverZoneFacts.input.omit({ failure_detail_level: true });
+    const parsed = old.parse({ ...SETUP_INPUT_SAMPLES['deliverZoneFacts']!.sample, failure_detail_level: 'journal' });
+    expect(parsed).not.toHaveProperty('failure_detail_level');
   });
 });

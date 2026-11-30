@@ -49,7 +49,7 @@ const JOB_ID = `${DEVICE}-provision-${PLAN}`;
 const sagaRef: QueueRef = { prefix: 'zone-a', name: 'lifecycle', kind: 'saga' };
 const resultsRef: QueueRef = { prefix: 'results', name: 'inbox', kind: 'results' };
 
-const DEPLOYMENT_OS_TOKEN = 'brokkr_dos_notarealtokenvalue';
+const DEPLOYMENT_OS_TOKEN = 'hydraos_dos_notarealtokenvalue';
 const CIPHERTEXT = 'bm90LWEtcmVhbC1jaXBoZXJ0ZXh0';
 
 function scriptedJob(over: Record<string, unknown> = {}) {

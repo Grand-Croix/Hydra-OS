@@ -8,13 +8,13 @@ slug: zones/create-and-enroll
 
 import { BRAND_NAME } from '~/lib/branding';
 
-To bring a zone online, create the zone in Brokkr (the hub), mint a registration token, and set the token in the environment of the zone controller (the zone's spoke). On boot the zone controller generates the zone's X25519 keypair, proves possession of the token with an HMAC-bound handshake, and receives Brokkr's public key. From then on, Brokkr seals secrets bound for the zone to the zone's public key. Only the zone's private key can open them, and that key never leaves the zone.
+To bring a zone online, create the zone in Hydra OS (the hub), mint a registration token, and set the token in the environment of the zone controller (the zone's spoke). On boot the zone controller generates the zone's X25519 keypair, proves possession of the token with an HMAC-bound handshake, and receives Hydra OS's public key. From then on, Hydra OS seals secrets bound for the zone to the zone's public key. Only the zone's private key can open them, and that key never leaves the zone.
 
 ## Before you begin
 
-Enrollment is dormant until Brokkr has its own keypair. Set `HYDRAOS_HUB_PRIVATE_KEY` in Brokkr's environment to a base64-encoded 32-byte X25519 private key. If the variable is unset, Brokkr logs a warning at boot, and every enrollment attempt that presents a valid token and MAC returns `503`. Invalid attempts still receive the uniform `401`. If the variable is set but malformed, Brokkr refuses to boot. The failure is deliberately loud, so a bad key never leaves enrollment silently dormant. See the [configuration reference](/self-host/configuration-reference).
+Enrollment is dormant until Hydra OS has its own keypair. Set `HYDRAOS_HUB_PRIVATE_KEY` in Hydra OS's environment to a base64-encoded 32-byte X25519 private key. If the variable is unset, Hydra OS logs a warning at boot, and every enrollment attempt that presents a valid token and MAC returns `503`. Invalid attempts still receive the uniform `401`. If the variable is set but malformed, Hydra OS refuses to boot. The failure is deliberately loud, so a bad key never leaves enrollment silently dormant. See the [configuration reference](/self-host/configuration-reference).
 
-You also need an interactive admin session in Brokkr with the `zone:register` permission, acting in the instance operator's organization. Registration-token operations reject API-key authentication. They also return `403` for any organization that is not the instance operator, even when the session holds the permission.
+You also need an interactive admin session in Hydra OS with the `zone:register` permission, acting in the instance operator's organization. Registration-token operations reject API-key authentication. They also return `403` for any organization that is not the instance operator, even when the session holds the permission.
 
 ## Step 1: Create the zone
 
@@ -24,7 +24,7 @@ When per-zone Redis ACLs are enabled, the create response also carries the zone'
 
 ## Step 2: Mint the registration token
 
-Mint the token with `POST /api/v1/zones/:zoneId/registration-tokens`. The token is 32 bytes of CSPRNG entropy, base64url-encoded. Copy it from the response immediately. Brokkr stores only the token's SHA-256 hash, so the raw token is shown exactly once and cannot be recovered.
+Mint the token with `POST /api/v1/zones/:zoneId/registration-tokens`. The token is 32 bytes of CSPRNG entropy, base64url-encoded. Copy it from the response immediately. Hydra OS stores only the token's SHA-256 hash, so the raw token is shown exactly once and cannot be recovered.
 
 Token rules:
 
@@ -46,22 +46,22 @@ BROKKR_ZONE_ID=<zone id from step 1>
 BROKKR_REGISTRATION_TOKEN=<token from step 2>
 ```
 
-On boot the zone controller generates a fresh X25519 keypair, then calls `POST /api/v1/zones/:zoneId/enroll` with the token, its public key (`zone_pub`), and a request MAC. Brokkr validates the token by hash and atomically marks it consumed with the presented `zone_pub`. It records the enrollment and returns its own public key (`hub_pub`) with a response MAC. The zone controller verifies the MAC and persists the key material encrypted in the zone's Redis. It also writes a sticky marker, so if it later fails to decrypt that cache it fails closed instead of silently downgrading. The zone controller retries network errors with exponential backoff, up to five attempts in total. It treats every other rejection as permanent and logs it with a reason.
+On boot the zone controller generates a fresh X25519 keypair, then calls `POST /api/v1/zones/:zoneId/enroll` with the token, its public key (`zone_pub`), and a request MAC. Hydra OS validates the token by hash and atomically marks it consumed with the presented `zone_pub`. It records the enrollment and returns its own public key (`hub_pub`) with a response MAC. The zone controller verifies the MAC and persists the key material encrypted in the zone's Redis. It also writes a sticky marker, so if it later fails to decrypt that cache it fails closed instead of silently downgrading. The zone controller retries network errors with exponential backoff, up to five attempts in total. It treats every other rejection as permanent and logs it with a reason.
 
 A zone with multiple zone controllers performs a single enrollment. The zone controllers compete for a bootstrap lock. One leader performs the handshake, and the others poll the shared encrypted cache for the result. A zone controller that already holds cached key material does not re-enroll. See [High availability](/zones/high-availability).
 
 ## What the handshake guarantees
 
-- **The token keys the MAC.** The request MAC is an HMAC-SHA256 keyed by the raw token over the zone id and `zone_pub`. Brokkr accepts a public key only from a caller that holds the token, and only for the token's own zone.
-- **Brokkr's identity is verified.** The response MAC also covers `hub_pub`, so the zone controller rejects a spoofed hub public key even over a compromised transport.
-- **Token state cannot be probed.** Brokkr checks the MAC before consumption and expiry, and returns a uniform `401` for unknown tokens, wrong-zone tokens, and bad MACs.
+- **The token keys the MAC.** The request MAC is an HMAC-SHA256 keyed by the raw token over the zone id and `zone_pub`. Hydra OS accepts a public key only from a caller that holds the token, and only for the token's own zone.
+- **Hydra OS's identity is verified.** The response MAC also covers `hub_pub`, so the zone controller rejects a spoofed hub public key even over a compromised transport.
+- **Token state cannot be probed.** Hydra OS checks the MAC before consumption and expiry, and returns a uniform `401` for unknown tokens, wrong-zone tokens, and bad MACs.
 - **Retries are safe.** Re-presenting the same token with the same `zone_pub` replays the original response, so a dropped response is recoverable. A different `zone_pub` on a consumed token returns `409`.
 
-Once the enrollment exists, Brokkr seals device secrets destined for that zone to the zone's public key. See [Secrets and device tokens](/security/secrets-and-device-tokens) and the [security model](/brokkr-security).
+Once the enrollment exists, Hydra OS seals device secrets destined for that zone to the zone's public key. See [Secrets and device tokens](/security/secrets-and-device-tokens) and the [security model](/security).
 
 ## Re-enrollment and key generations
 
-Each enrollment carries a generation number, starting at 1. To re-enroll a zone that is already enrolled, mint a new token and present a new `zone_pub`. Re-enrollment replaces the recorded key and increments the generation. In the same transaction, Brokkr invalidates every device secret sealed under an earlier generation and writes an `INVALIDATED` audit event per secret with cause `ZONE_REENROLLED`. No secret sealed to a retired key remains trusted.
+Each enrollment carries a generation number, starting at 1. To re-enroll a zone that is already enrolled, mint a new token and present a new `zone_pub`. Re-enrollment replaces the recorded key and increments the generation. In the same transaction, Hydra OS invalidates every device secret sealed under an earlier generation and writes an `INVALIDATED` audit event per secret with cause `ZONE_REENROLLED`. No secret sealed to a retired key remains trusted.
 
 ## Keypair backup
 
@@ -93,6 +93,6 @@ The enroll endpoint returns:
 | `410` | Token expired                                                                                                                                     | `hub_rejected_token`       |
 | `503` | Hub enrollment dormant (`HYDRAOS_HUB_PRIVATE_KEY` unset)                                                                                          | `hub_rejected_token`       |
 
-The zone controller logs additional reasons of its own. `network_error` covers a connection failure, a timeout, or a response dropped mid-read. In that case the request may have reached Brokkr, and the automatic retry is safe because [retries replay the original response](#what-the-handshake-guarantees). `hub_response_invalid` indicates a malformed response. `hub_response_mac_invalid` indicates the response MAC failed. Do not trust the returned key.
+The zone controller logs additional reasons of its own. `network_error` covers a connection failure, a timeout, or a response dropped mid-read. In that case the request may have reached Hydra OS, and the automatic retry is safe because [retries replay the original response](#what-the-handshake-guarantees). `hub_response_invalid` indicates a malformed response. `hub_response_mac_invalid` indicates the response MAC failed. Do not trust the returned key.
 
-With the zone enrolled, continue to [zone network setup](/zones/network-setup) to give the zone its provisioning and management networks, or step back to the [component architecture](/brokkr-components).
+With the zone enrolled, continue to [zone network setup](/zones/network-setup) to give the zone its provisioning and management networks, or step back to the [component architecture](/components).

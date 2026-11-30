@@ -24,7 +24,7 @@ export function createProgram(): Command {
   program
     .enablePositionalOptions()
     .name('brokkr')
-    .description('Brokkr CLI — manage your infrastructure from the terminal')
+    .description('Hydra OS CLI — manage your infrastructure from the terminal')
     .version(typeof BROKKR_CLI_VERSION !== 'undefined' ? BROKKR_CLI_VERSION : '0.0.0-dev')
     .addHelpText(
       'before',

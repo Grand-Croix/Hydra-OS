@@ -2,6 +2,7 @@
 // PLUGIN_PRISMA_CLIENT fails to compile here, as it would fail at runtime on the hub's denied proxy.
 import {
   PLUGIN_AUDIT,
+  PLUGIN_DEVICE_FACTS,
   PLUGIN_ENABLED_IDS,
   PLUGIN_EVENT_BUS,
   PLUGIN_PRISMA_CLIENT,
@@ -19,6 +20,7 @@ import { HydraConnectModule } from '../hydra-connect.module';
 
 const HOST_TOKENS = [
   PLUGIN_AUDIT,
+  PLUGIN_DEVICE_FACTS,
   PLUGIN_ENABLED_IDS,
   PLUGIN_EVENT_BUS,
   PLUGIN_REDIS_CLIENT,

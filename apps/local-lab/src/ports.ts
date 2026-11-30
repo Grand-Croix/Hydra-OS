@@ -81,7 +81,8 @@ const envStr = (v: string | undefined, d: string): string => v || d;
 export const STACK_SLOT = envNum(process.env.STACK_SLOT, 0);
 
 /** modules/spoke-paths.nix `forSlot`: slot 0 keeps the legacy tree, every other slot gets its own. */
-export const spokeStorageFor = (slot: number): string => (slot === 0 ? '/tmp/brokkr-dev' : `/tmp/brokkr-dev-s${slot}`);
+export const spokeStorageFor = (slot: number): string =>
+  slot === 0 ? '/tmp/hydraos-dev' : `/tmp/hydraos-dev-s${slot}`;
 
 export const PORTS = {
   get lab() {
@@ -176,7 +177,7 @@ export const resolvePgUrl = (): string => process.env.DATASTORE_PG_URL || proces
 // the engine and ts-e2e fallbacks name slot 0's ports, so every child the lab starts gets this slot's urls
 export function stackEnv(): Record<
   | 'SIM_HUB_URL'
-  | 'LOCAL_BROKKR_URL'
+  | 'LOCAL_HYDRAOS_URL'
   | 'SIM_BRIDGE_URL'
   | 'BRIDGE_ENDPOINT'
   | 'HUB_ENDPOINT'
@@ -188,7 +189,7 @@ export function stackEnv(): Record<
   const spoke = `http://${HOSTS.loopback}:${PORTS.spoke.base}`;
   return {
     SIM_HUB_URL: URLS.dial.hubApi,
-    LOCAL_BROKKR_URL: `http://${HOSTS.loopback}:${PORTS.lab}`,
+    LOCAL_HYDRAOS_URL: `http://${HOSTS.loopback}:${PORTS.lab}`,
     SIM_BRIDGE_URL: spoke,
     BRIDGE_ENDPOINT: spoke,
     HUB_ENDPOINT: URLS.dial.hubApi,

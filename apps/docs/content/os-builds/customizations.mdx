@@ -8,7 +8,7 @@ slug: os-builds/customizations
 
 import { BRAND_NAME } from '~/lib/branding';
 
-You provision a server by selecting a base OS and the customizations to install on it, such as a GPU driver, a CUDA toolkit, and an ML framework. {BRAND_NAME} composes the layers at provision time. There is no fixed image catalog. The catalog you choose from is computed per device: a B300 node is offered a different stack than an A100 node. Incompatible combinations are filtered out of the provision form, and the API rejects any stack the hardware cannot run. This page covers how the catalog adapts to hardware, what the server validates, legacy operating systems, and bring-your-own-OS provisioning through iPXE. For what a layer is, see [The layer model](/os-builds/layers). For how layer builds are versioned per zone, see [Layer builds](/os-builds/layer-builds).
+You provision a server by selecting a base OS and the customizations to install on it, such as a GPU driver, a CUDA toolkit, and an ML framework. {BRAND_NAME} composes the layers at provision time. There is no fixed image catalog. The catalog you choose from is computed per device: a B300 node is offered a different stack than an A100 node. Incompatible combinations are filtered out of the provision form, and the API rejects any stack the hardware cannot run. This page covers how the catalog adapts to hardware, what the server validates, and bring-your-own-OS provisioning through iPXE. For what a layer is, see [The layer model](/os-builds/layers). For how layer builds are versioned per zone, see [Layer builds](/os-builds/layer-builds).
 
 ## Per-device catalog
 
@@ -49,7 +49,6 @@ The form filtering is a convenience. The server-side validator is authoritative.
 | Rule                                                              | Rejection                                                                                 |
 | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
 | Every slug must exist in the catalog                              | `Unknown OS Customization: "<slug>"`                                                      |
-| Legacy operating systems take no customizations                   | `OS customizations are not supported for legacy operating systems`                        |
 | At most one NVIDIA driver, one CUDA, one PyTorch                  | `Only one nvidia driver layer may be specified, got: ...`                                 |
 | CUDA needs a driver                                               | `A CUDA layer requires a compatible nvidia driver layer to also be specified`             |
 | Container toolkit needs a driver                                  | `nvidia-container-toolkit requires a compatible nvidia driver layer to also be specified` |
@@ -72,10 +71,6 @@ The `tee-setup` layer installs an Intel TDX confidential-computing host stack: t
 - The GPU is a TEE-capable model: H100, H200, B200, B300, or RTX PRO 6000 Blackwell Server Edition.
 
 TEE can be requested three ways: the `tee-setup` customization, a `-tee` OS variant, or the `tee: true` request field (used with iPXE Custom, where there is no layer to select). All three paths run the same capability assertion. When the server's TEE capability is not verified `TRUE`, every path returns `400: TEE is not supported on this device`. The GPU-model requirement is enforced only on the `tee-setup` path, where an unlisted GPU is rejected by the hardware-eligibility check (`OS customization(s) not compatible with this device: tee-setup`).
-
-## Legacy operating systems
-
-Operating systems of kind `LEGACY` are pre-built monolithic images imported from before the layer model. They provision as-is. The validator rejects any customization on them. Prefer a layered base wherever one exists.
 
 ## iPXE Custom
 
@@ -115,4 +110,4 @@ brokkr dcim servers:provision <device-id> \
   --force
 ```
 
-See the [CLI reference](/api/cli) and the [deployments API](/brokkr-api-deployments) for the full request shapes.
+See the [CLI reference](/api/cli) and the [deployments API](/api-deployments) for the full request shapes.

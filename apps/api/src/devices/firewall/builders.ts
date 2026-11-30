@@ -1,11 +1,5 @@
-// Serializes `FirewallRule`s to shell commands in either dialect. The only
-// place that knows CLI syntax, so the planner stays testable against objects.
-//
-// The iptables dialect is a translation, not a passthrough: two things ufw does
-// implicitly must be emitted explicitly — the loopback/conntrack baseline (see
-// IPTABLES_RESET), without which the later `-P INPUT DROP` strands the
-// operator, and dual-stack coverage. One rule may therefore yield several
-// lines; `serializeRule` returns them newline-joined.
+// Serializes `FirewallRule`s to shell commands in either dialect; the only place that knows CLI syntax.
+// iptables must emit the loopback/conntrack baseline (IPTABLES_RESET) and dual-stack rules explicitly, so a rule may yield several lines.
 
 import { isIpv4 } from '../netplan/netplan-planner';
 import type { FirewallAction, FirewallFormat, FirewallProto, FirewallRule } from './types';
@@ -15,14 +9,8 @@ export function serializeRule(rule: FirewallRule, format: FirewallFormat = 'ufw'
   return format === 'iptables' ? serializeIptablesRule(rule) : serializeUfwRule(rule);
 }
 
-// ---------------------------------------------------------------------------
-// ufw dialect
-// ---------------------------------------------------------------------------
-
-/**
- * A single quote would terminate the shell-quoted argument. Comments come from
- * controlled constants and NetBox labels, so strip rather than shell-escape.
- */
+/** A single quote would terminate the shell-quoted argument; comments come from controlled constants and
+ * imported labels, so strip rather than shell-escape. */
 function commentSuffix(comment: string | undefined): string {
   if (!comment) return '';
   return ` comment '${comment.replace(/'/g, '')}'`;
@@ -110,10 +98,6 @@ function serializeUfwRule(rule: FirewallRule): string {
   }
 }
 
-// ---------------------------------------------------------------------------
-// iptables dialect
-// ---------------------------------------------------------------------------
-
 const FAMILIES = ['v4', 'v6'] as const;
 type Family = (typeof FAMILIES)[number];
 
@@ -160,12 +144,8 @@ function appendBothFamilies(
   return FAMILIES.map((family) => append(family, chain, spec, action, comment)).join('\n');
 }
 
-/**
- * ufw's reset falls back to its packaged before-rules; raw iptables has none,
- * so the flush is followed by the baseline ufw applies implicitly. nat/mangle
- * are v4-only: the NAT block is too, and `ip6tables -t nat` errors on kernels
- * without ip6table_nat.
- */
+/** Raw iptables has no packaged before-rules like ufw, so the flush is followed by the baseline ufw applies implicitly.
+ * nat/mangle are v4-only: `ip6tables -t nat` errors on kernels without ip6table_nat. */
 const IPTABLES_RESET: readonly string[] = [
   'iptables -P INPUT ACCEPT',
   'iptables -P FORWARD ACCEPT',

@@ -10,7 +10,7 @@ import { USAGE_EVENT_NAMES, usageProperties, type UsageEvent } from '../usage-ev
 import { DEVICE, NOW, USAGE_FIXTURES } from './usage-fixtures';
 
 const REPO = join(__dirname, '..', '..', '..', '..', '..');
-const CORE_EVENT_FILES = ['apps/api/src/events/brokkr-events.types.ts', 'packages/lifecycle/src/lifecycle-events.ts'];
+const CORE_EVENT_FILES = ['apps/api/src/events/hydraos-events.types.ts', 'packages/lifecycle/src/lifecycle-events.ts'];
 
 function coreEventNames(): string[] {
   return CORE_EVENT_FILES.flatMap((file) =>
@@ -18,7 +18,7 @@ function coreEventNames(): string[] {
   );
 }
 
-const ids = { jobId: 'job-1', deviceId: 'device-1', deploymentId: 'deployment-1', organizationId: 'org-1', device: DEVICE };
+const ids = { jobId: 'job-1', deviceId: 'device-1', deploymentId: 'deployment-1', organizationId: 'org-1' };
 const fabric = { deploymentId: 'deployment-1', deviceId: 'device-1', zoneId: 'zone-1', organizationId: 'org-1', planId: 'plan-1' };
 const failedDeployment = { deploymentId: 'deployment-1', customerOrganizationId: 'org-customer-1' };
 
@@ -34,7 +34,6 @@ const EXPECTED: { [E in UsageEvent]: Record<string, unknown> } = {
     zoneId: 'zone-1',
     timeSinceLastSeenSeconds: 300,
     bridgeVersion: '2.3.1',
-    device: DEVICE,
   },
   'device.failed': {
     deviceId: 'device-1',
@@ -42,7 +41,6 @@ const EXPECTED: { [E in UsageEvent]: Record<string, unknown> } = {
     ...failedDeployment,
     failureClass: 'provision_failed',
     customerImpacting: true,
-    device: DEVICE,
   },
   'device.diagnostics.failed': {
     deviceId: 'device-1',
@@ -50,9 +48,8 @@ const EXPECTED: { [E in UsageEvent]: Record<string, unknown> } = {
     ...failedDeployment,
     type: 'Gpu',
     errorCount: 2,
-    device: DEVICE,
   },
-  'device.power_changed': { deviceId: 'device-1', from: 'PoweringOff', to: 'Off', source: 'bridge', device: DEVICE },
+  'device.power_changed': { deviceId: 'device-1', from: 'PoweringOff', to: 'Off', source: 'bridge' },
   'lifecycle.dispatched': { ...ids, jobType: 'Commission', source: 'UI' },
   'lifecycle.deferred': { ...ids, jobType: 'Provision', source: 'API', cause: 'gate', deferredBy: 'operator-hub' },
   'cluster.attached': { deploymentId: 'deployment-1', clusterId: 'cluster-1', organizationId: 'org-1' },
@@ -76,7 +73,7 @@ const EXPECTED: { [E in UsageEvent]: Record<string, unknown> } = {
   'deprovision.failed': { ...ids, jobType: 'Deprovision' },
   'deployment.interruption.scheduled': { deploymentId: 'deployment-1', organizationId: 'org-1', leadSeconds: 3600 },
   'deployment.interruption.completed': { deploymentId: 'deployment-1', organizationId: 'org-1' },
-  'deployment.interruption.queued': { incomingOrgId: 'org-2', deviceId: 'device-1', delayMs: 900_000, device: null },
+  'deployment.interruption.queued': { incomingOrgId: 'org-2', deviceId: 'device-1', delayMs: 900_000 },
 };
 
 const LISTED_PRICES = new Set(['hourlyPrice', 'floorHourlyPrice']);
@@ -99,7 +96,7 @@ describe('usage events', () => {
     expect(usageProperties(event, USAGE_FIXTURES[event], NOW)).toEqual(EXPECTED[event]);
   });
 
-  it('sends every EventDevice field core puts in an event, as the Hydra Connect device schema lists it', () => {
+  it('the host DeviceFacts has exactly the fields the Hydra Connect device schema lists', () => {
     expect(Object.keys(DEVICE_SUMMARY_PROPERTIES)).toEqual(Object.keys(DEVICE));
   });
 

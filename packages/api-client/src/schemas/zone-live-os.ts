@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 export const LiveOsSlugSchema = z
   .enum(LIVE_OS_SLUGS)
-  .describe('A live OS layer: brokkr-live (full image) or brokkr-live-light');
+  .describe('A live OS layer: `brokkr-live` (full image) or `brokkr-live-light`');
 
 export const LiveOsOptionSchema = z.object({
   slug: LiveOsSlugSchema,

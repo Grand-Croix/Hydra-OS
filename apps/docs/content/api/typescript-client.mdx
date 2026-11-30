@@ -28,7 +28,7 @@ The contract prefixes every path with `/api/v1` and declares strict status codes
 
 ## Create a client for scripts
 
-Authenticate with an API key in the `x-api-key` header. Create keys and read the full auth model in [API authentication](/brokkr-api-authentication).
+Authenticate with an API key in the `x-api-key` header. Create keys and read the full auth model in [API authentication](/api-authentication).
 
 ```ts
 import { createApiClient } from '@repo/api-client/core';
@@ -43,7 +43,7 @@ const api = createApiClient({
 
 ## Example: list servers with filters
 
-`getServers` returns the organization's devices as a paginated list. The typed query accepts `role`, `status`, and `decommissioned` on top of the shared pagination parameters (see [inventory endpoints](/brokkr-api-inventory)):
+`getServers` returns the organization's devices as a paginated list. The typed query accepts `role`, `status`, and `decommissioned` on top of the shared pagination parameters (see [inventory endpoints](/api-inventory)):
 
 ```ts
 const res = await api.getServers({
@@ -125,8 +125,8 @@ for (;;) {
 ```
 
 <Note>
-  There is no webhook for a deployment reaching `provisioned` or `failed`. [Webhooks](/brokkr-api-webhooks) cover
-  listing changes and deployment interruptions. Poll `getDeployments` to watch a provision finish.
+  There is no webhook for a deployment reaching `provisioned` or `failed`. [Webhooks](/api-webhooks) cover listing
+  changes and deployment interruptions. Poll `getDeployments` to watch a provision finish.
 </Note>
 
 ## React Query hooks for apps
@@ -167,7 +167,7 @@ Mutations follow the same pattern via `tsr.<route>.useMutation()`.
 
 ## Next steps
 
-- [API overview](/brokkr-api-overview): REST surface, versioning, and generated OpenAPI docs
-- [API authentication](/brokkr-api-authentication): create and scope API keys
-- [Deployment endpoints](/brokkr-api-deployments): reprovision, power control, and deprovision
+- [API overview](/api-overview): REST surface, versioning, and generated OpenAPI docs
+- [API authentication](/api-authentication): create and scope API keys
+- [Deployment endpoints](/api-deployments): reprovision, power control, and deprovision
 - [The CLI](/api/cli): the same contract with one-shot commands and `--json` output

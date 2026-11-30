@@ -6,6 +6,7 @@ import { Agent, request } from 'undici';
 
 import { type BareMetalPowerAction, type NodeKind, NodeKindSchema } from '@repo/local-lab-contract';
 import { getErrorMessage, runWithConcurrency } from '@repo/utils';
+import { localEnv } from '../common/local-env';
 import { type BmcProbe, contract, type Machine } from '../contract';
 import { STACK_SLOT } from '../ports';
 import type { RunState } from '../runner/runner.service';
@@ -18,8 +19,7 @@ import { managedTagForSlot } from './managed-tag';
 
 const execFileP = promisify(execFile);
 
-const LIBVIRT_URI =
-  process.env.LOCAL_BROKKR_LIBVIRT_URI ?? (process.platform === 'darwin' ? 'qemu:///session' : 'qemu:///system');
+const LIBVIRT_URI = localEnv('LIBVIRT_URI') ?? (process.platform === 'darwin' ? 'qemu:///session' : 'qemu:///system');
 
 // one user-session libvirt serves every stack on the host, so a wedged daemon would otherwise stall
 // GET /api/status for as long as it takes to recover.
@@ -245,12 +245,12 @@ export class FleetPowerService {
     });
   }
 
-  private static readonly BROKKR_NS = 'https://brokkr.local/sim/v1';
+  private static readonly HYDRAOS_NS = 'https://brokkr.local/sim/v1';
 
-  private isBrokkrManaged(name: string): Promise<boolean> {
+  private isHydraOsManaged(name: string): Promise<boolean> {
     return new Promise((resolve) => {
       let out = '';
-      const c = spawn('virsh', ['-c', LIBVIRT_URI, 'metadata', name, '--uri', FleetPowerService.BROKKR_NS], {
+      const c = spawn('virsh', ['-c', LIBVIRT_URI, 'metadata', name, '--uri', FleetPowerService.HYDRAOS_NS], {
         stdio: ['ignore', 'pipe', 'ignore'],
         timeout: VIRSH_TIMEOUT_MS,
         killSignal: 'SIGKILL',
@@ -296,7 +296,7 @@ export class FleetPowerService {
     }));
     const names = roster.map((n) => n.name);
     const orphanCandidates = [...states.entries()].filter(([n]) => !names.includes(n));
-    const orphanFlags = await Promise.all(orphanCandidates.map(([n]) => this.isBrokkrManaged(n)));
+    const orphanFlags = await Promise.all(orphanCandidates.map(([n]) => this.isHydraOsManaged(n)));
     const orphans: Machine[] = orphanCandidates
       .filter((_, i) => orphanFlags[i])
       .map(([name, power]) => ({ name, kind: 'vm', power, configured: false, deviceId: null, bmc: null, seed: null }));

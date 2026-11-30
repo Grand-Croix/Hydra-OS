@@ -2,7 +2,7 @@
   "name": "@hydrahost/plugin-hello-world",
   "private": true,
   "version": "0.1.0",
-  "description": "Reference Brokkr plugin. Demonstrates the manifest, owned Postgres schema, SQL migration, ts-rest contract, configSchema, Nest controller, and React frontend slot pattern. Use as a starting point for new plugins.",
+  "description": "Reference Hydra OS plugin. Demonstrates the manifest, owned Postgres schema, SQL migration, ts-rest contract, configSchema, Nest controller, and React frontend slot pattern. Use as a starting point for new plugins.",
   "license": "Apache-2.0",
   "main": "./dist/cjs/plugin.js",
   "types": "./plugin.ts",

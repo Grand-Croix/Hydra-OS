@@ -8,7 +8,7 @@ def test_mask_dsn_redacts_password_and_user() -> None:
 
 
 def test_mask_dsn_masks_username_only_userinfo() -> None:
-    assert mask_dsn("https://s.token-abc123@vault.local/path") == "https://***@vault.local/path"
+    assert mask_dsn("https://s.token-abc123@host.local/path") == "https://***@host.local/path"
 
 
 def test_mask_dsn_masks_password_only_userinfo() -> None:

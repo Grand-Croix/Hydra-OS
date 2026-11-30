@@ -184,7 +184,6 @@ describe('PhoneHomeService', () => {
           operatingSystemName: 'Ubuntu 24.04',
           deployer: { email: 'ada@example.com', firstName: 'Ada', lastName: 'Lovelace' },
         },
-        device: null,
       });
     });
 
@@ -377,7 +376,7 @@ describe('PhoneHomeService', () => {
         expect(repo.updateDevice).toHaveBeenCalledWith(device.id, 'inventory', ServerPowerStatus.On);
       });
 
-      it('keeps OFFLINE as offline for Brokkr Live with an active deployment', async () => {
+      it('keeps OFFLINE as offline for Hydra OS Live with an active deployment', async () => {
         const device = makeDevice({ server: { lifecycleStatus: ServerLifecycleStatus.OFFLINE } });
         repo.getDeviceByUuid.mockResolvedValue(device);
         repo.hasActiveDeployment.mockResolvedValue(true);
@@ -390,7 +389,7 @@ describe('PhoneHomeService', () => {
         expect(qualifyOrchestration.handleDeviceProvisioned).not.toHaveBeenCalled();
       });
 
-      it('keeps PROVISIONING as provisioning for Brokkr Live', async () => {
+      it('keeps PROVISIONING as provisioning for Hydra OS Live', async () => {
         const device = makeDevice({ server: { lifecycleStatus: ServerLifecycleStatus.PROVISIONING } });
         repo.getDeviceByUuid.mockResolvedValue(device);
         contextService.deviceIdentity = { context: DeviceTokenContext.BROKKR_LIVE };

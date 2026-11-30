@@ -6,6 +6,7 @@ import {
   MarkAllNotificationsReadQuerySchema,
   MarkAllNotificationsReadResponseSchema,
   NotificationIdParamsSchema,
+  NotificationListSchema,
   NotificationPreferencesSchema,
   NotificationSchema,
   NotificationUnreadCountQuerySchema,
@@ -23,11 +24,11 @@ export const notificationsRoutes = c.router({
     query: ListNotificationsQuerySchema,
     responses: {
       ...authedRoleGatedErrorResponses,
-      200: z.array(NotificationSchema),
+      200: NotificationListSchema,
     },
     summary: 'List in-app notifications',
     description:
-      'Returns the newest notifications for the authenticated session user. Optional organizationId includes org-scoped rows for that org plus unscoped rows. Session auth only.',
+      'Returns one page of inbox rows for the authenticated session user, newest first, one per server-action thread, as { data, meta } like other paginated lists (page, pageSize, search over title and body). Optional organizationId includes org-scoped rows for that org plus unscoped rows. Session auth only. This route previously returned a bare array of notifications.',
     metadata: { visibility: 'public' } satisfies RouteMetadata,
   },
 

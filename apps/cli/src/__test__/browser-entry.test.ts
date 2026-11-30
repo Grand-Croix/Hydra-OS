@@ -1,9 +1,9 @@
 import chalk, { chalkStderr } from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { runBrokkrCommand } from '../browser-entry.js';
+import { runHydraOsCommand } from '../browser-entry.js';
 
-// runBrokkrCommand patches the bundle's process shim; Node's own process has read-only streams.
+// runHydraOsCommand patches the bundle's process shim; Node's own process has read-only streams.
 const hostProcess = globalThis.process;
 await import('../shims/globals.js');
 const browserProcess = globalThis.process;
@@ -26,20 +26,16 @@ afterEach(() => {
 
 async function run(args: string[], tty = { stdoutIsTTY: false, stderrIsTTY: false }) {
   const out = { stdout: '', stderr: '' };
-  const handle = runBrokkrCommand(
-    args,
-    { stdout: (s) => (out.stdout += s), stderr: (s) => (out.stderr += s) },
-    tty,
-  );
+  const handle = runHydraOsCommand(args, { stdout: (s) => (out.stdout += s), stderr: (s) => (out.stderr += s) }, tty);
   const exitCode = await handle.done;
   return { ...out, exitCode };
 }
 
-describe('runBrokkrCommand', () => {
+describe('runHydraOsCommand', () => {
   it('writes the docs reference to stdout only and exits 0', async () => {
     const { stdout, stderr, exitCode } = await run(['docs']);
 
-    expect(stdout.split('\n')[0]).toBe('# Brokkr CLI Reference (for LLM consumption)');
+    expect(stdout.split('\n')[0]).toBe('# Hydra OS CLI Reference (for LLM consumption)');
     expect(stdout).toContain('{ "id": "string", "mode": "bridge" }');
     expect(stderr).toBe('');
     expect(exitCode).toBe(0);

@@ -1,5 +1,7 @@
 export * from './doca.js';
 export * from './envelope.js';
+export * from './failure-detail.js';
+export * from './hostname.js';
 export * from './netplan.js';
 export * from './operations/index.js';
 

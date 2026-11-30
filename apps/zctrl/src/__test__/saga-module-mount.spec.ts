@@ -3,7 +3,7 @@ import { Test } from '@nestjs/testing';
 import { describe, expect, it } from 'vitest';
 
 import { ConnectionRegistry, Dispatcher } from '@repo/agent-channel-server';
-import { BrokkrLiveModule } from '../brokkr-live/brokkr-live.module';
+import { HydraOsLiveModule } from '../hydraos-live/hydraos-live.module';
 import { BullmqQueueService } from '../bullmq/queue.service';
 import { CollectionModule } from '../collection/collection.module';
 import { CommissionModule } from '../commission/commission.module';
@@ -82,8 +82,8 @@ describe('saga workflow modules mount via AppModule-equivalent env', () => {
     await mount(CollectionModule);
   });
 
-  it('BrokkrLiveModule', async () => {
-    await mount(BrokkrLiveModule);
+  it('HydraOsLiveModule', async () => {
+    await mount(HydraOsLiveModule);
   });
 
   it('LifecycleDeployModule', async () => {

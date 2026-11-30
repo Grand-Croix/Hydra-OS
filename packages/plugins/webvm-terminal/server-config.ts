@@ -6,8 +6,8 @@ export const WEBVM_TERMINAL_PATHS = ['/webvm-terminal', '/webvm-terminal/', '/we
 /** The actual HTML file the non-.html paths rewrite to. */
 export const WEBVM_TERMINAL_HTML = '/webvm-terminal.html';
 
-// COEP must NOT be app-wide — it breaks embedded third-party iframes (e.g. Stripe
-// Elements) — so it applies only to WEBVM_TERMINAL_PATHS.
+// COEP must NOT be app-wide — it breaks embedded third-party iframes — so it applies only to
+// WEBVM_TERMINAL_PATHS.
 export const WEBVM_TERMINAL_ISOLATION_HEADERS = {
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Cross-Origin-Embedder-Policy': 'credentialless',

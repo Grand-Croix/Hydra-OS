@@ -1,8 +1,8 @@
-import { HOST_PLUGIN_ID, PLUGIN_EVENT_BUS, type BrokkrEventMap, type PluginEventBus } from '@hydrahost/plugin-sdk';
+import { HOST_PLUGIN_ID, PLUGIN_EVENT_BUS, type HydraOsEventMap, type PluginEventBus } from '@hydrahost/plugin-sdk';
 import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { findZoneSupplierRecipients } from '@repo/utils';
 import { getErrorMessage } from 'src/common/error-utils';
-import 'src/events/brokkr-events.types';
+import 'src/events/hydraos-events.types';
 import { NotificationService } from 'src/notifications/notification.service';
 import { PrismaClient } from 'src/prisma/prisma.client';
 
@@ -32,7 +32,7 @@ export class InfrastructureAlertNotificationObserver implements OnModuleInit, On
     this.unsubscribers.length = 0;
   }
 
-  private async handleDeviceFailed(event: BrokkrEventMap['device.failed']): Promise<void> {
+  private async handleDeviceFailed(event: HydraOsEventMap['device.failed']): Promise<void> {
     try {
       const deployment = event.deployment;
       if (!deployment) return;
@@ -54,6 +54,7 @@ export class InfrastructureAlertNotificationObserver implements OnModuleInit, On
         title: 'Device failed',
         body: `Device ${event.deviceName} reported a failure while deployed.`,
         href: `/deployments/${deployment.id}`,
+        threadKey: `device:${event.deviceId}`,
         channels: { inApp: true, email: true },
       });
     } catch (error) {
@@ -61,7 +62,7 @@ export class InfrastructureAlertNotificationObserver implements OnModuleInit, On
     }
   }
 
-  private async handleZoneAlert(event: BrokkrEventMap['zone.alert']): Promise<void> {
+  private async handleZoneAlert(event: HydraOsEventMap['zone.alert']): Promise<void> {
     try {
       const recipients = await this.recipientsForZone(event.zoneId);
       if (recipients.userIds.length === 0) return;
@@ -74,6 +75,7 @@ export class InfrastructureAlertNotificationObserver implements OnModuleInit, On
         title: 'Zone offline',
         body: `Zone ${event.zoneName} is offline. Last heartbeat ${event.lastHeartbeatAt.toISOString()} (${event.timeSinceHeartbeatSeconds}s ago). ${event.deviceCount} devices, ${event.activeRentalsCount} active rentals.`,
         href: `/dcim/zones/${event.zoneId}`,
+        threadKey: `zone:${event.zoneId}`,
         channels: { inApp: true, email: true },
       });
     } catch (error) {
@@ -81,7 +83,7 @@ export class InfrastructureAlertNotificationObserver implements OnModuleInit, On
     }
   }
 
-  private async handleZctrlAlert(event: BrokkrEventMap['bridge.alert']): Promise<void> {
+  private async handleZctrlAlert(event: HydraOsEventMap['bridge.alert']): Promise<void> {
     try {
       if (!event.zoneId) {
         this.logger.warn(`Skipping bridge.alert notification: missing zoneId for device ${event.deviceId}`);
@@ -99,6 +101,7 @@ export class InfrastructureAlertNotificationObserver implements OnModuleInit, On
         title: 'Zone controller offline',
         body: `Zone controller ${event.instanceId} in zone ${event.zoneName} is offline. Last seen ${event.lastSeenAt.toISOString()} (${event.timeSinceLastSeenSeconds}s ago).`,
         href: `/dcim/zones/${event.zoneId}`,
+        threadKey: `bridge:${event.deviceId}`,
         channels: { inApp: true, email: true },
       });
     } catch (error) {
@@ -106,7 +109,7 @@ export class InfrastructureAlertNotificationObserver implements OnModuleInit, On
     }
   }
 
-  private async handleFabricFailed(event: BrokkrEventMap['deployment.fabric_failed']): Promise<void> {
+  private async handleFabricFailed(event: HydraOsEventMap['deployment.fabric_failed']): Promise<void> {
     try {
       const recipients = await this.recipientsForZone(event.zoneId);
       if (recipients.userIds.length === 0) return;
@@ -122,6 +125,7 @@ export class InfrastructureAlertNotificationObserver implements OnModuleInit, On
           `Host ${event.deviceId ?? 'unknown'} could not ${verb} InfiniBand partition ${event.pkey ?? 'unknown'} ` +
           `for deployment ${event.deploymentId} (${event.errorCode}): ${event.message}`,
         href: `/dcim/zones/${event.zoneId}`,
+        threadKey: `fabric:${event.deploymentId}`,
         channels: { inApp: true, email: true },
       });
     } catch (error) {

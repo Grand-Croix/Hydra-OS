@@ -37,14 +37,14 @@ export const DeviceTokenSchema = z.object({
   updatedAt: z.coerce.date().describe('When the token row was last updated.'),
 });
 
-export const IssueBrokkrLiveDeviceTokenResponseSchema = z.object({
-  token: DeviceTokenSchema.describe('Metadata for the issued Brokkr Live token.'),
+export const IssueHydraOsLiveDeviceTokenResponseSchema = z.object({
+  token: DeviceTokenSchema.describe('Metadata for the issued Hydra OS Live token.'),
   plaintext: z.string().describe('Opaque token plaintext. Returned only once and never stored raw.'),
 });
 
 export type { DeviceTokenContext, DeviceTokenRevocationReason, DeviceTokenStatus };
 export type DeviceToken = z.infer<typeof DeviceTokenSchema>;
-export type IssueBrokkrLiveDeviceTokenResponse = z.infer<typeof IssueBrokkrLiveDeviceTokenResponseSchema>;
+export type IssueHydraOsLiveDeviceTokenResponse = z.infer<typeof IssueHydraOsLiveDeviceTokenResponseSchema>;
 
 export const DeviceTokenSummarySchema = DeviceTokenSchema.pick({
   id: true,

@@ -1,8 +1,8 @@
 import type {
-  BrokkrGateHandler,
-  BrokkrGateMap,
-  BrokkrGateName,
   GateRegisterOptions,
+  HydraOsGateHandler,
+  HydraOsGateMap,
+  HydraOsGateName,
   PluginGateBus,
 } from '@hydrahost/plugin-sdk';
 import { GateRegistrationDeniedError, LifecycleGateDeferral, LifecycleGateRejection } from '@hydrahost/plugin-sdk';
@@ -13,7 +13,7 @@ import { getErrorMessage } from '../common/error-utils';
 
 export class GateUnavailableError extends Error {
   constructor(
-    public readonly gate: BrokkrGateName,
+    public readonly gate: HydraOsGateName,
     public readonly pluginId: string,
   ) {
     super(`Gate "${gate}" handler from plugin "${pluginId}" is unavailable (circuit breaker open)`);
@@ -62,14 +62,14 @@ function comparePluginIds(a: string, b: string): number {
 @Injectable()
 export class HostPluginGateBus {
   private readonly logger = new Logger(HostPluginGateBus.name);
-  private readonly gates = new Map<BrokkrGateName, RegisteredGate[]>();
+  private readonly gates = new Map<HydraOsGateName, RegisteredGate[]>();
   private readonly allowlist = new Map<string, ReadonlySet<string>>();
   private readonly breakers = new Map<string, BreakerState>();
-  private readonly failClosedGates = new Set<BrokkrGateName>();
+  private readonly failClosedGates = new Set<HydraOsGateName>();
 
   constructor(@Optional() private readonly context?: ContextService) {}
 
-  markFailClosed(gate: BrokkrGateName): void {
+  markFailClosed(gate: HydraOsGateName): void {
     this.failClosedGates.add(gate);
   }
 
@@ -83,10 +83,10 @@ export class HostPluginGateBus {
     };
   }
 
-  private registerFor<G extends BrokkrGateName>(
+  private registerFor<G extends HydraOsGateName>(
     pluginId: string,
     gate: G,
-    handler: BrokkrGateHandler<G>,
+    handler: HydraOsGateHandler<G>,
     opts?: GateRegisterOptions,
   ): () => void {
     if (!this.allowlist.get(pluginId)?.has(gate)) {
@@ -95,7 +95,7 @@ export class HostPluginGateBus {
     }
 
     const entry: RegisteredGate = {
-      run: (payload) => handler(payload as BrokkrGateMap[G]),
+      run: (payload) => handler(payload as HydraOsGateMap[G]),
       priority: opts?.priority ?? 0,
       pluginId,
     };
@@ -114,7 +114,7 @@ export class HostPluginGateBus {
     };
   }
 
-  async runGate<G extends BrokkrGateName>(gate: G, payload: BrokkrGateMap[G], opts?: RunGateOptions): Promise<void> {
+  async runGate<G extends HydraOsGateName>(gate: G, payload: HydraOsGateMap[G], opts?: RunGateOptions): Promise<void> {
     if (opts?.override) {
       // Audit trail: a privileged bypass must record who forced past a veto and for what.
       this.logger.warn(
@@ -167,11 +167,11 @@ export class HostPluginGateBus {
     return `{${fields.join(', ')}}`;
   }
 
-  private breakerKey(pluginId: string, gate: BrokkrGateName): string {
+  private breakerKey(pluginId: string, gate: HydraOsGateName): string {
     return `${pluginId} ${gate}`;
   }
 
-  private isTripped(pluginId: string, gate: BrokkrGateName): boolean {
+  private isTripped(pluginId: string, gate: HydraOsGateName): boolean {
     const state = this.breakers.get(this.breakerKey(pluginId, gate));
     if (!state) return false;
     if (Date.now() - state.firstAt > FAULT_WINDOW_MS) {
@@ -181,7 +181,7 @@ export class HostPluginGateBus {
     return state.consecutive >= FAULT_TRIP_THRESHOLD;
   }
 
-  private recordFault(pluginId: string, gate: BrokkrGateName, error: unknown): void {
+  private recordFault(pluginId: string, gate: HydraOsGateName, error: unknown): void {
     const key = this.breakerKey(pluginId, gate);
     const now = Date.now();
     const state = this.breakers.get(key);
@@ -195,7 +195,7 @@ export class HostPluginGateBus {
     );
   }
 
-  private reset(pluginId: string, gate: BrokkrGateName): void {
+  private reset(pluginId: string, gate: HydraOsGateName): void {
     this.breakers.delete(this.breakerKey(pluginId, gate));
   }
 

@@ -260,8 +260,8 @@ describe.skipIf(!connectionString)('DeviceTokensService PENDING lifecycle (integ
   });
 
   it('still revokes the prior ACTIVE BROKKR_LIVE token at mint', async () => {
-    const first = await service.issueBrokkrLiveToken({ deviceId });
-    const second = await service.issueBrokkrLiveToken({ deviceId });
+    const first = await service.issueHydraOsLiveToken({ deviceId });
+    const second = await service.issueHydraOsLiveToken({ deviceId });
 
     expect(await statusOf(first.tokenId)).toBe(DeviceTokenStatus.REVOKED);
     expect(await statusOf(second.tokenId)).toBe(DeviceTokenStatus.ACTIVE);

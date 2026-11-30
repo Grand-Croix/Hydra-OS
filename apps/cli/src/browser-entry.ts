@@ -7,12 +7,12 @@ export function getBashCompletionScript(): string {
   return generateStaticBashCompletion(createProgram());
 }
 
-export interface BrokkrCommandIO {
+export interface HydraOsCommandIO {
   stdout: (str: string) => void;
   stderr: (str: string) => void;
 }
 
-export interface BrokkrCommandOptions {
+export interface HydraOsCommandOptions {
   cols?: number;
   rows?: number;
   /** False when the guest shell redirects or pipes the stream; defaults to true. */
@@ -20,7 +20,7 @@ export interface BrokkrCommandOptions {
   stderrIsTTY?: boolean;
 }
 
-export interface BrokkrCommandHandle {
+export interface HydraOsCommandHandle {
   /** Resolves with the command's exit status. */
   done: Promise<number>;
   sendInput: (data: string) => void;
@@ -32,11 +32,11 @@ function exitCodeOf(err: unknown): number | undefined {
   return undefined;
 }
 
-export function runBrokkrCommand(
+export function runHydraOsCommand(
   args: string[],
-  io: BrokkrCommandIO,
-  options?: BrokkrCommandOptions,
-): BrokkrCommandHandle {
+  io: HydraOsCommandIO,
+  options?: HydraOsCommandOptions,
+): HydraOsCommandHandle {
   const proc = globalThis.process as unknown as Record<string, unknown>;
   const { stdout, stderr, stdin } = globalThis.process;
   const stdoutIsTTY = options?.stdoutIsTTY ?? true;

@@ -8,19 +8,9 @@ import {
 } from '@repo/api-client';
 import { PrismaClient } from '@repo/database';
 import {
-  assertSsoAccountCreationAllowed,
   createSsoProvisionUserAdapter,
-  pinSsoSignInProvider,
-  rejectSsoOrganizationSlugRequest,
-  rejectSsoRequiredPasswordAuth,
-  rejectSsoRequiredPasswordReset,
-  rejectSsoSignUpRequest,
-  rejectUnavailableSharedSsoCallback,
-  rejectUnavailableSsoCallback,
-  rejectUnavailableSsoSignIn,
   SSO_PROVISIONING_FAILED_CODE,
   withSsoClientSecretDecryption,
-  type MemberRoleRow,
   type SsoProvisionUser,
 } from '@repo/sso';
 import { betterAuth } from 'better-auth';
@@ -34,14 +24,13 @@ import {
   resolveActiveOrganizationId,
 } from './active-organization.ts';
 import { API_KEY_PREFIX, API_KEY_RATE_LIMIT_MAX, API_KEY_RATE_LIMIT_WINDOW_MS } from './api-key-options.ts';
-import { assertSignUpNamesPresent, deriveUserName } from './name.ts';
+import { runAccountCreateBeforeHook, runBeforeHook, sharedCallbackProviderIds } from './before-hooks.ts';
+import { deriveUserName } from './name.ts';
 import { revokeOtherSessionsOnPasswordChange } from './password-change-session-revocation.ts';
 import { breachedPasswordCheck, MIN_PASSWORD_LENGTH } from './password-policy.ts';
 import { comparePassword, hashPassword } from './password.ts';
-import { MAIN_APP_PERMISSIONS } from './rbac/main-app-permissions.ts';
-import { isOwnerCapable, rolePermissionKeys } from './rbac/types.ts';
 import { httpEndpointPaths, REPLACED_SSO_MANAGEMENT_PATHS } from './replaced-built-in-routes.ts';
-import { resolveSessionSsoProviderId, SSO_PROVIDER_CALLBACK_PATHS } from './session-provenance.ts';
+import { resolveSessionSsoProviderId } from './session-provenance.ts';
 import { signInEventLogging, type SignInEvent } from './sign-in-events.ts';
 import { MAX_PASSWORD_LENGTH } from './sign-up-schemas.ts';
 import { signUpVerification } from './sign-up-verification.ts';
@@ -63,15 +52,13 @@ export {
   resolveEffectiveApiKeyPermissions,
 } from './api-key-permissions.ts';
 export type { ApiKeyPermissionScope } from './api-key-permissions.ts';
+export { isMainAppOwnerCapableRole } from './main-app-owner-role.ts';
 export { MIN_PASSWORD_LENGTH } from './password-policy.ts';
 export { BCRYPT_MAX_PASSWORD_BYTES, comparePassword, hashPassword } from './password.ts';
 export { REPLACED_SSO_MANAGEMENT_PATHS } from './replaced-built-in-routes.ts';
 export { SERVICE_USER_ORG_DISABLED_REASON, SERVICE_USER_PLATFORM_DISABLED_REASON } from './service-user-ban-reasons.ts';
 export type { SignInEvent, SignInMechanism } from './sign-in-events.ts';
 export { API_KEY_PREFIX, API_KEY_RATE_LIMIT_MAX, API_KEY_RATE_LIMIT_WINDOW_MS, deriveUserName };
-
-export const isMainAppOwnerCapableRole = (role: MemberRoleRow): boolean =>
-  isOwnerCapable(MAIN_APP_PERMISSIONS, rolePermissionKeys(role));
 
 export interface SecondaryStorage {
   get: (key: string) => Promise<unknown>;
@@ -135,10 +122,6 @@ export interface CreateAuthClientOptions {
 export const INTERNAL_CLIENT_IP_HEADER = 'x-brokkr-client-ip';
 
 export const IP_ADDRESS_HEADERS: string[] = [INTERNAL_CLIENT_IP_HEADER];
-
-// Carries the provider the shared callback's before hook resolves from OAuth `state` to the session create
-// hook and the after hook's `missing_user_info` warning; keyed on `ctx.context`, one AuthContext per request.
-const sharedCallbackProviderIds = new WeakMap<object, string>();
 
 // the token of the session that this request created, for the after hook that removes it when provisioning is refused
 const createdSessionTokens = new WeakMap<object, string>();
@@ -308,24 +291,8 @@ export const createAuthClient = ({
       // drop it on every account write; access/refresh tokens stay, encrypted, for future customer SSO.
       account: {
         create: {
-          before: async (account, context) => {
-            if (account.providerId === 'credential' && !verificationOptional) {
-              const owner = context
-                ? await context.context.internalAdapter.findUserById(account.userId)
-                : await prismaClient.user.findUnique({
-                    where: { id: account.userId },
-                    select: { emailVerified: true },
-                  });
-              if (!owner?.emailVerified) {
-                throw new APIError('FORBIDDEN', {
-                  message: 'A password cannot be set until the email address is verified',
-                  code: 'PASSWORD_REQUIRES_VERIFIED_EMAIL',
-                });
-              }
-            }
-            await assertSsoAccountCreationAllowed(prismaClient, account);
-            return { data: { ...account, idToken: null } };
-          },
+          before: async (account, context) =>
+            runAccountCreateBeforeHook({ prismaClient, verificationOptional }, account, context),
         },
         update: { before: async (account) => ({ data: { ...account, idToken: null } }) },
       },
@@ -377,49 +344,12 @@ export const createAuthClient = ({
       },
     },
     hooks: {
-      before: createAuthMiddleware(async (ctx) => {
-        if (ctx.path === '/sign-up/email') {
-          if (!verificationOptional) {
-            throw new APIError('FORBIDDEN', {
-              message: 'Sign up with a verification code instead',
-              code: 'SIGN_UP_REQUIRES_EMAIL_VERIFICATION',
-            });
-          }
-          assertSignUpNamesPresent(ctx.body);
-        }
-        if (ctx.path === '/sign-in/email') {
-          await rejectSsoRequiredPasswordAuth(prismaClient, ctx.body, isMainAppOwnerCapableRole);
-        }
-        if (ctx.path === '/reset-password') {
-          // internalAdapter.findVerificationValue mirrors the real route's hashed/secondaryStorage-aware lookup.
-          await rejectSsoRequiredPasswordReset(
-            prismaClient,
-            ctx.body,
-            ctx.query,
-            isMainAppOwnerCapableRole,
-            (identifier) => ctx.context.internalAdapter.findVerificationValue(identifier),
-          );
-        }
-        if (ctx.path === '/sign-in/sso') {
-          rejectSsoSignUpRequest(ctx.body);
-          rejectSsoOrganizationSlugRequest(ctx.body);
-          const pinnedProviderId = await rejectUnavailableSsoSignIn(prismaClient, ctx.body);
-          if (pinnedProviderId) return { context: { body: pinSsoSignInProvider(ctx.body, pinnedProviderId) } };
-        }
-        if (SSO_PROVIDER_CALLBACK_PATHS.has(ctx.path)) {
-          await rejectUnavailableSsoCallback(prismaClient, ctx.params);
-        }
-        if (ctx.path === SSO_CALLBACK_PATH) {
-          // Non-destructive lookup (the endpoint's own parseState call consumes the record afterward);
-          // the session create hook stamps the session from the stashed provider, so it is security-relevant.
-          const ssoCallbackProviderId = await rejectUnavailableSharedSsoCallback(
-            prismaClient,
-            ctx.query,
-            (identifier) => ctx.context.internalAdapter.findVerificationValue(identifier),
-          );
-          if (ssoCallbackProviderId) sharedCallbackProviderIds.set(ctx.context, ssoCallbackProviderId);
-        }
-      }),
+      before: createAuthMiddleware(async (ctx) =>
+        runBeforeHook(
+          { prismaClient, verificationOptional },
+          { path: ctx.path, body: ctx.body, query: ctx.query, params: ctx.params, context: ctx.context },
+        ),
+      ),
       // The SSO plugin's `missing_user_info` redirect has no hook of its own, so this inspects the
       // dispatched response after the fact instead of patching the vendored endpoint.
       after: createAuthMiddleware(async (ctx) => {
@@ -449,7 +379,7 @@ export const createAuthClient = ({
       organizationPlugin,
       apiKeyPlugin,
       twoFactor({
-        issuer: 'Brokkr',
+        issuer: 'Hydra OS',
       }),
       ...(relaxBreachCheck ? [] : [breachedPasswordCheck()]),
       ...(isEmailDeliveryAvailable && sendSignUpCode

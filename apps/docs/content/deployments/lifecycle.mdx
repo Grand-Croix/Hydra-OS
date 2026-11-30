@@ -15,7 +15,7 @@ In {BRAND_NAME}, provisions, reprovisions, power operations, and deprovisions ea
 
 ## The core loop
 
-A deployment starts with a **provision**. You pick an operating system [layer](/os-builds/layers), [SSH keys](/ssh-keys-with-brokkr), and [disk layouts](/deployments/disk-layouts), plus optional cloud-init, an iPXE URL, customizations, and TEE. Day-2 operations are power control and rescue mode. The loop ends with a **reprovision** or a **deprovision**. A reprovision reinstalls the OS and keeps the deployment. A deprovision wipes the device, ends the deployment, and returns the device to inventory.
+A deployment starts with a **provision**. You pick an operating system [layer](/os-builds/layers), [SSH keys](/ssh-keys), and [disk layouts](/deployments/disk-layouts), plus optional cloud-init, an iPXE URL, customizations, and TEE. Day-2 operations are power control and rescue mode. The loop ends with a **reprovision** or a **deprovision**. A reprovision reinstalls the OS and keeps the deployment. A deprovision wipes the device, ends the deployment, and returns the device to inventory.
 
 ## Lifecycle jobs and the phase state machine
 
@@ -38,13 +38,13 @@ Provision and deprovision run through fail-closed plugin gates (`provision.autho
 
 ## Phone-home-gated completion
 
-A successful zone controller saga does not complete a provision or reprovision. The job enters `AWAITING_PHONE_HOME` with a 30-minute deadline and completes only when the deployed OS boots and phones home to Brokkr (the hub) with its device token. The saga proves the zone controller wrote the OS to disk. The phone-home call proves the installed OS booted, which is stronger evidence that the provision succeeded.
+A successful zone controller saga does not complete a provision or reprovision. The job enters `AWAITING_PHONE_HOME` with a 30-minute deadline and completes only when the deployed OS boots and phones home to Hydra OS (the hub) with its device token. The saga proves the zone controller wrote the OS to disk. The phone-home call proves the installed OS booted, which is stronger evidence that the provision succeeded.
 
 When the deadline passes, the phone-home watchdog fires. If the server already reports `PROVISIONED` (the callback landed but the job missed it), the watchdog completes the job. Otherwise it fails the job with `phone-home deadline exceeded`. A job stuck in `AWAITING_PHONE_HOME` almost always means the deployed OS never reached the hub. The usual cause is a network or boot problem rather than a saga failure. See [troubleshooting provisioning](/help/getting-help).
 
 ## The event timeline
 
-Zone controller step and completion results, phone-home receipts, and every watchdog and sweep verdict append a row to the job's event timeline. Each row records the saga name, step name, event type, status, attempt, `occurredAt`, and the hub's ingest-time `recordedAt`. On zone controller step and completion rows, `occurredAt` is the zone controller's own timestamp. On phone-home, watchdog, and sweep rows, Brokkr stamps it. The timeline is append-only and deduplicated, so at-least-once message delivery never writes a duplicate row.
+Zone controller step and completion results, phone-home receipts, and every watchdog and sweep verdict append a row to the job's event timeline. Each row records the saga name, step name, event type, status, attempt, `occurredAt`, and the hub's ingest-time `recordedAt`. On zone controller step and completion rows, `occurredAt` is the zone controller's own timestamp. On phone-home, watchdog, and sweep rows, Hydra OS stamps it. The timeline is append-only and deduplicated, so at-least-once message delivery never writes a duplicate row.
 
 <Note>
   Pre-dispatch transitions (authorization, gate aborts, and deferrals) are not on the timeline. For a job that never
@@ -57,7 +57,7 @@ To diagnose a stuck job, read its timeline. It shows the last step the zone cont
 
 Power operations (reboot, power cycle, power on, and power off) are also lifecycle jobs. Each carries a 15-minute watchdog. If the zone controller never responds, the watchdog fails the job. A failed power job clears the device's transitional power status. It does not mark the server failed.
 
-The **deployment lock** is a customer-set safety toggle in the deployment's settings. While the deployment is locked, Brokkr rejects reprovision, power commands, deprovision, and rescue-mode changes. Unlock the deployment before any of these operations. Brokkr also rejects power commands while a power state transition is already in progress.
+The **deployment lock** is a customer-set safety toggle in the deployment's settings. While the deployment is locked, Hydra OS rejects reprovision, power commands, deprovision, and rescue-mode changes. Unlock the deployment before any of these operations. Hydra OS also rejects power commands while a power state transition is already in progress.
 
 ## Rescue mode
 
@@ -70,9 +70,9 @@ Rescue mode reboots the device into a live in-memory OS and leaves the installed
 
 Prerequisites: the deployment status is `provisioned` or `failed`, and the deployment is not locked.
 
-1. Activate rescue mode. Brokkr publishes the deployment's SSH keys for the rescue OS, sets the rescue layer, and reboots the device to PXE.
+1. Activate rescue mode. Hydra OS publishes the deployment's SSH keys for the rescue OS, sets the rescue layer, and reboots the device to PXE.
 2. SSH in with the deployment's keys and repair the system.
-3. Exit rescue mode. Brokkr clears the rescue layer and reboots the device back into the installed OS.
+3. Exit rescue mode. Hydra OS clears the rescue layer and reboots the device back into the installed OS.
 
 Exit requires only that the deployment is in rescue mode and unlocked. It does not check deployment status. Status can drift while a device sits in rescue, and gating exit on status would strand the device.
 
@@ -85,7 +85,7 @@ Exit requires only that the deployment is in rescue mode and unlocked. It does n
 
 A reprovision takes a full new configuration (name, OS, SSH keys, disk layouts, cloud-init, customizations, and TEE) and validates it against the device's hardware before dispatch. Completion is phone-home-gated, the same as a first provision. To keep data across a reprovision, see [preserving data disks](/deployments/preserving-data-disks).
 
-A deprovision ends the deployment and its reservation and revokes the deployment's OS device tokens at dispatch. Completion returns the device to inventory. After revocation, a stale callback from the old OS fails authentication. A deployed-OS phone-home can land during deprovisioning only in the brief gap before revocation takes effect. If one does, Brokkr marks the server's lifecycle status `failed`, because the old OS booting again means the wipe likely failed.
+A deprovision ends the deployment and its reservation and revokes the deployment's OS device tokens at dispatch. Completion returns the device to inventory. After revocation, a stale callback from the old OS fails authentication. A deployed-OS phone-home can land during deprovisioning only in the brief gap before revocation takes effect. If one does, Hydra OS marks the server's lifecycle status `failed`, because the old OS booting again means the wipe likely failed.
 
 ## Watchdogs and the stuck sweep
 
@@ -99,6 +99,6 @@ Watchdogs cover the two known deadlines: phone-home and the power saga. The **st
 | `RUNNING`                   | No phase update and no event for 2 hours   | `FAILED`: no zone controller activity while running  |
 | `AWAITING_PHONE_HOME`       | 15 minutes past the phone-home deadline    | `FAILED`: phone-home deadline exceeded               |
 
-The verdict column shows the reason text exactly as Brokkr stores it in the job timeline.
+The verdict column shows the reason text exactly as Hydra OS stores it in the job timeline.
 
 `DEFERRED` jobs are exempt. They wait indefinitely for their out-of-band resolution. Every sweep verdict lands in the job's event timeline with its reason, so the timeline shows what a swept job was waiting for. To disable the sweep on a hub instance, set `LIFECYCLE_STUCK_SWEEP_ENABLED=false`.
