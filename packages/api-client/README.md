@@ -1,8 +1,8 @@
 # @repo/api-client
 
 The ts-rest contract shared by `apps/api` and every frontend. One Zod schema per resource under
-`src/schemas/<domain>.ts`, one router per domain under `src/contract/<domain>.ts`, wired into
-`allRoutes` in `src/contract/index.ts`. The root `README.md` ("Adding an endpoint") has the
+`src/schemas/<domain>.ts`, one router per domain under `src/contract/<domain>.ts`, spread into a group router in
+`src/contract/index.ts` that is composed into the exported `contract`. The root `README.md` ("Adding an endpoint") has the
 step list; this file holds the schema conventions.
 
 ## Descriptions
@@ -22,7 +22,7 @@ domain files, and the IPAM ones cannot sit in `ipam.ts` while that file is froze
   `{ id, address }`, `CableSummarySchema` `{ id, label | null }`, `PrefixSummarySchema` `{ id, prefix }`,
   `CircuitSummarySchema` `{ id, cid }`, `AsnSummarySchema` `{ id, asn }`, `DeviceModelSummarySchema`
   `{ id, model }`.
-- `TagSummarySchema`: `{ id, name, color | null }`, so chips render the tag color without a second fetch.
+- `TagSummarySchema`: `{ id, name, slug?: string | null, color | null }`, so chips render the tag color without a second fetch.
 - Every summary is `.strict()`: a service that leaks extra columns fails parsing.
 
 Services fill summaries through the Prisma `select` of the parent query, never with a second query per

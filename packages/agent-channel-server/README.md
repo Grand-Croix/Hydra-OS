@@ -33,4 +33,4 @@ decoupling plan, Phase 3).
 ## Consumers
 
 - `apps/zctrl` — the current zone controller server.
-- (planned) the hub-side agent-channel server for zone-controller bootstrap setup jobs.
+- a private admin-side server that runs the agent channel for zone-controller bootstrap setup jobs.

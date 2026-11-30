@@ -22,11 +22,13 @@ The zone controller's REST surface is **unauthenticated**. There is no HTTP auth
 - `/api/status` — zone controller status and configuration (`src/zctrl-status/zctrl-status.controller.ts`).
 - `/api/health` — health/readiness (`src/zctrl-status/health.controller.ts`).
 - `/api/monitoring/*` — SNMP, ICMP and Prometheus metrics, and the credential routes telegraf-manager reads (`src/monitoring/**`).
-- `/api/discovery`, `/api/discovery/:arch/:filename` — discovery boot artifacts (`src/download/discovery.controller.ts`).
+- `/api/discovery`, `/api/discovery/:arch/:filename`, `/api/discovery/:flavor/:arch/:filename` — discovery boot artifacts (`src/download/discovery.controller.ts`).
 - `/api/discovery/inventory` — read-only per-arch presence/size/mtime of the required discovery files (TS-only; no secrets, relative paths only) (`src/download/discovery.controller.ts`).
 - `/api/grub` — GRUB config (`src/download/grub.controller.ts`).
 - `/api/initrd`, `/api/initrd/:buildName` — initrd build artifacts (`src/initrd/initrd.controller.ts`).
 - `/api/chain` — iPXE chain content (`src/ipxe/ipxe.controller.ts`).
+- `/api/chain-unreachable` — iPXE reports that it gave up chainloading (`src/ipxe/ipxe.controller.ts`).
+- `/api/boot-readiness` — boot diagnostic findings (`src/diagnostics/boot-readiness.controller.ts`).
 - `/apispec.json`, `/docs`, `/docs/swagger`, `/docs/redoc` — OpenAPI spec and API docs (`src/docs/docs.controller.ts`).
 
 Several of these (discovery, grub, initrd, chain) serve boot artifacts and iPXE chain content — they are part of the bare-metal provisioning control surface, not just observability. The list above reflects the controllers registered at the time of writing; treat `app.module.ts` as authoritative if it has since changed.
@@ -60,7 +62,7 @@ The DHCP server (`src/dhcp/`) is **driven entirely by the hub — there are no `
 
 ### Active-passive HA (leader-elected hot-standby)
 
-Every zone controller in a zone that has at least one live atom binds the DHCP sockets, but **only the leader answers DHCP** (with no atoms a zone controller binds nothing at all — see above); DNS answers independently on all zone controllers (read-only resolution has no split-brain risk): the packet path is gated on `isLeader() && hydrated` (`dhcp-manager.service.ts`), and a non-leader drops silently and clears its in-RAM lease state (the socket stays bound). Failover is a leader change — the new leader hydrates leases from the shared Redis store (keyed `dhcp:lease:{ip}`) and starts answering; the old leader stops. A single VRRP **VIP floats to the leader** (see the root `CLAUDE.md` "VRRP virtual-IP failover" section), so DHCP/DNS/TFTP clients keep a stable server address across failover without re-learning one.
+Every zone controller in a zone that has at least one live atom binds the DHCP sockets, but **only the leader answers DHCP** (with no atoms a zone controller binds nothing at all — see above); DNS answers independently on all zone controllers (read-only resolution has no split-brain risk): the packet path is gated on `isLeader() && hydrated` (`dhcp-manager.service.ts`), and a non-leader drops silently and clears its in-RAM lease state (the socket stays bound). Failover is a leader change — the new leader hydrates leases from the shared Redis store (keyed `dhcp:lease:{ip}`) and starts answering; the old leader stops. A single VRRP **VIP floats to the leader** (hub side in `apps/api/src/zctrl/vrrp/`, zone controller side in `src/vrrp/`), so DHCP/DNS/TFTP clients keep a stable server address across failover without re-learning one.
 
 This is deliberately **not** active-active. A single DHCP authority per subnet avoids split-brain lease allocation (two servers handing out overlapping addresses from the same pool); the shared Redis lease store plus the VIP give continuity without the servers coordinating allocations in real time. The tradeoff — all client traffic lands on one zone controller at a time — is acceptable because provisioning DHCP/DNS load is low and bursty, and lease correctness matters more than horizontal spread.
 

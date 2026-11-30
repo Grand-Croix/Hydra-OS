@@ -2,7 +2,7 @@
 
 <img alt="HydraOS" src="brand/hydraos.png" width="420" />
 
-**Hydra's bare-metal orchestration platform**
+**The Operations Layer for AI Factories**
 
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/Hydra-Host/Hydra-OS?label=release&sort=semver)](https://github.com/Hydra-Host/Hydra-OS/releases/latest)
@@ -21,9 +21,9 @@ HydraOS is the bare-metal orchestration platform to drive an AI Factory. This is
 
 ## Contents
 
-- [What HydraOS Does](#what-hydraos-does)
+- [Capabilities](#capabilities)
 - [Architecture at a Glance](#architecture-at-a-glance)
-- [The Lifecycle HydraOS Automates](#the-lifecycle-hydraos-automates)
+- [Server Lifecycle](#server-lifecycle)
 - [Try It in the Sim Lab](#try-it-in-the-sim-lab) — explore, test, and rehearse on a simulated fleet
 - [Getting Started](#getting-started) — boot the sim lab on your machine
 - [Deploy to Bare Metal](#deploy-to-bare-metal) — production hub, zone controllers, and real servers
@@ -32,7 +32,7 @@ HydraOS is the bare-metal orchestration platform to drive an AI Factory. This is
 - [Repository Tour](#repository-tour)
 - [Tech Stack](#tech-stack) · [Glossary](#glossary) · [Contributing](#contributing) · [License](#license)
 
-## What HydraOS Does
+## Capabilities
 
 <table>
   <tr>
@@ -104,7 +104,7 @@ Results flow hub-ward through a shared `results:inbox` queue.
 
 Refer to [How the components divide the work](https://brokkr.hydrahost.com/docs/brokkr-components) for the hub, zone controller, and agent in depth, and to [`docs/architecture.md`](./docs/architecture.md) for diagrams (product topology, the local-dev stack, and the bring-up DAG).
 
-## The Lifecycle HydraOS Automates
+## Server Lifecycle
 
 HydraOS takes a server from racked and cabled to rented, and back again. Day 0 commissions hardware into qualified inventory. Day 1 a demand customer tenant provisions a server. Day 2 operates it and, when the tenant leaves, sanitizes it and returns it to inventory.
 
@@ -415,17 +415,17 @@ For how the zone controller talks to the hardware, see [out-of-band management](
 
 ### Common commands
 
-| Command                                                                            | Description                                                                             |
-| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `pnpm dev`                                                                         | Start the hub api + web in dev mode                                                     |
-| `pnpm build`                                                                       | Build all apps and packages (Turborepo)                                                 |
-| `pnpm lint`                                                                        | Lint all apps and packages                                                              |
-| `pnpm format`                                                                      | Format the repo with treefmt (run inside the devenv shell)                              |
-| `pnpm typecheck`                                                                   | Type-check all packages (run before committing — the SWC dev build does not type-check) |
-| `pnpm test`                                                                        | Run tests (Vitest)                                                                      |
-| `pnpm brokkr <cmd>`                                                                | Run the HydraOS CLI                                                                     |
-| `pnpm gen:record`                                                                  | Generate an active-record class                                                         |
-| `pnpm --filter api exec tsx src/scripts/openapi/generate-openapi.ts --seed-script` | Generate the public OpenAPI spec and a static HTML page (after `pnpm build`)            |
+| Command                           | Description                                                                             |
+| --------------------------------- | --------------------------------------------------------------------------------------- |
+| `pnpm dev`                        | Start the hub api + web in dev mode                                                     |
+| `pnpm build`                      | Build all apps and packages (Turborepo)                                                 |
+| `pnpm lint`                       | Lint all apps and packages                                                              |
+| `pnpm format`                     | Format the repo with treefmt (run inside the devenv shell)                              |
+| `pnpm typecheck`                  | Type-check all packages (run before committing — the SWC dev build does not type-check) |
+| `pnpm test`                       | Run tests (Vitest)                                                                      |
+| `pnpm brokkr <cmd>`               | Run the HydraOS CLI                                                                     |
+| `pnpm gen:record`                 | Generate an active-record class                                                         |
+| `pnpm --filter api docs:generate` | Generate the public OpenAPI spec and a static HTML page (after `pnpm build`)            |
 
 ### Running the apps directly (without the full stack)
 
@@ -507,7 +507,7 @@ Every endpoint needs a `summary` + `description`, and every schema field a `.des
 The OpenAPI spec is generated from the shared ts-rest contract:
 
 - Runtime docs UI (hub running): `/api/swagger` and `/api/redoc`
-- Offline spec generation: `pnpm --filter api exec tsx src/scripts/openapi/generate-openapi.ts --seed-script` → `apps/api/openapi/public.json` and `apps/api/openapi/index.html`
+- Offline spec generation: `pnpm --filter api docs:generate` (after `pnpm build`) → `apps/api/openapi/public.json` and `apps/api/openapi/index.html`
 
 `apps/api/src/common/openapi.ts` builds the document; `apps/api/src/scripts/openapi/generate-openapi.ts` produces it without booting Nest; `docs-setup.ts` wires the runtime routes.
 

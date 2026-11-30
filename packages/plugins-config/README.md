@@ -24,7 +24,7 @@ The subpaths have different jobs. Only the root builds the registry when it is i
 
 The full BOSS edition needs two variables. `HYDRAOS_PLUGIN_MANAGED_EDITION_ENABLED=false` turns the
 managed edition off, and `HYDRAOS_BASE_PRESET=@hydrahost/preset-recommended` replaces the managed
-base preset with the public one. The first alone fails boot: the managed base preset binds the four
+base preset with the public one. The first alone fails boot: the managed base preset binds the five
 policy contracts to `managed-edition`, and `bind` refuses a disabled plugin.
 The recommended preset grants only the public plugins, so a private plugin that stays enabled still
 needs its items through `HYDRAOS_PLUGIN_<ID>_GRANTS`, or `HYDRAOS_PLUGIN_<ID>_ENABLED=false`, or a

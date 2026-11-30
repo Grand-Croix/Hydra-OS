@@ -108,4 +108,4 @@ Each refusal names the scenario or the slots and the environment variable, so th
 
 All long-running ops accept `wait` (default true) and `timeoutMs`; with `wait: false` they return `{ runId }` for polling via `lab_get_run` / `lab_get_run_logs`.
 
-Not exposed by design: sudo caching, bare-metal power (real hardware), the WebSocket terminals (`/api/fleet/shell`, `/api/tests/term`), and process-env reveal.
+Not exposed by design: sudo caching, the WebSocket terminals (`/api/fleet/shell`, `/api/tests/term`), and process-env reveal.

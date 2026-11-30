@@ -30,7 +30,7 @@ export class ZoneRecord extends createActiveRecord(ZoneSchema, 'zone', {
 }
 ```
 
-`createActiveRecord(schema, modelName, policy?)` returns a base class you extend. The policy is validated **at class-creation time** (module load) — a `tenantField`/`discriminator`/`softDeleteField` that isn't a column on the schema, or an `extension` that doesn't match the schema shape, throws immediately rather than on the first query.
+`createActiveRecord(schema, modelName, policy?)` returns a base class you extend. The policy is validated **at class-creation time** (module load) — a `discriminator` key or `softDeleteField` that isn't a column on the schema, or an `extension` that doesn't match the schema shape, throws immediately rather than on the first query.
 
 ### Adding a record — the short version
 
@@ -70,22 +70,22 @@ The `Unscoped` suffix makes every deliberate cross-tenant operation greppable in
 
 Every query a record makes lands in one of three tiers. They trade off **safety and convenience** against **flexibility**: tier 1 does the most for you, tier 3 does the least. Reach for the highest tier that can express your query — dropping a tier should be a deliberate, reviewable choice, not the default.
 
-| Tier                   | API                                                            | Pins applied                                     | Auto-include                             | Returns                     | Bound to                             |
-| ---------------------- | -------------------------------------------------------------- | ------------------------------------------------ | ---------------------------------------- | --------------------------- | ------------------------------------ |
-| **1. Base finders**    | `findById` / `findOne` / `findMany` (+ `Unscoped` / `OrThrow`) | tenant + discriminator + soft-delete             | yes (`policy.include` + extension chain) | parsed **record instances** | the record's own model               |
-| **2. Scoped delegate** | `_delegate()` / `_unscopedDelegate()`                          | tenant + discriminator + soft-delete (via proxy) | **no** — you compose `include` yourself  | raw **Prisma rows**         | the record's own model               |
-| **3. Raw client**      | `ActiveRecordRegistry.client`                                  | **none**                                         | no                                       | raw rows / anything         | **any** model, raw SQL, transactions |
+| Tier                   | API                                                | Pins applied                                     | Auto-include                             | Returns                     | Bound to                             |
+| ---------------------- | -------------------------------------------------- | ------------------------------------------------ | ---------------------------------------- | --------------------------- | ------------------------------------ |
+| **1. Base finders**    | `findById` / `findOne` / `findMany` (+ `Unscoped`) | tenant + discriminator + soft-delete             | yes (`policy.include` + extension chain) | parsed **record instances** | the record's own model               |
+| **2. Scoped delegate** | `_delegate()` / `_unscopedDelegate()`              | tenant + discriminator + soft-delete (via proxy) | **no** — you compose `include` yourself  | raw **Prisma rows**         | the record's own model               |
+| **3. Raw client**      | `ActiveRecordRegistry.client`                      | **none**                                         | no                                       | raw rows / anything         | **any** model, raw SQL, transactions |
 
 ### Tier 1 — Base finders (default)
 
 The public finder API. Returns fully-parsed record instances with the complete aggregate (`policy.include` + any extension chain) hydrated, and every read pin applied automatically. This is the right tool for ~90% of reads — loading an entity by id or a small filtered list to then read or mutate.
 
 ```ts
-const device = await BaremetalRecord.findByIdOrThrow(id); // record, fully hydrated, tenant-safe
+const device = await BaremetalRecord.findById(id); // record or null, fully hydrated, tenant-safe
 const live = await BaremetalRecord.findMany({ where: { status: 'ONLINE' } });
 ```
 
-Use the `Unscoped` variants for deliberate cross-tenant reads (admin / saga / billing) and the `OrThrow` variants for the "load or 404" path.
+Use the `Unscoped` variants for deliberate cross-tenant reads (admin / saga / billing). For the "load or 404" path a record adds its own `OrThrow` finder (e.g. `BaremetalRecord.findByDeviceIdOrThrow`).
 
 ### Tier 2 — Scoped delegate (`_delegate`)
 

@@ -9,7 +9,7 @@
     "start": "nest start",
     "start:debug": "nest start --debug --watch",
     "start:prod": "NODE_ENV=production node dist/main",
-    "docs:generate": "tsx src/scripts/openapi/generate-openapi.ts",
+    "docs:generate": "tsx src/scripts/openapi/generate-openapi.ts --seed-script",
     "docs:generate:html": "pnpm --filter api docs:generate",
     "key:generate-hub": "tsx src/scripts/generate-hub-key.ts",
     "mint:sim-token": "tsx src/scripts/mint-sim-registration-token.ts",

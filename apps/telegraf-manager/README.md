@@ -14,9 +14,6 @@ One telegraf-manager runs per zone controller, co-located. It:
 - runs `ipmitool` against each BMC itself with the same credentials,
 - applies the zone telemetry settings the zone controller forwards (see below).
 
-See `docs/architecture/telegraf-manager.md` for the full design, the Option-B transport boundary,
-and the strangler migration. Tracked under beads epics `hydra-zlt` and `hydra-njzc`.
-
 ## Zone telemetry settings
 
 Operators edit per-zone settings on the zone's **Telemetry** tab in the web UI. The hub stores them

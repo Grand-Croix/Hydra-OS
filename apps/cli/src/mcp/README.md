@@ -4,7 +4,7 @@ Exposes the Hydra OS API as an [MCP (Model Context Protocol)](https://modelconte
 
 ## Prerequisites
 
-- Node.js >= 18
+- Node.js 24 (>= 24.13.1)
 - pnpm
 - Monorepo dependencies installed (`pnpm install` from repo root)
 - A Hydra OS API key or an active CLI session (see [Authentication](#authentication))
@@ -24,7 +24,7 @@ pnpm --filter @repo/cli dev -- login
 pnpm --filter @repo/cli dev -- org select   # if you belong to multiple orgs
 ```
 
-### 2. Set the environment (if not production)
+### 2. Set the environment (repo builds default to `local`)
 
 ```bash
 pnpm --filter @repo/cli dev -- env use brokkr   # production
@@ -68,12 +68,12 @@ The server uses your existing CLI auth state. To use an API key instead, set `HY
 
 Credentials are resolved in this order:
 
-| Priority | Source                    | How to set                                       |
-| -------- | ------------------------- | ------------------------------------------------ |
-| 1        | `HYDRAOS_API_KEY` env var | Set in shell or MCP client config                |
-| 2        | Session file API key      | `brokkr login --api-key brk_...`                 |
-| 3        | Session file cookie       | `brokkr login` (email/password)                  |
-| 4        | Config file API key       | Add `"apiKey"` to `~/.config/brokkr/config.json` |
+| Priority | Source                    | How to set                                                                  |
+| -------- | ------------------------- | --------------------------------------------------------------------------- |
+| 1        | `HYDRAOS_API_KEY` env var | Set in shell or MCP client config                                           |
+| 2        | Session file API key      | `brokkr login --api-key brk_...`                                            |
+| 3        | Session file cookie       | `brokkr login` (email/password)                                             |
+| 4        | Config file API key       | Add `"apiKey"` under `environments.<env>` in `~/.config/brokkr/config.json` |
 
 For MCP use, **`HYDRAOS_API_KEY` is recommended** — it requires no login flow and survives server restarts.
 
@@ -88,7 +88,7 @@ The server cannot find credentials. Set `HYDRAOS_API_KEY` in the MCP client conf
 A cookie session requires an active org. Run `brokkr org select` in a terminal, or switch to API key auth (API keys carry org context automatically).
 
 **Wrong environment (hitting wrong API URL)**
-Run `brokkr env use <name>` to switch, or set `HYDRAOS_API_KEY` with an API key scoped to the correct environment.
+Run `brokkr env use <name>` to switch. `HYDRAOS_API_KEY` sets the credential only; it does not select the environment.
 
 **Server not appearing in Claude**
 Verify the `command`/`args` path is absolute. Relative paths are not resolved correctly by MCP clients.

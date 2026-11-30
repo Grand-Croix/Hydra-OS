@@ -5,9 +5,8 @@ Per-collector fixtures used by handler spec tests. Structure:
 ```
 __fixtures__/
   <collector_name>/
-    happy-<descriptor>.json     # common-case samples
-    edge-<descriptor>.json      # unusual but valid
-    malformed-<descriptor>.json # deliberately broken (for resilience tests)
+    happy.json                  # common-case sample
+    <case>.json                 # extra case, where a collector needs one
 ```
 
 Sourced from real prod discovery data pulled via the S3 bucket, see
@@ -24,8 +23,8 @@ Before committing:
 - Any `.uuid` field → regenerate with `uuidgen`
 - SMBIOS asset tags stay as-is (usually OEM placeholders anyway)
 
-## Populating
+## Cases
 
-Phase 3 work: for each collector, copy 3 samples from
-`.discovery-samples/data/<collector>/` — one common, one edge (e.g. empty
-nvidia, polymorphic lldp), one vendor-quirk.
+Every collector has a `happy.json`. Four carry an extra case:
+`nvidia/empty.json`, `serial_ports/empty-sol.json`, `lldp/single.json` and
+`ghw_net/speeds.json`.

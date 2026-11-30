@@ -18,7 +18,8 @@ The addon is compiled automatically in two places, so no manual step is normally
   `node-gyp rebuild`, and the release stage copies the result to
   `/app/native/afpacket/build/Release/afpacket.node`.
 - **Local devenv** — the sim spoke build (`devenv/modules/spoke.nix`) compiles it when
-  the `.node` is absent.
+  the `.node` is absent, and rebuilds it when it is stale: a Node ABI change, an arch
+  switch, or a newer `binding.gyp` or `src/` file than the one it was built from.
 
 To build it by hand on a Linux or macOS host — no `npm install` is needed, since it is
 pure C using `<node_api.h>` from Node's own headers (no `node-addon-api` dependency).

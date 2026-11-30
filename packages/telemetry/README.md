@@ -49,7 +49,9 @@ automatically — Sentry rejects OTLP metrics. `OTEL_METRIC_EXPORT_INTERVAL`
 (ms, default 60000) sets the push cadence. What's emitted: HTTP server/client
 duration histograms, Node runtime metrics (event loop, GC, heap), and domain
 counters (`brokkr.bridge_results.processed`, `brokkr.saga.completed`) — see
-the App metrics row of the RED dashboard. Logs stay pinned off until phase 5.
+the App metrics row of the RED dashboard. Logs follow the same rule: they
+export when the base endpoint or `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` is set, and
+an explicit `OTEL_LOGS_EXPORTER` wins.
 
 ### Sentry (no Sentry SDK — Sentry as an OTLP backend)
 

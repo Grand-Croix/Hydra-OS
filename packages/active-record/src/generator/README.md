@@ -105,7 +105,7 @@ Resolves the named relation on the base model to its 1:1 extension model and:
 - mutation params (`Partial<z.infer<…>>`) carry the nested extension key, so `set({ pdu: {...} })` stays typed,
 - **emits `create()` as a stub and emits NO delete**, with a warning.
 
-Why the stub: the admin MTI surfaces (Server/Switch/PDU/CDU/…) don't _create_ a fresh base row — they **upgrade** an existing `role = null` device to a role and attach its extension in one transaction, which doesn't map onto `build()`. Implement `create()` against `ActiveRecordRegistry.client` using `AdminSwitchRecord.create` as the reference. There is **no detach**: extensions are never stripped from a live base row — removal is a soft-delete of the base Device (which keeps the extension), so the MTI invariant (`role = X` iff its extension row exists) holds by construction.
+Why the stub: the admin MTI surfaces (Server/Switch/PDU/CDU/…) don't _create_ a fresh base row — they **upgrade** an existing `role = null` device to a role and attach its extension in one transaction, which doesn't map onto `build()`. Implement `create()` against `ActiveRecordRegistry.client` as that role-upgrade transaction. There is **no detach**: extensions are never stripped from a live base row — removal is a soft-delete of the base Device (which keeps the extension), so the MTI invariant (`role = X` iff its extension row exists) holds by construction.
 
 > **Generate against the base model, not the extension.** For an admin PDU record you run `--model Device --extension pdu` (bound to the `device` delegate), _not_ `--model Pdu`. The discriminator (`role`) and soft-delete (`deletedAt`) columns live on `Device`; a record bound to `pdu` with those policy fields throws at class-load because they aren't `Pdu` columns.
 
@@ -121,7 +121,7 @@ Why the stub: the admin MTI surfaces (Server/Switch/PDU/CDU/…) don't _create_ 
 
 ## After generating
 
-1. **Finish any stubs** the warnings called out (`create` for relation-path tenants; `create` + detach/delete for `--extension`).
+1. **Finish any stubs** the warnings called out (`create` for relation-path tenants and for `--extension`).
 2. **Add the reads your surface needs** that base finders can't express — paginated lists, `count`/`aggregate`, bespoke includes — via the scoped `_delegate()` (tier 2). See the package [README](../../README.md) "Three tiers of data access".
 3. **Type the data getter** if the record loads relations/aggregates (override `data` to the precise Prisma payload type — see `BaremetalRecord` / `InventoryRecord`).
 4. **Fill in the spec** — the skeleton covers `findByIdOrThrow` and `list`; add coverage for the mutations.

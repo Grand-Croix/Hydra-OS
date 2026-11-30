@@ -90,9 +90,9 @@ These exports are `@experimental`. A minor release can change or remove them, an
 
 ## Documentation
 
-- [Writing a plugin](https://brokkr.hydrahost.com/extend/writing-a-plugin)
-- [Events, gates and host services](https://brokkr.hydrahost.com/extend/events-gates-and-host-services)
-- [Installing plugins](https://brokkr.hydrahost.com/extend/installing-plugins)
+- [Writing a plugin](https://brokkr.hydrahost.com/docs/extend/writing-a-plugin)
+- [Events, gates and host services](https://brokkr.hydrahost.com/docs/extend/events-gates-and-host-services)
+- [Installing plugins](https://brokkr.hydrahost.com/docs/extend/installing-plugins)
 
 ## License
 

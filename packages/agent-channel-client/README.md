@@ -1,8 +1,8 @@
 # @repo/agent-channel-client
 
 Agent (device) side of the zone-controller ↔ agent gRPC channel, extracted from
-`apps/live-agent` so the future zone-controller-host agent (the DEB replacement) can
-reuse the same transport core (DEB / zone-service decoupling plan, Phase 3).
+`apps/live-agent` so a private zone-controller-host agent can reuse the same
+transport core.
 
 ## What lives here (mechanism)
 
@@ -14,19 +14,20 @@ reuse the same transport core (DEB / zone-service decoupling plan, Phase 3).
   block writer (`writeZctrlHostsBlock`), and the proto ⇄ Zod envelope adapter.
 - `gen/` — `buf generate` output for `proto/brokkr/agent/v1` (this package
   owns the generated code; consumers import via `@repo/agent-channel-client/gen/...`).
-- `logger.ts`, `errors.ts`, `dispatch-context.ts` — the structured JSON
-  logger, error helpers, and the AsyncLocalStorage dispatch context they share.
+- `logger.ts`, `dispatch-context.ts` — the structured JSON logger and the
+  AsyncLocalStorage dispatch context it shares.
 
-## What stays in the consuming app (policy)
+## What lives outside this package (policy)
 
-- Session orchestration (`session.ts`, `grpc-manager.ts`): registration,
-  dispatch routing into operation handlers, phone-home, log/trace shipping.
+- Session orchestration (`session.ts`, `grpc-manager.ts`) lives in
+  `@repo/agent-runtime` (`packages/agent-runtime/src/connection/`):
+  registration, dispatch routing into operation handlers, log/trace shipping.
   These weave app concerns (operations registry, telemetry relay) through the
-  stream loop; splitting them is a follow-up once the hub-side consumer
-  clarifies the seam.
-- Operation handlers, plugin host, telemetry.
+  stream loop.
+- The consuming app keeps its operation handlers, plugin host and app hooks
+  such as phone-home.
 
 ## Consumers
 
 - `apps/live-agent` — the current device agent.
-- (planned) the zone-controller-host agent installed by the setup-button flow.
+- a private zone-controller-host agent.

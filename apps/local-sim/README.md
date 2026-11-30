@@ -122,7 +122,7 @@ Two constraints:
   combination rather than letting the fleet silently fall back to DHCP.
 - **The guest NIC is still renamed to `eth0`,** even though the rendered netplan carries no
   `set-name`. The spoke derives `ifname=eth0:<mac>` kernel params from the netplan block key plus its
-  `match.macaddress` (`bridge/src/zctrl-network/netplan-to-kernel-params.service.ts`), and the seed
+  `match.macaddress` (`apps/zctrl/src/zctrl-network/netplan-to-kernel-params.service.ts`), and the seed
   names the DB interface `eth0`.
 
 ### Boot path: iPXE direct-load → spoke `/api/chain`
@@ -147,7 +147,7 @@ State (overlays, prefetched boot artifacts, rendered XMLs, NVRAM, pidfiles, logs
 
 ### Fleet topology
 
-The topology — nodes, defaults, and the two planes — is **declared in `modules/fleet-topology.nix`** (the committed base in its `config.fleet` block) and **rendered to a `fleet.yml`** the engine reads (`LOCAL_FLEET_PATH`); there's no hand-edited `fleet.yml` in the tree. Override per host in `devenv.local.nix` (deep-merged — `fleet.zones."sim-zone".nodes.cpu-1.memory_mb = 16384;`) or from the control center's Fleet builder; see [`devenv/README.md`](../../devenv/README.md) for the override layers. The schema and the render pipeline live in `modules/fleet-topology.nix` and `devenv/modules/fleet.nix`.
+The topology — nodes, defaults, and the two planes — is **declared in `devenv/modules/fleet-topology.nix`** (the committed base in its `config.fleet` block) and **rendered to a `fleet.yml`** the engine reads (`LOCAL_FLEET_PATH`); there's no hand-edited `fleet.yml` in the tree. Override per host in `devenv.local.nix` (deep-merged — `fleet.zones."sim-zone".nodes.cpu-1.memory_mb = 16384;`) or from the control center's Fleet builder; see [`devenv/README.md`](../../devenv/README.md) for the override layers. The schema and the render pipeline live in `devenv/modules/fleet-topology.nix` and `devenv/modules/fleet.nix`.
 
 Each node has **two MACs**: `ipmi_mac` (BMC NIC — stable identity; seeds Redfish UUID + SCSI serial/WWN) and `data_mac` (customer-facing NIC — virtio-net-pci, what bootpd matches). They must differ (mnemonic: `bc` octet = BMC, `da` octet = DAta). `arch` omitted ⇒ host arch. Default fleet is `cpu-1..cpu-4`. The rendered `fleet.yml` the engine validates looks like:
 
@@ -187,7 +187,7 @@ The seed is **generator-driven SQL**, not Python writes. The `sim:seed` devenv t
 
 The seed writes **Hub only** — the spoke synthesizes its own Bridge Redis device record from Hub state on-miss (no Redis write in the seed). What it lands per device: `Device` (role=`Server`, `status=ACTIVE`) + a paired empty `Server` (`lifecycleStatus=INVENTORY`) + `Server.storageLayouts` + `Server.netplanOverride` + `StorageDrive`, plus a `Zone`, the OS catalog, SSH keys, and a listing.
 
-**The org/owner identity is created by the hub, not the seed** — there is no Azure AD in sim. `$HUB_REPO_PATH/apps/api/src/main.admin.ts:bootstrapAdminUsers` (gated on `LOCAL_SIMULATION_ENABLED=true`) runs on admin-app startup: it upserts the static sim org `00000000-0000-0000-0000-000000000000` + `FeatureFlags`, and signs up `brokkr@brokkr.local` / `brokkr` as **Owner** via better-auth. Wiping the Postgres volume is safe — the hub re-bootstraps on every start. The `30-ssh-keys` generator attaches your `~/.ssh/*.pub` to that owner (the provision validator requires ≥1 key).
+**The org/owner identity is created by the hub, not the seed** — there is no Azure AD in sim. `$HUB_REPO_PATH/apps/api/src/common/bootstrap/seed-bypass-user.ts:seedBypassUser` runs at hub API startup (`runBootSeeds`), gated on `AUTH_BYPASS_ENABLED=true` or `LOCAL_SIMULATION_ENABLED=true` in a permitted env (`apps/api/src/common/local-simulation.ts`): it upserts the static sim org `00000000-0000-0000-0000-000000000000` and signs up `brokkr@brokkr.local` / `brokkr` as **Owner** via better-auth. Wiping the Postgres volume is safe — the hub re-bootstraps on every start. The `30-ssh-keys` generator attaches your `~/.ssh/*.pub` to that owner (the provision validator requires ≥1 key).
 
 The seed generators under `sql-seed/` are the checklist of rows the saga reads. Each one names the precondition it satisfies.
 
@@ -237,7 +237,7 @@ devenv tasks run sim:seed --mode single     # generator-driven Hub Postgres seed
 task sim:setup                     # re-run the host bootstrap (deps, patches)
 task sim:fleet:nuke                # fleet down + delete overlays + sushy configs + NVRAM
 task sim:fleet:consoles            # tmux window, one pane per VM tailing its serial log
-task sim:fleet:shells              # tmux window, one SSH-shell pane per VM
+task sim:fleet:shells              # tmux window, one SOL-console pane per VM (via the BMC)
 task sim:node:console NAME=cpu-1
 task sim:ipmi    -- cpu-1 chassis power on
 task sim:redfish -- cpu-1 power-cycle
@@ -256,7 +256,7 @@ ruff check scripts tests
 ## Layout
 
 ```
-(fleet.yml)                        # NOT committed — rendered from modules/fleet-topology.nix (LOCAL_FLEET_PATH)
+(fleet.yml)                        # NOT committed — rendered from devenv/modules/fleet-topology.nix (LOCAL_FLEET_PATH)
 provisioning/
   bootstrap.sh                     # Nix-first host entry (macOS inline; sources the Linux helper)
   linux-bootstrap.sh               # sourced linux_host_packages() — Linux system virt stack + residue
@@ -277,7 +277,7 @@ scripts/
     live_initrd.py                 # native cpio build of brokkr-live.img + bridge-agent.img
     grub_build.py                  # grub boot-from-disk binaries (spoke serves at /api/grub)
     stores.py                      # Hub Postgres + Bridge Redis READ clients (HubDB, BridgeRedis)
-    admin_api.py                   # authenticated client for the Hub admin API (:3001)
+    hub_client.py                  # authenticated client for the Hub main API (:3000)
     sqlemit.py                     # SQL-literal helpers for the generators (q / qj / header)
     seed/                          # pure shapers imported by the generators
       netplan.py / storage.py / ssh_keys.py

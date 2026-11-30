@@ -10,7 +10,7 @@ tsconfig-excluded, not a package export).
 
 ## What it guarantees
 
-`packages/crypto/src/test-vectors.test.ts` recomputes the intermediates
+`packages/crypto/src/__test__/test-vectors.test.ts` recomputes the intermediates
 (`canonical_aad`, `hkdf_salt`, `nonce`) and re-runs seal/open against
 the committed vectors, and pins the whole file's SHA-256
 (`EXPECTED_CORPUS_SHA256`). This makes it a frozen-output regression
@@ -112,7 +112,7 @@ SHA-256 hash. Bumping the corpus is a three-step ritual:
 1. Edit `generate.ts` (add a vector, change a seed, etc.) and re-run.
    Note the new SHA-256 output.
 2. Bump the `EXPECTED_CORPUS_SHA256` literal in
-   `packages/crypto/src/test-vectors.test.ts` to the new value.
+   `packages/crypto/src/__test__/test-vectors.test.ts` to the new value.
 3. Run the test suite; it must pass.
 
 ## When to bump `envelope_v` / `aad_v` / filename

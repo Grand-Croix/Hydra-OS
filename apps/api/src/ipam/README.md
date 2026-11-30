@@ -54,7 +54,7 @@ flowchart TD
 For every route:
 
 1. **Controller** binds ts-rest route contracts and converts handler output to HTTP shape.
-2. **Service** is a thin orchestration layer that delegates to one repository.
+2. **Service** orchestrates its repository calls. The prefix service also publishes the zone controller's DHCP, DNS and VRRP atoms, and the IP-address service republishes the DHCP atom.
 3. **Repository** executes business logic, validation, and SQL/Prisma operations.
 4. **Base repository** provides shared behavior used by all repositories.
 
@@ -91,9 +91,7 @@ sequenceDiagram
   - Gateway association and validation
 - **`ip-address/`**
   - IP CRUD, object assignment management
-  - Next-IP allocation from pool prefixes (IPv4)
-  - Stale/duplicate assignment detection
-  - Find containing prefix for an IP
+  - Duplicate/conflict detection (same address in the same VRF)
 - **`vlan/`**
   - VLAN CRUD and uniqueness checks (VID/name in scope)
 - **`ip-range/`**

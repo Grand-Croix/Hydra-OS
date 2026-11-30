@@ -17,11 +17,11 @@ agreements](https://www.apache.org/licenses/contributor-agreements.html).
 
 ## Which agreement do I sign?
 
-| You are...                                  | Agreement                                                     | How                                                                                                      |
-| ------------------------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| An individual contributing your own work    | [Individual CLA](./individual.md)                             | Automatic: the CLA Assistant bot prompts on your first PR; sign by replying with the requested statement |
-| A company assigning employees to contribute | [Corporate CLA](./corporate.md) + Individual CLA per employee | Contact opensource@hydrahost.com to execute the CCLA; employees sign the ICLA via the PR bot             |
-| A Hydra Host employee                       | Neither                                                       | Covered by your employment agreement; employee GitHub accounts are allowlisted in the CLA check          |
+| You are...                                  | Agreement                                                     | How                                                                                                                                             |
+| ------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| An individual contributing your own work    | [Individual CLA](./individual.md)                             | Automatic: the CLA Assistant bot prompts on your first PR; sign by replying with the requested statement                                        |
+| A company assigning employees to contribute | [Corporate CLA](./corporate.md) + Individual CLA per employee | Contact opensource@hydrahost.com to execute the CCLA; employees sign the ICLA via the PR bot                                                    |
+| A Hydra Host employee                       | Neither                                                       | Covered by your employment agreement; the CLA check allowlists only bot accounts today, so if the bot prompts you, ask a maintainer to clear it |
 
 ## How signing works
 

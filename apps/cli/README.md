@@ -80,10 +80,10 @@ cd apps/cli
 pnpm build:npm
 cd npm-package
 npm pack
-npm install -g ./hydrahost-brokkr-cli-0.0.1.tgz
+npm install -g ./hydrahost-brokkr-cli-*.tgz
 ```
 
-This flow mirrors a real npm install — it runs `postinstall.mjs`, drops both `brokkr` and `brokkr-mcp` on your PATH, and sets `BROKKR_DEFAULT_ENV=brokkr` (baked in by `build-node.mjs`), so the default environment points at production. Shell tab-completion is installed automatically unless you set `BROKKR_SKIP_POSTINSTALL=1`.
+This flow mirrors a real npm install — it runs `postinstall.mjs`, drops both `brokkr` and `brokkr-mcp` on your PATH, and sets `BROKKR_DEFAULT_ENV=brokkr` (baked in by `build-node.mjs`), so the default environment points at production. Shell tab-completion is installed automatically unless `BROKKR_SKIP_POSTINSTALL` is set to any non-empty value or `CI` is set.
 
 ### Publishing
 
@@ -166,13 +166,13 @@ Session and org files are scoped per-environment and cleared by `brokkr logout`.
 }
 ```
 
-| Field       | Type   | Description                                                               |
-| ----------- | ------ | ------------------------------------------------------------------------- |
-| `activeEnv` | string | Currently selected environment name                                       |
-| `apiUrl`    | string | Base URL for the API server                                               |
-| `apiKey`    | string | (Optional) API key for this environment. Persists across `brokkr logout`. |
+| Field       | Type   | Description                                                          |
+| ----------- | ------ | -------------------------------------------------------------------- |
+| `activeEnv` | string | Currently selected environment name                                  |
+| `apiUrl`    | string | Base URL for the API server                                          |
+| `apiKey`    | string | (Optional) API key for this environment. Cleared by `brokkr logout`. |
 
-`brokkr login --api-key` saves to the session file only (cleared by logout). To persist an API key across logouts, add it to `config.json` manually.
+`brokkr login --api-key` saves to the session file only. `brokkr logout` clears both the session and this environment's `config.json` `apiKey`. To keep an API key across logouts, set `HYDRAOS_API_KEY`.
 
 ### Relevant environment variables
 
@@ -181,7 +181,7 @@ Session and org files are scoped per-environment and cleared by `brokkr logout`.
 | `HYDRAOS_API_KEY`         | Use this key for all requests; bypasses session and config files.                      |
 | `BROKKR_DEFAULT_ENV`      | Sets the default active environment on first run (baked to `brokkr` for npm installs). |
 | `BROKKR_BRIDGE`           | `1` puts the CLI in bridge mode (browser bundle).                                      |
-| `BROKKR_SKIP_POSTINSTALL` | `1` disables the npm-install auto-completion step.                                     |
+| `BROKKR_SKIP_POSTINSTALL` | Any non-empty value disables the npm-install auto-completion step (so does `CI`).      |
 
 ## MCP server
 
@@ -228,12 +228,12 @@ The full reference with every flag and JSON schema lives in [`LLM_CLI_REFERENCE.
 | Organizations                | `org select`, `org current`, `org members`, `org invitations`, `org api-keys`, `org webhooks`, `org settings`, plus `org invite`, `org create-api-key`, `org create-webhook`, `org update-settings`, …                             |
 | Account                      | `account profile`, `account ssh-keys` (and their mutation subcommands)                                                                                                                                                             |
 | Deployments                  | `deployments` (list/detail), `deployments:power`, `deployments:rescue`, `deployments:lock`, `deployments:rename`, `deployments:deprovision`, `deployments:reprovision`, `deployments:create-project`, `deployments:delete-project` |
-| DC management (`dcim` group) | `dcim datacenters`, `dcim devices`, `dcim decommissioned-devices`, `dcim zctrls`, plus device mutations `dcim devices:provision`, `dcim devices:decommission`, `dcim devices:settings`, `dcim devices:listing`                     |
+| DC management (`dcim` group) | `dcim datacenters`, `dcim servers`, `dcim decommissioned-servers`, `dcim zctrls`, plus server mutations `dcim servers:provision`, `dcim servers:decommission`, `dcim servers:settings`, `dcim servers:listing`                     |
 | Inventory                    | `inventory`, `inventory:rent`                                                                                                                                                                                                      |
 | Docs                         | `docs` (prints the full LLM reference)                                                                                                                                                                                             |
 | Completion                   | `completion install`, `completion uninstall`, `completion script`                                                                                                                                                                  |
 
-Every list command accepts `--json`, `--page`, `--page-size`, `--sort`, `--search`, plus any command-specific `--filter-*` flags. Every detail command accepts `--json`.
+Every list command accepts `--json`, `--page` and `--page-size`. Several also accept `--sort` and `--search`, and a few accept `--filters "field:op:value"`. Every detail command accepts `--json`.
 
 ### Retired command names
 

@@ -1,21 +1,14 @@
-# With-NestJs | API
+# Hub API (`apps/api`)
 
-## Getting Started
+The HydraOS hub: the NestJS API that also serves the web app in production. For the full local stack, see the root [README](../../README.md).
 
-First, run the development server:
+## Running it on its own
 
 ```bash
-pnpm run dev
-# Also works with NPM, YARN, BUN, ...
+pnpm --filter api dev
 ```
 
-By default, your server will run at [localhost:3000](http://localhost:3000). You can use your favorite API platform like [Insomnia](https://insomnia.rest/) or [Postman](https://www.postman.com/) to test your APIs
-
-You can start editing the demo **APIs** by modifying [linksService](./src/links/links.service.ts) provider.
-
-### Important Note 🚧
-
-If you plan to `build` or `test` the app. Please make sure to build the `packages/*` first.
+The API listens on `:3000` by default (`HUB_PORT`). Build the workspace packages first (`pnpm build`) before you build or test this app on its own.
 
 ## Deployment: trusted proxy & client IP
 
@@ -81,12 +74,13 @@ This app uses ts-rest + `@ts-rest/open-api` to generate OpenAPI docs from the sh
 ### Generate docs without starting the server
 
 ```bash
-pnpm docs:generate
+pnpm --filter api docs:generate
 ```
 
-This command runs `src/scripts/generate-openapi.ts` and writes:
+This command runs `src/scripts/openapi/generate-openapi.ts` and writes:
 
 - `openapi/public.json`
+- `openapi/index.html`
 
 ### Runtime docs routes
 
@@ -96,11 +90,3 @@ When the API server is running, interactive docs are available at:
 - ReDoc: `http://localhost:3000/api/redoc`
 
 Runtime route registration is handled by `src/common/docs-setup.ts`, keeping `src/main.ts` focused on app bootstrap.
-
-## Learn More
-
-Learn more about `NestJs` with following resources:
-
-- [Official Documentation](https://docs.nestjs.com) - A progressive Node.js framework for building efficient, reliable and scalable server-side applications.
-- [Official NestJS Courses](https://courses.nestjs.com) - Learn everything you need to master NestJS and tackle modern backend applications at any scale.
-- [GitHub Repo](https://github.com/nestjs/nest)

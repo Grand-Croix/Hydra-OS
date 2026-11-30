@@ -477,9 +477,9 @@ explain_step_failure() {
 
   if grep -qE '/build\.sh: Is a directory|exit status 126' "$_esf_slice" 2>/dev/null; then
     warn "the fleet build cannot see this checkout from inside its container."
-    info "  The build bind-mounts files out of $TARGET_DIR. Docker Desktop, Lima and Colima"
-    info "  share your home directory by default but not /tmp, and an unshared path is"
-    info "  mounted as an empty directory instead."
+    info "  The build bind-mounts files out of $TARGET_DIR. Lima and Colima share only your"
+    info "  home directory by default, not /tmp, and an unshared path is mounted as an"
+    info "  empty directory instead."
     info "  Move the checkout under your home directory, or share its path with the runtime."
     return 0
   fi

@@ -22,23 +22,23 @@ pnpm --filter local-lab dev    # nest start --watch
 
 The devenv stack injects most of these from `modules/ports.nix` and the hub/spoke wiring; the defaults below apply when running standalone. The ones that matter most:
 
-| Env var                 | Purpose                                                                                                                                                                       |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LAB_PORT`              | API/WS listen port (default `3002`).                                                                                                                                          |
-| `LAB_BIND_HOST`         | Bind address (default `127.0.0.1`; set `0.0.0.0` to expose).                                                                                                                  |
-| `LAB_MODE`              | `loopback`, `direct` or `fronted` — the network posture the capability model reads. Unset reads as `loopback`. An unrecognized value reads as `fronted` (fail-closed).        |
-| `LAB_API_TOKEN`         | Bearer/`x-lab-token` reaching the `admin` capability. The devenv mints it and injects it into the SPA. Unset ⇒ fail-closed (a caller needing a token is denied).              |
-| `LAB_HOST_TOKEN`        | The second token, reaching `host-exec`. Never injected into any bundle. Must differ from `LAB_API_TOKEN`, or every token is refused — see below.                              |
-| `LAB_API_TOKEN_FILE`    | Path the api token is read from when `LAB_API_TOKEN` is unset or empty. The devenv exports it so the `hydraos-lab` MCP client resolves a token with no manual paste.          |
-| `LAB_CORS_ORIGINS`      | Comma-separated CORS allowlist (defaults to the lab-web dev origins).                                                                                                         |
-| `LAB_WEB_PORT` / `PORT` | Used to derive the default CORS allowlist origin and the lab-web port mutations may originate from.                                                                           |
-| `LAB_TRUST_PROXY`       | `1` ⇒ trust the lab-web proxy's `x-forwarded-for` (the devenv sets it).                                                                                                       |
-| `LOCAL_HYDRAOS_ROOT`    | Sim engine root (defaults to `../local-sim`).                                                                                                                                 |
-| `VRRP_SIM_STATE_DIR`    | Where the VRRP sim's `ip` shim writes per-bridge binding state (defaults to `$DEVENV_STATE/vrrp-sim`). Absent ⇒ VIP bind state is reported as unobservable, never as unbound. |
-| `DEVENV_ROOT`           | Devenv root (defaults relative to the sim root).                                                                                                                              |
-| `HUB_REPO_PATH`         | Hub checkout — required for build ops; surfaced in the env-override view.                                                                                                     |
-| `LOCAL_STATE`           | State dir holding the run ledger (`lab/test-tracking.db`), per-run logs (`lab/runs/`) and `lab/lab.pid`.                                                                      |
-| `LOCAL_HYDRAOS_ALLURE`  | Results root for the per-run captured log slices (`<runId>-results/`).                                                                                                        |
+| Env var                 | Purpose                                                                                                                                                                                                       |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LAB_PORT`              | API/WS listen port (default `3002`).                                                                                                                                                                          |
+| `LAB_BIND_HOST`         | Bind address (default `127.0.0.1`; set `0.0.0.0` to expose).                                                                                                                                                  |
+| `LAB_MODE`              | `loopback`, `direct` or `fronted` — the network posture the capability model reads. Unset reads as `loopback`. An unrecognized value reads as `fronted` (fail-closed).                                        |
+| `LAB_API_TOKEN`         | Bearer/`x-lab-token` reaching the `admin` capability. The devenv mints it and injects it into the SPA. Unset ⇒ fail-closed (a caller needing a token is denied).                                              |
+| `LAB_HOST_TOKEN`        | The second token, reaching `host-exec`. Never injected into any bundle. Must differ from `LAB_API_TOKEN`, or every token is refused — see below.                                                              |
+| `LAB_API_TOKEN_FILE`    | Read by the `hydraos-lab` MCP client, not the lab API: the path the api token is read from when `LAB_API_TOKEN` is unset or empty. The devenv exports it so the client resolves a token with no manual paste. |
+| `LAB_CORS_ORIGINS`      | Comma-separated CORS allowlist (defaults to the lab-web dev origins).                                                                                                                                         |
+| `LAB_WEB_PORT` / `PORT` | Used to derive the default CORS allowlist origin and the lab-web port mutations may originate from.                                                                                                           |
+| `LAB_TRUST_PROXY`       | `1` ⇒ trust the lab-web proxy's `x-forwarded-for` (the devenv sets it).                                                                                                                                       |
+| `LOCAL_HYDRAOS_ROOT`    | Sim engine root (defaults to `../local-sim`).                                                                                                                                                                 |
+| `VRRP_SIM_STATE_DIR`    | Where the VRRP sim's `ip` shim writes per-bridge binding state (defaults to `$DEVENV_STATE/vrrp-sim`). Absent ⇒ VIP bind state is reported as unobservable, never as unbound.                                 |
+| `DEVENV_ROOT`           | Devenv root (defaults relative to the sim root).                                                                                                                                                              |
+| `HUB_REPO_PATH`         | Hub checkout — required for build ops; surfaced in the env-override view.                                                                                                                                     |
+| `LOCAL_STATE`           | State dir holding the run ledger (`lab/test-tracking.db`), per-run logs (`lab/runs/`) and `lab/lab.pid`.                                                                                                      |
+| `LOCAL_HYDRAOS_ALLURE`  | Results root for the per-run captured log slices (`<runId>-results/`).                                                                                                                                        |
 
 (Many more — `HUB_DATABASE_URL`, `BRIDGE_REDIS_URL`, `PC_API_TOKEN`/`PC_SOCKET_PATH`, port-map vars, etc. — are read for specific ops; see `src/ports.ts` and `src/services/`.)
 
@@ -192,12 +192,7 @@ Five consumers reach this API over loopback with no token today. Each one needs 
 
 The readiness probe is the reason `GET /api/health` exists: it can present no token, so it needs a route that asks for none.
 
-The MCP server needs one line of your own. The `lab` process exports `LAB_API_TOKEN_FILE`, but it does **not** reach the devenv shell, and the MCP server runs as a child of your editor session rather than of the stack. Export it yourself in `.envrc.local`:
-
-```bash
-export LAB_API_TOKEN_FILE="$DEVENV_STATE/lab/api-token"
-export LAB_HOST_TOKEN_FILE="$DEVENV_STATE/lab/host-token"   # only for lab_pg_query + lab_fleet_exec
-```
+The MCP server needs no setup of its own. It runs as a child of your editor session rather than of the stack, so `devenv.nix` exports `LAB_API_TOKEN_FILE` and `LAB_HOST_TOKEN_FILE` into the devenv shell environment. Both are paths to the token files, never the tokens themselves.
 
 The other three consumers take a token the same way any client does: an `x-lab-token` header, an `Authorization: Bearer` header, or a `token` query parameter.
 

@@ -10,8 +10,8 @@ pnpm --filter api exec vitest run src/devices/netplan/render/__test__/netplan.co
 
 24 fixtures are real devices, picked from a full render of production data. They were chosen so that every rule and
 every `fix/netplan-parity` change in the coverage tables below has at least two fixtures, or one where only one device
-exercises it. When captured, each one's render was checked against a reference render of the same device
-(`--reference`). The 7 `synthetic-*` fixtures cover rules no real device exercises (see below).
+exercises it. When captured, each one's render was checked against a reference render of the same device.
+The 7 `synthetic-*` fixtures cover rules no real device exercises (see below).
 
 ## Fixture format
 
@@ -29,45 +29,24 @@ exercises it. When captured, each one's render was checked against a reference r
 
 Dates are stored as `{ "$date": "<iso>" }` and come back as `Date` objects (`../corpus-fixture.ts`).
 
-## How a fixture is made
+## What a fixture holds
 
-`src/scripts/netplan-corpus-capture.ts` reads a database copy and never writes to it:
+Each captured fixture keeps only what the renderer reads, and is anonymized. The capture tooling is not in this
+repository. `findCorpusLeaks` in `../corpus-fixture.ts` checks every fixture, and a fixture fails the spec when:
 
-```bash
-DATABASE_URL=postgresql://... pnpm --filter api exec tsx src/scripts/netplan-corpus-capture.ts \
-  --spec picks.json [--reference <dir with <deviceId>/<phase>.yaml>] [--sources sources.json]
-```
-
-`picks.json` is `[{ "deviceId", "name", "summary", "features" }]`. For each device the tool:
-
-1. builds the real context with `DeviceContextBuilder` and renders both phases. With `--reference`, the render must
-   match the reference (as parsed YAML), or the device is refused;
-2. **minimizes** the context: only the device, its interfaces and addresses, and the prefixes holding those addresses
-   are kept, along with their gateways, VLANs, VRFs and roles, `l3-route` IPs on those prefixes, cabling and the tags
-   the renderer reads. Serials, LLDP, hardware inventory, deployments and organization details are dropped, and so are
-   org IPAM collections the renderer doesn't read. Both renders must stay byte-identical, or the device is refused;
-3. **anonymizes** it, deterministically and order-preserving:
-   - IPv4: each top-level block moves to a block of the same size, keeping host offsets, so containment, gateways and
-     /31 pairs still line up. Public space moves into `100.64.0.0/10`; RFC 1918 space stays in its class. Aggregates
-     wider than a /16 (a whole private class, `100.64.0.0/10`) stay put and the blocks inside them move within them.
-     The addresses the renderer writes itself (`0.0.0.0/0`, `10.0.0.0/8`, `10.0.0.0/12 via 10.2.0.1`, `1.1.1.1`,
-     `8.8.8.8`) and any block holding one are left alone;
-   - MACs become `02:00:00:..`, UUIDs `00000000-0000-4000-8000-..` and IPv6 addresses `2001:db8::..`, each
-     renumbered in sorted order;
-   - device, zone, VRF and VLAN names become `device-1`, `zone-1`, `vrf-N`, `vlan-N`. Interface names, tag and
-     prefix-role slugs and `bondParameters` are kept, because the rules depend on them;
-4. **self-checks**: the fixture is written, read back the way the spec reads it, and rendered. The result must equal
-   the anonymized real netplan (`render(anonymize(context)) == anonymize(render(context))`), and the leak guard must
-   pass. A device that fails either check is refused, never written.
-
-The same database gives byte-identical fixtures on every run (before Prettier, which lint-staged applies on commit). `--sources` records which device each fixture came from;
-keep that file out of the repository.
+- an IPv4 address sits outside `100.64.0.0/10` and RFC 1918 space and is not one the renderer writes itself
+  (`0.0.0.0`, `1.1.1.1`, `8.8.8.8`, `10.0.0.0`, `10.2.0.1`);
+- a MAC does not start with `02:`, a UUID with `00000000-0000-4000-8000-`, or an IPv6 address with `2001:db8:`;
+- a device, zone, VRF or VLAN name is not synthetic (`device-1`, `zone-1`, `vrf-N`, `vlan-N`). Interface names and
+  the slugs of tags and prefix roles are kept, because the rules depend on them;
+- a field that carries free text or hardware identity (serials, descriptions, LLDP, SSH keys and the like) is
+  present, or a string looks like a host or domain name.
 
 ## Synthetic fixtures
 
-`src/scripts/netplan-corpus-synthesize.ts` builds the `synthetic-*` fixtures by editing a captured fixture's context
-(the edit is in each fixture's `scenario.synthetic`) and recording the render. Their expected netplans come from the
-renderer itself, not a reference, and were checked by hand against the rule. Rerun the script after recapturing a base fixture.
+The `synthetic-*` fixtures are captured fixtures with an edited context (the edit is in each fixture's
+`scenario.synthetic`). Their expected netplans come from the renderer itself, not a reference, and were checked by
+hand against the rule.
 
 | Fixture                                          | Why it is synthetic                                                |
 | ------------------------------------------------ | ------------------------------------------------------------------ |
@@ -82,9 +61,8 @@ renderer itself, not a reference, and were checked by hand against the rule. Rer
 ## When a fixture fails
 
 A renderer change that breaks a fixture changes the netplan for every device like it. If the change is intended,
-recapture the fixture (or rerun the synthesize script) and review the diff of `expected`. If the renderer starts
-reading a field that minimizing dropped, the fixture lacks that field: recapture it so the field is kept, and add the
-field to the lists in `netplan-corpus-capture.core.ts` if needed.
+update the fixture's `expected` and review the diff. If the renderer starts reading a field the fixture does not
+keep, the fixture lacks that field and must be updated to carry it.
 
 ## Names
 
@@ -95,9 +73,9 @@ second VPC template). Features: `bond` / `ns-bond` (a VPC north-south bond), `vl
 `server-flat-provisioned-hydraos-onboarded-01` was onboarded through Hydra OS and has no reference render; its expected
 netplan was checked against the host's discovery data.
 
-## Coverage: the runbook rules
+## Coverage: the renderer rules
 
-Each rule in `docs/netplan-policy-runbook.md` ("Where behavior comes from") and the fixtures that exercise it. The
+Each renderer rule and the fixtures that exercise it. The
 "zone's resolvers" row counts every fixture with resolvers, but only `synthetic-server-flat-dns-zone-resolvers` uses
 resolvers different from the fallback.
 
